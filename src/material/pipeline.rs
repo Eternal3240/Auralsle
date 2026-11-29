@@ -16,6 +16,7 @@ use super::CleanPlate;
 use crate::model::Dock;
 
 pub(super) const PRELUDE: &str = include_str!("prelude.wgsl");
+pub(super) const DEBUG_SHADER: &str = include_str!("debug.wgsl");
 
 /// 插件 API 1 的 uniform 布局（1040 字节，16 字节对齐）。修改字段时同步核对 `prelude.wgsl`。
 #[repr(C, align(16))]
@@ -76,6 +77,7 @@ impl Pipeline {
         msaa_samples: u32,
     ) -> Result<Self, String> {
         let source = format!("{PRELUDE}\n{shader}");
+        validate_shader(&source)?;
         let device = &state.device;
         with_error_scopes(device, || {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -305,6 +307,35 @@ pub(super) fn dock_code(dock: Dock) -> u32 {
     }
 }
 
+#[cfg(feature = "sdk-js")]
+pub(crate) fn validate_plugin_shader(shader: &str) -> Result<(), String> {
+    validate_shader(&format!("{PRELUDE}\n{shader}")).map(|_| ())
+}
+
+fn validate_shader(source: &str) -> Result<wgpu::naga::Module, String> {
+    use wgpu::naga::{front::wgsl, valid};
+
+    let module = wgsl::parse_str(source).map_err(|error| error.emit_to_string(source))?;
+    if module.entry_points.len() != 2 {
+        return Err("材质不得声明 @vertex、@fragment 或 @compute 入口".into());
+    }
+    for (handle, variable) in module.global_variables.iter() {
+        if let Some(binding) = &variable.binding {
+            let span = module.global_variables.get_span(handle).to_range();
+            if span.is_none_or(|span| span.end > PRELUDE.len()) {
+                return Err(format!(
+                    "材质声明了接口以外的 @group({}) @binding({})",
+                    binding.group, binding.binding
+                ));
+            }
+        }
+    }
+    valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::empty())
+        .validate(&module)
+        .map_err(|error| error.emit_to_string(source))?;
+    Ok(module)
+}
+
 struct ThreadWaker(std::thread::Thread);
 
 impl Wake for ThreadWaker {
@@ -415,5 +446,54 @@ mod tests {
         let shader = include_str!("cayww_liquid_glass.wgsl");
         assert!(PRELUDE.contains("fn daozai_fs("));
         assert!(shader.contains("fn material(i : MaterialIn) -> vec4<f32>"));
+    }
+
+    #[test]
+    fn liquid_glass_shader_validates_with_the_material_prelude() {
+        let shader = include_str!("../../spike/examples/liquid-glass/material.wgsl");
+        validate_shader(&format!("{PRELUDE}\n{shader}")).unwrap();
+    }
+
+    #[test]
+    fn debug_shader_validates_and_matches_rust_frame_layout() {
+        let module = validate_shader(&format!("{PRELUDE}\n{DEBUG_SHADER}")).unwrap();
+        let frame_type = module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some("Frame"))
+            .unwrap()
+            .1;
+        let wgpu::naga::TypeInner::Struct { members, span } = &frame_type.inner else {
+            panic!("Frame 必须是 WGSL 结构体");
+        };
+        assert_eq!(*span as usize, size_of::<Frame>());
+        assert_eq!(members.len(), 13);
+    }
+
+    #[test]
+    fn malformed_material_returns_an_error() {
+        for invalid in [
+            "fn material(i : MaterialIn) -> vec4<f32> { return ; }",
+            "fn material(i : MaterialIn) -> vec3<f32> { return vec3<f32>(0.0); }",
+        ] {
+            assert!(validate_shader(&format!("{PRELUDE}\n{invalid}")).is_err());
+        }
+    }
+
+    #[test]
+    fn material_rejects_binding_outside_the_interface_even_when_unused() {
+        for (group, binding) in [(0, 3), (1, 0), (0, 0)] {
+            for result in ["extra", "vec4<f32>(0.0)"] {
+                let source = format!(
+                    "{PRELUDE}\n@group({group}) @binding({binding}) var<uniform> extra : vec4<f32>;\n\
+                    fn material(i : MaterialIn) -> vec4<f32> {{ return {result}; }}"
+                );
+                let error = validate_shader(&source).expect_err("接口外的资源声明应被拒绝");
+                assert!(
+                    error.contains(&format!("@group({group}) @binding({binding})")),
+                    "{error}"
+                );
+            }
+        }
     }
 }

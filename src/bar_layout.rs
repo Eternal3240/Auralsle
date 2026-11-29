@@ -87,6 +87,26 @@ impl Layout {
         let extra=width+12.0;for x in self.x.iter_mut().flatten(){*x-=extra/2.0;}
         self.width+=extra;self.widths[slot]=width;self.x[slot]=Some(self.width/2.0-16.0-width/2.0);
     }
+    #[cfg(feature = "sdk-js")]
+    pub(crate) fn append_pinned(&mut self, widths: &[f32], limit: f32) {
+        let minimum: f32 = widths.iter().map(|width| width.min(58.0)).sum();
+        let extra = widths.iter().sum::<f32>() - minimum;
+        let budget = (limit - self.width - widths.len() as f32 * 12.0).max(0.0);
+        let base_fraction = if minimum > 0.0 { (budget / minimum).min(1.0) } else { 1.0 };
+        let room = budget - minimum;
+        let fraction = if extra > 0.0 { (room / extra).clamp(0.0, 1.0) } else { 1.0 };
+        for &width in widths {
+            let base = width.min(58.0);
+            let slot = self.x.len();
+            self.x.push(None);
+            self.widths.push(0.0);
+            self.append_slot(slot, base * base_fraction + (width - base) * fraction);
+        }
+    }
+    #[cfg(feature = "sdk-js")]
+    pub(crate) fn pinned_slots(&self) -> impl Iterator<Item = usize> {
+        (WIDTHS.len() + self.quotas.saturating_sub(3))..self.x.len()
+    }
     pub fn quota_slots(&self)->impl Iterator<Item=usize> { (0..self.quotas).map(quota_slot) }
     /// 把某个槽加宽 extra：其余槽对称让位并记入总宽。点数文字、时段时钟、天气温度共用。
     pub fn widen(&mut self,slot:usize,extra:f32){

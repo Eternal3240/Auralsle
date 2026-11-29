@@ -82,7 +82,7 @@ fn paint_monitor_icon(ui: &mut egui::Ui, color: egui::Color32) {
     }
 }
 
-pub(crate) fn draw_settings(ui: &mut egui::Ui) {
+pub(crate) fn draw_settings(ui: &mut egui::Ui, displays: &mut Vec<crate::display_layout::Display>) {
     let ctx = ui.ctx().clone();
     let (title_col, desc_col) = text_cols(ui);
     let list = crate::monitors::snapshot();
@@ -93,7 +93,7 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui) {
     setting_row_card(
         ui,
         "在灵动岛中显示亮度控制页面",
-        "开启后可在展开态灵动岛新增「亮度」分页，随时直接滑条调节外接显示器与笔记本内置屏幕亮度。",
+        "开启后在展开岛新增「亮度」分页。",
         &mut brightness_page_visible,
     );
     if brightness_page_visible != prev_bpv {
@@ -102,7 +102,7 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui) {
         });
     }
 
-    // ── P0-2 `sliderFadeIn`：检测列表从 0 块屏变成 N 块屏（或点击「重新检测」后）触发一次整段淡入 ──
+    // ── P0-2 `sliderFadeIn`：检测列表从 0 块屏变成 N 块屏（或点击「刷新设备」后）触发一次整段淡入 ──
     let prev_count_id = egui::Id::new("tw_slider_prev_mon_count");
     let fade_start_id = egui::Id::new("tw_slider_fade_start_t");
     let prev_count = ui.data(|d| d.get_temp::<usize>(prev_count_id)).unwrap_or(0);
@@ -122,47 +122,33 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui) {
         a
     };
 
-    // ── 0. Twinkle Tray 1.17.2 原版「所有显示器」信息块与 4 张核心卡片（1:1 对齐 `SettingsWindow.jsx` `getMonitors()`）──
+    // ── 0. 多显示器实测状态与手动刷新 ──
     ui.add_space(4.0);
-    let mon_title = list
-        .first()
-        .map(|m| m.label.as_str())
-        .unwrap_or("TL160MDMP01");
-    let mon_cur_br = list
-        .first()
-        .map(|m| (m.percent() * 100.0).round() as i32)
-        .unwrap_or(78);
-    let mon_comm = if list.is_empty() {
-        "WMI"
-    } else if list.first().is_some_and(|m| m.slot == crate::monitors::INTERNAL_PANEL_SLOT) {
-        "LCD / WMI"
-    } else {
-        "DDC/CI"
-    };
-    let mon_max_str = list
-        .first()
-        .map(|m| m.max.to_string())
-        .unwrap_or_else(|| "不支持".to_owned());
-
-    // `.sectionSubtitle` (`18px / 600`)：`\u{E7F4}` 监视器图标 + 型号标题
-    ui.horizontal(|ui| {
-        paint_monitor_icon(ui, title_col);
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new(mon_title).size(18.0).strong().color(title_col));
+    let ctrl_count = list.iter().filter(|m| m.controllable()).count();
+    let total_count = list.len().max(displays.len());
+    settings_card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(format!(
+                    "已检测到 {total_count} 台显示设备（{ctrl_count} 台支持亮度调节）"
+                ))
+                .size(14.0)
+                .strong()
+                .color(title_col),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if twinkle_button(ui, "刷新设备", false).clicked() {
+                    *displays = crate::display_layout::connected();
+                    crate::monitors::request_refresh();
+                    ui.data_mut(|d| {
+                        d.insert_temp(prev_count_id, 0usize);
+                        d.insert_temp(fade_start_id, now_t);
+                    });
+                }
+            });
+        });
     });
-    ui.add_space(10.0);
-    let mon_cur_str = mon_cur_br.to_string();
-    let left_rows: [(&str, &str, bool); 4] = [
-        ("名称: ", mon_title, false),
-        ("内部名称: ", "TMA2024", false),
-        ("通信方式: ", mon_comm, true),
-        ("当前亮度: ", &mon_cur_str, false),
-    ];
-    let right_rows: [(&str, &str, bool); 3] = [
-        ("最大亮度: ", &mon_max_str, false),
-        ("统一亮度区间: ", "0 - 100", false),
-        ("HDR: ", "已激活", false),
-    ];
+
     let draw_info_row = |ui: &mut egui::Ui, k: &str, v: &str, has_check: bool| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -180,22 +166,91 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui) {
         });
     };
     let col_w = ((crate::extras::layout_avail_w(ui) - 24.0) * 0.5).max(160.0);
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 24.0;
-        ui.allocate_ui_with_layout(egui::vec2(col_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_width(col_w);
-            for (k, v, has_check) in left_rows {
-                draw_info_row(ui, k, v, has_check);
-            }
+
+    if list.is_empty() && displays.is_empty() {
+        ui.horizontal(|ui| {
+            paint_monitor_icon(ui, title_col);
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("尚未获取到显示设备").size(16.0).strong().color(title_col));
         });
-        ui.allocate_ui_with_layout(egui::vec2(col_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_width(col_w);
-            for (k, v, has_check) in right_rows {
-                draw_info_row(ui, k, v, has_check);
+        ui.add_space(6.0);
+    } else if !list.is_empty() {
+        for (mon_i, m) in list.iter().enumerate() {
+            if mon_i > 0 {
+                ui.add_space(10.0);
             }
-        });
-    });
-    ui.add_space(18.0);
+            let heading = if m.primary {
+                format!("{} · 主屏", m.label)
+            } else {
+                m.label.clone()
+            };
+            ui.horizontal(|ui| {
+                paint_monitor_icon(ui, title_col);
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(&heading).size(17.0).strong().color(title_col));
+            });
+            ui.add_space(6.0);
+            let mon_cur_str = if m.controllable() {
+                format!("{}%", (m.percent() * 100.0).round() as i32)
+            } else {
+                "不支持".to_owned()
+            };
+            let mon_range_str = if m.controllable() {
+                format!("{} - {}", m.min, m.max)
+            } else {
+                "-".to_owned()
+            };
+            let dev_tag = if m.device_name.is_empty() {
+                m.raw_label.as_str()
+            } else {
+                m.device_name.as_str()
+            };
+            let res_str = if m.resolution.is_empty() { "自动" } else { m.resolution.as_str() };
+            let left_rows: [(&str, &str, bool); 3] = [
+                ("设备标识: ", dev_tag, false),
+                ("通信方式: ", m.transport_label(), m.controllable()),
+                ("当前亮度: ", &mon_cur_str, false),
+            ];
+            let right_rows: [(&str, &str, bool); 2] = [
+                ("分辨率: ", res_str, false),
+                ("硬件量程: ", &mon_range_str, false),
+            ];
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 24.0;
+                ui.allocate_ui_with_layout(egui::vec2(col_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(col_w);
+                    for (k, v, has_check) in left_rows {
+                        draw_info_row(ui, k, v, has_check);
+                    }
+                });
+                ui.allocate_ui_with_layout(egui::vec2(col_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(col_w);
+                    for (k, v, has_check) in right_rows {
+                        draw_info_row(ui, k, v, has_check);
+                    }
+                });
+            });
+        }
+    } else {
+        for (mon_i, d) in displays.iter().enumerate() {
+            if mon_i > 0 {
+                ui.add_space(8.0);
+            }
+            let res = format!("{} × {}", d.bounds.right - d.bounds.left, d.bounds.bottom - d.bounds.top);
+            ui.horizontal(|ui| {
+                paint_monitor_icon(ui, title_col);
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(&d.label).size(16.0).strong().color(title_col));
+            });
+            draw_info_row(ui, "分辨率: ", &res, false);
+        }
+    }
+    let mon_title = list
+        .first()
+        .map(|m| m.label.as_str())
+        .or_else(|| displays.first().map(|d| d.label.as_str()))
+        .unwrap_or("主显示器");
+    ui.add_space(16.0);
 
     // 卡片 1：亮度更新速度（左文右 `<select>` 下拉框 `138×40`）
     let rate_id = egui::Id::new("tw_update_rate_ms");
@@ -308,19 +363,75 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui) {
             ui.data_mut(|d| d.insert_temp(ren_open_id, ren_open));
         }
         settings_subpanel(ui, &mut ren_anim, ren_open, "tw-rename-displays-sub", |ui| {
-            let alias_id = egui::Id::new("tw_mon_custom_alias");
-            let mut alias = ui.data(|d| d.get_temp::<String>(alias_id)).unwrap_or_default();
-            twinkle_parent_panel(ui, mon_title, "", 240.0, 32.0, |ui| {
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let resp = ui.add_sized(
-                        [236.0, 30.0],
-                        egui::TextEdit::singleline(&mut alias).hint_text("恢复原始名称"),
-                    );
-                    if resp.changed() {
-                        ui.data_mut(|d| d.insert_temp(alias_id, alias.clone()));
-                    }
+            let mut rules = crate::monitors::load_monitor_rules();
+            let mut save_needed = false;
+            if list.is_empty() {
+                let alias_id = egui::Id::new("tw_mon_custom_alias");
+                let mut alias = ui.data(|d| d.get_temp::<String>(alias_id)).unwrap_or_default();
+                twinkle_parent_panel(ui, mon_title, "", 240.0, 32.0, |ui| {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let resp = ui.add_sized(
+                            [236.0, 30.0],
+                            egui::TextEdit::singleline(&mut alias).hint_text("恢复原始名称"),
+                        );
+                        if resp.changed() {
+                            ui.data_mut(|d| d.insert_temp(alias_id, alias.clone()));
+                        }
+                    });
                 });
-            });
+            } else {
+                for (i, m) in list.iter().enumerate() {
+                    if i > 0 {
+                        twinkle_card_break(ui);
+                    }
+                    let rule_idx = rules
+                        .rules
+                        .iter()
+                        .position(|r| !r.match_label.is_empty() && r.match_label.eq_ignore_ascii_case(&m.raw_label));
+                    let draft_id = egui::Id::new(("tw_mon_alias_draft", &m.raw_label));
+                    let mut alias = ui.data(|d| d.get_temp::<String>(draft_id)).unwrap_or_else(|| {
+                        rule_idx
+                            .map(|idx| rules.rules[idx].custom_name.clone())
+                            .unwrap_or_default()
+                    });
+                    twinkle_parent_panel(ui, &m.raw_label, "", 260.0, 32.0, |ui| {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            let resp = ui.add_sized(
+                                [190.0, 30.0],
+                                egui::TextEdit::singleline(&mut alias).hint_text("留空恢复原名"),
+                            );
+                            if resp.changed() {
+                                ui.data_mut(|d| d.insert_temp(draft_id, alias.clone()));
+                            }
+                            let enter = resp.lost_focus() && ui.input(|ip| ip.key_pressed(egui::Key::Enter));
+                            if twinkle_button(ui, "保存", false).clicked() || enter || resp.lost_focus() {
+                                let trimmed = alias.trim().to_owned();
+                                if let Some(idx) = rule_idx {
+                                    if rules.rules[idx].custom_name != trimmed {
+                                        rules.rules[idx].custom_name = trimmed;
+                                        save_needed = true;
+                                    }
+                                } else if !trimmed.is_empty() {
+                                    rules.rules.push(crate::monitors::MonitorRuleEntry {
+                                        match_label: m.raw_label.clone(),
+                                        custom_name: trimmed,
+                                        hidden: false,
+                                        min: None,
+                                        max: None,
+                                        startup_brightness: None,
+                                        brightness_vcp: None,
+                                    });
+                                    save_needed = true;
+                                }
+                            }
+                        });
+                    });
+                }
+            }
+            if save_needed {
+                crate::monitors::save_monitor_rules(&rules);
+                crate::monitors::request_refresh();
+            }
         });
         ui.data_mut(|d| d.insert_temp(ren_anim_id, ren_anim));
     });
@@ -361,7 +472,8 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui) {
                     setting_row(ui, &format!("{name_str} ({code_str})"), desc_str, &mut vcp_on);
                 }
                 twinkle_card_break(ui);
-                if twinkle_button(ui, "重新检测显示器", false).clicked() {
+                if twinkle_button(ui, "刷新设备", false).clicked() {
+                    *displays = crate::display_layout::connected();
                     ui.data_mut(|d| {
                         d.insert_temp(prev_count_id, 0usize);
                         d.insert_temp(fade_start_id, now_t);
@@ -378,13 +490,34 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui) {
                 ui.multiply_opacity(slider_block_alpha);
             }
             for m in &list {
+                let sub_txt = if !m.controllable() {
+                    if m.resolution.is_empty() {
+                        "未检测到 DDC/CI 支持（仅显示）".to_owned()
+                    } else {
+                        format!("{} · 未开启或不支持 DDC/CI", m.resolution)
+                    }
+                } else if m.resolution.is_empty() {
+                    format!("{} · 量程 {}–{}", m.transport_label(), m.min, m.max)
+                } else {
+                    format!("{} · {} · 量程 {}–{}", m.transport_label(), m.resolution, m.min, m.max)
+                };
+                if !m.controllable() {
+                    settings_card(ui, |ui| {
+                        twinkle_parent_panel(ui, &m.label, &sub_txt, 170.0, 28.0, |ui| {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(egui::RichText::new("仅显示").size(13.0).color(desc_col));
+                            });
+                        });
+                    });
+                    continue;
+                }
                 let pct = m.percent() * 100.0;
                 settings_card(ui, |ui| {
                     let mut value = pct;
                     twinkle_parent_panel(
                         ui,
                         &m.label,
-                        &format!("DDC/CI (0x{:02X}) · 亮度量程 {}–{}", m.brightness_vcp, m.min, m.max),
+                        &sub_txt,
                         240.0,
                         28.0,
                         |ui| {
@@ -479,7 +612,8 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui) {
             }
             settings_card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    if twinkle_button(ui, "重新检测显示器", false).clicked() {
+                    if twinkle_button(ui, "刷新设备", false).clicked() {
+                        *displays = crate::display_layout::connected();
                         ui.data_mut(|d| {
                             d.insert_temp(prev_count_id, 0usize);
                             d.insert_temp(fade_start_id, now_t);
@@ -488,12 +622,16 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui) {
                     }
                     if twinkle_button(ui, "全部 100%", false).clicked() {
                         for m in crate::monitors::snapshot() {
-                            crate::monitors::set_value(m.slot, m.max);
+                            if m.controllable() {
+                                crate::monitors::set_value(m.slot, m.max);
+                            }
                         }
                     }
                     if twinkle_button(ui, "全部 50%", false).clicked() {
                         for m in crate::monitors::snapshot() {
-                            crate::monitors::set_value(m.slot, m.value_from_percent(0.5));
+                            if m.controllable() {
+                                crate::monitors::set_value(m.slot, m.value_from_percent(0.5));
+                            }
                         }
                     }
                 });

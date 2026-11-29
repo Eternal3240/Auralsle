@@ -4485,6 +4485,12 @@ pub fn draw_translate_island_page(c: &crate::paint::Card) {
         .desired_width(edit_rect.width())
         .desired_rows(2);
     let te_resp = ui_child.add(te);
+    if te_resp.clicked() || te_resp.gained_focus() {
+        c.ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("auralsle_island_inline_focus_req"), true));
+    }
+    if te_resp.has_focus() || te_resp.clicked() {
+        c.ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("auralsle_island_inline_focus"), true));
+    }
     if te_resp.changed() {
         if let Ok(mut g) = translate_state().lock() {
             g.input = tr_in.clone();

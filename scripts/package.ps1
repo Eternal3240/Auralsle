@@ -47,14 +47,26 @@ try {
     # 发布版不嵌入构建机器的用户目录和项目路径：依赖源码路径换成中性前缀，PDB 只记文件名。
     # 用 CARGO_ENCODED_RUSTFLAGS（\x1f 分隔）避免路径里的空格被拆开；它会覆盖 .cargo/config.toml 的 rustflags，所以带上 crt-static。
     $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+    $targetDirectory = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR) } else { Join-Path $projectRoot 'target' }
+    $privatePaths = @($targetDirectory, $projectRoot, $cargoHome, $env:USERPROFILE) | Where-Object { $_ } | Select-Object -Unique
     $env:CARGO_ENCODED_RUSTFLAGS = @('-C', 'target-feature=+crt-static', "--remap-path-prefix=$cargoHome=cargo", "--remap-path-prefix=$projectRoot=auraisle", '-C', 'link-arg=/PDBALTPATH:%_PDB%') -join [char]0x1f
+    if ($env:CARGO_TARGET_DIR) { $env:CARGO_ENCODED_RUSTFLAGS += [string][char]0x1f + "--remap-path-prefix=$targetDirectory=target" }
     if (-not $SkipBuild) {
         $env:CARGO_BUILD_JOBS = '3'
-        cargo +stable-x86_64-pc-windows-msvc build --locked --offline --release --bin AuraIsle --target x86_64-pc-windows-msvc
-        if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
+        $originalCL = $env:CL
+        $originalTestBuild = $env:DAOZAI_TEST_BUILD
+        try {
+            Remove-Item Env:DAOZAI_TEST_BUILD -ErrorAction SilentlyContinue
+            $trimFlags = $privatePaths | ForEach-Object { '"/d1trimfile:' + $_ + '"' }
+            $env:CL = (@($originalCL) + $trimFlags) -join ' '
+            cargo +stable-x86_64-pc-windows-msvc build --locked --offline --release --features sdk-js,sdk-material --bin AuraIsle --target x86_64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
+        } finally {
+            $env:CL = $originalCL
+            $env:DAOZAI_TEST_BUILD = $originalTestBuild
+        }
     }
     if (-not $Executable) {
-        $targetDirectory = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $projectRoot 'target' }
         $Executable = Join-Path $targetDirectory 'x86_64-pc-windows-msvc\release\AuraIsle.exe'
     }
     $binary = Get-Item -LiteralPath $Executable

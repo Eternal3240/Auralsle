@@ -98,6 +98,12 @@ struct Shell {
     oppo_notify_sig: Option<(bool, bool)>,
     #[cfg(windows)]
     material: Option<auralsle::material::Runtime>,
+    #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+    material_debug: bool,
+    #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+    material_requested_id: Option<String>,
+    #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+    material_source: Option<String>,
     #[cfg(windows)]
     material_failed: bool,
     #[cfg(windows)]
@@ -157,19 +163,189 @@ impl Shell {
     }
 
     #[cfg(windows)]
-    fn sync_capture_exclusion(app: &mut App, window: Option<&mut auralsle::native::Window>, material_forced: bool) -> bool {
+    fn restore_capture_preference(app: &mut App, window: Option<&mut auralsle::native::Window>) {
+        #[cfg(feature = "sdk-material")]
+        {
+            app.material_capture_forced = false;
+        }
+        if let Some(window) = window {
+            window.restore_capture_exclusion(app.settings.exclude_from_capture);
+            app.capture_exclusion_error = window.take_capture_exclusion_error();
+        }
+    }
+
+    #[cfg(windows)]
+    fn reconcile_material(&mut self, ctx: &egui::Context) {
+        #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+        if self.material_debug {
+            if let Some(mat) = &mut self.material {
+                let active = self.placed && !self.hidden && !auralsle::system::screen_locked();
+                if !active {
+                    mat.suspend();
+                }
+            }
+            return;
+        }
+        #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+        {
+            let spec = self.app.material_spec().map(|s| (
+                s.id.to_owned(),
+                s.source.to_owned(),
+                auralsle::material::Options::from(&s),
+            ));
+            let spec_id = spec.as_ref().map(|(id, _, _)| id.as_str());
+            if spec_id != self.material_requested_id.as_deref() {
+                let switching = self.material_requested_id.is_some() || spec_id.is_some();
+                self.material_requested_id = spec_id.map(str::to_owned);
+                if switching {
+                    self.material_failed = false;
+                }
+            }
+            if let Some((spec_id, spec_source, opts)) = spec {
+                if self.app.material_active_id.as_deref() != Some(spec_id.as_str()) {
+                    if let Some(mut old) = self.material.take() {
+                        if let Some(gl) = &self.gl_ctx {
+                            old.destroy_gl(gl);
+                        }
+                    }
+                    self.app.material_appearance = Default::default();
+                }
+                if self.material_failed {
+                    return;
+                }
+                if self.app.material_active_id.as_deref() == Some(spec_id.as_str())
+                    && self.material_source.as_deref() == Some(spec_source.as_str())
+                {
+                    if let Some(mat) = &mut self.material {
+                        mat.set_options(opts);
+                        let active = self.placed && !self.hidden && !auralsle::system::screen_locked();
+                        if !active {
+                            mat.suspend();
+                        }
+                        if let Some(native) = &mut self.native {
+                            native.set_material_blur_suppressed(true);
+                        }
+                        return;
+                    }
+                }
+                match auralsle::material::Runtime::load_plugin(
+                    self.wgpu_rs.as_ref(),
+                    &spec_source,
+                    opts,
+                    auralsle::graphics::wgpu_msaa_samples(),
+                ) {
+                    Ok(rt) => {
+                        self.material_source = Some(spec_source);
+                        self.app.material_active_id = Some(spec_id);
+                        self.app.material_capture_forced = true;
+                        self.material = Some(rt);
+                        if let Some(native) = &mut self.native {
+                            native.set_material_blur_suppressed(true);
+                        }
+                    }
+                    Err(err) => {
+                        self.material = None;
+                        self.app.material_active_id = None;
+                        self.material_source = None;
+                        self.material_failed = true;
+                        Self::restore_capture_preference(&mut self.app, self.native.as_mut());
+                        if let Some(native) = &mut self.native {
+                            native.set_material_blur_suppressed(false);
+                        }
+                        auralsle::material::Runtime::report_failure(&err);
+                        let _ = self.app.deactivate_material();
+                        self.app.alert("材质加载失败", err, 0, false);
+                    }
+                }
+                return;
+            }
+            if self.app.material_active_id.take().is_some() {
+                if let Some(mut mat) = self.material.take() {
+                    if let Some(gl) = &self.gl_ctx {
+                        mat.destroy_gl(gl);
+                    }
+                }
+                self.material_source = None;
+                self.material_failed = false;
+                self.app.material_appearance = Default::default();
+                Self::restore_capture_preference(&mut self.app, self.native.as_mut());
+                if let Some(native) = &mut self.native {
+                    native.set_material_blur_suppressed(false);
+                }
+                ctx.request_repaint();
+            }
+        }
+        // Built-in Liquid Glass (when no plugin material is active).
+        let lg_selected = self.app.settings.skin == auralsle::model::Skin::LiquidGlass;
+        if lg_selected {
+            let mcfg_lg = auralsle::auralsle_ai_status::config::get();
+            let opts = auralsle::material::Options {
+                controls: true,
+                stiffness: 1.0,
+                damping: 0.5,
+                params: mcfg_lg.liquid_glass_params(),
+                shadow: Some(1.0),
+                glass_foreground: true,
+            };
+            if self.material.is_none() && !self.material_failed {
+                match auralsle::material::Runtime::new_liquid_glass(
+                    self.wgpu_rs.as_ref(),
+                    self.gl_ctx.as_ref(),
+                    opts.clone(),
+                    auralsle::graphics::wgpu_msaa_samples(),
+                ) {
+                    Ok(rt) => self.material = Some(rt),
+                    Err(e) => {
+                        auralsle::material::Runtime::report_failure(&e);
+                        self.material_failed = true;
+                        if let Some(native) = &mut self.native {
+                            native.restore_capture_exclusion(self.app.settings.exclude_from_capture);
+                            native.set_material_blur_suppressed(false);
+                        }
+                    }
+                }
+            }
+            if let Some(mat) = &mut self.material {
+                mat.set_options(opts);
+                let active = self.placed && !self.hidden && !auralsle::system::screen_locked();
+                if !active {
+                    mat.suspend();
+                }
+                if let Some(native) = &mut self.native {
+                    native.set_material_blur_suppressed(true);
+                }
+            }
+        } else if self.material.is_some() || self.material_failed {
+            if let Some(mut mat) = self.material.take() {
+                if let Some(gl) = &self.gl_ctx {
+                    mat.destroy_gl(gl);
+                }
+            }
+            self.material_failed = false;
+            self.app.material_appearance = Default::default();
+            if let Some(native) = &mut self.native {
+                native.restore_capture_exclusion(self.app.settings.exclude_from_capture);
+                native.set_material_blur_suppressed(false);
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    #[cfg(windows)]
+    fn sync_capture_exclusion(app: &mut App, window: Option<&mut auralsle::native::Window>) -> bool {
+        #[cfg(feature = "sdk-material")]
+        if app.material_capture_forced {
+            app.capture_exclusion_request = None;
+            return false;
+        }
         let was_enabled = app.settings.exclude_from_capture;
         let requested = app.capture_exclusion_request.take();
         let desired = requested.unwrap_or(was_enabled);
         let error = match window {
             Some(window) => window.take_capture_exclusion_error().or_else(|| {
                 requested.and_then(|enabled| {
-                    if enabled || !material_forced {
-                        window.set_capture_exclusion(enabled);
-                        window.take_capture_exclusion_error()
-                    } else {
-                        None
-                    }
+                    window.set_capture_exclusion(enabled);
+                    window.take_capture_exclusion_error()
                 })
             }),
             None => desired.then(|| "当前窗口无法应用截图和录屏隐藏。".into()),
@@ -234,6 +410,8 @@ impl Shell {
         });
         diagnostics::startup("初始化通知监听");
         #[cfg(windows)]
+        app.start_plugin_notices(&cc.egui_ctx);
+        #[cfg(windows)]
         let incoming=if app.settings.read_notifications || app.settings.wechat_notifications || (!boot_mcfg.oppo_notify_mirror_enabled && boot_mcfg.oppo_wechat_dedup) {match auralsle::system::connect_with_settings(cc.egui_ctx.clone(),&app.settings){Ok(rx)=>Some(rx),Err(e)=>{app.listener_status=format!("Windows 无法读取通知：{}",e.code());None}}}else{None};
         // 音频、网络与输入法查询由后台完成，避免首帧等待系统服务。
         diagnostics::startup("创建后台采样与窗口");
@@ -248,9 +426,30 @@ impl Shell {
             if app.settings.exclude_from_capture {
                 app.capture_exclusion_request = Some(true);
             }
-            Self::sync_capture_exclusion(&mut app, window.as_mut(), false);
+            Self::sync_capture_exclusion(&mut app, window.as_mut());
             window
         };
+        #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+        let material_debug = auralsle::material::debug_requested();
+        #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+        let material = if material_debug {
+            cc.wgpu_render_state.as_ref().and_then(|rs| {
+                match auralsle::material::Runtime::debug(rs, auralsle::graphics::wgpu_msaa_samples()) {
+                    Ok(rt) => Some(rt),
+                    Err(e) => {
+                        auralsle::material::Runtime::report_failure(&e);
+                        app.alert("调试材质加载失败", e, 0, false);
+                        None
+                    }
+                }
+            })
+        } else {
+            None
+        };
+        #[cfg(not(all(windows, feature = "sdk-js", feature = "sdk-material")))]
+        let material = None;
+        #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+        let material_requested_id = app.material_spec().map(|spec| spec.id.to_owned());
         Self {
             app,
             t0: Instant::now(),
@@ -303,7 +502,13 @@ impl Shell {
             receiver_rx: None,
             receivers: Vec::new(),
             #[cfg(windows)]
-            material: None,
+            material,
+            #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+            material_debug,
+            #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+            material_requested_id,
+            #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+            material_source: None,
             #[cfg(windows)]
             material_failed: false,
             #[cfg(windows)]
@@ -380,6 +585,8 @@ impl Shell {
         let origin=self.native.as_ref().and_then(|w|w.logical_origin(ppp)).unwrap_or(origin);
         let desktop_cursor = desktop_cursor();
         let cursor = desktop_cursor.map(|(x, y)| Pos2::new(x as f32 / ppp - origin.x, y as f32 / ppp - origin.y));
+        #[cfg(windows)]
+        let cursor = cursor.filter(|_| !self.native.as_ref().is_some_and(|w| w.holding_through_strip()));
         // 所在屏幕换算到窗口逻辑坐标，供通知详情等浮层避开屏幕边缘。
         #[cfg(windows)]
         let screen=self.placed_bounds.map(|b|{
@@ -428,6 +635,7 @@ impl Shell {
                 #[cfg(windows)] {auralsle::system::screen_locked()}
                 #[cfg(not(windows))] {false}
             },
+            recording: false,
             browser_at_top: {
                 #[cfg(windows)] {if self.app.settings.browser_minimal {self.native.as_mut().and_then(|native|native.browser_at_top(&self.app.settings))}else{None}}
                 #[cfg(not(windows))] {None}
@@ -450,7 +658,12 @@ impl Shell {
             },
             #[cfg(windows)]
             material_active: self.material.is_some()
-                && self.app.settings.skin == auralsle::model::Skin::LiquidGlass
+                && (self.app.settings.skin == auralsle::model::Skin::LiquidGlass || {
+                    #[cfg(feature = "sdk-material")]
+                    { self.app.material_active_id.is_some() }
+                    #[cfg(not(feature = "sdk-material"))]
+                    { false }
+                })
                 && self.placed
                 && !self.hidden
                 && !auralsle::system::screen_locked(),
@@ -520,7 +733,7 @@ impl eframe::App for Shell {
         #[cfg(windows)]
         self.poll_tray();
         #[cfg(windows)]
-        let foreground_changed=auralsle::native::take_foreground_change();
+        let foreground_changed=self.native.as_mut().is_some_and(|window|window.take_foreground_change());
         #[cfg(windows)]
         if foreground_changed {
             // 切到别的程序：收起，并在光标离开前不再自动展开
@@ -529,6 +742,7 @@ impl eframe::App for Shell {
         #[cfg(windows)]
         if self.native.as_ref().is_some_and(|w|w.take_display_change()) {
             self.placement_at=PollClock::default();
+            auralsle::monitors::request_refresh();
         }
         #[cfg(windows)]
         let offset=self.app.placement_offset();
@@ -637,8 +851,12 @@ impl eframe::App for Shell {
             }
             if let Some(service) = &self.bt_rx {
                 while let Ok(found) = service.rx.try_recv() {
-                    if self.bt_ready && found != self.bt {
-                        self.app.sync_bt_snapshot(&self.bt);
+                    if self.bt_ready {
+                        let prev_connected: Vec<&str> = self.bt.iter().filter(|d| d.connected).map(|d| d.id.as_str()).collect();
+                        let next_connected: Vec<&str> = found.iter().filter(|d| d.connected).map(|d| d.id.as_str()).collect();
+                        if prev_connected != next_connected {
+                            self.app.sync_bt_snapshot(&found);
+                        }
                     }
                     self.bt = found;
                     self.bt_ready = true;
@@ -690,8 +908,8 @@ impl eframe::App for Shell {
                             self.app
                                 .receive_oppo_mirrored_notification(notification, is_update, icon_png);
                         }
-                        auralsle::oppo_notify::MirrorEventKind::Dismissed { key, pkg_name } => {
-                            self.app.dismiss_oppo_mirrored_notification(&key, &pkg_name);
+                        auralsle::oppo_notify::MirrorEventKind::Dismissed { key, uuid, pkg_name } => {
+                            self.app.dismiss_oppo_mirrored_notification(&key, uuid.as_deref(), &pkg_name);
                         }
                         auralsle::oppo_notify::MirrorEventKind::ClearedAll => {
                             self.app.clear_all_oppo_mirrored_notifications();
@@ -795,59 +1013,9 @@ impl eframe::App for Shell {
             }
         }
         #[cfg(windows)]
-        {
-            let lg_selected = self.app.settings.skin == auralsle::model::Skin::LiquidGlass;
-            if lg_selected {
-                let mcfg_lg = auralsle::auralsle_ai_status::config::get();
-                let opts = auralsle::material::Options {
-                    controls: true,
-                    stiffness: 1.0,
-                    damping: 0.5,
-                    params: mcfg_lg.liquid_glass_params(),
-                    shadow: Some(1.0),
-                    glass_foreground: true,
-                };
-                if self.material.is_none() && !self.material_failed {
-                    match auralsle::material::Runtime::new_liquid_glass(
-                        self.wgpu_rs.as_ref(),
-                        self.gl_ctx.as_ref(),
-                        opts.clone(),
-                        auralsle::graphics::wgpu_msaa_samples(),
-                    ) {
-                        Ok(rt) => self.material = Some(rt),
-                        Err(e) => {
-                            auralsle::material::Runtime::report_failure(&e);
-                            self.material_failed = true;
-                            if let Some(native) = &mut self.native {
-                                native.restore_capture_exclusion(self.app.settings.exclude_from_capture);
-                                native.set_material_blur_suppressed(false);
-                            }
-                        }
-                    }
-                }
-                if let Some(mat) = &mut self.material {
-                    mat.set_options(opts);
-                    let active = self.placed && !self.hidden && !auralsle::system::screen_locked();
-                    if !active {
-                        mat.suspend();
-                    }
-                    if let Some(native) = &mut self.native {
-                        native.set_material_blur_suppressed(true);
-                    }
-                }
-            } else if self.material.is_some() || self.material_failed {
-                if let Some(mut mat) = self.material.take() {
-                    if let Some(gl) = &self.gl_ctx {
-                        mat.destroy_gl(gl);
-                    }
-                }
-                self.material_failed = false;
-                if let Some(native) = &mut self.native {
-                    native.restore_capture_exclusion(self.app.settings.exclude_from_capture);
-                    native.set_material_blur_suppressed(false);
-                }
-            }
-        }
+        self.app.poll_plugin_notices();
+        #[cfg(windows)]
+        self.reconcile_material(ctx);
         let env = self.env(ctx);
         self.reconcile_modules(ctx);
         // v0.5.5 邮件：开关 / 间隔 / 账号清单变了就重新对齐收信线程，再把事件交给界面。
@@ -890,6 +1058,10 @@ impl eframe::App for Shell {
             while let Some(ev)=self.quota.try_recv(self.app.quota_config()){self.app.quota_event(ev);}
         }
         auralsle::frame_watch::mark_stage("main:central_panel");
+        #[cfg(windows)]
+        if self.native.as_ref().is_some_and(|w| w.page_scroll_cancelled()) {
+            self.app.cancel_page_scroll();
+        }
         auralsle::resources::FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut out = None;
         egui::CentralPanel::default()
@@ -959,7 +1131,14 @@ impl eframe::App for Shell {
             let region=if self.hidden {(0.0,0.0,0.0,0.0)} else {r(out.region)};
             let hit=if self.hidden {(0.0,0.0,0.0,0.0)} else {r(out.hit)};
             let glass = if self.hidden || self.material.is_some() { None } else { out.glass.as_deref() };
-            native.update(region, hit, if self.hidden{None}else{out.notice_hit.map(r)},if self.hidden{None}else{out.file_drop_zone.map(r)}, glass, ctx.pixels_per_point(), out.editing, !self.hidden && out.expanded);
+            let ppp = ctx.pixels_per_point();
+            native.update(region, hit, if self.hidden{None}else{out.notice_hit.map(r)},if self.hidden{None}else{out.file_drop_zone.map(r)}, glass, ppp, out.editing, !self.hidden && out.expanded);
+            let pill_hover = (!self.hidden && !out.expanded
+                && self.app.settings.island_shape == auralsle::model::IslandShape::Pill)
+                .then_some(out.hit);
+            let outside_hover_cursor = env.desktop_cursor.filter(|_| !self.hidden && out.watch_outside_hover);
+            native.watch_outside_hover(pill_hover, outside_hover_cursor, ppp, self.app.settings.dock);
+            native.set_page_scroll_area(out.page_scroll_area.filter(|_| !self.hidden && out.expanded), ppp);
             if !self.hidden && self.app.settings.dock == auralsle::model::Dock::Top {
                 let on_top = self.app.settings.avoids_top_bar() && self.app.settings.top_bar_on_top;
                 if let Some(display) = auralsle::display_layout::selected(&self.app.displays, &self.app.settings.display_id)
@@ -972,17 +1151,29 @@ impl eframe::App for Shell {
             // 原生定位、裁剪及毛玻璃底板状态更新完毕后，再确认截图排除和桌面背景采样。
             if let Some(mat) = &mut self.material {
                 let mut drop_material = None;
+                let force_cap = {
+                    #[cfg(feature = "sdk-material")]
+                    { self.app.material_active_id.is_some() }
+                    #[cfg(not(feature = "sdk-material"))]
+                    { false }
+                };
                 match mat.finish(
                     ctx,
                     native,
                     &mut out,
                     self.t0.elapsed().as_secs_f64(),
                     env.desktop_cursor,
+                    force_cap || self.app.settings.exclude_from_capture,
                 ) {
-                    Ok(Some(delay)) => {
-                        out.repaint_after = out.repaint_after.min(delay);
+                    Ok(delay) => {
+                        #[cfg(feature = "sdk-material")]
+                        if force_cap {
+                            self.app.material_capture_forced |= mat.capture_ready();
+                        }
+                        if let Some(delay) = delay {
+                            out.repaint_after = out.repaint_after.min(delay);
+                        }
                     }
-                    Ok(None) => {}
                     Err(e) => {
                         drop_material = Some(e);
                     }
@@ -994,8 +1185,17 @@ impl eframe::App for Shell {
                             rt.destroy_gl(gl);
                         }
                     }
+                    #[cfg(all(feature = "sdk-js", feature = "sdk-material"))]
+                    {
+                        let installed = self.app.material_active_id.take().is_some();
+                        if installed {
+                            self.material_source = None;
+                            let _ = self.app.deactivate_material();
+                            self.app.alert("材质加载失败", err, 0, false);
+                        }
+                    }
                     self.material_failed = true;
-                    native.restore_capture_exclusion(self.app.settings.exclude_from_capture);
+                    Self::restore_capture_preference(&mut self.app, Some(native));
                     native.set_material_blur_suppressed(false);
                     ctx.request_repaint();
                 }
@@ -1149,7 +1349,17 @@ impl eframe::App for Shell {
                         self.cal_sig=Some((configs,self.app.settings.calendar_auto_sync));
                     }
                 },
-                Cmd::Focus => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
+                #[cfg(windows)]
+                Cmd::OpenPluginNotice { source, id, session } => {
+                    self.app.request_plugin_notice_open(&source, &id, &session);
+                },
+                Cmd::Focus => {
+                    #[cfg(windows)]
+                    if let Some(native) = &mut self.native {
+                        native.activate_for_editing();
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                },
             }
         }
 
@@ -1162,7 +1372,7 @@ impl eframe::App for Shell {
         auralsle::frame_watch::mark_stage("main:mail_reader_ui");
         self.app.mail_reader_ui(ctx);
         #[cfg(windows)]
-        if Self::sync_capture_exclusion(&mut self.app, self.native.as_mut(), self.material.is_some()) {
+        if Self::sync_capture_exclusion(&mut self.app, self.native.as_mut()) {
             ctx.request_repaint();
         }
         auralsle::frame_watch::end_frame();
@@ -1188,14 +1398,16 @@ impl eframe::App for Shell {
             let child_active = ctx
                 .data(|d| d.get_temp::<bool>(egui::Id::new("auralsle_child_vp_has_events")))
                 .unwrap_or(false);
-            let d = if child_active {
-                Duration::from_millis(33)
-            } else if out.animating {
-                Duration::from_millis(33)
+            if child_active {
+                ctx.request_repaint();
             } else {
-                Duration::from_millis(250)
-            };
-            ctx.request_repaint_after(d);
+                let d = if out.animating {
+                    Duration::from_millis(33)
+                } else {
+                    Duration::from_millis(250)
+                };
+                ctx.request_repaint_after(d);
+            }
         } else if !self.hidden && out.animating {
             schedule_repaint(ctx, repaint_after);
         } else if !self.hidden && self.app.open {
@@ -1280,7 +1492,8 @@ mod quota_sig_tests {
 
     #[test]
     fn matching_without_copy_agrees_with_the_copied_signature(){
-        let config=Config{accounts:vec![account("a"),account("b")],..Default::default()};
+        let mut config=Config::default();
+        config.accounts=vec![account("a"),account("b")];
         let known=quota_sig(true,&config);
         assert!(quota_sig_matches(&known,true,&config));
         let mut display_only=config.clone();display_only.accounts[0].alias="改名".into();display_only.accounts[1].pinned=true;
@@ -1494,6 +1707,8 @@ fn apply_autostart_launch_policy() {
 }
 
 fn main() -> std::process::ExitCode {
+    #[cfg(any(feature="sdk-js",feature="sdk-wasm"))]
+    if let Some(code) = auralsle::sdk_spike::command() { return code; }
     diagnostics::install();
     if auralsle::diagnostics_tool::requested(std::env::args()) {
         return match auralsle::diagnostics_tool::run(&auralsle::model::config_dir()) {

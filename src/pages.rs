@@ -328,8 +328,11 @@ impl App {
             (Color32::from_rgb(56, 189, 248), Color32::from_rgb(139, 92, 246))
         };
 
-        // 1) 自适应双径向流光环境背光（奶油主题下取消背景跟随专辑封面取色渲染）
-        if cfg!(test) || self.settings.skin != crate::model::Skin::Cream {
+        // 1) 自适应双径向流光环境背光（仅在「悬浮云」和「毛玻璃」主题且开启封面取色时生效）
+        let allow_album_bg = cfg!(test)
+            || (self.settings.skin.supports_album_bg_tint()
+                && crate::auralsle_ai_status::config::get().fluid_cover_tint);
+        if allow_album_bg {
             c.glow(76.0, 58.0, 74.0, paint::alpha(accent_a, 0.14 + 0.14 * playing_t));
             c.glow(310.0, 62.0, 88.0, paint::alpha(accent_b, 0.10 + 0.12 * playing_t));
         }
@@ -557,7 +560,10 @@ impl App {
             (Color32::from_rgb(245, 158, 11), Color32::from_rgb(239, 68, 68))
         };
 
-        if cfg!(test) || self.settings.skin != crate::model::Skin::Cream {
+        let allow_album_bg = cfg!(test)
+            || (self.settings.skin.supports_album_bg_tint()
+                && crate::auralsle_ai_status::config::get().fluid_cover_tint);
+        if allow_album_bg {
             c.glow(76.0, 58.0, 72.0, paint::alpha(accent_a, 0.14 + 0.14 * playing_t));
         }
 
@@ -805,9 +811,24 @@ impl App {
         let phase = (self.t as f32) * if np.playing { 1.65 } else { 0.35 };
         let (cx_card, cy_card, cw_card, ch_card, r_card) = (36.0_f32, 8.0_f32, 348.0_f32, 126.0_f32, 15.0_f32);
 
-        // 1) 流光卡底层深色玻璃底座 + 双极光动态流光球 (Aurora Streaming Mesh)
-        c.fill(cx_card, cy_card, cw_card, ch_card, r_card, Color32::from_rgba_unmultiplied(16, 18, 26, 228));
-        if cfg!(test) || self.settings.skin != crate::model::Skin::Cream {
+        // 1) 流光卡底层玻璃底座 + 双极光动态流光球 (Aurora Streaming Mesh)
+        let allow_album_bg = cfg!(test)
+            || (self.settings.skin.supports_album_bg_tint()
+                && crate::auralsle_ai_status::config::get().fluid_cover_tint);
+        let keep_lg_pure = self.settings.skin == crate::model::Skin::LiquidGlass;
+        c.fill(
+            cx_card,
+            cy_card,
+            cw_card,
+            ch_card,
+            r_card,
+            if keep_lg_pure && !cfg!(test) {
+                Color32::from_white_alpha(14)
+            } else {
+                Color32::from_rgba_unmultiplied(16, 18, 26, 228)
+            },
+        );
+        if allow_album_bg {
             let inner = c.clipped(cx_card, cy_card, cw_card, ch_card);
             inner.hgrad(
                 cx_card,
@@ -1066,8 +1087,11 @@ impl App {
         let play_col_a = clamp_vivid(accent_a);
         let play_col_b = clamp_vivid(mix(accent_a, accent_b, 0.45));
 
-        // 1) Glance 背景节拍流光（奶油主题下取消背景跟随专辑图取色渲染，保持纯净温润奶油底色）
-        if cfg!(test) || self.settings.skin != crate::model::Skin::Cream {
+        // 1) Glance 背景节拍流光（仅在「悬浮云」和「毛玻璃」主题下生效）
+        let allow_album_bg = cfg!(test)
+            || (self.settings.skin.supports_album_bg_tint()
+                && crate::auralsle_ai_status::config::get().fluid_cover_tint);
+        if allow_album_bg {
             let beat_phase = (self.t as f32 * if np.playing { 2.4 } else { 0.6 }).sin() * 18.0;
             c.glow(x0 + cur_w * 0.28 + beat_phase, cur_h * 0.46, cur_w * 0.34, paint::alpha(accent_a, 0.18 + 0.14 * playing_t));
             c.glow(x0 + cur_w * 0.72 - beat_phase, cur_h * 0.52, cur_w * 0.32, paint::alpha(accent_b, 0.15 + 0.12 * playing_t));
@@ -1622,7 +1646,10 @@ impl App {
         } else {
             (theme::WHITE, theme::WHITE)
         };
-        if classic_tint_on && has {
+        if classic_tint_on
+            && has
+            && self.settings.skin != crate::model::Skin::LiquidGlass
+        {
             // [需求 13]：经典分栏启用专辑封面取色双径向柔光背板与封面光晕
             c.glow(68.0, 52.0, 68.0, paint::alpha(classic_acc_a, 0.22 + 0.12 * playing_t));
             c.glow(295.0, 62.0, 84.0, paint::alpha(classic_acc_b, 0.16 + 0.10 * playing_t));
@@ -3080,6 +3107,22 @@ impl App {
     }
     pub(crate) fn page_mail(&mut self, c: &Card, _env: &Env, cmds: &mut Vec<Cmd>) {
         if !cfg!(test) {
+            if let Some((account, uid)) = self.mail.open_uid.clone() {
+                if let Some(item) = self
+                    .mail_rows()
+                    .iter()
+                    .find(|m| m.uid == uid && m.account.eq_ignore_ascii_case(&account))
+                    .cloned()
+                {
+                    self.mail_detail(c, &item, cmds);
+                    return;
+                }
+                self.mail.open_uid = None;
+            }
+            if let Some(detail) = self.open_msg_detail.clone() {
+                self.draw_msg_detail(c, &detail, cmds);
+                return;
+            }
             self.draw_fly_message_island(c, cmds);
             return;
         }
@@ -3135,19 +3178,62 @@ impl App {
         }
         use crate::mail_manage::{Action,Folder};
         let folder=self.mail.manage.folder();let trash=folder==Folder::Trash;
+        #[cfg(feature = "sdk-js")]
+        let extension = self.plugins.active_mail_view().map(|(id, layout)| (id.to_owned(), layout));
+        #[cfg(not(feature = "sdk-js"))]
+        let extension: Option<(String, crate::mail_manage_ui::MailView)> = None;
         let list_bounds=self.mail_list_bounds();let list_x=list_bounds.left();let row_w=list_bounds.width()-14.0;
         let compact=code.is_none();let row_h=if compact{21.5}else{34.0};
-        let all_count=self.mail.recent.len();
-        let unread=self.mail.recent.iter().filter(|m|self.mail_seen(m,Folder::Inbox)==Some(false)).count();
+        let foot_top = if cfg!(test) { 186.0 } else { list_bounds.bottom() + 4.0 };
+        let mut selected = None;
+        if let Some((id, layout)) = &extension {
+            let accounts: Vec<_> = self.mail.accounts.iter().filter(|a| a.enabled).collect();
+            let current = self.mail.manage.view_account.as_ref().filter(|(owner, _)| owner == id)
+                .and_then(|(_, email)| accounts.iter().position(|a| a.email.eq_ignore_ascii_case(email)))
+                .map_or(0, |index| index + 1);
+            let mut index = current;
+            let (left_x, right_x, center_x, label_w, y) = if cfg!(test) {
+                (176.0, 339.0, 267.0, 144.0, 123.0)
+            } else {
+                (172.0, 294.0, 241.0, 104.0, foot_top - 1.0)
+            };
+            for (x, label, delta, hint) in [(left_x, "‹", accounts.len(), "上一个邮箱"), (right_x, "›", 1, "下一个邮箱")] {
+                c.text(x + 8.0, y + 12.0, label, 12.0, W::Bold, theme::BLUE, H::Center);
+                if c.hit(x, y, 16.0, 16.0, ("mail-view-account-step", x as i32))
+                    .on_hover_text(hint).clicked()
+                {
+                    index = (current + delta) % (accounts.len() + 1);
+                }
+            }
+            let address = index.checked_sub(1).map(|i| accounts[i].email.clone());
+            let label = address.as_deref().map(|email| layout.aliases.get(&email.to_ascii_lowercase())
+                .map_or(email, String::as_str)).unwrap_or("全部邮箱");
+            c.text(center_x, y + 12.0, &c.fit(label, 9.0, W::Regular, label_w), 9.0, W::Regular, theme::WHITE, H::Center);
+            let tooltip = format!("{}（{}/{}）{}", address.as_deref().unwrap_or("全部邮箱"),
+                index + 1, accounts.len() + 1, layout.start_date.map_or(String::new(), |date| format!(" · {} 起", date)));
+            c.hit(left_x + 17.0, y, (right_x - left_x - 19.0).max(40.0), 16.0, "mail-view-account-current").on_hover_text(tooltip);
+            self.mail.manage.view_account = address.as_ref().map(|email| (id.clone(), email.clone()));
+            selected = address;
+        } else {
+            self.mail.manage.view_account = None;
+        }
+        let start = extension.as_ref().and_then(|(_, layout)| layout.start_date);
+        let in_scope = |item: &mail::Item| selected.as_ref().is_none_or(|email| item.account.eq_ignore_ascii_case(email))
+            && start.is_none_or(|date| item.received_unix
+                .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+                .is_some_and(|received| received.with_timezone(&chrono::Local).date_naive() >= date));
+        let show_unread = extension.as_ref().is_none_or(|(_, layout)| layout.show_unread);
+        let all_count=self.mail.recent.iter().filter(|m| in_scope(m)).count();
+        let unread=self.mail.recent.iter().filter(|m|in_scope(m)&&self.mail_seen(m,Folder::Inbox)==Some(false)).count();
         if trash{
-            c.text(list_x+6.0,47.0,&format!("{} {}",if self.settings.mail_sync_operations{"回收站"}else{"本机回收站"},self.mail.manage.trash.len()),10.5,W::Semibold,theme::WHITE,H::Left);
+            c.text(list_x+6.0,47.0,&format!("{} {}",if self.settings.mail_sync_operations{"回收站"}else{"本机回收站"},self.mail.manage.trash.iter().filter(|m| in_scope(m)).count()),10.5,W::Semibold,theme::WHITE,H::Left);
             c.text(375.0,47.0,"返回邮件",10.0,W::Regular,theme::BLUE,H::Right);
             if c.hit(322.0,33.0,56.0,19.0,"mail-trash-back").clicked(){self.mail_toggle_trash();return;}
         }else{
             let tab_w=if compact{52.0}else{45.0};let tab_gap=if compact{56.0}else{48.0};
             for (x,width,label,selected,id) in [
                 (list_x,tab_w,format!("全部 {all_count}"),!self.mail.manage.unread_only,"mail-all"),
-                (list_x+tab_gap,tab_w,format!("未读 {unread}"),self.mail.manage.unread_only,"mail-unread"),
+                (list_x+tab_gap,tab_w,if show_unread {format!("未读 {unread}")}else{"未读".into()},self.mail.manage.unread_only,"mail-unread"),
             ]{
                 if selected{c.fill(x,33.0,width,19.0,6.0,theme::BTN);}
                 c.text(x+width/2.0,47.0,&label,10.0,W::Semibold,if selected{theme::WHITE}else{theme::GRAY},H::Center);
@@ -3165,14 +3251,20 @@ impl App {
             } else {
                 c.text(307.0,46.0,if self.settings.mail_sync_operations{"同步"}else{"仅本机"},8.0,W::Regular,theme::DIM,H::Center);
             }
-            let ready=self.mail.manage.pending.is_empty()&&self.mail.accounts.iter().any(|a|a.enabled&&self.mail.manage.data.contains_key(&(crate::mail::key(a),Folder::Inbox))&&self.mail.manage.identities.get(&crate::mail::key(a))==Some(a));
+            let scope_ready = extension.is_none() || (selected.is_some() && start.is_none());
+            let ready=scope_ready&&self.mail.manage.pending.is_empty()&&self.mail.accounts.iter().any(|a|a.enabled
+                && selected.as_ref().is_none_or(|email| a.email.eq_ignore_ascii_case(email))
+                && self.mail.manage.data.contains_key(&(crate::mail::key(a),Folder::Inbox))&&self.mail.manage.identities.get(&crate::mail::key(a))==Some(a));
             c.text(377.0,47.0,"全部已读",10.0,W::Regular,if ready{theme::BLUE}else{theme::DIM},H::Right);
-            if c.hit(333.0,33.0,47.0,19.0,"mail-read-all").on_hover_text(if self.settings.mail_sync_operations{"将已连接邮箱的未读邮件全部标为已读"}else{"仅将灵屿 AuraIsle 当前加载的邮件标为已读，不更改邮箱"}).clicked()&&ready{
-                self.mail_manage_request(None,Folder::Inbox,Action::ReadAll);
+            let hint = if extension.is_some() && start.is_some() {"有日期筛选时不支持批量标记，请逐封操作"}
+                else if extension.is_some() && selected.is_none() {"请先选择具体邮箱"}
+                else if self.settings.mail_sync_operations {"将当前范围内的未读邮件全部标为已读"}
+                else {"仅将灵屿 AuraIsle 当前加载的邮件标为已读，不更改邮箱"};
+            if c.hit(333.0,33.0,47.0,19.0,"mail-read-all").on_hover_text(hint).clicked()&&ready{
+                self.mail_manage_request(selected.as_deref(),Folder::Inbox,Action::ReadAll);
             }
         }
         // 底部控件跟随列表底边：放进状态提示、同步模式与回收站入口，避免与列表及页面指示条挤在一起。
-        let foot_top = if cfg!(test) { 186.0 } else { list_bounds.bottom() + 4.0 };
         let foot_text_y = foot_top + 11.5;
         if !trash{
             if !cfg!(test) {
@@ -3184,12 +3276,12 @@ impl App {
         }
         if !self.mail.manage.message.is_empty(){
             let status_x = if cfg!(test) { 42.0 } else { list_x + 4.0 };
-            let status_w = if cfg!(test) { 125.0 } else { (304.0 - status_x).max(80.0) };
+            let status_w = if cfg!(test) { 125.0 } else if extension.is_some() { 120.0 } else { (304.0 - status_x).max(80.0) };
             c.text(status_x,foot_text_y,&c.fit(&self.mail.manage.message,8.0,W::Regular,status_w),8.0,W::Regular,theme::GRAY,H::Left);
             if c.hit(status_x-2.0,foot_top,status_w+4.0,16.0,"mail-manage-status").on_hover_text(format!("{}\n点击刷新邮件状态",self.mail.manage.message)).clicked(){self.mail_manage_request(None,folder,Action::Load);}
         }
         let cached_mail_rows = self.mail_rows().to_vec();
-        let indices:Vec<_>=cached_mail_rows.iter().enumerate().filter(|(_,m)|trash||!self.mail.manage.unread_only||self.mail_seen(m,folder)==Some(false)).map(|(i,_)|i).collect();
+        let indices:Vec<_>=cached_mail_rows.iter().enumerate().filter(|(_,m)|in_scope(m)&&(trash||!self.mail.manage.unread_only||self.mail_seen(m,folder)==Some(false))).map(|(i,_)|i).collect();
         if indices.is_empty(){
             let message=if !self.mail.manage.pending.is_empty(){"正在同步邮件…"}else if trash{"回收站为空"}else if self.mail.manage.unread_only{"没有未读邮件"}else{"还没有收到邮件"};
             c.text(list_x+6.0,list_bounds.center().y+4.0,message,11.0,W::Regular,theme::GRAY,H::Left);return;
@@ -3416,6 +3508,7 @@ impl App {
                 c.text(tab_x + pill_w - 7.5, pill_y + 16.0, &cnt.min(99).to_string(), 9.0, W::Semibold, theme::GRAY, H::Right);
             }
             if c.hit(tab_x, pill_y, pill_w, pill_h, ("fly-msg-tab", src_id)).clicked() {
+                self.open_msg_detail = None;
                 crate::auralsle_ai_status::config::update(|cfg| cfg.msg_island_filter = src_id as u8);
             }
             tab_x += pill_w + 7.0;
@@ -3451,6 +3544,7 @@ impl App {
         paint::trash_can(&clr_b, 341.5, 24.0, 9.0, Color32::from_rgb(252, 165, 165));
         clr_b.text(360.5, 27.5, "清空", 8.0, W::Semibold, Color32::from_rgb(254, 202, 202), H::Center);
         if clr_r.on_hover_text("一键清空当前分栏的历史消息与未读提醒").clicked() {
+            self.open_msg_detail = None;
             if cur_src == 1 {
                 self.notification_log.items.retain(|r| {
                     !(r.app_name.contains("微信")
@@ -3651,7 +3745,12 @@ impl App {
         c.seg((40.0, line_y), (376.0, line_y), 0.7, Color32::from_white_alpha(18));
 
         // 列表渲染区（充分利用加长后的岛体高度，完整容纳消息与分身区分标记！）
-        let msg_bottom = ((self.h.pos / c.s) - 22.0 - 25.0).max(168.0);
+        let tab_inset = if !cfg!(test) && crate::auralsle_ai_status::config::get().bottom_tabs_active() {
+            8.0
+        } else {
+            0.0
+        };
+        let msg_bottom = ((self.h.pos / c.s) - 22.0 - 25.0 - tab_inset).max(168.0);
         let list_rect = Rect::from_min_max(Pos2::new(40.0, list_top), Pos2::new(378.0, msg_bottom));
         let row_h = 44.0_f32;
         let mut content = egui::Ui::new(
@@ -3733,13 +3832,176 @@ impl App {
                     rc.seg((2.0, row_h - 0.6), (r_w - 2.0, row_h - 0.6), 0.6, Color32::from_white_alpha(14));
                     if hit.clicked() {
                         if let Some(u) = unread_opt {
-                            cmds.push(Cmd::ViewMessenger(u));
+                            let app_name = u.source.name().to_owned();
+                            self.open_msg_detail = Some(crate::app::MsgDetail {
+                                app_name,
+                                title: title.clone(),
+                                body: body.clone(),
+                                time_str: time_str.clone(),
+                                slot_tag,
+                                source_tag,
+                                unread: u.pid.ne(&0).then_some(u),
+                            });
                         } else if let Some((acc, uid)) = mail_opt.clone() {
-                            crate::auralsle_ai_status::config::update(|cfg| cfg.msg_island_filter = 10);
                             self.mail.open_uid = Some((acc, uid));
                         }
                     }
                 }
+            });
+    }
+
+    /// 消息岛内通知/微信/QQ 消息正文详情卡片（支持完整正文滚动、复制、跳转原应用与返回列表）。
+    fn draw_msg_detail(
+        &mut self,
+        c: &Card,
+        detail: &crate::app::MsgDetail,
+        cmds: &mut Vec<Cmd>,
+    ) {
+        let extra_h = if !cfg!(test) && crate::auralsle_ai_status::config::get().bottom_tabs_active() {
+            86.0
+        } else {
+            78.0
+        };
+        let card_h = ((self.h.pos / c.s) - extra_h).clamp(168.0, 240.0);
+        c.fill(36.0, 36.0, 347.0, card_h, 11.0, theme::CARD);
+
+        let title_str = if detail.title.trim().is_empty() {
+            detail.app_name.as_str()
+        } else {
+            detail.title.as_str()
+        };
+        let mut right_reserve = 38.0_f32;
+        // 右上角按钮：返回 / 复制 /（仅本地桌面客户端可打开应用）打开应用
+        let back = c.hit(336.0, 42.0, 40.0, 16.0, "msg-detail-back");
+        let bh = c.hover_t(&back).0;
+        c.text(
+            374.0,
+            51.0,
+            "返回",
+            10.5,
+            W::Regular,
+            if bh > 0.5 { theme::WHITE } else { theme::GRAY },
+            H::Right,
+        );
+        if back.clicked() {
+            self.open_msg_detail = None;
+            return;
+        }
+
+        let copy_hit = c.hit(296.0, 42.0, 36.0, 16.0, "msg-detail-copy");
+        let ch = c.hover_t(&copy_hit).0;
+        c.text(
+            330.0,
+            51.0,
+            "复制",
+            10.0,
+            W::Regular,
+            if ch > 0.5 { theme::WHITE } else { theme::BLUE },
+            H::Right,
+        );
+        if copy_hit.clicked() {
+            let txt = if detail.title.trim().is_empty() || detail.title == detail.app_name {
+                detail.body.clone()
+            } else {
+                format!("{}\n{}", detail.title, detail.body)
+            };
+            cmds.push(Cmd::Copy(txt));
+            self.say("已复制消息内容");
+        }
+        right_reserve += 40.0;
+
+        if let Some(u) = detail.unread.filter(|u| u.pid != 0) {
+            let open_hit = c.hit(242.0, 42.0, 50.0, 16.0, "msg-detail-open-app");
+            let oh = c.hover_t(&open_hit).0;
+            c.text(
+                290.0,
+                51.0,
+                "打开应用",
+                9.6,
+                W::Regular,
+                if oh > 0.5 { theme::WHITE } else { theme::GRAY },
+                H::Right,
+            );
+            if open_hit.clicked() {
+                cmds.push(Cmd::ViewMessenger(u));
+            }
+            right_reserve += 54.0;
+        }
+
+        let title_fit = c.fit(title_str, 12.2, W::Bold, (328.0 - right_reserve).max(96.0));
+        c.text(46.0, 51.0, &title_fit, 12.2, W::Bold, theme::WHITE, H::Left);
+
+        let mut tag_x = 46.0_f32;
+        if let Some((tag_label, is_clone)) = detail.slot_tag {
+            let bw = c.text_w(tag_label, 8.0, W::Semibold) + 10.0;
+            let (bg_col, fg_col) = if is_clone {
+                (Color32::from_rgba_unmultiplied(16, 185, 129, 52), Color32::from_rgb(110, 231, 183))
+            } else {
+                (Color32::from_rgba_unmultiplied(56, 189, 248, 42), Color32::from_rgb(125, 211, 252))
+            };
+            c.fill(tag_x, 59.0, bw, 14.0, 4.0, bg_col);
+            c.centered_text(tag_x + bw * 0.5, 66.0, tag_label, 8.0, W::Semibold, fg_col, H::Center);
+            tag_x += bw + 5.0;
+        }
+        if let Some((src_label, is_mirror)) = detail.source_tag {
+            let bw = c.text_w(src_label, 8.0, W::Semibold) + 10.0;
+            let (bg_col, fg_col) = if is_mirror {
+                (Color32::from_rgba_unmultiplied(16, 185, 129, 44), Color32::from_rgb(110, 231, 183))
+            } else {
+                (Color32::from_rgba_unmultiplied(148, 163, 184, 36), Color32::from_rgb(203, 213, 225))
+            };
+            c.fill(tag_x, 59.0, bw, 14.0, 4.0, bg_col);
+            c.centered_text(tag_x + bw * 0.5, 66.0, src_label, 8.0, W::Semibold, fg_col, H::Center);
+            tag_x += bw + 6.0;
+        }
+        if !detail.app_name.is_empty() && detail.app_name != title_str {
+            c.text(
+                tag_x,
+                69.2,
+                &c.fit(&detail.app_name, 9.2, W::Regular, (300.0 - tag_x).max(40.0)),
+                9.2,
+                W::Regular,
+                Color32::from_gray(172),
+                H::Left,
+            );
+        }
+        c.text(374.0, 69.2, &detail.time_str, 9.2, W::Regular, theme::GRAY, H::Right);
+        c.seg((46.0, 77.5), (374.0, 77.5), 0.7, Color32::from_white_alpha(20));
+
+        let body_h = (card_h - 49.0).max(112.0);
+        let mut content = egui::Ui::new(
+            c.ui.ctx().clone(),
+            egui::Id::new(("msg-detail-scroll-ui", detail.app_name.as_str(), detail.title.as_str(), c.live)),
+            egui::UiBuilder::new()
+                .max_rect(c.rect(46.0, 82.0, 328.0, body_h))
+                .layer_id(c.painter.layer_id())
+                .style(c.ui.style().clone()),
+        );
+        content.set_clip_rect(c.rect(46.0, 82.0, 328.0, body_h).intersect(c.painter.clip_rect()));
+        content.set_opacity(c.painter.opacity());
+        if !c.live {
+            content.disable();
+        }
+        content.spacing_mut().scroll.floating = false;
+        content.spacing_mut().scroll.bar_width = 4.0 * c.s;
+        egui::ScrollArea::vertical()
+            .id_salt(("msg-detail-body", detail.app_name.as_str(), detail.title.as_str()))
+            .max_height(body_h * c.s)
+            .auto_shrink([false, false])
+            .show(&mut content, |ui| {
+                let text = if detail.body.trim().is_empty() {
+                    "（该通知没有正文内容）"
+                } else {
+                    detail.body.as_str()
+                };
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(text)
+                            .font(c.font(11.5, W::Regular))
+                            .color(Color32::from_rgb(232, 236, 244)),
+                    )
+                    .wrap(),
+                );
             });
     }
 
@@ -3936,8 +4198,11 @@ impl App {
             if q.is_empty() && !resp.has_focus() {
                 c.text(258.0, 39.2, "搜索文字/图片", 9.2, W::Regular, Color32::from_gray(142), H::Left);
             }
-            if resp.clicked() {
+            if resp.clicked() || resp.gained_focus() {
                 self.pending.push(Cmd::Focus);
+            }
+            if resp.has_focus() || resp.clicked() {
+                self.inline_input_focused = true;
             }
             if q != cfg.clip_search_query {
                 let nq = q.clone();
@@ -3981,7 +4246,12 @@ impl App {
             })
             .collect();
 
-        let box_bottom = ((self.h.pos / c.s) - 30.0 - 18.0).max(182.0);
+        let tab_inset = if !cfg!(test) && crate::auralsle_ai_status::config::get().bottom_tabs_active() {
+            8.0
+        } else {
+            0.0
+        };
+        let box_bottom = ((self.h.pos / c.s) - 30.0 - 18.0 - tab_inset).max(182.0);
         let box_h = (box_bottom - 54.0).max(128.0);
         if filtered.is_empty() {
             c.fill(36.0, 54.0, 344.0, box_h, 11.0, Color32::from_white_alpha(9));
@@ -4395,8 +4665,11 @@ impl App {
                 // 使用局部坐标直接绘制占位提示，确保与放大镜图标 (123.5) 严格左对齐，绝不向右偏移出界（修复图二）
                 c.text(134.0, 66.8, "搜索内容或备注", 10.5, W::Regular, Color32::from_gray(142), H::Left);
             }
-            if resp.clicked() {
+            if resp.clicked() || resp.gained_focus() {
                 self.pending.push(Cmd::Focus);
+            }
+            if resp.has_focus() || resp.clicked() {
+                self.inline_input_focused = true;
             }
             if q != cfg.clip_search_query {
                 let nq = q.clone();
@@ -4741,6 +5014,9 @@ impl App {
             if resp.clicked() || resp.gained_focus() {
                 cmds.push(Cmd::Focus);
             }
+            if resp.has_focus() || resp.clicked() {
+                self.inline_input_focused = true;
+            }
             let plus_clicked = plus_hit.as_ref().is_some_and(|h| h.clicked());
             if plus_clicked && !has_text {
                 resp.request_focus();
@@ -4800,7 +5076,12 @@ impl App {
             return;
         }
 
-        let todo_bottom = ((self.h.pos / c.s) - 6.0 - 28.0).clamp(150.0, 244.0);
+        let tab_inset = if !cfg!(test) && crate::auralsle_ai_status::config::get().bottom_tabs_active() {
+            16.0
+        } else {
+            0.0
+        };
+        let todo_bottom = ((self.h.pos / c.s) - 6.0 - 28.0 - tab_inset).clamp(150.0, 244.0);
         let list_rect = Rect::from_min_max(Pos2::new(38.0, 89.0), Pos2::new(378.0, todo_bottom));
         let row_h = 34.0_f32;
         let mut todo_action: Option<(usize, u8)> = None; // 0 切换完成 1 开始专注 2 删除 3 编辑提醒

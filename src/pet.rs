@@ -314,6 +314,26 @@ impl Pet {
         self.y = approach(self.y, y, 14.0, dt);
     }
 
+    #[cfg(feature="sdk-js")]
+    pub(crate) fn draw_canvas_face(&mut self, c: &Card, cx: f32, palette: Option<crate::skin_paint::Palette>, ink: Color32) {
+        if self.expressions.draw(c, cx, palette) {
+            return;
+        }
+        for (i, eye) in self.eyes.iter().enumerate() {
+            let x = cx + if i == 0 { -5.6 } else { 5.6 } + self.gaze[0];
+            let y = 14.5 + self.y + eye.y + self.gaze[1];
+            let points: Vec<_> = (0..=12).map(|n| {
+                let q = n as f32 / 6.0 - 1.0;
+                (x + q * eye.spread, y + q * (eye.height / 2.0 + eye.tilt) + (1.0 - q * q) * eye.curve)
+            }).collect();
+            let stroke = if self.state == PetState::Music { 3.6 - 0.8 * smoothstep(0.5, 1.5, eye.spread.abs()) } else { 3.6 };
+            c.path(&points, stroke, ink);
+            for p in [points[0], points[12]] {
+                c.circle(p.0, p.1, stroke / 2.0, ink);
+            }
+        }
+    }
+
     pub fn draw(&mut self, c: &Card, cx: f32, t: f64, palette:Option<crate::skin_paint::Palette>) {
         // [ai-status-mod] 实际运行时优先由 Aora Bot / islo 吉祥物完全接管，彻底杜绝待机/悬停时闪回原版图集表情（-_ -）；
         // 单元测试（cfg!(test)）仍允许手动触发的 expressions.play 先执行以通过图集单测。

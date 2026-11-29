@@ -8,6 +8,8 @@ mod pipeline;
 pub use backdrop::{Backdrop, CleanPlate, Geometry, ScreenRect};
 #[allow(unused_imports)]
 pub(crate) use controls::{control, control_scale, ControlRole};
+#[cfg(feature = "sdk-js")]
+pub(crate) use pipeline::validate_plugin_shader;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,6 +22,44 @@ use glow_pipeline::GlowPipeline;
 use pipeline::{Frame, Pipeline};
 
 pub const CAYWW_LIQUID_GLASS_SHADER: &str = include_str!("cayww_liquid_glass.wgsl");
+
+pub const FALLBACK_ARG: &str = "--material-fallback";
+
+pub fn falling_back() -> bool {
+    std::env::args_os().any(|arg| arg == FALLBACK_ARG)
+}
+
+pub fn debug_requested() -> bool {
+    std::env::var_os("DAOZAI_MATERIAL_DEBUG").is_some_and(|value| value == "1") && !falling_back()
+}
+
+pub fn configure_startup(
+    options: &mut eframe::NativeOptions,
+    compatible_rendering: bool,
+    material_active: bool,
+) {
+    options.wgpu_options.direct_composition =
+        compatible_rendering && material_active && !falling_back();
+}
+
+pub fn take_startup_failure() -> Option<String> {
+    let error = eframe::egui_wgpu::winit::take_direct_composition_error();
+    if let Some(error) = &error {
+        log(&format!("透明交换链初始化失败，退回普通绘制：{error}"));
+    }
+    error
+}
+
+pub fn report_run_failure(result: &eframe::Result<()>) -> bool {
+    let _ = take_startup_failure();
+    if let Err(eframe::Error::Wgpu(eframe::egui_wgpu::WgpuError::DirectComposition(error))) = result
+    {
+        log(&format!("透明交换链运行失败，退回普通绘制：{error}"));
+        true
+    } else {
+        false
+    }
+}
 
 fn log(message: &str) {
     crate::resources::append_log(
@@ -37,6 +77,20 @@ pub struct Options {
     pub params: [f32; 32],
     pub shadow: Option<f32>,
     pub glass_foreground: bool,
+}
+
+#[cfg(feature = "sdk-js")]
+impl From<&crate::sdk_spike::local::MaterialSpec<'_>> for Options {
+    fn from(spec: &crate::sdk_spike::local::MaterialSpec<'_>) -> Self {
+        Self {
+            controls: spec.controls,
+            stiffness: spec.stiffness,
+            damping: spec.damping,
+            params: spec.params,
+            shadow: spec.shadow,
+            glass_foreground: spec.glass_foreground,
+        }
+    }
 }
 
 impl Default for Options {
@@ -196,6 +250,7 @@ impl Budget {
 struct Motion {
     expansion: Option<f32>,
     light: f32,
+    light_initialized: bool,
     morph: f32,
 }
 
@@ -203,11 +258,16 @@ impl Default for Motion {
     fn default() -> Self {
         Self {
             expansion: None,
-            light: 1.0,
+            light: 0.0,
+            light_initialized: false,
             morph: 0.0,
         }
     }
 }
+
+const LIGHT_INIT: f32 = 0.66;
+const LIGHT_ON: f32 = 0.72;
+const LIGHT_OFF: f32 = 0.58;
 
 impl Motion {
     fn sample_expansion(&mut self, expansion: f32, dt: f32) -> (f32, f32) {
@@ -220,9 +280,14 @@ impl Motion {
     }
 
     fn update_light(&mut self, brightness: f32, dt: f32) -> bool {
-        let target = if brightness > 0.66 {
+        if !self.light_initialized {
+            self.light_initialized = true;
+            self.light = if brightness >= LIGHT_INIT { 1.0 } else { 0.0 };
+            return false;
+        }
+        let target = if brightness > LIGHT_ON {
             1.0
-        } else if brightness < 0.52 {
+        } else if brightness < LIGHT_OFF {
             0.0
         } else {
             self.light
@@ -321,6 +386,59 @@ impl Runtime {
         self.options = options;
     }
 
+    pub fn load_plugin(
+        wgpu_rs: Option<&eframe::egui_wgpu::RenderState>,
+        shader: &str,
+        options: Options,
+        msaa_samples: u32,
+    ) -> Result<Self, String> {
+        let Some(rs) = wgpu_rs else {
+            return Err("插件材质需要 Direct3D 12 或 Vulkan 硬件渲染".into());
+        };
+        let backend = rs.adapter.get_info().backend;
+        if !matches!(
+            backend,
+            eframe::wgpu::Backend::Dx12 | eframe::wgpu::Backend::Vulkan
+        ) {
+            return Err("插件材质需要 Direct3D 12 或 Vulkan 硬件渲染".into());
+        }
+        Ok(Self {
+            backend: Backend::Wgpu(Pipeline::new(rs, shader, msaa_samples)?),
+            options,
+            backdrop: None,
+            controls: Controls::default(),
+            registrations: Vec::new(),
+            cadence: Cadence::default(),
+            budget: Budget::default(),
+            last_frame: None,
+            pointer: None,
+            screen: None,
+            tint: None,
+            motion: Motion::default(),
+            ready: false,
+            capture_ready: false,
+            has_drawn: false,
+        })
+    }
+
+    pub fn debug(
+        render_state: &eframe::egui_wgpu::RenderState,
+        msaa_samples: u32,
+    ) -> Result<Self, String> {
+        let material = Self::load_plugin(
+            Some(render_state),
+            pipeline::DEBUG_SHADER,
+            Options::default(),
+            msaa_samples,
+        )?;
+        log("调试材质已加载");
+        Ok(material)
+    }
+
+    pub fn capture_ready(&self) -> bool {
+        self.capture_ready
+    }
+
     pub fn destroy_gl(&mut self, gl: &eframe::glow::Context) {
         self.backend.destroy_gl(gl);
     }
@@ -362,6 +480,8 @@ impl Runtime {
             self.budget = Budget::default();
             self.last_frame = None;
             self.motion.expansion = None;
+            self.motion.light = 0.0;
+            self.motion.light_initialized = false;
             self.motion.morph = 0.0;
             self.pointer = None;
         }
@@ -374,6 +494,7 @@ impl Runtime {
         out: &mut FrameOut,
         time: f64,
         screen_pointer: Option<(i32, i32)>,
+        exclude_from_capture: bool,
     ) -> Result<Option<Duration>, String> {
         let Some(mut layer) = out.material_layer.take() else {
             return Ok(None);
@@ -386,9 +507,17 @@ impl Runtime {
             return Ok(Some(Duration::from_millis(20)));
         }
         let started = Instant::now();
-        if window.ensure_material_capture_exclusion()? {
-            self.clear_backdrop();
-        }
+        let capture_mode = if exclude_from_capture {
+            if window.ensure_material_capture_exclusion()? {
+                self.clear_backdrop();
+            }
+            backdrop::CaptureMode::Wgc
+        } else {
+            backdrop::CaptureMode::BehindWindow {
+                island_hwnd: hwnd.0 as isize,
+                excluded: window.island_excluded_hwnds(),
+            }
+        };
         self.capture_ready = true;
         let ppp = ctx.pixels_per_point();
 
@@ -448,14 +577,20 @@ impl Runtime {
             self.options.stiffness,
             self.options.damping,
         );
+        let was_ready = self.ready;
+        let was_light = self.appearance().light;
         let interval = self.cadence.interval(started, moving || controls.animating);
         let backdrop = self.backdrop.get_or_insert_with(Backdrop::default);
-        let plate = if self.screen != Some(geometry.screen)
+        let waiting_first = !backdrop.has_ready_plate();
+        let plate = if waiting_first
+            || self.screen != Some(geometry.screen)
             || self.cadence.remaining(started, interval).is_zero()
         {
             self.cadence.last_sample = Some(started);
             self.screen = Some(geometry.screen);
-            backdrop.capture(geometry).map_err(str::to_owned)?
+            backdrop
+                .capture(geometry, capture_mode)
+                .map_err(str::to_owned)?
         } else {
             backdrop.current(geometry)
         };
@@ -482,8 +617,8 @@ impl Runtime {
                 0.0,
             ];
             frame.env = [time as f32, plate.brightness, ppp, 1.0];
-            frame.motion = [speed, self.motion.light, morph, 0.0];
             light_changing = self.motion.update_light(plate.brightness, dt);
+            frame.motion = [speed, self.motion.light, morph, 0.0];
             if let Some((id, image)) = layer.artwork {
                 if !self.tint.is_some_and(|(known, _)| known == id) {
                     self.tint = Some((id, crate::fluid::Fluid::tint_from_image(&image)));
@@ -527,7 +662,12 @@ impl Runtime {
         if self.budget.exceeded(started.elapsed()) {
             return Err("材质通道连续 120 帧超过 4 ms".into());
         }
-        self.ready = shape.is_some();
+        let has_shape = shape.is_some();
+        self.ready = has_shape;
+        let now_light = self.appearance().light;
+        if (has_shape && !was_ready && now_light) || (was_ready && was_light != now_light) {
+            ctx.request_repaint();
+        }
         if let Some(shape) = shape {
             if let Some((main_painter, main_slot)) = layer.main.take() {
                 main_painter.set(main_slot, shape);
@@ -544,7 +684,9 @@ impl Runtime {
             }
         }
         let delay = self.cadence.remaining(Instant::now(), interval);
-        Ok(Some(if light_changing {
+        Ok(Some(if !has_shape {
+            delay.min(Duration::from_millis(12))
+        } else if light_changing {
             delay.min(Duration::from_secs_f64(1.0 / 60.0))
         } else {
             delay
@@ -594,23 +736,42 @@ mod tests {
     }
 
     #[test]
+    fn material_light_snaps_on_first_sample_without_flash() {
+        let dt = 1.0 / 60.0;
+        let mut dark = Motion::default();
+        assert!(!dark.update_light(0.30, dt));
+        assert_eq!(dark.light, 0.0);
+
+        let mut mid_grey = Motion::default();
+        assert!(!mid_grey.update_light(0.60, dt));
+        assert_eq!(mid_grey.light, 0.0);
+
+        let mut bright_white = Motion::default();
+        assert!(!bright_white.update_light(0.80, dt));
+        assert_eq!(bright_white.light, 1.0);
+    }
+
+    #[test]
     fn material_light_holds_within_the_hysteresis_band() {
         let mut motion = Motion::default();
         let dt = 1.0 / 60.0;
-        assert!(motion.update_light(0.51, dt));
+        assert!(!motion.update_light(0.80, dt));
+        assert_eq!(motion.light, 1.0);
+        assert!(motion.update_light(0.55, dt));
         assert!((motion.light - 0.9).abs() < 1e-5);
         let light = motion.light;
-        for brightness in [0.52, 0.53, 0.65, 0.66, 0.53] {
+        for brightness in [0.58, 0.60, 0.68, 0.72, 0.59] {
             assert!(!motion.update_light(brightness, dt));
             assert_eq!(motion.light, light);
         }
-        assert!(motion.update_light(0.67, dt));
+        assert!(motion.update_light(0.73, dt));
         assert!(motion.light > light);
     }
 
     #[test]
     fn material_light_still_transitions_after_an_idle_frame() {
         let mut motion = Motion::default();
+        assert!(!motion.update_light(0.80, 1.0 / 60.0));
         assert!(motion.update_light(0.40, 1.0));
         assert!((motion.light - 0.4).abs() < 1e-5);
     }

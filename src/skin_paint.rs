@@ -29,6 +29,9 @@ pub struct Palette {
     pub glass_chrome: bool,
 }
 
+/// 经典皮肤的原色基准，供外观资源包替换部分令牌。
+#[cfg(feature = "sdk-js")]
+pub(crate) const CLASSIC: Palette = Palette { paper: [0, 0, 0], ink: [255, 255, 255], accent: None, dark_alpha: 1.0, lift: 1.0, darken: 1.0, chip: 1.0, glass_chrome: false };
 /// 奶油（参考 Oyen）：暖白底、深棕字、橙色强调。
 pub const CREAM: Palette = Palette { paper: [255, 243, 228], ink: [46, 32, 22], accent: Some([240, 138, 36]), dark_alpha: 1.0, lift: 1.0, darken: 0.78, chip: 1.0, glass_chrome: false };
 /// 毛玻璃·浅：白色磨砂、近黑字、系统蓝。
@@ -37,8 +40,8 @@ pub const GLASS_LIGHT: Palette = Palette { paper: [255, 255, 255], ink: [22, 22,
 pub const GLASS_LIGHT_READABLE: Palette = Palette { paper: [255, 255, 255], ink: [22, 22, 26], accent: Some([10, 112, 230]), dark_alpha: 0.8, lift: 0.45, darken: 0.78, chip: 0.6, glass_chrome: true };
 /// 毛玻璃·深：保持黑底白字，只把灰色文字提亮、卡片底调透，适配更通透的深色玻璃。
 pub const GLASS_DARK: Palette = Palette { paper: [0, 0, 0], ink: [255, 255, 255], accent: None, dark_alpha: 0.5, lift: 0.6, darken: 1.0, chip: 1.0, glass_chrome: false };
-/// 液态玻璃（对标 Wei-Zhang09/LiquidGlassUI 与 rdev/liquid-glass-react）：内层深色卡片转换为高通透冰晶磨砂玻璃层，告别突兀黑块。
-pub const LIQUID_GLASS: Palette = Palette { paper: [14, 16, 22], ink: [255, 255, 255], accent: Some([88, 176, 255]), dark_alpha: 0.22, lift: 0.48, darken: 1.0, chip: 1.0, glass_chrome: false };
+/// 液态玻璃（对标 Wei-Zhang09/LiquidGlassUI 与 rdev/liquid-glass-react）：保留多色语义强调并把内层深黑底转换为冰晶白磨砂层。
+pub const LIQUID_GLASS: Palette = Palette { paper: [14, 16, 22], ink: [255, 255, 255], accent: None, dark_alpha: 0.22, lift: 0.48, darken: 1.0, chip: 1.0, glass_chrome: false };
 /// 悬浮云：底板是随封面取色的半透明流体云，页面里按「黑底」画的按钮 / 剪贴板大背景自动转换为轻盈的半透明柔光磨砂玻璃，彻底消除突兀的大黑块。
 pub const FLUID: Palette = Palette { paper: [0, 0, 0], ink: [255, 255, 255], accent: None, dark_alpha: 0.24, lift: 0.72, darken: 1.0, chip: 1.0, glass_chrome: false };
 
@@ -376,6 +379,87 @@ pub fn shape_count(ctx: &egui::Context, layer: egui::LayerId) -> usize {
     ctx.graphics_mut(|g| g.entry(layer).next_idx().0)
 }
 
+fn add_shadow_to_shape(
+    shape: &mut Shape,
+    idx: usize,
+    fills: &[(usize, egui::Rect)],
+    light_bg: bool,
+) {
+    match shape {
+        Shape::Vec(shapes) => {
+            for s in shapes {
+                add_shadow_to_shape(s, idx, fills, light_bg);
+            }
+        }
+        Shape::Text(t) => {
+            if t.galley.is_empty() || t.angle != 0.0 {
+                return;
+            }
+            let center = t.visual_bounding_rect().center();
+            if fills.iter().any(|&(at, rect)| at < idx && rect.contains(center)) {
+                return;
+            }
+            let mut shadow = t.clone();
+            shadow.pos.y += 0.65;
+            shadow.underline = egui::Stroke::NONE;
+            let [sr, sg, sb, base_a] = if light_bg {
+                return;
+            } else {
+                [0u8, 0u8, 0u8, 96u8]
+            };
+            let sg_mut = std::sync::Arc::make_mut(&mut shadow.galley);
+            for row in &mut sg_mut.rows {
+                for v in &mut row.visuals.mesh.vertices {
+                    let va = (v.color.a() as f32 / 255.0).clamp(0.0, 1.0);
+                    let sa = (base_a as f32 * va).round() as u8;
+                    v.color = Color32::from_rgba_unmultiplied(sr, sg, sb, sa);
+                }
+            }
+            shadow.override_text_color = shadow
+                .override_text_color
+                .filter(|&c| c != Color32::PLACEHOLDER && c != Color32::TRANSPARENT)
+                .map(|c| {
+                    let va = (c.a() as f32 / 255.0).clamp(0.0, 1.0);
+                    Color32::from_rgba_unmultiplied(sr, sg, sb, (base_a as f32 * va).round() as u8)
+                });
+            let main = Shape::Text(t.clone());
+            *shape = Shape::Vec(vec![Shape::Text(shadow), main]);
+        }
+        _ => {}
+    }
+}
+
+/// 液态玻璃前景下仅对文字增加统一微投影提升可读性，不修改任何字形或矢量图形原有着色。
+pub fn add_liquid_glass_text_shadow(
+    ctx: &egui::Context,
+    layer: egui::LayerId,
+    ranges: &[(usize, usize)],
+    light_bg: bool,
+) {
+    if light_bg || ranges.is_empty() {
+        return;
+    }
+    ctx.graphics_mut(|g| {
+        let list = g.entry(layer);
+        let end = list.next_idx().0;
+        let mut fills: Vec<(usize, egui::Rect)> = Vec::new();
+        for (i, entry) in list.all_entries().enumerate() {
+            if ranges.iter().any(|&(from, to)| i >= from && i < to.min(end)) {
+                if let Some(rect) = colored_fill(&entry.shape) {
+                    fills.push((i, rect));
+                }
+            }
+        }
+        for &(from, to) in ranges {
+            for i in from..to.min(end) {
+                list.mutate_shape(egui::layers::ShapeIdx(i), |s| {
+                    add_shadow_to_shape(&mut s.shape, i, &fills, light_bg);
+                });
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -489,5 +573,114 @@ mod tests {
         recolor(&mut shape, &CREAM);
         let Shape::Mesh(mesh) = shape else { unreachable!() };
         assert_eq!(mesh.vertices[0].color, Color32::WHITE);
+    }
+
+    #[test]
+    fn liquid_glass_text_shadow_preserves_uniform_glyph_and_vector_colors() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let layer = egui::LayerId::background();
+            let painter = ctx.layer_painter(layer);
+            let ring_col = Color32::from_rgb(248, 92, 108);
+            let line_col = Color32::from_rgb(76, 178, 255);
+            let dot_col = Color32::from_rgb(250, 196, 62);
+            painter.circle_stroke(egui::pos2(30.0, 20.0), 12.0, egui::Stroke::new(2.0, ring_col));
+            painter.line_segment(
+                [egui::pos2(50.0, 20.0), egui::pos2(90.0, 20.0)],
+                egui::Stroke::new(2.0, line_col),
+            );
+            painter.rect_filled(
+                egui::Rect::from_min_size(egui::pos2(100.0, 14.0), egui::vec2(24.0, 4.0)),
+                2.0,
+                dot_col,
+            );
+            painter.add(Shape::Path(eframe::epaint::PathShape::line(
+                vec![egui::pos2(130.0, 10.0), egui::pos2(150.0, 24.0)],
+                egui::Stroke::new(1.5, line_col),
+            )));
+            painter.text(
+                egui::pos2(10.0, 45.0),
+                egui::Align2::LEFT_CENTER,
+                "25:00",
+                egui::FontId::proportional(18.0),
+                Color32::WHITE,
+            );
+            // 实心彩色按钮上的白字不加阴影，避免干扰按钮内文字
+            painter.rect_filled(
+                egui::Rect::from_min_size(egui::pos2(10.0, 62.0), egui::vec2(64.0, 22.0)),
+                11.0,
+                Color32::from_rgb(240, 68, 92),
+            );
+            painter.text(
+                egui::pos2(42.0, 73.0),
+                egui::Align2::CENTER_CENTER,
+                "专注",
+                egui::FontId::proportional(12.0),
+                Color32::WHITE,
+            );
+
+            add_liquid_glass_text_shadow(ctx, layer, &[(0, 7)], false);
+            let shapes: Vec<_> = ctx.graphics_mut(|g| {
+                g.entry(layer).all_entries().cloned().collect()
+            });
+
+            // 矢量图形（圆环、线段、矩形条、折线）原色 100% 不变
+            let Shape::Circle(c) = &shapes[0].shape else { panic!() };
+            assert_eq!(c.stroke.color, ring_col);
+            let Shape::LineSegment { stroke, .. } = &shapes[1].shape else { panic!() };
+            assert_eq!(stroke.color, line_col);
+            let Shape::Rect(r) = &shapes[2].shape else { panic!() };
+            assert_eq!(r.fill, dot_col);
+            let Shape::Path(p) = &shapes[3].shape else { panic!() };
+            assert_eq!(p.stroke.color, ColorMode::Solid(line_col));
+
+            // "25:00" 前置微投影且主文字 5 个字形全部保持一致纯白（绝不中途变黑）
+            let Shape::Vec(text_pair) = &shapes[4].shape else { panic!("应生成 [阴影, 主文字]") };
+            assert_eq!(text_pair.len(), 2);
+            let Shape::Text(shadow_t) = &text_pair[0] else { panic!() };
+            let Shape::Text(main_t) = &text_pair[1] else { panic!() };
+            assert!(shadow_t.pos.y > main_t.pos.y);
+            let sv = shadow_t.galley.rows.iter().flat_map(|r| r.visuals.mesh.vertices.iter()).next().unwrap().color;
+            assert_eq!(sv, Color32::from_black_alpha(96));
+            let glyph_cols: Vec<Color32> = main_t
+                .galley
+                .rows
+                .iter()
+                .flat_map(|r| r.visuals.mesh.vertices.chunks_exact(4).map(|q| q[0].color))
+                .collect();
+            assert_eq!(glyph_cols.len(), 5);
+            assert!(glyph_cols.iter().all(|&col| col == Color32::WHITE));
+
+            // 实心按钮内部文字保持单一 Shape::Text（未加额外投影）
+            assert!(matches!(shapes[6].shape, Shape::Text(_)));
+        });
+    }
+
+    #[test]
+    fn liquid_glass_light_background_skips_duplicate_drop_shadow() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let layer = egui::LayerId::background();
+            let painter = ctx.layer_painter(layer);
+            painter.text(
+                egui::pos2(10.0, 20.0),
+                egui::Align2::LEFT_CENTER,
+                "09:57:42",
+                egui::FontId::proportional(14.0),
+                Color32::from_rgb(22, 22, 26),
+            );
+            add_liquid_glass_text_shadow(ctx, layer, &[(0, 1)], true);
+            let shapes: Vec<_> = ctx.graphics_mut(|g| {
+                g.entry(layer).all_entries().cloned().collect()
+            });
+            assert!(matches!(shapes[0].shape, Shape::Text(_)));
+        });
+    }
+
+    #[test]
+    fn liquid_glass_palette_preserves_distinct_accents() {
+        assert_eq!(LIQUID_GLASS.accent, None);
+        assert_eq!(map_color(Color32::from_rgb(62, 172, 248), &LIQUID_GLASS), Color32::from_rgb(62, 172, 248));
+        assert_eq!(map_color(Color32::from_rgb(86, 204, 242), &LIQUID_GLASS), Color32::from_rgb(86, 204, 242));
     }
 }

@@ -11,10 +11,10 @@ pub mod registry;
 
 pub use mirror::{
     cached_icon_png, default_icon_dir, is_suppress_active, latest_main_log_path_in, log_path,
-    main_log_path, parse_dismiss_log_line, refresh_oppo_setting_status,
-    restore_crash_leftover_if_needed, restore_on_normal_exit, restore_oppo_native_now,
-    set_suppress_active, spawn, status_snapshot, MirrorConfig, MirrorEvent, MirrorEventKind,
-    MirrorHandle, MirrorStatus, Watcher,
+    main_log_path, parse_dismiss_log_line, parse_handle_key_log_line, parse_uuid_log_line,
+    refresh_oppo_setting_status, restore_crash_leftover_if_needed, restore_on_normal_exit,
+    restore_oppo_native_now, set_suppress_active, spawn, status_snapshot, MirrorConfig,
+    MirrorEvent, MirrorEventKind, MirrorHandle, MirrorStatus, Watcher,
 };
 pub use model::Notification;
 pub use registry::{open_system_notification_settings, OPPO_AUMID};

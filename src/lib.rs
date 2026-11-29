@@ -5,6 +5,9 @@
 //! - `model` / `lyrics` / `smtc` / `icons`：数据、歌词、系统媒体、文件图标
 //! - `native` / `tray`：仅 Windows 的窗口区域、命中穿透与托盘
 
+#[cfg(any(feature = "sdk-js", feature = "sdk-wasm"))]
+#[path = "../spike/mod.rs"]
+pub mod sdk_spike;
 pub mod display_layout;
 pub mod diagnostics_tool;
 pub mod hotkeys;
@@ -12,6 +15,12 @@ pub mod monitors;
 pub mod twinkle_page;
 pub mod rtl_text;
 mod mail_privacy;
+#[cfg(windows)]
+mod plugin_notice;
+#[cfg(any(windows, test))]
+mod plugin_notice_settings;
+#[cfg(any(windows, test))]
+mod plugin_notice_ui;
 pub mod poll_clock;
 pub mod resources;
 pub mod anim;
@@ -48,6 +57,18 @@ pub mod model;
 pub mod renderer;
 pub mod otp;
 pub mod quota;
+#[cfg(feature = "sdk-js")]
+mod quota_plugin;
+#[cfg(feature = "sdk-js")]
+mod plugin_canvas;
+#[cfg(feature = "sdk-js")]
+mod plugin_canvas_ui;
+#[cfg(feature = "sdk-js")]
+mod plugin_setting_catalog;
+#[cfg(feature = "sdk-js")]
+mod plugin_status;
+#[cfg(feature = "sdk-js")]
+mod plugin_status_ui;
 mod quota_ui;
 pub mod weather;
 mod weather_ui;
@@ -88,6 +109,7 @@ pub mod oppo_notify;
 pub mod oppo_account_policy;
 pub mod settings_theme;
 mod updates;
+mod supporters;
 #[cfg(windows)]
 pub use updates::record_install_size;
 

@@ -6921,7 +6921,7 @@ fn side_dock_stacks_ai_quota_and_opens_the_account(){
     let total=h.app.side_bar_len()-14.0;
     let mut y=top+(h.app.h.pos-total)/2.0;
     for item in h.app.side_items() {
-        let height=match item {crate::side_dock::SideItem::Quota(i,hh) if h.app.quota.config.accounts[i].id==wb=>{y+=hh/2.0;break;},crate::side_dock::SideItem::Quota(_,hh)=>hh,crate::side_dock::SideItem::Clock=>32.0,crate::side_dock::SideItem::Date(hh)=>hh,crate::side_dock::SideItem::Weather=>40.0,crate::side_dock::SideItem::Wireless=>37.0,crate::side_dock::SideItem::Performance(hh)=>hh,crate::side_dock::SideItem::Battery=>20.0,crate::side_dock::SideItem::Music=>18.0,crate::side_dock::SideItem::Focus|crate::side_dock::SideItem::Bell=>22.0};
+        let height=match item {crate::side_dock::SideItem::Quota(i,hh) if h.app.quota.config.accounts[i].id==wb=>{y+=hh/2.0;break;},crate::side_dock::SideItem::Quota(_,hh)=>hh,#[cfg(feature="sdk-js")] crate::side_dock::SideItem::Pinned(_)=>42.0,crate::side_dock::SideItem::Clock=>32.0,crate::side_dock::SideItem::Date(hh)=>hh,crate::side_dock::SideItem::Weather=>40.0,crate::side_dock::SideItem::Wireless=>37.0,crate::side_dock::SideItem::Performance(hh)=>hh,crate::side_dock::SideItem::Battery=>20.0,crate::side_dock::SideItem::Music=>18.0,crate::side_dock::SideItem::Focus|crate::side_dock::SideItem::Bell=>22.0};
         y+=height;
     }
     let click=Pos2::new(18.0,y);
@@ -8753,4 +8753,97 @@ fn notice_banner_is_symmetrical_and_never_reserves_blank_pet_space() {
     let left_gap = icon_rect.left() - panel.left();
     let right_gap = panel.right() - close_rect.right();
     assert!((left_gap - right_gap).abs() <= 0.6, "通知横幅左右留白应对称: left={left_gap}, right={right_gap}");
+}
+
+#[test]
+fn bt_disconnect_notice_does_not_retrigger_on_stale_snapshot_and_expires() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.notifications = true;
+    h.app.settings.bluetooth_notifications = true;
+
+    let dev_connected = crate::bt::Device {
+        id: "oppo-enco-x3".into(),
+        name: "OPPO Enco X3".into(),
+        kind: crate::bt::DeviceKind::Earbuds,
+        connected: true,
+        ..Default::default()
+    };
+    let mut dev_disconnected = dev_connected.clone();
+    dev_disconnected.connected = false;
+
+    // 首帧以已连接态建立基线，避免先弹出一条“已连接”占住 notice 槽位
+    h.bt = vec![dev_connected];
+    h.frame(vec![]);
+    assert!(h.app.notice.is_none());
+
+    // 设备断开：快照中仍保留 600s 的 connected=false 记录
+    h.bt = vec![dev_disconnected.clone()];
+    h.frame(vec![]);
+    assert!(
+        h.app.notice.as_ref().is_some_and(|n| n.body.contains("OPPO Enco X3") && n.body.contains("已断开")),
+        "蓝牙断开首次应展示已断开提醒: {:?}",
+        h.app.notice.as_ref().map(|n| (&n.title, &n.body))
+    );
+
+    // 后续重复推入同一条 connected=false 的缓存快照，不应重新入队也不会重置到期时间
+    for _ in 0..10 {
+        h.app.sync_bt_snapshot(&[dev_disconnected.clone()]);
+        h.frame(vec![]);
+    }
+    assert!(h.app.alerts.is_empty(), "重复的断开快照不应堆积蓝牙断连提示");
+
+    // 超过 2.5s 默认蓝牙提醒停留时长后自动清除
+    for _ in 0..180 {
+        h.frame(vec![]);
+    }
+    assert!(h.app.notice.is_none(), "蓝牙断连横幅应在到期后自动消失");
+    h.app.sync_bt_snapshot(&[dev_disconnected]);
+    h.frame(vec![]);
+    assert!(h.app.notice.is_none(), "到期后遇到相同断开快照不得再次弹出已断开横幅");
+}
+
+#[test]
+fn switching_from_performance_page_to_short_page_keeps_tall_hit_rect_while_hovering_bottom() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.hover(Pos2::new(WIN_W / 2.0, 12.0), 0.5);
+    assert!(h.app.open, "悬停主岛后应展开");
+
+    h.app.show_page(crate::app::PERFORMANCE_PAGE);
+    h.hover(Pos2::new(WIN_W / 2.0, 160.0), 0.25);
+    assert_eq!(h.app.page(), crate::app::PERFORMANCE_PAGE);
+
+    // 模拟运行时高页「系统性能」(376px) 通过底部页签切换到短页 1 (190px)
+    h.app.h.pos = 376.0;
+    h.app.latch_on_page_switch(376.0, 190.0);
+    h.app.go(1, -1.0);
+    assert_eq!(h.app.page(), 1);
+    assert!(h.app.latched_long_h >= 376.0, "应锁存高页高度: {}", h.app.latched_long_h);
+    assert!(h.app.latched_expanded_hit_height() >= 386.0, "展开命中区高度应覆盖高页底栏");
+
+    // 光标停留在原高页底栏位置 (y=355) 时不得清除高度锁存或导致主岛收回
+    let win = Rect::from_min_size(Pos2::ZERO, Vec2::new(WIN_W, WIN_H));
+    h.app.update_long_to_short_latch(
+        WIN_W / 2.0,
+        crate::app::PILL_GAP,
+        win,
+        Some(Pos2::new(WIN_W / 2.0, 355.0)),
+        false,
+        true,
+    );
+    assert!(h.app.long_to_short_latched, "光标在原底栏位置时应维持高度锁存");
+    assert!(h.app.latched_expanded_hit_height() >= 386.0);
+
+    // 当光标移出锁存高框 (y=420) 时应平滑解除锁存
+    h.app.update_long_to_short_latch(
+        WIN_W / 2.0,
+        crate::app::PILL_GAP,
+        win,
+        Some(Pos2::new(WIN_W / 2.0, 420.0)),
+        false,
+        true,
+    );
+    assert!(!h.app.long_to_short_latched, "光标彻底移出高框后应释放高度锁存");
+    assert_eq!(h.app.latched_long_h, 0.0);
 }

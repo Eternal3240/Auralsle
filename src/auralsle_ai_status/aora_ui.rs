@@ -1232,7 +1232,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     let mut val = cur_v;
 
                     // 中段：圆角抗锯齿 2D SV 调色画布 + 圆角 Hue 条 + 圆角 Alpha 条
-                    let mid_h = (inner.height() - 18.0 - 22.0 - 16.0).max(66.0);
+                    let mid_h = (inner.height() - 20.0 - 24.0 - 16.0).max(62.0);
                     let bar_w = 16.0_f32;
                     let sv_w = (iw - bar_w * 2.0 - 14.0).max(80.0);
                     ui.horizontal(|ui| {
@@ -1438,59 +1438,133 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         d.insert_temp(hue_id, hue);
                     });
 
-                    // 底栏：#RRGGBB(AA) 输入 + 透明度百分比 + 同步 RGBA 值展示
-                    ui.horizontal(|ui| {
-                        ui.set_width(iw);
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let mut hex_str = if *alpha_val < 255 {
-                            format!("#{:02X}{:02X}{:02X}{:02X}", rgb_val[0], rgb_val[1], rgb_val[2], *alpha_val)
-                        } else {
-                            format!("#{:02X}{:02X}{:02X}", rgb_val[0], rgb_val[1], rgb_val[2])
-                        };
-                        let resp = ui.add_sized(
-                            [82.0, 22.0],
-                            egui::TextEdit::singleline(&mut hex_str)
-                                .desired_width(82.0)
-                                .clip_text(true)
-                                .font(egui::FontId::monospace(10.8))
-                                .horizontal_align(egui::Align::Center)
-                                .vertical_align(egui::Align::Center),
+                    // 底栏：同一行固定高度像素对齐容器内排布 #RRGGBB(AA) 输入框、A:xx% 透明度控件与 RGBA 读数
+                    ui.add_space(2.0);
+                    let ctrl_bg = if dark {
+                        egui::Color32::from_rgb(0x1B, 0x1E, 0x24)
+                    } else {
+                        egui::Color32::from_rgb(0xFF, 0xFF, 0xFF)
+                    };
+                    let ctrl_stroke = if dark {
+                        egui::Color32::from_rgb(0x52, 0x58, 0x66)
+                    } else {
+                        egui::Color32::from_rgb(0xC0, 0xC7, 0xD2)
+                    };
+                    let ctrl_text = if dark {
+                        egui::Color32::from_rgb(0xF3, 0xF5, 0xF9)
+                    } else {
+                        egui::Color32::from_rgb(0x1E, 0x23, 0x2D)
+                    };
+                    let row_h = 26.0_f32;
+                    let (row_rect, _) = ui.allocate_exact_size(egui::vec2(iw, row_h), egui::Sense::hover());
+                    let hex_rect = egui::Rect::from_min_size(row_rect.min, egui::vec2(92.0, row_h));
+                    let alpha_rect = egui::Rect::from_min_size(
+                        egui::pos2(hex_rect.right() + 8.0, row_rect.top()),
+                        egui::vec2(66.0, row_h),
+                    );
+                    ui.painter().rect(
+                        hex_rect,
+                        6.0,
+                        ctrl_bg,
+                        egui::Stroke::new(1.0, ctrl_stroke),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().rect(
+                        alpha_rect,
+                        6.0,
+                        ctrl_bg,
+                        egui::Stroke::new(1.0, ctrl_stroke),
+                        egui::StrokeKind::Inside,
+                    );
+
+                    let synced_hex = if *alpha_val < 255 {
+                        format!("#{:02X}{:02X}{:02X}{:02X}", rgb_val[0], rgb_val[1], rgb_val[2], *alpha_val)
+                    } else {
+                        format!("#{:02X}{:02X}{:02X}", rgb_val[0], rgb_val[1], rgb_val[2])
+                    };
+                    let hex_te_id = egui::Id::new(("mascot_rgba_hex_te", ch_idx));
+                    let hex_buf_id = egui::Id::new(("mascot_rgba_hex_buf", ch_idx));
+                    let hex_focused = ui.ctx().memory(|m| m.has_focus(hex_te_id));
+                    let mut hex_str = if hex_focused {
+                        ui.ctx()
+                            .data(|d| d.get_temp::<String>(hex_buf_id))
+                            .unwrap_or_else(|| synced_hex.clone())
+                    } else {
+                        synced_hex.clone()
+                    };
+                    let mut hex_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(hex_rect.shrink2(egui::vec2(5.0, 2.0)))
+                            .layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)),
+                    );
+                    hex_ui.visuals_mut().text_cursor.blink = true;
+                    hex_ui.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.5, ctrl_text);
+                    let hex_resp = hex_ui.add(
+                        egui::TextEdit::singleline(&mut hex_str)
+                            .id(hex_te_id)
+                            .frame(false)
+                            .margin(egui::Margin::ZERO)
+                            .clip_text(true)
+                            .text_color(ctrl_text)
+                            .font(egui::FontId::monospace(10.8))
+                            .horizontal_align(egui::Align::Center)
+                            .vertical_align(egui::Align::Center),
+                    );
+                    if hex_resp.has_focus() || hex_resp.changed() {
+                        ui.ctx().data_mut(|d| d.insert_temp(hex_buf_id, hex_str.clone()));
+                    } else {
+                        ui.ctx().data_mut(|d| d.insert_temp(hex_buf_id, synced_hex));
+                    }
+                    if hex_resp.changed() && parse_hex_8_or_6(&hex_str, rgb_val, alpha_val) {
+                        let (nh, _, _) = rgb_to_hsv(*rgb_val);
+                        ui.ctx().data_mut(|d| d.insert_temp(hue_id, nh));
+                        *on_flag = true;
+                        *changed = true;
+                    }
+
+                    let mut alpha_pct = ((*alpha_val as f32 / 255.0) * 100.0).round() as u8;
+                    let mut alpha_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(alpha_rect.shrink2(egui::vec2(4.0, 2.0)))
+                            .layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)),
+                    );
+                    alpha_ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+                    alpha_ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                    alpha_ui.visuals_mut().widgets.hovered.weak_bg_fill =
+                        egui::Color32::from_white_alpha(if dark { 12 } else { 8 });
+                    alpha_ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::NONE;
+                    alpha_ui.visuals_mut().widgets.active.weak_bg_fill = egui::Color32::TRANSPARENT;
+                    alpha_ui.visuals_mut().widgets.active.bg_stroke = egui::Stroke::NONE;
+                    alpha_ui.visuals_mut().widgets.inactive.fg_stroke.color = ctrl_text;
+                    alpha_ui.visuals_mut().widgets.hovered.fg_stroke.color = ctrl_text;
+                    alpha_ui.visuals_mut().text_cursor.blink = true;
+                    alpha_ui.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.5, ctrl_text);
+                    if alpha_ui
+                        .add(
+                            egui::DragValue::new(&mut alpha_pct)
+                                .range(0..=100)
+                                .prefix("A:")
+                                .suffix("%"),
+                        )
+                        .changed()
+                    {
+                        *alpha_val = ((alpha_pct as f32 / 100.0) * 255.0).round() as u8;
+                        *on_flag = true;
+                        *changed = true;
+                    }
+
+                    if iw >= 230.0 {
+                        ui.painter().text(
+                            egui::pos2(row_rect.right() - 2.0, row_rect.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            format!(
+                                "RGBA({}, {}, {}, {})",
+                                rgb_val[0], rgb_val[1], rgb_val[2], *alpha_val
+                            ),
+                            egui::FontId::monospace(9.8),
+                            crate::paint::mix(sub_text, title_col, 0.28),
                         );
-                        if resp.changed() && parse_hex_8_or_6(&hex_str, rgb_val, alpha_val) {
-                            let (nh, _, _) = rgb_to_hsv(*rgb_val);
-                            ui.ctx().data_mut(|d| d.insert_temp(hue_id, nh));
-                            *on_flag = true;
-                            *changed = true;
-                        }
-                        let mut alpha_pct = ((*alpha_val as f32 / 255.0) * 100.0).round() as u8;
-                        if ui
-                            .add_sized(
-                                [54.0, 22.0],
-                                egui::DragValue::new(&mut alpha_pct)
-                                    .range(0..=100)
-                                    .prefix("A:")
-                                    .suffix("%"),
-                            )
-                            .changed()
-                        {
-                            *alpha_val = ((alpha_pct as f32 / 100.0) * 255.0).round() as u8;
-                            *on_flag = true;
-                            *changed = true;
-                        }
-                        if iw >= 230.0 {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "RGBA({}, {}, {}, {})",
-                                        rgb_val[0], rgb_val[1], rgb_val[2], *alpha_val
-                                    ))
-                                    .size(9.8)
-                                    .monospace()
-                                    .color(sub_text),
-                                );
-                            });
-                        }
-                    });
+                    }
                 },
             );
         };

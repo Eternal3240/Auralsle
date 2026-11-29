@@ -67,13 +67,18 @@ fn restart_allowed(history: &str, now: u64, uptime: std::time::Duration) -> bool
     recent < 3
 }
 
-/// 启动一个新的岛仔：它会先等当前进程退出，再走正常的单实例启动流程。
-pub fn spawn_replacement() -> bool {
+/// 启动一个新的岛仔（可附带命令行参数）：它会先等当前进程退出，再走正常的单实例启动流程。
+pub fn spawn_replacement_with_args(args: &[&str]) -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     let mut command = std::process::Command::new(exe);
-    command.arg("--restart-after").arg(std::process::id().to_string()).env_remove("AURALSLE_TEST_CRASH");
+    command.arg("--restart-after").arg(std::process::id().to_string()).args(args).env_remove("AURALSLE_TEST_CRASH");
     if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) { command.current_dir(dir); }
     command.spawn().is_ok()
+}
+
+/// 启动一个新的岛仔：它会先等当前进程退出，再走正常的单实例启动流程。
+pub fn spawn_replacement() -> bool {
+    spawn_replacement_with_args(&[])
 }
 
 /// 异常退出后自动重新拉起（受频率限制）；返回是否已安排重启。

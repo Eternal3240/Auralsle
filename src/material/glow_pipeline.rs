@@ -212,7 +212,7 @@ vec4 control_glass(vec2 p, ControlHit hit, float mat, vec2 light, vec3 edge_bg, 
     vec3 col = tap5(bp, -normal * k * chroma, optics.blur * 0.80 + k * 1.2);
     float lum = dot(col, LUMA);
     col *= 1.0 + mix(0.045, -0.035, smoothstep(0.42, 0.88, lum));
-    col = mix(col, vec3(0.30), smoothstep(0.48, 0.96, dot(edge_bg, LUMA)) * 0.16 * mat);
+    col = mix(col, vec3(0.95, 0.96, 0.98), mat * 0.16);
     col = col * 1.010 + vec3(0.004, 0.006, 0.010);
     col = mix(col, col * 0.58 + vec3(0.010, 0.014, 0.020), (1.0 - mat) * 0.70);
     float top = 1.0 - smoothstep(0.0, max(hs.y * 2.0, 1.0), local.y + hs.y);
@@ -271,9 +271,7 @@ vec4 material(vec2 p) {
     float lum = dot(col, LUMA);
     col *= 1.0 + mix(0.045, -0.035, smoothstep(0.42, 0.88, lum));
     col = mix(col, col * 0.58 + vec3(0.010, 0.014, 0.020), (1.0 - mat) * 0.70);
-    col = mix(col, vec3(0.96, 0.97, 1.0), mat * 0.02);
-    float scrim = smoothstep(0.48, 0.96, dot(edge_bg, LUMA)) * 0.16 * mat;
-    col = mix(col, vec3(0.30), scrim);
+    col = mix(col, vec3(0.95, 0.96, 0.98), mat * 0.18);
     col = mix(vec3(dot(col, LUMA)), col, 1.06);
 
     float tq = (dist + 2.2) / 0.9;

@@ -480,11 +480,12 @@ pub(crate) fn show_auralsle_music_settings(
     ctx.data_mut(|d| d.insert_temp(tab_id, subtab));
     ui.add_space(12.0);
 
+    let bg_tint_locked = !app.settings.skin.supports_album_bg_tint();
     match subtab {
         0 => show_tab_size_layout(ui, app, mcfg),
-        1 => show_tab_material(ui, mcfg),
+        1 => show_tab_material(ui, mcfg, bg_tint_locked),
         2 => show_tab_interactions(ui, app, mcfg),
-        3 => show_tab_effects_motion(ui, app, mcfg),
+        3 => show_tab_effects_motion(ui, app, mcfg, bg_tint_locked),
         _ => show_tab_layout_editor(ui, app, mcfg),
     }
 
@@ -591,72 +592,80 @@ fn show_tab_size_layout(
 fn show_tab_material(
     ui: &mut egui::Ui,
     mcfg: &mut crate::auralsle_ai_status::config::Config,
+    bg_tint_locked: bool,
 ) {
+    if bg_tint_locked {
+        crate::extras::settings_hint(ui, "展开岛背景跟随专辑图取色仅在「悬浮云」和「毛玻璃」主题下生效");
+    }
     crate::extras::settings_label(ui, "动态色彩");
-    crate::extras::settings_card(ui, |ui| {
-        ui.label(egui::RichText::new("灵动岛颜色来源").size(14.5).strong());
-        ui.add_space(6.0);
-        let mut src_idx = match mcfg.auralsle_color_source.as_str() {
-            "System" => 1usize,
-            "Custom" => 2usize,
-            _ => 0usize,
-        };
-        if crate::extras::settings_segmented(
-            ui,
-            &mut src_idx,
-            &[(0usize, "专辑封面"), (1usize, "系统强调色"), (2usize, "自选主色")],
-            96.0,
-        ) {
-            let s = match src_idx {
-                1 => "System",
-                2 => "Custom",
-                _ => "Content",
+    ui.add_enabled_ui(!bg_tint_locked, |ui| {
+        crate::extras::settings_card(ui, |ui| {
+            ui.label(egui::RichText::new("灵动岛颜色来源").size(14.5).strong());
+            ui.add_space(6.0);
+            let mut src_idx = match mcfg.auralsle_color_source.as_str() {
+                "System" => 1usize,
+                "Custom" => 2usize,
+                _ => 0usize,
             };
-            mcfg.auralsle_color_source = s.to_owned();
-            crate::auralsle_ai_status::config::update(|c| c.auralsle_color_source = s.to_owned());
+            if crate::extras::settings_segmented(
+                ui,
+                &mut src_idx,
+                &[(0usize, "专辑封面"), (1usize, "系统强调色"), (2usize, "自选主色")],
+                96.0,
+            ) {
+                let s = match src_idx {
+                    1 => "System",
+                    2 => "Custom",
+                    _ => "Content",
+                };
+                mcfg.auralsle_color_source = s.to_owned();
+                crate::auralsle_ai_status::config::update(|c| c.auralsle_color_source = s.to_owned());
+            }
+        });
+        if mcfg.auralsle_color_source == "Custom" {
+            if color_row_hex(ui, "自选灵动岛动态主色", &mut mcfg.auralsle_dynamic_seed, "#A9E6CD") {
+                let v = mcfg.auralsle_dynamic_seed.clone();
+                crate::auralsle_ai_status::config::update(|c| c.auralsle_dynamic_seed = v);
+            }
+        }
+
+        let mut cap_dyn = mcfg.auralsle_capsule_dynamic_color;
+        crate::extras::setting_row_card(ui, "胶囊与收起态动态色彩", "收起态独立取色", &mut cap_dyn);
+        if cap_dyn != mcfg.auralsle_capsule_dynamic_color {
+            mcfg.auralsle_capsule_dynamic_color = cap_dyn;
+            crate::auralsle_ai_status::config::update(|c| c.auralsle_capsule_dynamic_color = cap_dyn);
+        }
+
+        let mut exp_dyn = mcfg.auralsle_expanded_dynamic_color;
+        crate::extras::setting_row_card(ui, "展开卡片动态色彩", "从封面/系统色生成背景与组件配色", &mut exp_dyn);
+        if exp_dyn != mcfg.auralsle_expanded_dynamic_color {
+            mcfg.auralsle_expanded_dynamic_color = exp_dyn;
+            crate::auralsle_ai_status::config::update(|c| c.auralsle_expanded_dynamic_color = exp_dyn);
         }
     });
-    if mcfg.auralsle_color_source == "Custom" {
-        if color_row_hex(ui, "自选灵动岛动态主色", &mut mcfg.auralsle_dynamic_seed, "#A9E6CD") {
-            let v = mcfg.auralsle_dynamic_seed.clone();
-            crate::auralsle_ai_status::config::update(|c| c.auralsle_dynamic_seed = v);
-        }
-    }
-
-    let mut cap_dyn = mcfg.auralsle_capsule_dynamic_color;
-    crate::extras::setting_row_card(ui, "胶囊与收起态动态色彩", "收起形态的独立氛围取色开关，与展开卡片互不影响", &mut cap_dyn);
-    if cap_dyn != mcfg.auralsle_capsule_dynamic_color {
-        mcfg.auralsle_capsule_dynamic_color = cap_dyn;
-        crate::auralsle_ai_status::config::update(|c| c.auralsle_capsule_dynamic_color = cap_dyn);
-    }
-
-    let mut exp_dyn = mcfg.auralsle_expanded_dynamic_color;
-    crate::extras::setting_row_card(ui, "展开卡片动态色彩", "从专辑封面 / 系统强调色生成背景、进度条与组件配色", &mut exp_dyn);
-    if exp_dyn != mcfg.auralsle_expanded_dynamic_color {
-        mcfg.auralsle_expanded_dynamic_color = exp_dyn;
-        crate::auralsle_ai_status::config::update(|c| c.auralsle_expanded_dynamic_color = exp_dyn);
-    }
 
     let mut lyr_dyn = mcfg.auralsle_lyric_cover_color;
-    crate::extras::setting_row_card(ui, "歌词填色动态色彩", "跟随动态光源自动计算高对比荧光歌词高亮色；关闭后使用下方固定颜色", &mut lyr_dyn);
+    crate::extras::setting_row_card(ui, "歌词填色动态色彩", "自动计算高亮歌词配色，关闭后使用固定色", &mut lyr_dyn);
     if lyr_dyn != mcfg.auralsle_lyric_cover_color {
         mcfg.auralsle_lyric_cover_color = lyr_dyn;
         crate::auralsle_ai_status::config::update(|c| c.auralsle_lyric_cover_color = lyr_dyn);
     }
 
-    let mut overlay = mcfg.auralsle_cover_overlay;
-    crate::extras::setting_row_card(ui, "封面磨砂叠层", "在亚克力展开卡片背景中叠加柔和的高斯模糊专辑封面", &mut overlay);
-    if overlay != mcfg.auralsle_cover_overlay {
-        mcfg.auralsle_cover_overlay = overlay;
-        crate::auralsle_ai_status::config::update(|c| c.auralsle_cover_overlay = overlay);
-    }
+    ui.add_enabled_ui(!bg_tint_locked, |ui| {
+        let mut overlay = mcfg.auralsle_cover_overlay;
+        crate::extras::setting_row_card(ui, "封面磨砂叠层", "在背景中叠加模糊专辑封面", &mut overlay);
+        if overlay != mcfg.auralsle_cover_overlay {
+            mcfg.auralsle_cover_overlay = overlay;
+            crate::auralsle_ai_status::config::update(|c| c.auralsle_cover_overlay = overlay);
+        }
 
-    let mut flow_bg = mcfg.salt_flow_bg;
-    crate::extras::setting_row_card(ui, "音乐岛背流光动效", "参考 Salt Player 流体网格算法，从专辑封面取色并生成多极柔和流动极光背景", &mut flow_bg);
-    if flow_bg != mcfg.salt_flow_bg {
-        mcfg.salt_flow_bg = flow_bg;
-        crate::auralsle_ai_status::config::update(|c| c.salt_flow_bg = flow_bg);
-    }
+        let mut flow_bg = mcfg.salt_flow_bg;
+        crate::extras::setting_row_card(ui, "音乐岛背流光动效", "随专辑封面色彩流动渐变背景", &mut flow_bg);
+        if flow_bg != mcfg.salt_flow_bg {
+            mcfg.salt_flow_bg = flow_bg;
+            crate::auralsle_ai_status::config::update(|c| c.salt_flow_bg = flow_bg);
+        }
+    });
 
     crate::extras::settings_label(ui, "固定颜色（关闭动态色彩后生效）");
     if color_row_hex(ui, "展开卡片文字", &mut mcfg.auralsle_text_color, "#F4F6F8") {
@@ -743,23 +752,29 @@ fn show_tab_effects_motion(
     ui: &mut egui::Ui,
     app: &crate::app::App,
     mcfg: &mut crate::auralsle_ai_status::config::Config,
+    bg_tint_locked: bool,
 ) {
     crate::extras::settings_label(ui, "岛周围的光效");
-    let mut glow_on = mcfg.auralsle_music_glow;
-    crate::extras::setting_row_card(ui, "音乐外围光晕", "跟随播放柔和呼吸或读取系统音频峰值实时律动发光", &mut glow_on);
-    if glow_on != mcfg.auralsle_music_glow {
-        mcfg.auralsle_music_glow = glow_on;
-        crate::auralsle_ai_status::config::update(|c| c.auralsle_music_glow = glow_on);
+    if bg_tint_locked {
+        crate::extras::settings_hint(ui, "展开岛背景跟随专辑图取色仅在「悬浮云」和「毛玻璃」主题下生效");
     }
-    crate::extras::settings_card(ui, |ui| {
-        ui.label(egui::RichText::new("音乐光晕方式").size(14.0).strong());
-        ui.add_space(6.0);
-        let mut gm = if mcfg.auralsle_music_glow_mode == "Rhythm" { 1usize } else { 0usize };
-        if crate::extras::settings_segmented(ui, &mut gm, &[(0usize, "柔和呼吸"), (1usize, "音乐律动")], 120.0) {
-            let mode = if gm == 1 { "Rhythm" } else { "Breath" };
-            mcfg.auralsle_music_glow_mode = mode.to_owned();
-            crate::auralsle_ai_status::config::update(|c| c.auralsle_music_glow_mode = mode.to_owned());
+    ui.add_enabled_ui(!bg_tint_locked, |ui| {
+        let mut glow_on = mcfg.auralsle_music_glow;
+        crate::extras::setting_row_card(ui, "音乐外围光晕", "播放时岛体边缘柔和呼吸或随音频律动发光", &mut glow_on);
+        if glow_on != mcfg.auralsle_music_glow {
+            mcfg.auralsle_music_glow = glow_on;
+            crate::auralsle_ai_status::config::update(|c| c.auralsle_music_glow = glow_on);
         }
+        crate::extras::settings_card(ui, |ui| {
+            ui.label(egui::RichText::new("音乐光晕方式").size(14.0).strong());
+            ui.add_space(6.0);
+            let mut gm = if mcfg.auralsle_music_glow_mode == "Rhythm" { 1usize } else { 0usize };
+            if crate::extras::settings_segmented(ui, &mut gm, &[(0usize, "柔和呼吸"), (1usize, "音乐律动")], 120.0) {
+                let mode = if gm == 1 { "Rhythm" } else { "Breath" };
+                mcfg.auralsle_music_glow_mode = mode.to_owned();
+                crate::auralsle_ai_status::config::update(|c| c.auralsle_music_glow_mode = mode.to_owned());
+            }
+        });
     });
 
     let _ = app;

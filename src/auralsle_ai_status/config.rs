@@ -61,6 +61,11 @@ pub fn reset_liquid_glass_params(cfg: &mut Config) {
 }
 
 impl Config {
+    /// 当前是否启用展开岛底部紧凑页签栏（合并为底部标签样式 3）。
+    pub fn bottom_tabs_active(&self) -> bool {
+        self.nav_bar_style == 3
+    }
+
     /// 打包传给 `cayww.liquid-glass` 着色器 `params[0..7]` 的 32 个浮点参数。
     pub fn liquid_glass_params(&self) -> [f32; 32] {
         let mut p = [0.0f32; 32];
@@ -270,6 +275,8 @@ pub struct Config {
     pub monitor_interval: u32,
     /// 悬浮云主题下是否跟随音乐专辑封面取色（暂停后自动恢复中性底色）。
     pub fluid_cover_tint: bool,
+    /// 液态玻璃主题下是否保持统一液态玻璃背景（true = 音乐岛与所有展开岛均保持液态玻璃；false = 播放音乐时跟随封面取色）。
+    pub lg_keep_glass_bg: bool,
     /// AI 工作状态是否联动吉祥物表情。
     pub ai_mascot_link: bool,
     /// AI 工作联动模式：0 = 随机轮播 19 个「处理中」表情，1 = 按 AI 动作智能匹配 + 随机轮播。
@@ -376,6 +383,12 @@ pub struct Config {
     pub nav_bar_style: u8,
     /// 页面指示点悬浮页名位置：0 = 指示点正上方（预留底距），1 = 底栏右侧留白区
     pub nav_badge_pos: u8,
+    /// 兼容旧配置保留字段（当前由 `nav_bar_style == 3` 统一控制底部页签栏）。
+    pub expanded_bottom_tabs: bool,
+    /// 兼容旧配置保留字段。
+    pub expanded_tab_style: u8,
+    /// 展开岛左上角标题点击展开悬浮页签抽屉。
+    pub expanded_top_drawer: bool,
     pub pet_user_configured: bool,
     pub minimal_pill_width: u8,
     pub custom_font_path: String,
@@ -650,6 +663,7 @@ impl Default for Config {
             monitor_charts: true,
             monitor_interval: 1000,
             fluid_cover_tint: true,
+            lg_keep_glass_bg: true,
             ai_mascot_link: true,
             ai_mascot_mode: 0,
             ai_mascot_interval: 4,
@@ -708,6 +722,9 @@ impl Default for Config {
             todo_sub_tab: 0,
             nav_bar_style: 2,
             nav_badge_pos: 1,
+            expanded_bottom_tabs: true,
+            expanded_tab_style: 0,
+            expanded_top_drawer: true,
             pet_user_configured: false,
             minimal_pill_width: 62,
             custom_font_path: String::new(),
@@ -880,11 +897,14 @@ fn rgb_or(v: Option<&Value>, d: [u8; 3]) -> [u8; 3] {
 }
 
 impl Config {
-    pub fn load() -> Self {
+    pub fn from_json_str(text: &str) -> Self {
         let d = Self::default();
-        let text = fs::read_to_string(config_path()).ok();
-        let Some(text) = text else { return d };
-        let Ok(v) = serde_json::from_str::<Value>(&text) else { return d };
+        let Ok(v) = serde_json::from_str::<Value>(text) else { return d };
+        Self::from_json_value(&v)
+    }
+
+    pub fn from_json_value(v: &Value) -> Self {
+        let d = Self::default();
         Self {
             enabled: bool_or(field(&v, "enabled"), d.enabled),
             compact: bool_or(field(&v, "compact"), d.compact),
@@ -1061,6 +1081,7 @@ impl Config {
             monitor_interval: i64_or(field(&v, "monitor_interval"), d.monitor_interval as i64)
                 .clamp(250, 3000) as u32,
             fluid_cover_tint: bool_or(field(&v, "fluid_cover_tint"), d.fluid_cover_tint),
+            lg_keep_glass_bg: bool_or(field(&v, "lg_keep_glass_bg"), d.lg_keep_glass_bg),
             ai_mascot_link: bool_or(field(&v, "ai_mascot_link"), d.ai_mascot_link),
             ai_mascot_mode: i64_or(field(&v, "ai_mascot_mode"), d.ai_mascot_mode as i64).clamp(0, 1) as u8,
             ai_mascot_interval: i64_or(field(&v, "ai_mascot_interval"), d.ai_mascot_interval as i64).clamp(2, 15) as u8,
@@ -1162,8 +1183,11 @@ impl Config {
                 m.iter().filter_map(|(k, val)| val.as_str().map(|s| (k.clone(), s.to_owned()))).collect()
             }).unwrap_or_default(),
             todo_sub_tab: i64_or(field(&v, "todo_sub_tab"), d.todo_sub_tab as i64).clamp(0, 2) as u8,
-            nav_bar_style: i64_or(field(&v, "nav_bar_style"), d.nav_bar_style as i64).clamp(1, 2) as u8,
+            nav_bar_style: i64_or(field(&v, "nav_bar_style"), d.nav_bar_style as i64).clamp(1, 3) as u8,
             nav_badge_pos: i64_or(field(&v, "nav_badge_pos"), d.nav_badge_pos as i64).clamp(0, 1) as u8,
+            expanded_bottom_tabs: bool_or(field(&v, "expanded_bottom_tabs"), d.expanded_bottom_tabs),
+            expanded_tab_style: i64_or(field(&v, "expanded_tab_style"), d.expanded_tab_style as i64).clamp(0, 1) as u8,
+            expanded_top_drawer: bool_or(field(&v, "expanded_top_drawer"), d.expanded_top_drawer),
             pet_user_configured: bool_or(field(&v, "pet_user_configured"), d.pet_user_configured),
             minimal_pill_width: i64_or(field(&v, "minimal_pill_width"), d.minimal_pill_width as i64).clamp(48, 128) as u8,
             custom_font_path: str_or(field(&v, "custom_font_path"), &d.custom_font_path),
@@ -1358,7 +1382,14 @@ impl Config {
         }
     }
 
-    pub fn save(&self) {
+    pub fn load() -> Self {
+        let Some(text) = fs::read_to_string(config_path()).ok() else {
+            return Self::default();
+        };
+        Self::from_json_str(&text)
+    }
+
+    pub fn to_json_value(&self) -> Value {
         let mut v = json!({
             "v": CONFIG_VERSION,
             "enabled": self.enabled,
@@ -1440,6 +1471,9 @@ impl Config {
             head.insert("todo_sub_tab".to_owned(), json!(self.todo_sub_tab));
             head.insert("nav_bar_style".to_owned(), json!(self.nav_bar_style));
             head.insert("nav_badge_pos".to_owned(), json!(self.nav_badge_pos));
+            head.insert("expanded_bottom_tabs".to_owned(), json!(self.expanded_bottom_tabs));
+            head.insert("expanded_tab_style".to_owned(), json!(self.expanded_tab_style));
+            head.insert("expanded_top_drawer".to_owned(), json!(self.expanded_top_drawer));
             head.insert("pet_user_configured".to_owned(), json!(self.pet_user_configured));
             head.insert("minimal_pill_width".to_owned(), json!(self.minimal_pill_width));
             head.insert("custom_font_path".to_owned(), json!(self.custom_font_path));
@@ -1597,6 +1631,7 @@ impl Config {
             head.insert("course_sunday_first".to_owned(), json!(self.course_sunday_first));
             head.insert("course_holiday_dnd".to_owned(), json!(self.course_holiday_dnd));
             head.insert("fluid_cover_tint".to_owned(), json!(self.fluid_cover_tint));
+            head.insert("lg_keep_glass_bg".to_owned(), json!(self.lg_keep_glass_bg));
             head.insert("ai_mascot_link".to_owned(), json!(self.ai_mascot_link));
             head.insert("ai_mascot_mode".to_owned(), json!(self.ai_mascot_mode));
             head.insert("ai_mascot_interval".to_owned(), json!(self.ai_mascot_interval));
@@ -1677,6 +1712,11 @@ impl Config {
             head.insert("auralsle_custom_layout_json".to_owned(), json!(self.auralsle_custom_layout_json));
             head.insert("auralsle_otp_capsule".to_owned(), json!(self.auralsle_otp_capsule));
         }
+        v
+    }
+
+    pub fn save(&self) {
+        let v = self.to_json_value();
         let path = config_path();
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
@@ -2389,5 +2429,37 @@ pub fn reload_from_disk() {
     if let Ok(mut g) = lock().lock() {
         *g = loaded;
         CONFIG_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod tab_and_glass_config_tests {
+    use super::*;
+
+    #[test]
+    fn expanded_tabs_and_liquid_glass_bg_roundtrip() {
+        let mut cfg = Config::default();
+        assert!(cfg.lg_keep_glass_bg);
+        assert_eq!(cfg.nav_bar_style, 2);
+        assert!(!cfg.bottom_tabs_active());
+        assert!(cfg.expanded_top_drawer);
+
+        cfg.lg_keep_glass_bg = false;
+        cfg.nav_bar_style = 3;
+        cfg.expanded_bottom_tabs = true;
+        cfg.expanded_tab_style = 1;
+        cfg.expanded_top_drawer = false;
+
+        let parsed = Config::from_json_value(&cfg.to_json_value());
+        assert!(!parsed.lg_keep_glass_bg);
+        assert_eq!(parsed.nav_bar_style, 3);
+        assert!(parsed.bottom_tabs_active());
+        assert!(parsed.expanded_bottom_tabs);
+        assert_eq!(parsed.expanded_tab_style, 1);
+        assert!(!parsed.expanded_top_drawer);
+
+        let clamped = Config::from_json_value(&json!({ "nav_bar_style": 99, "expanded_tab_style": 99 }));
+        assert_eq!(clamped.nav_bar_style, 3);
+        assert_eq!(clamped.expanded_tab_style, 1);
     }
 }

@@ -45,12 +45,26 @@ pub fn input_source_name(val: u16) -> &'static str {
         .unwrap_or("其他输入源")
 }
 
-/// 一块屏幕的 DDC/CI 状态（含亮度 0x10、对比度 0x12、输入源 0x60、音量 0x62）。
+/// 显示器控制通道。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MonitorTransport {
+    InternalWmi,
+    #[default]
+    DdcCi,
+    DisplayOnly,
+}
+
+/// 一块屏幕的 DDC/CI 与显示设备状态（含亮度 0x10、对比度 0x12、输入源 0x60、音量 0x62）。
 #[derive(Clone, Debug, PartialEq)]
 pub struct MonitorInfo {
     pub slot: usize,
     pub label: String,
     pub raw_label: String,
+    pub device_name: String,
+    pub pm_index: usize,
+    pub resolution: String,
+    pub primary: bool,
+    pub transport: MonitorTransport,
     pub cur: u32,
     pub min: u32,
     pub max: u32,
@@ -64,6 +78,16 @@ pub struct MonitorInfo {
 }
 
 impl MonitorInfo {
+    pub fn controllable(&self) -> bool {
+        self.transport != MonitorTransport::DisplayOnly
+    }
+    pub fn transport_label(&self) -> &'static str {
+        match self.transport {
+            MonitorTransport::InternalWmi => "LCD / WMI",
+            MonitorTransport::DdcCi => "DDC/CI",
+            MonitorTransport::DisplayOnly => "仅显示 (无 DDC/CI)",
+        }
+    }
     pub fn percent(&self) -> f32 {
         if self.max > self.min {
             (self.cur.saturating_sub(self.min) as f32 / (self.max - self.min) as f32).clamp(0.0, 1.0)
@@ -683,20 +707,24 @@ pub fn set_vcp(slot: usize, code: u8, value: u16) {
     // 乐观更新内存快照，滑动条不回弹、不阻塞 UI。
     {
         let mut list = list_slot().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(m) = list.iter_mut().find(|m| m.slot == slot) {
-            if code == VCP_LUMINANCE || code == m.brightness_vcp {
-                m.cur = (value as u32).clamp(m.min, m.max);
-            } else if code == VCP_CONTRAST {
-                if let Some((cur, min, max)) = &mut m.contrast {
-                    *cur = value.clamp(*min, *max);
-                }
-            } else if code == VCP_AUDIO_VOLUME {
-                if let Some((cur, min, max)) = &mut m.volume {
-                    *cur = value.clamp(*min, *max);
-                }
-            } else if code == VCP_INPUT_SOURCE {
-                m.input = Some(value);
+        let Some(m) = list.iter_mut().find(|m| m.slot == slot) else {
+            return;
+        };
+        if !m.controllable() {
+            return;
+        }
+        if code == VCP_LUMINANCE || code == m.brightness_vcp {
+            m.cur = (value as u32).clamp(m.min, m.max);
+        } else if code == VCP_CONTRAST {
+            if let Some((cur, min, max)) = &mut m.contrast {
+                *cur = value.clamp(*min, *max);
             }
+        } else if code == VCP_AUDIO_VOLUME {
+            if let Some((cur, min, max)) = &mut m.volume {
+                *cur = value.clamp(*min, *max);
+            }
+        } else if code == VCP_INPUT_SOURCE {
+            m.input = Some(value);
         }
     }
     send(Cmd::SetVcp { slot, code, value });
@@ -753,6 +781,9 @@ fn step_all_now(delta_pct: i32) {
         return;
     }
     for m in &mut list {
+        if !m.controllable() {
+            continue;
+        }
         let cur_pct = (m.percent() * 100.0).round() as i32;
         let next_pct = (cur_pct + delta_pct).clamp(0, 100) as f32 / 100.0;
         let next_val = m.value_from_percent(next_pct);
@@ -834,10 +865,11 @@ fn check_schedule_tick() {
             let mut list = list_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
             let pct = (rule.target_percent.min(100) as f32) / 100.0;
             for m in &mut list {
-                if rules_file
-                    .skip_reapply
-                    .iter()
-                    .any(|skip| !skip.is_empty() && m.raw_label.contains(skip))
+                if !m.controllable()
+                    || rules_file
+                        .skip_reapply
+                        .iter()
+                        .any(|skip| !skip.is_empty() && m.raw_label.contains(skip))
                 {
                     continue;
                 }
@@ -1216,6 +1248,11 @@ fn probe_internal_panel(rules_file: &MonitorRulesFile) -> Option<MonitorInfo> {
         slot: INTERNAL_PANEL_SLOT,
         label,
         raw_label,
+        device_name: String::new(),
+        pm_index: 0,
+        resolution: String::new(),
+        primary: false,
+        transport: MonitorTransport::InternalWmi,
         cur,
         min,
         max,
@@ -1317,33 +1354,114 @@ fn read_vcp_feature(handle_raw: isize, code: u8) -> Option<(u16, u16, u16)> {
 
 #[cfg(windows)]
 fn probe_win() -> (Vec<MonitorInfo>, Option<String>) {
+    use windows::core::PCWSTR;
     use windows::Win32::Devices::Display::{
         DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
         GetPhysicalMonitorsFromHMONITOR, PHYSICAL_MONITOR,
     };
     use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{
-        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
+        EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, DISPLAY_DEVICEW, HDC, HMONITOR,
+        MONITORINFOEXW,
     };
+    use windows::Win32::UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME;
 
     struct HMon {
         handle: HMONITOR,
+        device_name: String,
         label: String,
+        edid_name: String,
+        pnp_code: String,
+        resolution: String,
+        primary: bool,
+    }
+    struct MonCandidate {
+        device_name: String,
+        pm_index: usize,
+        resolution: String,
+        primary: bool,
+        raw_label: String,
+        desc: String,
+        edid_name: String,
+        bright_ok: bool,
+        min: u32,
+        cur: u32,
+        max: u32,
+        brightness_vcp: u8,
+        contrast: Option<(u16, u16, u16)>,
+        volume: Option<(u16, u16, u16)>,
+        input: Option<u16>,
+        display_label: String,
+        hidden: bool,
     }
     fn text(value: &[u16]) -> String {
         String::from_utf16_lossy(&value[..value.iter().position(|c| *c == 0).unwrap_or(value.len())])
+    }
+    fn extract_pnp(dev_id: &str) -> String {
+        if let Some(rest) = dev_id.split('#').nth(1) {
+            if !rest.is_empty() && !rest.eq_ignore_ascii_case("Default_Monitor") {
+                return rest.to_owned();
+            }
+        }
+        String::new()
+    }
+    fn is_generic_name(s: &str) -> bool {
+        let trimmed = s.trim();
+        trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("Generic PnP Monitor")
+            || trimmed.eq_ignore_ascii_case("Generic Non-PnP Monitor")
+            || trimmed == "通用即插即用监视器"
+            || trimmed == "通用非即插即用监视器"
     }
     unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
         let mut info = MONITORINFOEXW::default();
         info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
         if GetMonitorInfoW(monitor, &mut info.monitorInfo).as_bool() {
-            let device = text(&info.szDevice);
-            let number = device.trim_start_matches(r"\\.\DISPLAY").to_owned();
+            let device_name = text(&info.szDevice);
+            let number = device_name.trim_start_matches(r"\\.\DISPLAY").to_owned();
+            let r = info.monitorInfo.rcMonitor;
+            let resolution = format!("{} × {}", (r.right - r.left).max(0), (r.bottom - r.top).max(0));
             let primary = info.monitorInfo.dwFlags & 1 != 0;
+
+            let mut dd_friendly = DISPLAY_DEVICEW {
+                cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+                ..Default::default()
+            };
+            let edid_name = if EnumDisplayDevicesW(PCWSTR(info.szDevice.as_ptr()), 0, &mut dd_friendly, 0).as_bool() {
+                text(&dd_friendly.DeviceString)
+            } else {
+                String::new()
+            };
+            let mut dd_iface = DISPLAY_DEVICEW {
+                cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+                ..Default::default()
+            };
+            let pnp_code = if EnumDisplayDevicesW(
+                PCWSTR(info.szDevice.as_ptr()),
+                0,
+                &mut dd_iface,
+                EDD_GET_DEVICE_INTERFACE_NAME,
+            )
+            .as_bool()
+            {
+                let from_id = extract_pnp(&text(&dd_iface.DeviceID));
+                if !from_id.is_empty() {
+                    from_id
+                } else {
+                    extract_pnp(&text(&dd_friendly.DeviceID))
+                }
+            } else {
+                extract_pnp(&text(&dd_friendly.DeviceID))
+            };
             let out = &mut *(data.0 as *mut Vec<HMon>);
             out.push(HMon {
                 handle: monitor,
+                device_name,
                 label: format!("显示器 {}{}", number, if primary { " · 主屏" } else { "" }),
+                edid_name,
+                pnp_code,
+                resolution,
+                primary,
             });
         }
         BOOL(1)
@@ -1355,33 +1473,109 @@ fn probe_win() -> (Vec<MonitorInfo>, Option<String>) {
         let _ = EnumDisplayMonitors(None, None, Some(collect), LPARAM(&mut hmons as *mut Vec<HMon> as isize));
     }
 
-    let mut list = Vec::new();
-    let mut note: Option<String> = None;
-    let mut slot = 0usize;
+    let mut internal = probe_internal_panel(&rules_file);
+    let mut candidates: Vec<MonCandidate> = Vec::new();
+    let mut rule_slot = 0usize;
+
     for hmon in &hmons {
         let mut count = 0u32;
-        if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon.handle, &mut count) }.is_err() || count == 0 {
+        let has_pm = unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon.handle, &mut count) }.is_ok() && count > 0;
+        if !has_pm {
+            let hw_tag = if !is_generic_name(&hmon.edid_name) {
+                hmon.edid_name.clone()
+            } else if !hmon.pnp_code.is_empty() {
+                hmon.pnp_code.clone()
+            } else {
+                hmon.edid_name.clone()
+            };
+            let raw_label = if hw_tag.is_empty() {
+                hmon.label.clone()
+            } else {
+                format!("{} · {}", hmon.label, hw_tag)
+            };
+            let matched_rule = find_matching_rule(&rules_file, rule_slot, &raw_label);
+            let display_label = matched_rule
+                .filter(|r| !r.custom_name.trim().is_empty())
+                .map(|r| r.custom_name.trim().to_owned())
+                .unwrap_or_else(|| raw_label.clone());
+            candidates.push(MonCandidate {
+                device_name: hmon.device_name.clone(),
+                pm_index: 0,
+                resolution: hmon.resolution.clone(),
+                primary: hmon.primary,
+                raw_label,
+                desc: String::new(),
+                edid_name: hmon.edid_name.clone(),
+                bright_ok: false,
+                min: 0,
+                cur: 100,
+                max: 100,
+                brightness_vcp: VCP_LUMINANCE,
+                contrast: None,
+                volume: None,
+                input: None,
+                display_label,
+                hidden: matched_rule.is_some_and(|r| r.hidden),
+            });
+            rule_slot += 1;
             continue;
         }
         let mut handles = vec![PHYSICAL_MONITOR::default(); count as usize];
         if unsafe { GetPhysicalMonitorsFromHMONITOR(hmon.handle, &mut handles) }.is_err() {
-            continue;
-        }
-        for pm in &handles {
-            let raw = pm.szPhysicalMonitorDescription;
-            let desc = text(&raw);
-            let raw_label = if desc.is_empty() {
+            let raw_label = if hmon.pnp_code.is_empty() {
                 hmon.label.clone()
             } else {
-                format!("{} · {}", hmon.label, desc)
+                format!("{} · {}", hmon.label, hmon.pnp_code)
+            };
+            let matched_rule = find_matching_rule(&rules_file, rule_slot, &raw_label);
+            let display_label = matched_rule
+                .filter(|r| !r.custom_name.trim().is_empty())
+                .map(|r| r.custom_name.trim().to_owned())
+                .unwrap_or_else(|| raw_label.clone());
+            candidates.push(MonCandidate {
+                device_name: hmon.device_name.clone(),
+                pm_index: 0,
+                resolution: hmon.resolution.clone(),
+                primary: hmon.primary,
+                raw_label,
+                desc: String::new(),
+                edid_name: hmon.edid_name.clone(),
+                bright_ok: false,
+                min: 0,
+                cur: 100,
+                max: 100,
+                brightness_vcp: VCP_LUMINANCE,
+                contrast: None,
+                volume: None,
+                input: None,
+                display_label,
+                hidden: matched_rule.is_some_and(|r| r.hidden),
+            });
+            rule_slot += 1;
+            continue;
+        }
+
+        for (pm_index, pm) in handles.iter().enumerate() {
+            let raw_desc = pm.szPhysicalMonitorDescription;
+            let desc = text(&raw_desc);
+            let hw_tag = if !is_generic_name(&desc) {
+                desc.clone()
+            } else if !is_generic_name(&hmon.edid_name) {
+                hmon.edid_name.clone()
+            } else if !hmon.pnp_code.is_empty() {
+                hmon.pnp_code.clone()
+            } else if !desc.is_empty() {
+                desc.clone()
+            } else {
+                hmon.edid_name.clone()
+            };
+            let raw_label = if hw_tag.is_empty() {
+                hmon.label.clone()
+            } else {
+                format!("{} · {}", hmon.label, hw_tag)
             };
 
-            let matched_rule = find_matching_rule(&rules_file, slot, &raw_label);
-            if matched_rule.is_some_and(|r| r.hidden) {
-                slot += 1;
-                continue;
-            }
-
+            let matched_rule = find_matching_rule(&rules_file, rule_slot, &raw_label);
             let h_raw = pm.hPhysicalMonitor.0 as isize;
             let mut brightness_vcp = matched_rule
                 .and_then(|r| r.brightness_vcp)
@@ -1394,22 +1588,30 @@ fn probe_win() -> (Vec<MonitorInfo>, Option<String>) {
             }
 
             let (mut min, mut cur, mut max) = (0u32, 0u32, 0u32);
-            let mut bright_ok = unsafe {
-                GetMonitorBrightness(pm.hPhysicalMonitor, &mut min, &mut cur, &mut max) != 0
-            } && max > min;
-
-            if !bright_ok {
-                if let Some((v_cur, v_min, v_max)) = read_vcp_feature(h_raw, brightness_vcp) {
-                    if v_max > v_min {
-                        min = v_min as u32;
-                        cur = v_cur as u32;
-                        max = v_max as u32;
-                        bright_ok = true;
+            let mut bright_ok = false;
+            for attempt in 0..3 {
+                if attempt > 0 {
+                    std::thread::sleep(Duration::from_millis(12));
+                }
+                bright_ok = unsafe {
+                    GetMonitorBrightness(pm.hPhysicalMonitor, &mut min, &mut cur, &mut max) != 0
+                } && max > min;
+                if !bright_ok {
+                    if let Some((v_cur, v_min, v_max)) = read_vcp_feature(h_raw, brightness_vcp) {
+                        if v_max > v_min {
+                            min = v_min as u32;
+                            cur = v_cur as u32;
+                            max = v_max as u32;
+                            bright_ok = true;
+                        }
                     }
+                }
+                if bright_ok {
+                    break;
                 }
             }
 
-            if bright_ok {
+            let (contrast, volume, input) = if bright_ok {
                 if let Some(rule) = matched_rule {
                     if let Some(r_min) = rule.min {
                         min = r_min;
@@ -1421,13 +1623,6 @@ fn probe_win() -> (Vec<MonitorInfo>, Option<String>) {
                     }
                     cur = cur.clamp(min, max);
                 }
-
-                let display_label = matched_rule
-                    .filter(|r| !r.custom_name.trim().is_empty())
-                    .map(|r| r.custom_name.trim().to_owned())
-                    .unwrap_or_else(|| raw_label.clone());
-
-                // 读取扩展 VCP：对比度 0x12、音量 0x62、输入源 0x60
                 let contrast = {
                     let (mut c_min, mut c_cur, mut c_max) = (0u32, 0u32, 0u32);
                     let hl_ok = unsafe {
@@ -1441,32 +1636,120 @@ fn probe_win() -> (Vec<MonitorInfo>, Option<String>) {
                 };
                 let volume = read_vcp_feature(h_raw, VCP_AUDIO_VOLUME);
                 let input = read_vcp_feature(h_raw, VCP_INPUT_SOURCE).map(|(c, _, _)| c);
+                (contrast, volume, input)
+            } else {
+                min = 0;
+                cur = 100;
+                max = 100;
+                (None, None, None)
+            };
 
-                list.push(MonitorInfo {
-                    slot,
-                    label: display_label,
-                    raw_label,
-                    cur,
-                    min,
-                    max,
-                    brightness_vcp,
-                    contrast,
-                    volume,
-                    input,
-                });
-                slot += 1;
-            }
+            let display_label = matched_rule
+                .filter(|r| !r.custom_name.trim().is_empty())
+                .map(|r| r.custom_name.trim().to_owned())
+                .unwrap_or_else(|| raw_label.clone());
+
+            candidates.push(MonCandidate {
+                device_name: hmon.device_name.clone(),
+                pm_index,
+                resolution: hmon.resolution.clone(),
+                primary: hmon.primary,
+                raw_label,
+                desc,
+                edid_name: hmon.edid_name.clone(),
+                bright_ok,
+                min,
+                cur,
+                max,
+                brightness_vcp,
+                contrast,
+                volume,
+                input,
+                display_label,
+                hidden: matched_rule.is_some_and(|r| r.hidden),
+            });
+            rule_slot += 1;
         }
         unsafe {
             let _ = DestroyPhysicalMonitors(&handles);
         }
     }
-    if let Some(internal) = probe_internal_panel(&rules_file) {
-        list.insert(0, internal);
+
+    // 将笔记本内置 WMI 面板与对应的 Windows HMONITOR 关联去重，避免同一块内置屏出现两条记录。
+    let merged_internal_idx = internal.as_mut().and_then(|int_info| {
+        let is_internal_hint = |c: &MonCandidate| {
+            let dl = c.desc.to_ascii_lowercase();
+            let el = c.edid_name.to_ascii_lowercase();
+            dl.contains("internal") || el.contains("internal") || c.desc.contains("内置") || c.edid_name.contains("内置")
+        };
+        let picked = if candidates.len() == 1 {
+            Some(0usize)
+        } else {
+            candidates
+                .iter()
+                .position(|c| !c.bright_ok && is_internal_hint(c))
+                .or_else(|| candidates.iter().position(|c| !c.bright_ok && c.primary))
+                .or_else(|| candidates.iter().position(|c| is_internal_hint(c)))
+                .or_else(|| {
+                    let non_ddc: Vec<usize> = candidates
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, c)| (!c.bright_ok).then_some(i))
+                        .collect();
+                    (non_ddc.len() == 1).then(|| non_ddc[0])
+                })
+        };
+        if let Some(idx) = picked {
+            let c = &candidates[idx];
+            int_info.device_name = c.device_name.clone();
+            int_info.pm_index = c.pm_index;
+            int_info.resolution = c.resolution.clone();
+            int_info.primary = c.primary;
+        }
+        picked
+    });
+
+    let mut list = Vec::new();
+    let mut slot = 0usize;
+    for (idx, c) in candidates.into_iter().enumerate() {
+        if merged_internal_idx == Some(idx) || c.hidden {
+            continue;
+        }
+        list.push(MonitorInfo {
+            slot,
+            label: c.display_label,
+            raw_label: c.raw_label,
+            device_name: c.device_name,
+            pm_index: c.pm_index,
+            resolution: c.resolution,
+            primary: c.primary,
+            transport: if c.bright_ok {
+                MonitorTransport::DdcCi
+            } else {
+                MonitorTransport::DisplayOnly
+            },
+            cur: c.cur,
+            min: c.min,
+            max: c.max,
+            brightness_vcp: c.brightness_vcp,
+            contrast: c.contrast,
+            volume: c.volume,
+            input: c.input,
+        });
+        slot += 1;
     }
-    if list.is_empty() {
-        note = Some("没有读到可调亮度的屏幕：外接屏需在 OSD 开启 DDC/CI，台式机如未接支持 DDC 的显示器也无法读写亮度。".to_owned());
+
+    if let Some(int_info) = internal {
+        list.insert(0, int_info);
     }
+
+    let note = if list.is_empty() {
+        Some("未检测到可识别的显示设备。".to_owned())
+    } else if !list.iter().any(|m| m.controllable()) {
+        Some("已检测到显示设备，但均未开启 DDC/CI（外接屏请在 OSD 菜单中打开 DDC/CI 后点击「刷新设备」）。".to_owned())
+    } else {
+        None
+    };
     (list, note)
 }
 
@@ -1481,24 +1764,47 @@ fn write_vcp_win(slot: usize, code: u8, value: u16) {
         }
         return;
     }
+    let target_meta = list_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|m| m.slot == slot)
+        .map(|m| (m.device_name.clone(), m.pm_index, m.min, m.max, m.controllable()));
+    let Some((target_device, target_pm_idx, min_r, max_r, controllable)) = target_meta else {
+        return;
+    };
+    if !controllable {
+        return;
+    }
+
     use windows::Win32::Devices::Display::{
-        DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
+        DestroyPhysicalMonitors, GetNumberOfPhysicalMonitorsFromHMONITOR,
         GetPhysicalMonitorsFromHMONITOR, SetMonitorBrightness, PHYSICAL_MONITOR,
     };
     use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
-    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW};
 
+    fn text(value: &[u16]) -> String {
+        String::from_utf16_lossy(&value[..value.iter().position(|c| *c == 0).unwrap_or(value.len())])
+    }
     unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
-        let out = &mut *(data.0 as *mut Vec<HMONITOR>);
-        out.push(monitor);
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        let dev = if GetMonitorInfoW(monitor, &mut info.monitorInfo).as_bool() {
+            text(&info.szDevice)
+        } else {
+            String::new()
+        };
+        let out = &mut *(data.0 as *mut Vec<(HMONITOR, String)>);
+        out.push((monitor, dev));
         BOOL(1)
     }
-    let mut hmons: Vec<HMONITOR> = Vec::new();
+    let mut hmons: Vec<(HMONITOR, String)> = Vec::new();
     unsafe {
-        let _ = EnumDisplayMonitors(None, None, Some(collect), LPARAM(&mut hmons as *mut Vec<HMONITOR> as isize));
+        let _ = EnumDisplayMonitors(None, None, Some(collect), LPARAM(&mut hmons as *mut Vec<(HMONITOR, String)> as isize));
     }
-    let mut index = 0usize;
-    for hmon in hmons {
+    let mut fallback_idx = 0usize;
+    for (hmon, dev) in hmons {
         let mut count = 0u32;
         if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count) }.is_err() || count == 0 {
             continue;
@@ -1507,39 +1813,45 @@ fn write_vcp_win(slot: usize, code: u8, value: u16) {
         if unsafe { GetPhysicalMonitorsFromHMONITOR(hmon, &mut handles) }.is_err() {
             continue;
         }
-        for pm in &handles {
-            let h_raw = pm.hPhysicalMonitor.0 as isize;
-            let (mut min, mut cur, mut max) = (0u32, 0u32, 0u32);
-            let ok = unsafe { GetMonitorBrightness(pm.hPhysicalMonitor, &mut min, &mut cur, &mut max) != 0 }
-                && max > min
-                || read_vcp_feature(h_raw, VCP_LUMINANCE).is_some_and(|(_, vmin, vmax)| vmax > vmin);
-            if ok {
-                if index == slot {
-                    if code == VCP_LUMINANCE && max > min {
-                        let target = (value as u32).clamp(min, max);
-                        unsafe {
-                            if SetMonitorBrightness(pm.hPhysicalMonitor, target) == 0 {
-                                let _ = SetVCPFeature(h_raw, code, target);
-                            }
-                        }
-                    } else if code == VCP_CONTRAST {
-                        unsafe {
-                            if SetMonitorContrast(h_raw, value as u32) == 0 {
-                                let _ = SetVCPFeature(h_raw, code, value as u32);
-                            }
-                        }
-                    } else {
-                        unsafe {
-                            let _ = SetVCPFeature(h_raw, code, value as u32);
-                        }
-                    }
-                    unsafe {
-                        let _ = DestroyPhysicalMonitors(&handles);
-                    }
-                    return;
-                }
-                index += 1;
+        let target_pm = if !target_device.is_empty() {
+            if dev == target_device {
+                handles.get(target_pm_idx)
+            } else {
+                None
             }
+        } else {
+            let matched = handles.iter().enumerate().find_map(|(i, pm)| {
+                let is_hit = fallback_idx + i == slot;
+                is_hit.then_some(pm)
+            });
+            fallback_idx += handles.len();
+            matched
+        };
+
+        if let Some(pm) = target_pm {
+            let h_raw = pm.hPhysicalMonitor.0 as isize;
+            if code == VCP_LUMINANCE && max_r > min_r {
+                let target = (value as u32).clamp(min_r, max_r);
+                unsafe {
+                    if SetMonitorBrightness(pm.hPhysicalMonitor, target) == 0 {
+                        let _ = SetVCPFeature(h_raw, code, target);
+                    }
+                }
+            } else if code == VCP_CONTRAST {
+                unsafe {
+                    if SetMonitorContrast(h_raw, value as u32) == 0 {
+                        let _ = SetVCPFeature(h_raw, code, value as u32);
+                    }
+                }
+            } else {
+                unsafe {
+                    let _ = SetVCPFeature(h_raw, code, value as u32);
+                }
+            }
+            unsafe {
+                let _ = DestroyPhysicalMonitors(&handles);
+            }
+            return;
         }
         unsafe {
             let _ = DestroyPhysicalMonitors(&handles);

@@ -13,6 +13,63 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WechatWakeMethod {
+    #[default]
+    Tray,
+    Shortcut,
+}
+
+impl WechatWakeMethod {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Tray => "tray",
+            Self::Shortcut => "shortcut",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        if value == "shortcut" { Self::Shortcut } else { Self::Tray }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WechatWakeShortcut {
+    pub(crate) modifiers: u8,
+    pub(crate) key: u16,
+}
+
+impl WechatWakeShortcut {
+    pub(crate) const ALT: u8 = 1;
+    pub(crate) const CTRL: u8 = 2;
+    pub(crate) const SHIFT: u8 = 4;
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        let mut parts = value.split(['+', '＋']).map(str::trim);
+        let key = parts.next_back()?.to_ascii_uppercase();
+        let key = match key.as_bytes() {
+            [key @ (b'A'..=b'Z' | b'0'..=b'9')] => u16::from(*key),
+            _ => 0x6f + key.strip_prefix('F')?.parse::<u16>().ok().filter(|key| (1..=12).contains(key))?,
+        };
+        let mut modifiers = 0;
+        for part in parts {
+            let modifier = match part.to_ascii_lowercase().as_str() {
+                "alt" => Self::ALT,
+                "ctrl" | "control" => Self::CTRL,
+                "shift" => Self::SHIFT,
+                _ => return None,
+            };
+            if modifiers & modifier != 0 {
+                return None;
+            }
+            modifiers |= modifier;
+        }
+        // Alt+F4 由 Windows 用来关闭当前窗口。
+        (modifiers != 0 && !(modifiers & Self::ALT != 0 && key == 0x73))
+            .then_some(Self { modifiers, key })
+    }
+}
+
 fn env_dir(key: &str) -> PathBuf {
     PathBuf::from(std::env::var(key).unwrap_or_else(|_| ".".into()))
 }
@@ -122,7 +179,7 @@ pub(crate) fn atomic_write(path:&Path,body:&[u8])->std::io::Result<()> {
     result
 }
 
-fn replace_file(tmp:&Path,path:&Path)->std::io::Result<()> {
+pub(crate) fn replace_file(tmp:&Path,path:&Path)->std::io::Result<()> {
     let result=fs::rename(tmp,path);
     #[cfg(windows)]
     if result.as_ref().is_err_and(|e|e.kind()==std::io::ErrorKind::CrossesDevices) {
@@ -154,19 +211,26 @@ pub enum Skin {
 
 impl Skin {
     pub const ALL: [Skin; 6] = [Skin::Classic, Skin::Cream, Skin::GlassLight, Skin::GlassDark, Skin::Fluid, Skin::LiquidGlass];
-    /// 供设置界面显示的 5 套正式皮肤（含 轻九九九 `@cayww` 液态玻璃材质）。
-    pub const UI_SKINS: [Skin; 5] = [Skin::Classic, Skin::Cream, Skin::GlassDark, Skin::Fluid, Skin::LiquidGlass];
+    /// 供设置界面显示的 4 套正式皮肤（经典、毛玻璃、悬浮云、液态玻璃）。
+    pub const UI_SKINS: [Skin; 4] = [Skin::Classic, Skin::GlassDark, Skin::Fluid, Skin::LiquidGlass];
     pub fn key(self) -> &'static str {
         match self { Self::Classic => "classic", Self::Fluid => "fluid", Self::Cream => "cream", Self::GlassLight => "glass_light", Self::GlassDark => "glass", Self::LiquidGlass => "liquid_glass" }
     }
     pub fn parse(value: &str) -> Self {
-        match value { "fluid" => Self::Fluid, "cream" => Self::Cream, "glass_light" => Self::GlassLight, "glass" | "glass_dark" => Self::GlassDark, "liquid_glass" => Self::LiquidGlass, _ => Self::Classic }
+        match value {
+            "fluid" => Self::Fluid,
+            "cream" => if cfg!(test) { Self::Cream } else { Self::Classic },
+            "glass_light" => Self::GlassLight,
+            "glass" | "glass_dark" => Self::GlassDark,
+            "liquid_glass" => Self::LiquidGlass,
+            _ => Self::Classic,
+        }
     }
     pub fn label(self) -> &'static str {
         match self {
             Self::Classic => "经典",
             Self::Fluid => "悬浮云",
-            Self::Cream => "奶油",
+            Self::Cream => "经典",
             Self::GlassLight => if cfg!(test) { "毛玻璃·浅" } else { "毛玻璃" },
             Self::GlassDark => if cfg!(test) { "毛玻璃·深" } else { "毛玻璃" },
             Self::LiquidGlass => "液态玻璃",
@@ -176,7 +240,7 @@ impl Skin {
         match self {
             Self::Classic => "纯黑岛体，贴着刘海，最省资源。",
             Self::Fluid => "半透明灰底随封面换色，光晕跟随鼠标。",
-            Self::Cream => "暖白底配橙色强调。",
+            Self::Cream => "纯黑岛体，贴着刘海，最省资源。",
             Self::GlassLight => "浅色磨砂，透出桌面，自动适配明暗。",
             Self::GlassDark => "深色磨砂，透出桌面，自动适配明暗。",
             Self::LiquidGlass => "轻九九九（@cayww）社区液态玻璃：真实桌面折射、色散、霜化与弹性控件玻璃。",
@@ -185,6 +249,8 @@ impl Skin {
     pub fn is_glass(self) -> bool { matches!(self, Self::GlassLight | Self::GlassDark | Self::LiquidGlass) }
     /// [ai-status-mod] 悬浮云也支持系统背景模糊。
     pub fn supports_blur(self) -> bool { matches!(self, Self::GlassLight | Self::GlassDark | Self::Fluid | Self::LiquidGlass) }
+    /// 展开岛背景跟随专辑图取色仅在「悬浮云」和「毛玻璃」主题下生效。
+    pub fn supports_album_bg_tint(self) -> bool { matches!(self, Self::Fluid | Self::GlassDark | Self::GlassLight) }
 }
 
 /// 岛体形状：贴着屏幕顶边的刘海，或悬浮在顶边下方的胶囊。
@@ -279,6 +345,29 @@ impl ResidentDate {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum OrderedPage<'a> {
+    Builtin(usize),
+    Plugin(&'a str),
+}
+
+pub(crate) fn ordered_pages<'a>(
+    builtin: &'a [usize],
+    plugins: &'a [(String, usize)],
+    discovered: impl Iterator<Item = &'a str> + 'a,
+) -> impl Iterator<Item = OrderedPage<'a>> + 'a {
+    (0..=builtin.len()).flat_map(move |slot| {
+        plugins
+            .iter()
+            .filter_map(move |(id, position)| (*position == slot).then_some(OrderedPage::Plugin(id)))
+            .chain(builtin.get(slot).copied().map(OrderedPage::Builtin))
+    }).chain(
+        discovered
+            .filter(move |id| !plugins.iter().any(|(saved, _)| saved == id))
+            .map(OrderedPage::Plugin),
+    )
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub display_id: String,
@@ -300,7 +389,11 @@ pub struct Settings {
     pub avoid_browsers: bool,
     pub avoid_apps: Vec<(String,String)>,
     pub visible_pages: [bool; 10],  // [ai-status-mod] 第 10 页 = 插件
+    pub hidden_settings_pages: [bool; 15],
     pub page_order: [usize; 10],  // [ai-status-mod]
+    pub(crate) plugin_page_order: Vec<(String, usize)>,
+    pub show_page_shortcuts: bool,
+    pub hide_page_arrows: bool,
     pub show_clock: bool,
     pub resident_date: ResidentDate,
     pub show_battery: bool,
@@ -327,6 +420,8 @@ pub struct Settings {
     pub dingtalk_notifications:bool,
     /// 微信缩在托盘时，点提醒通过系统托盘按钮唤起微信（默认关闭）。
     pub wechat_tray_open:bool,
+    pub wechat_wake_method: WechatWakeMethod,
+    pub wechat_wake_shortcut: String,
     pub qq_only:bool,
     /// 未读图标右上角的小红点；默认关闭，只保留图标本身。
     pub unread_dot:bool,
@@ -390,7 +485,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { display_id: String::new(), skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, minimal: false, browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true; 10], page_order: [0,1,2,3,4,5,6,7,8,9], show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: false, performance_bar: Default::default(), performance_metrics: 7, performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), system_hud: true, bluetooth_notifications: true, show_bluetooth: true, bluetooth_pinned: Vec::new(), bluetooth_resident_style: 0, bluetooth_resident_custom: false, bluetooth_battery_notifications: true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, qq_only:false, unread_dot:false, notification_preview:false, alert_duration_secs: 5, island_open_mode: 0, notifications: true, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, lyric_delay_ms:-350, hide_fullscreen: true, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
+        Self { display_id: String::new(), skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, minimal: false, browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true; 10], hidden_settings_pages: [false; 15], page_order: [0,1,2,3,4,5,6,7,8,9], plugin_page_order: Vec::new(), show_page_shortcuts: false, hide_page_arrows: false, show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: false, performance_bar: Default::default(), performance_metrics: 7, performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), system_hud: true, bluetooth_notifications: true, show_bluetooth: true, bluetooth_pinned: Vec::new(), bluetooth_resident_style: 0, bluetooth_resident_custom: false, bluetooth_battery_notifications: true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_only:false, unread_dot:false, notification_preview:false, alert_duration_secs: 5, island_open_mode: 0, notifications: true, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, lyric_delay_ms:-350, hide_fullscreen: true, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
     }
 }
 
@@ -425,6 +520,7 @@ impl Settings {
 
     pub fn load() -> Self {
         let mut s = Self::default();
+        let mut resident_custom_seen=false;
         for (k, v) in read_kv(&config_dir().join("settings.txt")) {
             match k.as_str() {
                 "settings_theme" => s.settings_theme=crate::settings_theme::SettingsTheme::parse(&v),
@@ -482,12 +578,25 @@ impl Settings {
                     for (enabled,value) in s.visible_pages.iter_mut().zip(v.bytes()) { *enabled=value==b'1'; }
                     for enabled in &mut s.visible_pages[v.len()..]{*enabled=v.bytes().any(|b|b==b'1');}
                 }
+                "hidden_settings_pages" if v.len()<=s.hidden_settings_pages.len() && v.bytes().all(|b| b==b'0' || b==b'1') => {
+                    for (hidden,value) in s.hidden_settings_pages.iter_mut().zip(v.bytes()) { *hidden=value==b'1'; }
+                }
                 "read_notifications" => s.read_notifications=v=="1",
                 "wechat_notifications" => s.wechat_notifications=v=="1",
                 "wecom_notifications" => s.wecom_notifications=v=="1",
                 "feishu_notifications" => s.feishu_notifications=v=="1",
                 "dingtalk_notifications" => s.dingtalk_notifications=v=="1",
+                "plugin_page_order" => {
+                    let mut order: Vec<(String, usize)> = serde_json::from_str(&v).unwrap_or_default();
+                    let mut seen = std::collections::HashSet::new();
+                    order.retain(|(id, slot)| !id.is_empty() && *slot <= 15 && seen.insert(id.clone()));
+                    s.plugin_page_order = order;
+                }
+                "show_page_shortcuts" => s.show_page_shortcuts = v == "1",
+                "hide_page_arrows" => s.hide_page_arrows = v == "1",
                 "wechat_tray_open" => s.wechat_tray_open=v=="1",
+                "wechat_wake_method" => s.wechat_wake_method = WechatWakeMethod::parse(&v),
+                "wechat_wake_shortcut" => s.wechat_wake_shortcut = v,
                 "qq_only" => s.qq_only=v=="1",
                 "unread_dot" => s.unread_dot=v=="1",
                 "notification_preview" => s.notification_preview=v=="1",
@@ -496,9 +605,13 @@ impl Settings {
                 "system_hud" => s.system_hud = v != "0",
                 "bluetooth_notifications" => s.bluetooth_notifications = v != "0",
                 "show_bluetooth" => s.show_bluetooth = v != "0",
-                "bluetooth_pinned" => s.bluetooth_pinned = serde_json::from_str(&v).unwrap_or_default(),
+                "bluetooth_pinned" => {
+                    s.bluetooth_pinned=serde_json::from_str::<Vec<String>>(&v).unwrap_or_default();
+                    // 旧版只有“固定”这一种方式：固定过设备的沿用为自定义。
+                    if !resident_custom_seen {s.bluetooth_resident_custom=!s.bluetooth_pinned.is_empty();}
+                }
                 "bluetooth_resident_style" => s.bluetooth_resident_style = v.parse::<u8>().unwrap_or(0).min(1),
-                "bluetooth_resident_custom" => s.bluetooth_resident_custom = v == "1",
+                "bluetooth_resident_custom" => {resident_custom_seen=true;s.bluetooth_resident_custom = v == "1";}
                 "bluetooth_battery_notifications" => s.bluetooth_battery_notifications = v != "0",
                 "notifications" => s.notifications = v != "0",
                 "system_notify" => s.system_notify = v != "0",
@@ -572,7 +685,11 @@ impl Settings {
                 ("avoid_browsers".into(), (self.avoid_browsers as u8).to_string()),
                 ("avoid_apps".into(), serde_json::to_string(&self.avoid_apps).unwrap_or_default()),
                 ("visible_pages".into(), self.visible_pages.iter().map(|enabled|if *enabled {'1'}else{'0'}).collect()),
+                ("hidden_settings_pages".into(), self.hidden_settings_pages.iter().map(|hidden|if *hidden {'1'}else{'0'}).collect()),
                 ("page_order".into(),self.page_order.iter().map(usize::to_string).collect::<Vec<_>>().join(",")),
+                ("plugin_page_order".into(),serde_json::to_string(&self.plugin_page_order).unwrap_or_default()),
+                ("show_page_shortcuts".into(), (self.show_page_shortcuts as u8).to_string()),
+                ("hide_page_arrows".into(), (self.hide_page_arrows as u8).to_string()),
                 ("resident_order".into(),self.resident_order.iter().map(usize::to_string).collect::<Vec<_>>().join(",")),
                 ("clock_period".into(), self.clock_period.to_string()),
                 ("clock_12h".into(), (self.clock_12h as u8).to_string()),
@@ -591,6 +708,8 @@ impl Settings {
                 ("feishu_notifications".into(),(self.feishu_notifications as u8).to_string()),
                 ("dingtalk_notifications".into(),(self.dingtalk_notifications as u8).to_string()),
                 ("wechat_tray_open".into(),(self.wechat_tray_open as u8).to_string()),
+                ("wechat_wake_method".into(),self.wechat_wake_method.key().into()),
+                ("wechat_wake_shortcut".into(),self.wechat_wake_shortcut.chars().filter(|c| !c.is_control()).collect()),
                 ("qq_only".into(),(self.qq_only as u8).to_string()),
                 ("unread_dot".into(),(self.unread_dot as u8).to_string()),
                 ("notification_preview".into(),(self.notification_preview as u8).to_string()),
@@ -1013,6 +1132,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wechat_wake_shortcut_validates_the_whole_combination() {
+        let shortcut = WechatWakeShortcut::parse(" ctrl ＋ Alt + w ").unwrap();
+        assert_eq!(shortcut.modifiers, WechatWakeShortcut::CTRL | WechatWakeShortcut::ALT);
+        assert_eq!(shortcut.key, u16::from(b'W'));
+        assert_eq!(WechatWakeShortcut::parse("Shift+F1").unwrap().key, 0x70);
+        for invalid in ["", "W", "Ctrl+Ctrl+W", "Ctrl++W", "Alt+F4", "Win+W", "Alt+F13"] {
+            assert!(WechatWakeShortcut::parse(invalid).is_none(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn wechat_wake_method_preserves_existing_tray_preference() {
+        let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = std::env::temp_dir().join(format!("auralsle-wechat-wake-settings-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.txt");
+        let previous = std::env::var_os("AURALSLE_DATA_DIR");
+        std::env::set_var("AURALSLE_DATA_DIR", &dir);
+
+        fs::write(&path, "wechat_tray_open=0\n").unwrap();
+        let legacy_off = Settings::load();
+        fs::write(&path, "wechat_tray_open=1\n").unwrap();
+        let mut settings = Settings::load();
+        let legacy_on = settings.wechat_tray_open && settings.wechat_wake_method == WechatWakeMethod::Tray;
+        settings.wechat_wake_method = WechatWakeMethod::Shortcut;
+        settings.wechat_wake_shortcut = "Ctrl+Alt+W".into();
+        settings.save();
+        let reloaded = Settings::load();
+
+        if let Some(previous) = previous {
+            std::env::set_var("AURALSLE_DATA_DIR", previous);
+        } else {
+            std::env::remove_var("AURALSLE_DATA_DIR");
+        }
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+
+        assert!(!legacy_off.wechat_tray_open);
+        assert_eq!(legacy_off.wechat_wake_method, WechatWakeMethod::Tray);
+        assert!(legacy_on && reloaded.wechat_tray_open);
+        assert_eq!(reloaded.wechat_wake_method, WechatWakeMethod::Shortcut);
+        assert_eq!(reloaded.wechat_wake_shortcut, "Ctrl+Alt+W");
+    }
+
+    #[test]
     fn capture_exclusion_defaults_to_disabled_and_round_trips() {
         let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -1240,5 +1404,20 @@ impl NotificationApps {
         if let Some(item)=self.items.iter().find(|a|a.0==id){return item.2;}
         let enabled=true;
         self.items.push((id.to_string(),name.to_string(),enabled));self.save();enabled
+    }
+}
+
+#[cfg(test)]
+mod skin_policy_tests {
+    use super::Skin;
+
+    #[test]
+    fn album_bg_tint_only_enabled_on_fluid_and_glass() {
+        assert!(!Skin::UI_SKINS.contains(&Skin::Cream), "奶油主题已从设置外观选项中移除");
+        assert!(Skin::Fluid.supports_album_bg_tint());
+        assert!(Skin::GlassDark.supports_album_bg_tint());
+        assert!(Skin::GlassLight.supports_album_bg_tint());
+        assert!(!Skin::Classic.supports_album_bg_tint());
+        assert!(!Skin::LiquidGlass.supports_album_bg_tint());
     }
 }

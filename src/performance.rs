@@ -17,7 +17,7 @@ impl Metric {
         Self::Download, Self::Upload, Self::Read, Self::Write,
     ];
     pub(crate) const RATE_PAIRS: [[Self; 2]; 2] = [
-        [Self::Download, Self::Upload],
+        [Self::Upload, Self::Download],
         [Self::Read, Self::Write],
     ];
     pub(crate) fn label(self) -> &'static str {
@@ -94,7 +94,7 @@ impl BarStyle {
             Self::Gauges => 146.,
             Self::Pulse => 78.,
             Self::Cores => 104.,
-            Self::Network => 88.,
+            Self::Network => 66.,
             Self::Dashboard => 308.,
         }
     }
@@ -123,7 +123,7 @@ impl BarStyle {
         match self {
             Self::Gauges => "CPU、显卡、内存",
             Self::Pulse => "占用率与负载曲线",
-            Self::Network => "下载与上传速度",
+            Self::Network => "上传与下载速度",
             Self::Dashboard => "负载、网速与磁盘",
             Self::Custom => "勾选想看的指标",
             Self::Cores => "每个逻辑处理器一列灯",

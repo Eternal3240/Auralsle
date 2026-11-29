@@ -102,7 +102,7 @@ fn control_glass(p : vec2<f32>, hit : ControlHit, mat : f32, light : vec2<f32>, 
     var col = tap5(bp, -normal * k * chroma, optics.blur * 0.80 + k * 1.2);
     let lum = dot(col, LUMA);
     col *= 1.0 + mix(0.045, -0.035, smoothstep(0.42, 0.88, lum));
-    col = mix(col, vec3<f32>(0.30), smoothstep(0.48, 0.96, dot(edge_bg, LUMA)) * 0.16 * mat);
+    col = mix(col, vec3<f32>(0.95, 0.96, 0.98), mat * 0.16);
     col = col * 1.010 + vec3<f32>(0.004, 0.006, 0.010);
     col = mix(col, col * 0.58 + vec3<f32>(0.010, 0.014, 0.020), (1.0 - mat) * 0.70);
     let top = 1.0 - smoothstep(0.0, max(hs.y * 2.0, 1.0), local.y + hs.y);
@@ -147,13 +147,15 @@ fn material(i : MaterialIn) -> vec4<f32> {
         smoothstep(3.0, 48.0, pointer_distance)
     ) + vec2<f32>(1e-6));
 
-    // 展开和收起都按宿主平滑后的速度增强折射。
+    // 展开和收起都按宿主平滑后的速度增强折射；极窄收起态胶囊按短边收敛折射带宽与色散，防止文字下方拉出彩虹竖条花屏。
     let morph = max(param(6u), 0.0) * clamp(frame.motion.z, 0.0, 1.0);
-    let band = max(param(3u) * ppp, 1.0) * (1.0 + morph * 0.08);
+    let short_axis = min(frame.body.z, frame.body.w);
+    let pill_cap = clamp(short_axis / (96.0 * ppp), 0.24, 1.0);
+    let band = max(param(3u) * ppp * pill_cap, 1.0) * (1.0 + morph * 0.08);
     let t = clamp(-distance / band, 0.0, 1.0);
     let k = pow(1.0 - pow(t, 0.30), 2.0);
-    let strength = optics.refraction * (1.0 + morph * 0.15);
-    let chroma = optics.dispersion * corner_weight(local, half_size, radius);
+    let strength = optics.refraction * pill_cap * (1.0 + morph * 0.15);
+    let chroma = optics.dispersion * pill_cap * corner_weight(local, half_size, radius);
     var col = tap5(p - normal * k * strength, -normal * k * chroma, optics.blur + k * 1.6);
     col = col * 1.004 + vec3<f32>(0.002, 0.003, 0.006);
     let top = 1.0 - smoothstep(0.0, max(frame.body.w, 1.0), p.y - frame.body.y);
@@ -162,9 +164,7 @@ fn material(i : MaterialIn) -> vec4<f32> {
     let lum = dot(col, LUMA);
     col *= 1.0 + mix(0.045, -0.035, smoothstep(0.42, 0.88, lum));
     col = mix(col, col * 0.58 + vec3<f32>(0.010, 0.014, 0.020), (1.0 - mat) * 0.70);
-    col = mix(col, vec3<f32>(0.96, 0.97, 1.0), mat * 0.02);
-    let scrim = smoothstep(0.48, 0.96, dot(edge_bg, LUMA)) * 0.16 * mat;
-    col = mix(col, vec3<f32>(0.30), scrim);
+    col = mix(col, vec3<f32>(0.95, 0.96, 0.98), mat * 0.18);
     col = mix(vec3<f32>(dot(col, LUMA)), col, 1.06);
 
     // 倒角暗带与青绿色导光，迎光侧和背光侧各有一层高光。

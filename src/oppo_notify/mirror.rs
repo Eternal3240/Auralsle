@@ -32,6 +32,7 @@ pub enum MirrorEventKind {
     /// 手机端已消除某条镜像通知（来自 O+ Connect `*_main.log` 的 `receiveNotificationDelete`）
     Dismissed {
         key: String,
+        uuid: Option<String>,
         pkg_name: String,
     },
     /// 手机端断开连接或清空了全部镜像通知
@@ -288,6 +289,8 @@ fn run(
     let mut main_watcher: Option<(PathBuf, Watcher)> =
         main_log_path().map(|p| (p.clone(), Watcher::new(p)));
     let mut seen: HashMap<String, Instant> = HashMap::new();
+    let mut pending_uuid: Option<String> = None;
+    let mut android_to_uuid: HashMap<String, String> = HashMap::new();
     let mut last_setting_poll = Instant::now();
 
     while !stop.load(Ordering::Relaxed) {
@@ -306,17 +309,36 @@ fn run(
         }
         if let Some((_, ref mut mw)) = main_watcher {
             for line in mw.drain_matching(|l| l.contains("[notification_sync]")) {
+                if let Some(uuid) = parse_uuid_log_line(&line) {
+                    pending_uuid = Some(uuid);
+                    continue;
+                }
+                if let Some(android_key) = parse_handle_key_log_line(&line) {
+                    if let Some(uuid) = pending_uuid.take() {
+                        if android_to_uuid.len() >= 512 {
+                            android_to_uuid.clear();
+                        }
+                        android_to_uuid.insert(android_key, uuid);
+                    }
+                    continue;
+                }
                 match parse_dismiss_log_line(&line) {
-                    Some(MirrorEventKind::Dismissed { key, pkg_name }) => {
+                    Some(MirrorEventKind::Dismissed { key, pkg_name, .. }) => {
+                        let uuid = android_to_uuid.remove(key.trim());
                         seen.remove(&format!("key:{}", key.trim()));
+                        if let Some(ref u) = uuid {
+                            seen.remove(&format!("key:{}", u.trim()));
+                        }
                         send(
                             &tx,
                             ui_ctx.as_ref(),
-                            MirrorEventKind::Dismissed { key, pkg_name },
+                            MirrorEventKind::Dismissed { key, uuid, pkg_name },
                         );
                     }
                     Some(MirrorEventKind::ClearedAll) => {
                         seen.clear();
+                        pending_uuid = None;
+                        android_to_uuid.clear();
                         send(&tx, ui_ctx.as_ref(), MirrorEventKind::ClearedAll);
                     }
                     _ => {}
@@ -445,6 +467,26 @@ fn extract_pkg_from_android_key(raw_key: &str) -> Option<String> {
     None
 }
 
+pub fn parse_uuid_log_line(line: &str) -> Option<String> {
+    if !line.contains("[notification_sync]") {
+        return None;
+    }
+    const MARKER: &str = "notification uuid ";
+    let idx = line.find(MARKER)?;
+    let uuid = line[idx + MARKER.len()..].trim();
+    (!uuid.is_empty()).then(|| uuid.to_owned())
+}
+
+pub fn parse_handle_key_log_line(line: &str) -> Option<String> {
+    if !line.contains("[notification_sync]") {
+        return None;
+    }
+    const MARKER: &str = "handleNotificationObj key: ";
+    let idx = line.find(MARKER)?;
+    let raw_key = line[idx + MARKER.len()..].trim();
+    (!raw_key.is_empty()).then(|| raw_key.to_owned())
+}
+
 pub fn parse_dismiss_log_line(line: &str) -> Option<MirrorEventKind> {
     if !line.contains("[notification_sync]") {
         return None;
@@ -464,6 +506,7 @@ pub fn parse_dismiss_log_line(line: &str) -> Option<MirrorEventKind> {
     }
     Some(MirrorEventKind::Dismissed {
         key: raw_key.to_owned(),
+        uuid: None,
         pkg_name,
     })
 }
@@ -651,12 +694,20 @@ mod tests {
     fn parses_main_log_dismiss_and_clear_all_and_picks_latest_main_log() {
         let single = "2026-11-24 09:50:12.111 [INFO] [notification_sync]  receiveNotificationDelete key = 0|com.tencent.mm|-1001613992|null|10682";
         match parse_dismiss_log_line(single) {
-            Some(MirrorEventKind::Dismissed { key, pkg_name }) => {
+            Some(MirrorEventKind::Dismissed { key, pkg_name, .. }) => {
                 assert_eq!(key, "0|com.tencent.mm|-1001613992|null|10682");
                 assert_eq!(pkg_name, "com.tencent.mm");
             }
             other => panic!("expected Dismissed, got {other:?}"),
         }
+        assert_eq!(
+            parse_uuid_log_line("[17.20.3][info] 2026-11-27 15:03:31.663 - [notification_sync] notification uuid c27f6b7c-fb1a-4a2b-bcf9-54a80a83d56b").as_deref(),
+            Some("c27f6b7c-fb1a-4a2b-bcf9-54a80a83d56b"),
+        );
+        assert_eq!(
+            parse_handle_key_log_line("[17.20.3][info] 2026-11-27 15:03:31.663 - [notification_sync] handleNotificationObj key: 999|com.ss.android.ugc.aweme|1400933673|null|99910739").as_deref(),
+            Some("999|com.ss.android.ugc.aweme|1400933673|null|99910739"),
+        );
 
         let summary = "2026-11-24 09:51:00.000 [notification_sync]  receiveNotificationDelete key = 0|com.max.xiaoheihe|0|0|com.max.xiaoheihe|g:Aggregate_AlertingSection|10410|extra";
         match parse_dismiss_log_line(summary) {

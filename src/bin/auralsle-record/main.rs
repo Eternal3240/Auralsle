@@ -454,6 +454,7 @@ fn main() {
             backdrop: None,
             glass_blur: false,
             opaque_surface: false,
+            ..Default::default()
         };
 
         let mut vp = egui::ViewportInfo::default();

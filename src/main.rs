@@ -44,7 +44,7 @@ struct Shell {
     system_ready: bool,
     #[cfg(windows)]
     system_rx: std::sync::mpsc::Receiver<auralsle::system::Observation>,
-    fullscreen: Option<auralsle::display_layout::Bounds>,
+    fullscreen: Vec<auralsle::display_layout::Bounds>,
     input_state:auralsle::input::Monitor,
     #[cfg(windows)]
     input_keys:Option<auralsle::input::Shortcuts>,
@@ -61,6 +61,10 @@ struct Shell {
     tray_opening:Option<(app::Unread,std::sync::mpsc::Receiver<Result<messenger::Target,OpenError>>)>,
     #[cfg(windows)]
     hidden: bool,
+    /// 从「全屏/最大化隐藏」恢复显示时的揭示进度（0=完全隐藏，1=完全显示），
+    /// 用贝塞尔缓动驱动，让岛平滑地「长出来」而非生硬闪现。
+    #[cfg(windows)]
+    reveal: f32,
     /// 毛玻璃皮肤的背景亮度采样（仅毛玻璃皮肤运行）。
     #[cfg(windows)]
     backdrop: Option<auralsle::backdrop::Sampler>,
@@ -478,7 +482,7 @@ impl Shell {
             system_state,
             #[cfg(windows)] system_ready:false,
             #[cfg(windows)] system_rx,
-            fullscreen:None,
+            fullscreen:Vec::new(),
             input_state:auralsle::input::Monitor::new(initial_input),
             #[cfg(windows)] input_keys:auralsle::input::Shortcuts::start(),
             #[cfg(windows)] incoming,
@@ -487,6 +491,7 @@ impl Shell {
             #[cfg(windows)] opening_messenger:None,
             #[cfg(windows)] tray_opening:None,
             #[cfg(windows)] hidden:false,
+            #[cfg(windows)] reveal:1.0,
             #[cfg(windows)] backdrop:None,
             #[cfg(windows)]
             native,
@@ -803,15 +808,23 @@ impl eframe::App for Shell {
                 }
                 self.system_state=new;
                 self.system_ready=true;
-                self.fullscreen=observation.fullscreen;
+                self.fullscreen=observation.fullscreen_monitors;
             }
-            let island_bounds = auralsle::display_layout::selected(&self.app.displays, &self.app.settings.display_id).map(|d| d.bounds);
-            let fs_on_island = auralsle::display_layout::hide_for_fullscreen(true, self.fullscreen, island_bounds);
+            // 任何软件全屏都隐藏灵动岛，回到桌面（无全屏窗口）才恢复显示，与岛所在屏幕无关。
+            let fs_anywhere = auralsle::display_layout::hide_for_fullscreen_monitors(true, &self.fullscreen, None);
             let temp_avoid_cfg = auralsle::auralsle_ai_status::config::get();
-            self.app.sync_fullscreen_avoid(fs_on_island, temp_avoid_cfg.temp_avoid_fullscreen);
-            let keep_visible_temp_avoid = fs_on_island && (self.app.is_temp_avoiding() || self.app.fullscreen_avoid_dismissed);
+            self.app.sync_fullscreen_avoid(fs_anywhere, temp_avoid_cfg.temp_avoid_fullscreen);
+            let keep_visible_temp_avoid = fs_anywhere && (self.app.is_temp_avoiding() || self.app.fullscreen_avoid_dismissed);
             self.hidden = !keep_visible_temp_avoid
-                && auralsle::display_layout::hide_for_fullscreen(self.app.settings.hide_fullscreen, self.fullscreen, island_bounds);
+                && auralsle::display_layout::hide_for_fullscreen_monitors(self.app.settings.hide_fullscreen, &self.fullscreen, None);
+            // 揭示动画：隐藏/恢复都用指数逼近（先快后慢，视觉等同贝塞尔 ease-out），帧率无关。
+            // 收起 rate=16（约 0.2s，柔和明显）；展开 rate=12（约 0.3s，更从容）。
+            {
+                let dt = ctx.input(|i| i.stable_dt).min(0.05);
+                let target = if self.hidden { 0.0 } else { 1.0 };
+                let rate = if self.hidden { 16.0 } else { 12.0 };
+                self.reveal = auralsle::anim::approach(self.reveal, target, rate, dt);
+            }
             // 毛玻璃：在岛体左右两侧和画布底边（都在窗口区域之外）取样，估计岛背后的明暗。
             if self.app.settings.skin.supports_blur()
                 && !self.hidden
@@ -1128,18 +1141,36 @@ impl eframe::App for Shell {
             }
             let r = |r: egui::Rect| (r.left(), r.top(), r.width(), r.height());
             // 保留主窗口的事件循环，避免全屏隐藏后设置窗口无法关闭或重新打开。
-            let region=if self.hidden {(0.0,0.0,0.0,0.0)} else {r(out.region)};
-            let hit=if self.hidden {(0.0,0.0,0.0,0.0)} else {r(out.hit)};
-            let glass = if self.hidden || self.material.is_some() { None } else { out.glass.as_deref() };
+            // 揭示动画：region/hit 以中心为锚点按 `reveal`（0..1）缩放，从隐藏恢复时平滑展开，隐藏时收缩。
+            let scale_center = |rect: egui::Rect, k: f32| -> (f32, f32, f32, f32) {
+                let (x, y, w, h) = (rect.left(), rect.top(), rect.width(), rect.height());
+                let (cx, cy) = (x + w * 0.5, y + h * 0.5);
+                let (nw, nh) = (w * k, h * k);
+                (cx - nw * 0.5, cy - nh * 0.5, nw, nh)
+            };
+            let reveal = self.reveal.clamp(0.0, 1.0);
+            // 揭示接近完成时直接呈现完整区域；接近完全隐藏时归零，避免残影。
+            let shown = !self.hidden && reveal > 0.01;
+            // 收起与展开都走同一套中心缩放：隐藏时按 reveal（1→0）平滑收缩，不再瞬间归零。
+            let region = if reveal < 0.995 {
+                scale_center(out.region, reveal)
+            } else {
+                r(out.region)
+            };
+            let hit = if !shown { (0.0, 0.0, 0.0, 0.0) } else { r(out.hit) };
+            // 揭示过渡尚未结束时持续重绘，保证动画流畅。
+            let revealing = (!self.hidden && reveal < 0.995) || (self.hidden && reveal > 0.005);
+            if revealing { ctx.request_repaint(); }
+            let glass = if !shown || self.material.is_some() { None } else { out.glass.as_deref() };
             let ppp = ctx.pixels_per_point();
-            native.update(region, hit, if self.hidden{None}else{out.notice_hit.map(r)},if self.hidden{None}else{out.file_drop_zone.map(r)}, glass, ppp, out.editing, !self.hidden && out.expanded);
-            let pill_hover = (!self.hidden && !out.expanded
+            native.update(region, hit, if shown{out.notice_hit.map(r)}else{None}, if shown{out.file_drop_zone.map(r)}else{None}, glass, ppp, out.editing, shown && out.expanded);
+            let pill_hover = (shown && !out.expanded
                 && self.app.settings.island_shape == auralsle::model::IslandShape::Pill)
                 .then_some(out.hit);
-            let outside_hover_cursor = env.desktop_cursor.filter(|_| !self.hidden && out.watch_outside_hover);
+            let outside_hover_cursor = env.desktop_cursor.filter(|_| shown && out.watch_outside_hover);
             native.watch_outside_hover(pill_hover, outside_hover_cursor, ppp, self.app.settings.dock);
-            native.set_page_scroll_area(out.page_scroll_area.filter(|_| !self.hidden && out.expanded), ppp);
-            if !self.hidden && self.app.settings.dock == auralsle::model::Dock::Top {
+            native.set_page_scroll_area(out.page_scroll_area.filter(|_| shown && out.expanded), ppp);
+            if shown && self.app.settings.dock == auralsle::model::Dock::Top {
                 let on_top = self.app.settings.avoids_top_bar() && self.app.settings.top_bar_on_top;
                 if let Some(display) = auralsle::display_layout::selected(&self.app.displays, &self.app.settings.display_id)
                     .filter(|_| on_top || out.top_bar_notice.is_some())
@@ -1376,7 +1407,7 @@ impl eframe::App for Shell {
             ctx.request_repaint();
         }
         auralsle::frame_watch::end_frame();
-        #[cfg(windows)] let repaint_after=if self.hidden{Duration::from_secs(1)}else{out.repaint_after};
+        #[cfg(windows)] let repaint_after=if self.hidden && self.reveal <= 0.005 {Duration::from_secs(1)}else{out.repaint_after};
         #[cfg(not(windows))] let repaint_after=out.repaint_after;
         let fast_island_tx = !self.hidden && self.app.is_fast_transitioning();
         let combo_busy = auralsle::combo_active(ctx);

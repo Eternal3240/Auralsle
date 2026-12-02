@@ -42,14 +42,14 @@ pub struct Snapshot {
 pub struct Observation {
     pub system: Snapshot,
     pub input: Option<crate::input::State>,
-    pub fullscreen: Option<crate::display_layout::Bounds>,
+    pub fullscreen_monitors: Vec<crate::display_layout::Bounds>,
 }
 
 /// 跨进程输入法查询和 COM 状态采样留在后台，只在状态改变时唤醒界面。
 pub fn observe(ctx:eframe::egui::Context,initial:Snapshot,input:Option<crate::input::State>)->Receiver<Observation> {
     let(tx,rx)=mpsc::sync_channel(1);
     std::thread::Builder::new().name("auralsle-system".into()).spawn(move||{
-        let mut current=Observation{system:initial,input,fullscreen:None};
+        let mut current=Observation{system:initial,input,fullscreen_monitors:Vec::new()};
         let mut delivered=None;
         let mut sampled=crate::poll_clock::PollClock::default();
         let mut input_at=sampled;
@@ -60,7 +60,7 @@ pub fn observe(ctx:eframe::egui::Context,initial:Snapshot,input:Option<crate::in
                 current.input=crate::input::State::read();input_at=crate::poll_clock::PollClock::now();
             }
             if sampled.ready(std::time::Duration::from_millis(500)){
-                current.system=Snapshot::read();current.fullscreen=fullscreen();sampled=crate::poll_clock::PollClock::now();
+                current.system=Snapshot::read();current.fullscreen_monitors=fullscreen_monitors();sampled=crate::poll_clock::PollClock::now();
             }
             if delivered.as_ref()!=Some(&current) {
                 match tx.try_send(current.clone()) {
@@ -247,6 +247,17 @@ unsafe fn covering_monitor(hwnd: HWND) -> Option<crate::display_layout::Bounds> 
     if !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
         return None;
     }
+    // DWM 遮挡（cloaked）：最小化到任务栏的 UWP、隐藏的桌面等窗口可能仍报 Visible，须按遮挡排除。
+    let mut cloaked = 0u32;
+    let _ = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
+        hwnd,
+        windows::Win32::Graphics::Dwm::DWMWA_CLOAKED,
+        (&mut cloaked as *mut u32).cast(),
+        4,
+    );
+    if cloaked != 0 {
+        return None;
+    }
     let mut r = RECT::default();
     if GetWindowRect(hwnd, &mut r).is_err() {
         return None;
@@ -258,62 +269,16 @@ unsafe fn covering_monitor(hwnd: HWND) -> Option<crate::display_layout::Bounds> 
     if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
         return None;
     }
-    let covers = r.left <= info.rcMonitor.left
+    // 覆盖整块屏幕（全屏/无边框），或处于「最大化」状态，都视为遮挡、隐藏灵动岛。
+    let covers_monitor = r.left <= info.rcMonitor.left
         && r.top <= info.rcMonitor.top
         && r.right >= info.rcMonitor.right
         && r.bottom >= info.rcMonitor.bottom;
-    // 任务栏自动隐藏时，普通最大化窗口的外框也可能覆盖整屏，但标题栏占掉了客户区顶部。
-    // 以客户区是否盖满整屏为准，不看样式位：有的游戏全屏时保留标题栏样式和最大化标志、
-    // 实际并不画标题栏，按样式位判断会把它们当成普通最大化（0.6.65 的无畏契约回归）。
-    if covers && IsZoomed(hwnd).as_bool() && !client_covers(hwnd, &info.rcMonitor) {
-        #[cfg(not(test))]
-        log_maximized_exclusion(hwnd, r, info.rcMonitor);
-        return None;
+    let maximized = IsZoomed(hwnd).as_bool();
+    if covers_monitor || maximized {
+        return Some(crate::display_layout::Bounds { left: info.rcMonitor.left, top: info.rcMonitor.top, right: info.rcMonitor.right, bottom: info.rcMonitor.bottom });
     }
-    covers.then_some(crate::display_layout::Bounds { left: info.rcMonitor.left, top: info.rcMonitor.top, right: info.rcMonitor.right, bottom: info.rcMonitor.bottom })
-}
-
-/// 客户区（不含标题栏和边框）是否盖满整块屏幕。
-unsafe fn client_covers(hwnd: HWND, monitor: &RECT) -> bool {
-    use windows::Win32::Foundation::POINT;
-    use windows::Win32::Graphics::Gdi::ClientToScreen;
-    let mut c = RECT::default();
-    if GetClientRect(hwnd, &mut c).is_err() {
-        return false;
-    }
-    let (mut tl, mut br) = (POINT { x: c.left, y: c.top }, POINT { x: c.right, y: c.bottom });
-    if !ClientToScreen(hwnd, &mut tl).as_bool() || !ClientToScreen(hwnd, &mut br).as_bool() {
-        return false;
-    }
-    tl.x <= monitor.left && tl.y <= monitor.top && br.x >= monitor.right && br.y >= monitor.bottom
-}
-
-/// 诊断：盖满屏幕却按普通最大化处理（不隐藏 AuraIsle）的窗口，每个窗口只记一次，便于核对用户反馈。
-#[cfg(not(test))]
-unsafe fn log_maximized_exclusion(hwnd: HWND, window: RECT, monitor: RECT) {
-    use std::sync::Mutex;
-    static LOGGED: Mutex<isize> = Mutex::new(0);
-    let mut logged = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
-    if *logged == hwnd.0 as isize {
-        return;
-    }
-    *logged = hwnd.0 as isize;
-    let mut cls = [0u16; 128];
-    let n = GetClassNameW(hwnd, &mut cls);
-    let mut c = RECT::default();
-    let _ = GetClientRect(hwnd, &mut c);
-    let line = format!(
-        "{} 普通最大化不隐藏：类名={} 样式=0x{:08x} 扩展=0x{:08x} 窗口={:?} 客户区={}×{} 屏幕={:?}",
-        chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
-        String::from_utf16_lossy(&cls[..n.max(0) as usize]),
-        GetWindowLongPtrW(hwnd, GWL_STYLE) as u32,
-        GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32,
-        (window.left, window.top, window.right, window.bottom),
-        c.right - c.left,
-        c.bottom - c.top,
-        (monitor.left, monitor.top, monitor.right, monitor.bottom)
-    );
-    crate::resources::append_log(&crate::model::config_dir().join("diagnostics"), "fullscreen.log", &line);
+    None
 }
 
 unsafe fn is_shell_surface(hwnd:HWND)->bool {
@@ -354,6 +319,38 @@ pub fn fullscreen() -> Option<crate::display_layout::Bounds> {
         *last = None;
         None
     }
+}
+
+/// 枚举所有可见的顶层窗口，收集所有"客户区盖满整块屏幕"的全屏窗口所覆盖的屏幕区域（去重）。
+///
+/// 与 `fullscreen()`（只看前台窗口）不同：这里遍历整张窗口列表，因此即使焦点暂时切到
+/// 弹窗、任务栏、其他屏幕的普通窗口，只要岛所在屏幕仍被某个可见全屏窗口覆盖，就持续返回
+/// 该屏幕，从而避免全屏期间岛"误恢复"闪现遮挡内容。回到桌面（无任何全屏窗口）时返回空。
+pub fn fullscreen_monitors() -> Vec<crate::display_layout::Bounds> {
+    use windows::Win32::Foundation::{BOOL, LPARAM};
+    struct Search { monitors: Vec<crate::display_layout::Bounds> }
+    unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> BOOL {
+        let search = &mut *(param.0 as *mut Search);
+        // 排除桌面/任务栏等 shell 表面，以及本进程自己的窗口：它们覆盖整屏也不能算全屏应用，
+        // 否则回到桌面时岛会被误判为「有全屏窗口」而永久隐藏。
+        if is_shell_surface(hwnd) {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid != 0 && pid == GetCurrentProcessId() {
+            return BOOL(1);
+        }
+        if let Some(bounds) = covering_monitor(hwnd) {
+            if !search.monitors.contains(&bounds) {
+                search.monitors.push(bounds);
+            }
+        }
+        BOOL(1)
+    }
+    let mut search = Search { monitors: Vec::new() };
+    unsafe { let _ = EnumWindows(Some(visit), LPARAM((&mut search as *mut Search) as isize)); }
+    search.monitors
 }
 
 #[cfg(test)]
@@ -404,8 +401,8 @@ mod fullscreen_follow_tests {
             cover();
             let fullscreen = covering_monitor(hwnd);
             DestroyWindow(hwnd).unwrap();
-            assert!(fullscreen.is_some(), "无边框全屏仍应隐藏 AuraIsle");
-            assert!(maximized.is_none(), "普通最大化即使盖满屏幕也应显示 AuraIsle");
+            assert!(fullscreen.is_some(), "无边框全屏应隐藏 AuraIsle");
+            assert!(maximized.is_some(), "普通最大化盖满屏幕也应隐藏 AuraIsle（需求：最大化即隐藏）");
         }
     }
 

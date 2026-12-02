@@ -531,6 +531,12 @@ pub fn hide_for_fullscreen(enabled:bool,fullscreen:Option<Bounds>,island:Option<
     enabled && fullscreen.is_some() && fullscreen==island
 }
 
+/// 任一屏幕存在可见全屏窗口即触发隐藏（不因焦点暂时切到弹窗、任务栏或其他屏幕而误恢复）。
+/// 规则：只要有任何软件全屏就隐藏灵动岛，回到桌面（无全屏窗口）才恢复显示。
+pub fn hide_for_fullscreen_monitors(enabled:bool,fullscreen_monitors:&[Bounds],_island:Option<Bounds>)->bool {
+    enabled && !fullscreen_monitors.is_empty()
+}
+
 #[cfg(test)]
 mod fullscreen_tests {
     use super::*;
@@ -547,5 +553,22 @@ mod fullscreen_tests {
         assert!(!hide_for_fullscreen(true,None,Some(primary)));
         assert!(!hide_for_fullscreen(true,None,None));
         assert!(!hide_for_fullscreen(true,Some(primary),None));
+    }
+
+    #[test]
+    fn any_fullscreen_monitor_hides_the_island(){
+        // 新语义：任何屏幕有全屏窗口都隐藏，无论岛在哪块屏幕。
+        let primary=Bounds{left:0,top:0,right:1920,bottom:1080};
+        let secondary=Bounds{left:1920,top:0,right:3840,bottom:1080};
+        // 副屏全屏，岛在主屏 → 仍隐藏。
+        assert!(hide_for_fullscreen_monitors(true,&[secondary],Some(primary)));
+        // 主屏全屏，岛在副屏 → 仍隐藏。
+        assert!(hide_for_fullscreen_monitors(true,&[primary],Some(secondary)));
+        // 无任何全屏 → 显示。
+        assert!(!hide_for_fullscreen_monitors(true,&[],Some(primary)));
+        // 开关关闭 → 显示。
+        assert!(!hide_for_fullscreen_monitors(false,&[primary],Some(primary)));
+        // 去重后的多屏全屏。
+        assert!(hide_for_fullscreen_monitors(true,&[primary,secondary],Some(primary)));
     }
 }

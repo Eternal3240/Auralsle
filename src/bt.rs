@@ -14,6 +14,8 @@ pub(crate) mod halo_component;
 mod halo_worker;
 #[cfg(windows)]
 mod usb_battery;
+#[cfg(all(windows, test))]
+pub(crate) use usb_battery::native_receiver_fixture;
 #[cfg(windows)]
 mod usb_battery_protocols;
 #[cfg(windows)]
@@ -23,6 +25,9 @@ mod usb_hid;
 /// 短词（pen、mic、band…）按整词匹配，避免 OpenRun 里的 pen 被认成触控笔。
 fn device_kind(name: &str, classic: bool, class: Option<u32>) -> DeviceKind {
     use DeviceKind::*;
+    if class.is_some_and(|class| if classic { (class >> 8) & 0x1f == 2 } else { class >> 6 == 1 }) {
+        return Phone;
+    }
     let name = name.to_lowercase();
     let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let word = |w: &str| words.contains(&w);
@@ -54,7 +59,6 @@ fn device_kind(name: &str, classic: bool, class: Option<u32>) -> DeviceKind {
             let minor = (class >> 2) & 0x3f;
             match (class >> 8) & 0x1f {
                 1 if minor == 7 => return Tablet,
-                2 => return Phone,
                 4 => return match minor { 4 => Mic, 5 | 7 | 10 => Speaker, _ => Headphones },
                 5 => return match ((class >> 6) & 3, (class >> 2) & 0xf) {
                     (1 | 3, _) => Keyboard, (2, _) => Mouse,
@@ -73,7 +77,6 @@ fn device_kind(name: &str, classic: bool, class: Option<u32>) -> DeviceKind {
                 (15, 5 | 7) => return Pen,
                 (15, 9) => return Trackpad,
                 (15, 10) => return Presenter,
-                (1, _) => return Phone,
                 (2, 7) => return Tablet,
                 (3, _) => return Watch,
                 (6, _) => return Remote,
@@ -86,7 +89,16 @@ fn device_kind(name: &str, classic: bool, class: Option<u32>) -> DeviceKind {
             }
         }
     }
-    if ["headphone", "headset", "耳机"].iter().any(|s| name.contains(s)) { Headphones } else { Other }
+    if any(&["headphone", "headset", "耳机"]) { return Headphones; }
+    // 手机互联端点可能没有蓝牙类别，例如 Windows 只上报「Xiaomi 15」。
+    let xiaomi_phone = matches!(words.as_slice(),
+        ["xiaomi" | "小米", model] | ["xiaomi" | "小米", model, "pro" | "ultra" | "lite"]
+            if model.len() == 2 && model.bytes().all(|byte| byte.is_ascii_digit()));
+    if xiaomi_phone || name.contains("iphone") || name.contains("手机") || word("smartphone") {
+        Phone
+    } else {
+        Other
+    }
 }
 
 /// 释放服务会唤醒后台线程并取消未完成的蓝牙读取。

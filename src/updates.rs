@@ -413,12 +413,17 @@ fn release_info(value: &serde_json::Value, current: &str) -> Result<Option<Relea
     let package = value["assets"].as_array().and_then(|assets| {
         [&aura_name, &legacy_name].into_iter().find_map(|name| {
             let expected = format!("{REPOSITORY}/releases/download/{tag}/{name}");
-            let asset = assets.iter().find(|asset| asset["name"] == *name)?;
+            let asset = assets.iter().find(|asset| {
+                asset["name"]
+                    .as_str()
+                    .is_some_and(|asset_name| asset_name.eq_ignore_ascii_case(name))
+            })?;
+            let url = asset["browser_download_url"].as_str()?;
             let hash = asset["digest"].as_str()?.strip_prefix("sha256:")?;
             let size = asset["size"].as_u64()?;
-            (asset["browser_download_url"].as_str()? == expected && size > 0 && size <= 200 * 1024 * 1024
+            (url.eq_ignore_ascii_case(&expected) && size > 0 && size <= 200 * 1024 * 1024
                 && hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit()))
-                .then(|| Package { url: expected, size, hash: hash.to_ascii_lowercase() })
+                .then(|| Package { url: url.to_owned(), size, hash: hash.to_ascii_lowercase() })
         })
     });
     Ok(Some(Release { page: format!("{REPOSITORY}/releases/tag/{tag}"), version: tag,
@@ -644,6 +649,10 @@ mod tests {
             "size":123,"digest":format!("sha256:{}", "a".repeat(64))}]);
         let parsed = release_info(&value, "0.6.39").unwrap().unwrap();
         assert!(parsed.package.is_some()); assert_eq!(parsed.notes, "更新说明");
+        let mut lowercase = value.clone();
+        lowercase["assets"][0]["name"] = serde_json::json!("auralsle-v0.6.40-windows-x64.zip");
+        lowercase["assets"][0]["browser_download_url"] = serde_json::json!(format!("{REPOSITORY}/releases/download/v0.6.40/auralsle-v0.6.40-windows-x64.zip"));
+        assert!(release_info(&lowercase, "0.6.39").unwrap().unwrap().package.is_some());
         for (field, bad) in [("name", serde_json::json!("source.zip")), ("browser_download_url", serde_json::json!("https://example.com/download.zip")),
             ("digest", serde_json::Value::Null), ("digest", serde_json::json!("sha256:bad")), ("size", serde_json::json!(0))] {
             let mut invalid = value.clone(); invalid["assets"][0][field] = bad;

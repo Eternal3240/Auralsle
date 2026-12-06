@@ -419,13 +419,42 @@ impl TextEdit<'_> {
     /// }
     /// # });
     /// ```
-    pub fn show(self, ui: &mut Ui) -> TextEditOutput {
+    pub fn show(mut self, ui: &mut Ui) -> TextEditOutput {
         let is_mutable = self.text.is_mutable();
         let frame = self.frame;
+        let is_password = self.password;
+        let is_multiline = self.multiline;
+        let custom_bg = self.background_color;
+        let hint_label = if frame {
+            self.hint_text.text().to_owned()
+        } else {
+            String::new()
+        };
+        let font_id_resolved = match &self.font_selection {
+            FontSelection::Default => FontSelection::Default.resolve(ui.style()),
+            FontSelection::FontId(id) => id.clone(),
+            FontSelection::Style(text_style) => text_style.resolve(ui.style()),
+        };
+        let font_size = font_id_resolved.size;
+        let predicted_id = self.id.unwrap_or_else(|| {
+            if let Some(id_salt) = self.id_salt {
+                ui.make_persistent_id(id_salt)
+            } else {
+                ui.next_auto_id()
+            }
+        });
+        let has_eye = frame && is_password && is_mutable;
+        if has_eye {
+            if bencho_lbi::is_password_shown(ui.ctx(), predicted_id) {
+                self.password = false;
+            }
+            self.margin.right = self.margin.right.saturating_add(22);
+        }
+        if frame && !hint_label.is_empty() {
+            self.hint_text = WidgetText::default();
+        }
+
         let where_to_put_background = ui.painter().add(Shape::Noop);
-        let background_color = self
-            .background_color
-            .unwrap_or(ui.visuals().extreme_bg_color);
         let margin = self.margin;
         let mut output = self.show_content(ui);
 
@@ -438,35 +467,34 @@ impl TextEdit<'_> {
         if frame {
             let visuals = ui.style().interact(&output.response);
             let frame_rect = outer_rect.expand(visuals.expansion);
-            let shape = if is_mutable {
-                if output.response.has_focus() {
-                    epaint::RectShape::new(
-                        frame_rect,
-                        visuals.corner_radius,
-                        background_color,
-                        ui.visuals().selection.stroke,
-                        StrokeKind::Inside,
-                    )
-                } else {
-                    epaint::RectShape::new(
-                        frame_rect,
-                        visuals.corner_radius,
-                        background_color,
-                        visuals.bg_stroke, // TODO(emilk): we want to show something here, or a text-edit field doesn't "pop".
-                        StrokeKind::Inside,
-                    )
-                }
+            let bg_fill = if is_mutable {
+                custom_bg.unwrap_or_else(|| {
+                    if ui.visuals().dark_mode {
+                        Color32::from_white_alpha(6)
+                    } else {
+                        Color32::from_black_alpha(4)
+                    }
+                })
             } else {
-                let visuals = &ui.style().visuals.widgets.inactive;
-                epaint::RectShape::stroke(
-                    frame_rect,
-                    visuals.corner_radius,
-                    visuals.bg_stroke, // TODO(emilk): we want to show something here, or a text-edit field doesn't "pop".
-                    StrokeKind::Inside,
-                )
+                Color32::TRANSPARENT
             };
-
-            ui.painter().set(where_to_put_background, shape);
+            ui.painter().set(
+                where_to_put_background,
+                epaint::RectShape::filled(frame_rect, visuals.corner_radius, bg_fill),
+            );
+            bencho_lbi::paint_and_handle(
+                ui,
+                output.response.id,
+                frame_rect,
+                margin,
+                visuals.corner_radius.nw as f32,
+                font_size,
+                &hint_label,
+                is_multiline,
+                output.response.has_focus(),
+                !output.galley.text().is_empty(),
+                has_eye,
+            );
         }
 
         output
@@ -746,9 +774,16 @@ impl TextEdit<'_> {
 
             if has_focus {
                 if let Some(cursor_range) = state.cursor.range(&galley) {
-                    let primary_cursor_rect =
+                    let mut primary_cursor_rect =
                         cursor_rect(&galley, &cursor_range.primary, row_height)
                             .translate(galley_pos.to_vec2());
+                    if text_clip_rect.width() >= 2.0 {
+                        let min_cx = text_clip_rect.left() + 0.9;
+                        let max_cx = (text_clip_rect.right() - 0.9).max(min_cx);
+                        let clamped_cx = primary_cursor_rect.center().x.clamp(min_cx, max_cx);
+                        let dx = clamped_cx - primary_cursor_rect.center().x;
+                        primary_cursor_rect = primary_cursor_rect.translate(vec2(dx, 0.0));
+                    }
 
                     if response.changed() || selection_changed {
                         // Scroll to keep primary cursor in view:
@@ -765,7 +800,9 @@ impl TextEdit<'_> {
                         // This is for two reasons:
                         // * Don't give the impression that the user can type into a window without focus
                         // * Don't repaint the ui because of a blinking cursor in an app that is not in focus
-                        let viewport_has_focus = ui.ctx().input(|i| i.focused);
+                        let viewport_has_focus = ui.ctx().input(|i| {
+                            i.focused || i.viewport().focused == Some(true)
+                        });
                         if viewport_has_focus {
                             text_selection::visuals::paint_text_cursor(
                                 ui,
@@ -1215,5 +1252,449 @@ fn check_for_mutating_key_press(
         }
 
         _ => None,
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Bencho LabelInput chrome for all framed egui::TextEdit widgets
+
+mod bencho_lbi {
+    use super::*;
+    use crate::emath::lerp;
+    use epaint::{PathShape, Pos2, Rect, Stroke, pos2, vec2};
+
+    #[derive(Clone, Copy, Debug)]
+    struct LbiState {
+        up_t: f32,
+        focus_t: f32,
+        was_focused: bool,
+        hop_start: f64,
+        show_password: bool,
+        last_t: f64,
+        initialized: bool,
+    }
+
+    impl Default for LbiState {
+        fn default() -> Self {
+            Self {
+                up_t: 0.0,
+                focus_t: 0.0,
+                was_focused: false,
+                hop_start: -10.0,
+                show_password: false,
+                last_t: 0.0,
+                initialized: false,
+            }
+        }
+    }
+
+    fn state_key(id: Id) -> Id {
+        id.with("bencho_lbi")
+    }
+
+    pub(super) fn is_password_shown(ctx: &Context, id: Id) -> bool {
+        ctx.data(|d| d.get_temp::<LbiState>(state_key(id)))
+            .is_some_and(|s| s.show_password)
+    }
+
+    fn cubic_bezier_ease(t: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        if t <= 0.0 {
+            return 0.0;
+        }
+        if t >= 1.0 {
+            return 1.0;
+        }
+        let sample_x = |u: f32| {
+            let inv = 1.0 - u;
+            3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u
+        };
+        let sample_dx = |u: f32| {
+            let inv = 1.0 - u;
+            3.0 * inv * inv * x1 + 6.0 * inv * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2)
+        };
+        let mut u = t;
+        for _ in 0..8 {
+            let err = sample_x(u) - t;
+            if err.abs() < 1e-4 {
+                break;
+            }
+            let d = sample_dx(u);
+            if d.abs() < 1e-5 {
+                break;
+            }
+            u = (u - err / d).clamp(0.0, 1.0);
+        }
+        let inv = 1.0 - u;
+        (3.0 * inv * inv * u * y1 + 3.0 * inv * u * u * y2 + u * u * u).clamp(0.0, 1.0)
+    }
+
+    fn mix_col(a: Color32, b: Color32, t: f32) -> Color32 {
+        let t = t.clamp(0.0, 1.0);
+        let ch = |ca: u8, cb: u8| -> u8 {
+            lerp(ca as f32..=cb as f32, t).round().clamp(0.0, 255.0) as u8
+        };
+        Color32::from_rgba_unmultiplied(ch(a.r(), b.r()), ch(a.g(), b.g()), ch(a.b(), b.b()), ch(a.a(), b.a()))
+    }
+
+    fn push_arc(pts: &mut Vec<Pos2>, center: Pos2, radius: f32, a0: f32, a1: f32, segs: usize) {
+        if radius <= 0.25 {
+            pts.push(center + vec2(a1.cos(), a1.sin()) * radius.max(0.0));
+            return;
+        }
+        for i in 0..=segs {
+            let t = i as f32 / segs as f32;
+            let a = lerp(a0..=a1, t);
+            pts.push(center + vec2(a.cos() * radius, a.sin() * radius));
+        }
+    }
+
+    fn hop_offset(elapsed: f32, idx: usize) -> f32 {
+        let local = elapsed - idx as f32 * 0.024;
+        if local <= 0.0 || local >= 0.460 {
+            return 0.0;
+        }
+        let u = local / 0.460;
+        if u < 0.38 {
+            -3.0 * cubic_bezier_ease(u / 0.38, 0.3, 0.7, 0.3, 1.0)
+        } else {
+            -3.0 * (1.0 - cubic_bezier_ease((u - 0.38) / 0.62, 0.3, 0.7, 0.3, 1.0))
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn paint_and_handle(
+        ui: &mut Ui,
+        id: Id,
+        frame_rect: Rect,
+        margin: Margin,
+        corner_hint: f32,
+        font_size: f32,
+        hint_label: &str,
+        is_multiline: bool,
+        focused: bool,
+        filled: bool,
+        has_eye: bool,
+    ) {
+        let ctx = ui.ctx().clone();
+        let instant = ctx.style().animation_time <= 0.0;
+        let now = ctx.input(|i| i.time);
+        let dark = ui.visuals().dark_mode;
+
+        let mut st = ctx
+            .data(|d| d.get_temp::<LbiState>(state_key(id)))
+            .unwrap_or_default();
+
+        let up = focused || filled;
+        let up_target = if up { 1.0 } else { 0.0 };
+        let focus_target = if focused { 1.0 } else { 0.0 };
+
+        if !st.initialized {
+            st.initialized = true;
+            st.up_t = up_target;
+            st.focus_t = focus_target;
+            st.was_focused = focused;
+            st.last_t = now;
+        }
+        let dt = if instant {
+            1.0
+        } else {
+            (now - st.last_t).clamp(0.0, 0.05) as f32
+        };
+        st.last_t = now;
+
+        if focused && !st.was_focused {
+            st.hop_start = now;
+        }
+        st.was_focused = focused;
+
+        if instant {
+            st.up_t = up_target;
+            st.focus_t = focus_target;
+        } else {
+            let step = dt / 0.42;
+            if (st.up_t - up_target).abs() <= step {
+                st.up_t = up_target;
+            } else {
+                st.up_t += if up_target > st.up_t { step } else { -step };
+            }
+            let fstep = dt / 0.22;
+            if (st.focus_t - focus_target).abs() <= fstep {
+                st.focus_t = focus_target;
+            } else {
+                st.focus_t += if focus_target > st.focus_t { fstep } else { -fstep };
+            }
+        }
+
+        let up_e = cubic_bezier_ease(st.up_t, 0.22, 1.0, 0.36, 1.0);
+        let focus_e = cubic_bezier_ease(st.focus_t, 0.22, 1.0, 0.36, 1.0);
+
+        let w = frame_rect.width().max(8.0);
+        let h = frame_rect.height().max(8.0);
+        let base_r = if corner_hint > 0.5 { corner_hint } else { 6.0 };
+        let r = base_r.clamp(0.0, (h * 0.5).min(12.0));
+        let inset = 0.75_f32;
+        let rad = (r - inset).max(0.0);
+
+        let rest_col = if dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 64)
+        } else {
+            Color32::from_rgba_unmultiplied(23, 24, 26, 68)
+        };
+        let filled_col = if dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 92)
+        } else {
+            Color32::from_rgba_unmultiplied(23, 24, 26, 94)
+        };
+        let focus_col = ui.visuals().selection.stroke.color;
+        let idle_stroke_col = if filled && !focused { filled_col } else { rest_col };
+        let stroke_col = mix_col(idle_stroke_col, focus_col, focus_e);
+        let stroke_w = lerp(1.0..=1.5, focus_e);
+        let stroke = Stroke::new(stroke_w, stroke_col);
+
+        let lx_offset = (margin.left as f32).max(r * 0.45 + 6.0).min((w * 0.35).max(8.0));
+        let lx = frame_rect.left() + lx_offset;
+        let right_edge_space: f32 = if has_eye { 26.0 } else { 8.0 };
+        let max_lift_w = (frame_rect.right() - right_edge_space.min(w * 0.25) - lx - 4.0).max(12.0);
+
+        // Measure lifted label width to size the notch on the top border edge
+        let has_label = !hint_label.is_empty() && w >= 42.0 && h >= 18.0;
+        let painter = ui
+            .painter()
+            .with_clip_rect(frame_rect.expand2(vec2(2.0, if has_label { 10.0 } else { 2.0 })));
+
+        if has_label {
+            let label_scale = lerp(1.0..=0.78, up_e);
+            let cur_font = epaint::FontId::proportional((font_size * label_scale).max(7.5));
+            let lifted_font = epaint::FontId::proportional((font_size * 0.78).max(7.5));
+            let full_lifted_w = ui.fonts(|f| {
+                f.layout_no_wrap(hint_label.to_owned(), lifted_font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            });
+            let notch_label_w = full_lifted_w.min(max_lift_w);
+            let x0 = (lx - 4.0).max(frame_rect.left() + (r * 0.6).min(10.0));
+            let x1 = (lx + notch_label_w + 4.0).min(frame_rect.right() - r - 4.0).max(x0 + 4.0);
+            let nm = (x0 + x1) * 0.5;
+            let open_half = ((x1 - x0) * 0.5) * up_e;
+            let gap_l = nm - open_half;
+            let gap_r = nm + open_half;
+
+            let top = frame_rect.top() + inset;
+            let bot = frame_rect.bottom() - inset;
+            let left = frame_rect.left() + inset;
+            let right = frame_rect.right() - inset;
+            let mid_x = frame_rect.center().x;
+
+            let mut path_r = Vec::with_capacity(28);
+            path_r.push(pos2(x1, top));
+            path_r.push(pos2(frame_rect.right() - r, top));
+            push_arc(
+                &mut path_r,
+                pos2(frame_rect.right() - r, frame_rect.top() + r),
+                rad,
+                -std::f32::consts::FRAC_PI_2,
+                0.0,
+                5,
+            );
+            path_r.push(pos2(right, frame_rect.bottom() - r));
+            push_arc(
+                &mut path_r,
+                pos2(frame_rect.right() - r, frame_rect.bottom() - r),
+                rad,
+                0.0,
+                std::f32::consts::FRAC_PI_2,
+                5,
+            );
+            path_r.push(pos2(mid_x, bot));
+
+            let mut path_l = Vec::with_capacity(28);
+            path_l.push(pos2(x0, top));
+            path_l.push(pos2(frame_rect.left() + r, top));
+            push_arc(
+                &mut path_l,
+                pos2(frame_rect.left() + r, frame_rect.top() + r),
+                rad,
+                -std::f32::consts::FRAC_PI_2,
+                -std::f32::consts::PI,
+                5,
+            );
+            path_l.push(pos2(left, frame_rect.bottom() - r));
+            push_arc(
+                &mut path_l,
+                pos2(frame_rect.left() + r, frame_rect.bottom() - r),
+                rad,
+                std::f32::consts::PI,
+                std::f32::consts::FRAC_PI_2,
+                5,
+            );
+            path_l.push(pos2(mid_x, bot));
+
+            painter.add(PathShape::line(path_r, stroke));
+            painter.add(PathShape::line(path_l, stroke));
+            if gap_l - x0 > 0.3 {
+                painter.line_segment([pos2(x0, top), pos2(gap_l, top)], stroke);
+            }
+            if x1 - gap_r > 0.3 {
+                painter.line_segment([pos2(gap_r, top), pos2(x1, top)], stroke);
+            }
+
+            // Label vertical lift & hop animation
+            let rest_y = if is_multiline {
+                frame_rect.top() + (margin.top as f32).max(4.0) + font_size * 0.55
+            } else {
+                frame_rect.center().y
+            };
+            let lifted_y = frame_rect.top() + inset;
+            let base_y = lerp(rest_y..=lifted_y, up_e);
+
+            let label_rest_col = if dark {
+                Color32::from_rgba_unmultiplied(210, 214, 224, 165)
+            } else {
+                Color32::from_rgba_unmultiplied(90, 94, 102, 185)
+            };
+            let label_up_col = if dark {
+                Color32::from_rgba_unmultiplied(230, 234, 242, 220)
+            } else {
+                Color32::from_rgba_unmultiplied(60, 64, 72, 225)
+            };
+            let base_label_col = mix_col(label_rest_col, label_up_col, up_e);
+            let label_col = mix_col(base_label_col, focus_col, focus_e);
+
+            let elapsed = if instant { 1.0 } else { (now - st.hop_start).max(0.0) as f32 };
+            let chars_count = hint_label.chars().count();
+            let animating_hop = !instant && focused && elapsed < 0.460 + chars_count as f32 * 0.024;
+            let avail_label_w = lerp(
+                (frame_rect.right() - right_edge_space - lx).max(16.0)..=max_lift_w,
+                up_e,
+            );
+            let label_clip = Rect::from_min_max(
+                pos2(lx - 2.0, frame_rect.top() - 10.0),
+                pos2((lx + avail_label_w + 4.0).min(frame_rect.right() - 4.0), frame_rect.bottom()),
+            );
+            let label_painter = painter.with_clip_rect(label_clip);
+
+            if animating_hop && chars_count <= 24 {
+                let mut cursor_x = lx;
+                let mut buf = [0u8; 4];
+                for (idx, ch) in hint_label.chars().enumerate() {
+                    let s = ch.encode_utf8(&mut buf);
+                    let galley = ui.fonts(|f| f.layout_no_wrap(s.to_owned(), cur_font.clone(), label_col));
+                    let ch_w = galley.size().x;
+                    let ch_h = galley.size().y;
+                    let dy = hop_offset(elapsed, idx);
+                    label_painter.galley(pos2(cursor_x, base_y - ch_h * 0.5 + dy), galley, label_col);
+                    cursor_x += ch_w;
+                    if cursor_x > label_clip.right() {
+                        break;
+                    }
+                }
+            } else {
+                let galley = ui.fonts(|f| f.layout_no_wrap(hint_label.to_owned(), cur_font, label_col));
+                let ch_h = galley.size().y;
+                label_painter.galley(pos2(lx, base_y - ch_h * 0.5), galley, label_col);
+            }
+        } else {
+            let mut pts = Vec::with_capacity(28);
+            let left = frame_rect.left() + inset;
+            let right = frame_rect.right() - inset;
+            let top = frame_rect.top() + inset;
+            let bot = frame_rect.bottom() - inset;
+            push_arc(
+                &mut pts,
+                pos2(frame_rect.left() + r, frame_rect.top() + r),
+                rad,
+                std::f32::consts::PI,
+                std::f32::consts::FRAC_PI_2 * 3.0,
+                5,
+            );
+            push_arc(
+                &mut pts,
+                pos2(frame_rect.right() - r, frame_rect.top() + r),
+                rad,
+                -std::f32::consts::FRAC_PI_2,
+                0.0,
+                5,
+            );
+            push_arc(
+                &mut pts,
+                pos2(frame_rect.right() - r, frame_rect.bottom() - r),
+                rad,
+                0.0,
+                std::f32::consts::FRAC_PI_2,
+                5,
+            );
+            push_arc(
+                &mut pts,
+                pos2(frame_rect.left() + r, frame_rect.bottom() - r),
+                rad,
+                std::f32::consts::FRAC_PI_2,
+                std::f32::consts::PI,
+                5,
+            );
+            let _ = (left, right, top, bot);
+            painter.add(PathShape::closed_line(pts, stroke));
+        }
+
+        // Password visibility eye button
+        if has_eye {
+            let eye_w = 22.0_f32.min(frame_rect.width() * 0.35);
+            let eye_rect = Rect::from_min_max(
+                pos2((frame_rect.right() - eye_w - 3.0).max(frame_rect.left()), frame_rect.top()),
+                pos2(frame_rect.right() - 2.0, frame_rect.bottom()),
+            );
+            let eye_resp = ui
+                .interact(eye_rect, id.with("bencho_lbi_eye"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if eye_resp.clicked() {
+                st.show_password = !st.show_password;
+                ctx.memory_mut(|m| m.request_focus(id));
+                ctx.request_repaint();
+            }
+            let hovered = eye_resp.hovered();
+            let eye_col = if hovered {
+                if dark { Color32::WHITE } else { Color32::BLACK }
+            } else if dark {
+                Color32::from_rgba_unmultiplied(200, 204, 214, 185)
+            } else {
+                Color32::from_rgba_unmultiplied(90, 94, 102, 195)
+            };
+            let ctr = eye_rect.center();
+            let ew = 6.2_f32;
+            let eh = 3.6_f32;
+            let mut top_arc = Vec::with_capacity(9);
+            let mut bot_arc = Vec::with_capacity(9);
+            for i in 0..=8 {
+                let u = -1.0 + 2.0 * (i as f32 / 8.0);
+                let x = ctr.x + u * ew;
+                let arc = (1.0 - u * u) * eh;
+                top_arc.push(pos2(x, ctr.y - arc));
+                bot_arc.push(pos2(x, ctr.y + arc));
+            }
+            let es = Stroke::new(1.3_f32, eye_col);
+            painter.add(PathShape::line(top_arc, es));
+            painter.add(PathShape::line(bot_arc, es));
+            painter.circle_filled(ctr, 1.55, eye_col);
+            if st.show_password {
+                painter.line_segment(
+                    [pos2(ctr.x - 5.2, ctr.y + 4.4), pos2(ctr.x + 5.2, ctr.y - 4.4)],
+                    Stroke::new(1.4_f32, eye_col),
+                );
+            }
+        }
+
+        let hop_running = has_label
+            && !instant
+            && focused
+            && (now - st.hop_start) < (0.460 + hint_label.chars().count().min(24) as f64 * 0.024);
+        let anim_running = !instant
+            && ((st.up_t - up_target).abs() > 0.002
+                || (st.focus_t - focus_target).abs() > 0.002
+                || hop_running);
+        if anim_running {
+            ctx.request_repaint();
+        }
+
+        ctx.data_mut(|d| d.insert_temp(state_key(id), st));
     }
 }

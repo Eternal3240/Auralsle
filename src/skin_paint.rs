@@ -42,6 +42,10 @@ pub const GLASS_LIGHT_READABLE: Palette = Palette { paper: [255, 255, 255], ink:
 pub const GLASS_DARK: Palette = Palette { paper: [0, 0, 0], ink: [255, 255, 255], accent: None, dark_alpha: 0.5, lift: 0.6, darken: 1.0, chip: 1.0, glass_chrome: false };
 /// 液态玻璃（对标 Wei-Zhang09/LiquidGlassUI 与 rdev/liquid-glass-react）：保留多色语义强调并把内层深黑底转换为冰晶白磨砂层。
 pub const LIQUID_GLASS: Palette = Palette { paper: [14, 16, 22], ink: [255, 255, 255], accent: None, dark_alpha: 0.22, lift: 0.48, darken: 1.0, chip: 1.0, glass_chrome: false };
+/// 曜光玻璃（DotIsle 5.2.x）：对齐悬浮云/毛玻璃的柔和深色磨砂对比度，避免发灰发白。
+pub const LUMEN: Palette = Palette { paper: [0, 0, 0], ink: [255, 255, 255], accent: None, dark_alpha: 0.40, lift: 0.65, darken: 1.0, chip: 1.0, glass_chrome: false };
+/// 亚克力（DotIsle 5.2.x）：Fluent 半透磨砂材质，保持饱满卡片层次与柔和明度对比。
+pub const ACRYLIC: Palette = Palette { paper: [0, 0, 0], ink: [255, 255, 255], accent: None, dark_alpha: 0.44, lift: 0.62, darken: 1.0, chip: 1.0, glass_chrome: false };
 /// 悬浮云：底板是随封面取色的半透明流体云，页面里按「黑底」画的按钮 / 剪贴板大背景自动转换为轻盈的半透明柔光磨砂玻璃，彻底消除突兀的大黑块。
 pub const FLUID: Palette = Palette { paper: [0, 0, 0], ink: [255, 255, 255], accent: None, dark_alpha: 0.24, lift: 0.72, darken: 1.0, chip: 1.0, glass_chrome: false };
 

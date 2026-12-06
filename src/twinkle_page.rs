@@ -690,7 +690,7 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui, displays: &mut Vec<crate::display
         for (idx, rule) in tw_cfg.schedules.iter_mut().enumerate() {
             settings_card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.checkbox(&mut rule.enabled, "");
+                    crate::extras::switch(ui, &mut rule.enabled);
                     react_bits_combo(
                         ui,
                         ("tw-sched-trig", idx),

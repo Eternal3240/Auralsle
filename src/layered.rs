@@ -11,6 +11,7 @@
 //!   但仍按原来的窗口区域与命中区接收点击、悬停和拖放（不透明度为 0 时系统不再命中）。
 //!   直接对岛仔窗口用 `UpdateLayeredWindow` 不行：翻转模型交换链的画面会盖过分层内容。
 
+use eframe::egui_wgpu::capture::ReadbackRegion;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -29,7 +30,7 @@ pub fn image_hash(size: [usize; 2], rgba: &[u8]) -> u64 {
 
 /// 画面自己在动（歌词滚动、动效）而没有用户输入时，两次读回的最小间隔：约 30 帧/秒。
 /// 每次读回都要 GPU 回传整帧、换通道再交给系统合成，2 倍缩放下每帧约 2ms，60 帧/秒会持续占掉十几个百分点的单核。
-pub const AMBIENT_READBACK: std::time::Duration = std::time::Duration::from_millis(33);
+pub const AMBIENT_READBACK: std::time::Duration = std::time::Duration::from_millis(16);
 
 /// 这一帧要不要请求下一次读回：`None` 立即请求；`Some(d)` 先等 d 再重绘、到时再请求（保证最后一帧不会漏掉）。
 /// 拖动、悬停、点击等有输入的帧保持满帧，跟手不打折扣。
@@ -172,6 +173,7 @@ pub struct Layered {
     old: HGDIOBJ,
     bits: *mut u8,
     size: (i32, i32),
+    origin: [i32; 2],
     last: Option<u64>,
 }
 
@@ -183,7 +185,7 @@ impl Layered {
             unsafe { let _ = DestroyWindow(display); }
             return Err(windows::core::Error::from_win32());
         }
-        Ok(Self { display, dc, bitmap: HBITMAP::default(), old: HGDIOBJ::default(), bits: std::ptr::null_mut(), size: (0, 0), last: None })
+        Ok(Self { display, dc, bitmap: HBITMAP::default(), old: HGDIOBJ::default(), bits: std::ptr::null_mut(), size: (0, 0), origin: [0, 0], last: None })
     }
 
     pub(crate) fn display(&self) -> HWND { self.display }
@@ -228,12 +230,29 @@ impl Layered {
     /// 把一帧（RGBA，已预乘）交给显示窗口。画面没变返回 Ok(false)；
     /// 尺寸与岛仔窗口当前大小不符（读回之后窗口又改了大小）时跳过，等下一帧。
     pub fn present(&mut self, owner: HWND, size: [usize; 2], rgba: &[u8]) -> windows::core::Result<bool> {
+        Ok(self.present_readback(owner, size, rgba, None)?.unwrap_or(false))
+    }
+
+    // None 表示画布尺寸不匹配，需要重取一帧；Some(false) 表示画面已是最新。
+    pub(crate) fn present_readback(&mut self, owner: HWND, size: [usize; 2], rgba: &[u8], region: Option<ReadbackRegion>) -> windows::core::Result<Option<bool>> {
         let (w, h) = (size[0] as i32, size[1] as i32);
         let mut rect = RECT::default();
         unsafe { GetWindowRect(owner, &mut rect)?; }
-        if (rect.right - rect.left, rect.bottom - rect.top) != (w, h) || rgba.len() != size[0] * size[1] * 4 { return Ok(false); }
+        let surface = [(rect.right - rect.left) as u32, (rect.bottom - rect.top) as u32];
+        let origin = if let Some(region) = region {
+            if surface != region.surface || (0..2).any(|axis|
+                region.origin[axis].saturating_add(region.size[axis]) > surface[axis]) {
+                return Ok(None);
+            }
+            region.origin.map(|axis| axis as i32)
+        } else if surface == [w as u32, h as u32] {
+            [0, 0]
+        } else {
+            return Ok(None);
+        };
+        if rgba.len() != size[0] * size[1] * 4 { return Ok(None); }
         let hash = image_hash(size, rgba);
-        if self.last == Some(hash) { return Ok(false); }
+        if self.last == Some(hash) && self.origin == origin { return Ok(Some(false)); }
         if !self.ensure_bitmap(w, h) { return Err(windows::core::Error::from_win32()); }
         unsafe {
             let dst = std::slice::from_raw_parts_mut(self.bits, rgba.len());
@@ -242,18 +261,20 @@ impl Layered {
             }
             let _ = GdiFlush();
             let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-            let (src, dst_pos, sz) = (POINT::default(), POINT { x: rect.left, y: rect.top }, SIZE { cx: w, cy: h });
+            let dst_pos = POINT { x: rect.left + origin[0], y: rect.top + origin[1] };
+            let (src, sz) = (POINT::default(), SIZE { cx: w, cy: h });
             UpdateLayeredWindow(self.display, None, Some(&dst_pos), Some(&sz), self.dc, Some(&src), COLORREF(0), Some(&blend), ULW_ALPHA)?;
             // 首次接管时，先显示已有像素的显示层，再淡化仍可见的主窗口，避免首帧闪黑。
             if self.last.is_none() && owner_visible(owner) {
-                SetWindowPos(self.display, HWND_TOPMOST, rect.left, rect.top, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW)?;
+                SetWindowPos(self.display, HWND_TOPMOST, dst_pos.x, dst_pos.y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW)?;
             }
             // 显示窗口有了内容之后才把岛仔窗口自身藏起来，避免切换瞬间什么都看不到。
             hide_owner(owner, self.last.is_none())?;
         }
+        self.origin = origin;
         self.last = Some(hash);
         self.sync(owner, false);
-        Ok(true)
+        Ok(Some(true))
     }
 
     /// 每帧跟随岛仔窗口：可见性、位置，以及紧贴在它正上方的层级。
@@ -269,8 +290,10 @@ impl Layered {
             let (mut o, mut d) = (RECT::default(), RECT::default());
             if GetWindowRect(owner, &mut o).is_err() || GetWindowRect(self.display, &mut d).is_err() { return; }
             let flags = SWP_NOACTIVATE | SWP_NOSIZE;
-            if (o.left, o.top) != (d.left, d.top) || !display_visible || raise {
-                let _ = SetWindowPos(self.display, HWND_TOPMOST, o.left, o.top, 0, 0, flags | SWP_SHOWWINDOW);
+            let x = o.left + self.origin[0];
+            let y = o.top + self.origin[1];
+            if (x, y) != (d.left, d.top) || !display_visible || raise {
+                let _ = SetWindowPos(self.display, HWND_TOPMOST, x, y, 0, 0, flags | SWP_SHOWWINDOW);
             }
             // 岛仔窗口紧贴在显示窗口下面：别的置顶窗口不会夹在两者之间。
             if next_visible(self.display) != Some(owner) {
@@ -287,6 +310,7 @@ impl Layered {
             let _ = ShowWindow(self.display, SW_HIDE);
         }
         self.last = None;
+        self.origin = [0, 0];
     }
 }
 
@@ -311,9 +335,9 @@ mod tests {
         let media = Duration::from_millis(33);
         assert_eq!(readback_delay(None, now, false, media), None, "第一次读回不等待");
         assert_eq!(readback_delay(Some(now), now + Duration::from_millis(10), false, media), Some(Duration::from_millis(23)), "动画期间未到间隔时延后");
-        assert_eq!(readback_delay(Some(now), now + AMBIENT_READBACK, false, media), None, "到间隔立即读回");
+        assert_eq!(readback_delay(Some(now), now + media, false, media), None, "到间隔立即读回");
         assert_eq!(readback_delay(Some(now), now + Duration::from_millis(1), true, Duration::from_millis(100)), None, "有输入时保持满帧");
-        assert_eq!(readback_delay(Some(now), now + Duration::from_millis(1), false, Duration::from_millis(16)), Some(Duration::from_millis(32)), "界面要 60 帧时读回仍不超过约 30 次/秒");
+        assert_eq!(readback_delay(Some(now), now + Duration::from_millis(1), false, Duration::from_millis(16)), Some(Duration::from_millis(15)), "界面要 60 帧时允许 60 次/秒连续读回");
         // 每 16.7ms 来一帧（截图事件会不断触发新帧），持续 1 秒：读回次数跟着界面自己的节奏走。
         let count = |pace: Duration| {
             let (mut last, mut count) = (None, 0);

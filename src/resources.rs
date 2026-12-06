@@ -37,7 +37,7 @@ pub static POLLER:Lane=Lane::new("auralsle-media",1);
 // 允许旧实例正在退出与新实例短暂交接；阻塞任务跨缓存重建仍受此上限约束。
 pub static ARTWORK:Lane=Lane::new("auralsle-artwork",2);
 pub static COVER:Lane=Lane::new("auralsle-cover",2);
-pub static LYRICS:Lane=Lane::new("auralsle-lyrics",1);
+pub static LYRICS:Lane=Lane::new("auralsle-lyrics",2);
 pub static NATIVE_LYRICS:Lane=Lane::new("auralsle-native-lyrics",2);
 pub static CONTROL:Lane=Lane::new("auralsle-control",1);
 /// 音量混合器读写；驱动卡住时最多占住这一个线程。

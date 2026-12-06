@@ -18,7 +18,7 @@ pub const SIDE_H: f32 = 600.0;
 /// 收起时竖向胶囊的厚度。
 pub const SIDE_BAR_W: f32 = 36.0;
 #[cfg(feature="sdk-js")]
-const PINNED_HEIGHT: f32 = 42.0;
+pub(crate) const PINNED_HEIGHT: f32 = 42.0;
 /// 岛体中心能离开屏幕竖直中线的预留：展开面板（最高约 236）与肩部、阴影留在屏幕内。
 pub const SIDE_HALF_EXTENT: f32 = 150.0;
 
@@ -56,7 +56,12 @@ impl App {
         if self.weather_pill().is_some() {items.push(SideItem::Weather);}
         if !self.wireless_resident().is_empty() { items.push(SideItem::Wireless); }
         if self.settings.show_battery && self.resident_power.0.is_some() { items.push(SideItem::Battery); }
-        if self.performance_on_bar() { items.push(SideItem::Performance(self.settings.performance_bar.side_height(self.settings.performance_metrics))); }
+        if self.performance_on_bar() {
+            let perf_h = self.performance_side_height();
+            if perf_h > 0.0 {
+                items.push(SideItem::Performance(perf_h));
+            }
+        }
         if self.media.is_music() { items.push(SideItem::Music); }
         if self.pomo.running { items.push(SideItem::Focus); }
         items.extend(self.quota_side_items().into_iter().map(|(index, h)| SideItem::Quota(index, h)));
@@ -169,7 +174,16 @@ impl App {
                 SideItem::Date(_) => if let Some(day) = resident_day { day.draw_side(c, cx, mid); },
                 SideItem::Weather => self.draw_side_weather(c,cx,mid),
                 SideItem::Wireless => self.draw_wireless_side(c, cx, mid),
-                SideItem::Battery => paint::battery(c, cx, mid, env.battery, env.charging, 0.72),
+                SideItem::Battery => {
+                    paint::battery(c, cx, mid, env.battery, env.charging, 0.72);
+                    if !cfg!(test)
+                        && c.hit(cx - width * 0.45, mid - h * 0.5, width * 0.9, h, "side-battery-jump")
+                            .on_hover_cursor(eframe::egui::CursorIcon::PointingHand)
+                            .clicked()
+                    {
+                        self.show_page(crate::app::BATTERY_PAGE);
+                    }
+                }
                 SideItem::Performance(h) => self.side_performance(c, cx, mid, h),
                 SideItem::Music => paint::playback_bars(c, cx, mid, self.t, self.media.playing, theme::WHITE),
                 SideItem::Focus => {
@@ -182,7 +196,9 @@ impl App {
                 #[cfg(feature="sdk-js")]
                 SideItem::Pinned(index) => if let Some(display) = self.pinned_displays.get(index) {
                     let (click, repaint_after, animating) =
-                        display.draw(c, cx, mid, display.width(width), true, self.pinned_canvas_theme());
+                        display.draw_side(c, cx, mid, width, self.pinned_canvas_theme(),
+                            self.plugins.pinned_name(&display.plugin),
+                            self.plugins.navigation_icon(&display.plugin));
                     self.pinned_frame.include(repaint_after, animating);
                     if click {
                         let id = display.plugin.clone();

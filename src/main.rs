@@ -44,7 +44,7 @@ struct Shell {
     system_ready: bool,
     #[cfg(windows)]
     system_rx: std::sync::mpsc::Receiver<auralsle::system::Observation>,
-    fullscreen: Option<auralsle::display_layout::Bounds>,
+    fullscreen: Vec<auralsle::display_layout::Bounds>,
     input_state:auralsle::input::Monitor,
     #[cfg(windows)]
     input_keys:Option<auralsle::input::Shortcuts>,
@@ -61,6 +61,9 @@ struct Shell {
     tray_opening:Option<(app::Unread,std::sync::mpsc::Receiver<Result<messenger::Target,OpenError>>)>,
     #[cfg(windows)]
     hidden: bool,
+    /// 从全屏隐藏恢复或隐藏退场时的平滑揭示进度（0=完全收隐，1=完全显示）。
+    #[cfg(windows)]
+    reveal: f32,
     /// 毛玻璃皮肤的背景亮度采样（仅毛玻璃皮肤运行）。
     #[cfg(windows)]
     backdrop: Option<auralsle::backdrop::Sampler>,
@@ -69,7 +72,7 @@ struct Shell {
     #[cfg(windows)]
     tray: Option<auralsle::tray::Tray>,
     #[cfg(windows)]
-    autostart: bool,
+    autostart: (auralsle::model::AutostartState, PollClock),
     /// v0.5.4：蓝牙音频设备（后台线程推送）与音量回声的静默窗口。
     #[cfg(windows)]
     bt_rx: Option<auralsle::bt::Service>,
@@ -226,6 +229,19 @@ impl Shell {
                             native.set_material_blur_suppressed(true);
                         }
                         return;
+                    }
+                }
+                if self.wgpu_rs.is_none() {
+                    let gpu_mode = auralsle::auralsle_ai_status::config::get().gpu_backend;
+                    let env_forced_gl = std::env::var("AURALSLE_RENDERER").is_ok_and(|v| {
+                        matches!(v.trim().to_ascii_lowercase().as_str(), "glow" | "opengl" | "gl")
+                    });
+                    if gpu_mode != 2 && !env_forced_gl && !auralsle::material::falling_back() {
+                        if diagnostics::spawn_replacement() {
+                            self.app.save_window_before_exit();
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            return;
+                        }
                     }
                 }
                 match auralsle::material::Runtime::load_plugin(
@@ -401,12 +417,9 @@ impl Shell {
         let media_enabled=smtc::spawn_poller(media.clone(),cc.egui_ctx.clone());
         media_enabled.store(boot_mcfg.mod_music_enabled && app.settings.visible_pages[0],std::sync::atomic::Ordering::Relaxed);
         #[cfg(windows)]
-        let autostart = auralsle::tray::autostart_enabled();
-        #[cfg(windows)]
         let tray = app.start_tray(auralsle::tray::State {
             pet: app.settings.pet,
             minimal: app.settings.minimal,
-            autostart,
         });
         diagnostics::startup("初始化通知监听");
         #[cfg(windows)]
@@ -478,7 +491,7 @@ impl Shell {
             system_state,
             #[cfg(windows)] system_ready:false,
             #[cfg(windows)] system_rx,
-            fullscreen:None,
+            fullscreen:Vec::new(),
             input_state:auralsle::input::Monitor::new(initial_input),
             #[cfg(windows)] input_keys:auralsle::input::Shortcuts::start(),
             #[cfg(windows)] incoming,
@@ -487,13 +500,14 @@ impl Shell {
             #[cfg(windows)] opening_messenger:None,
             #[cfg(windows)] tray_opening:None,
             #[cfg(windows)] hidden:false,
+            #[cfg(windows)] reveal:1.0,
             #[cfg(windows)] backdrop:None,
             #[cfg(windows)]
             native,
             #[cfg(windows)]
             tray,
             #[cfg(windows)]
-            autostart,
+            autostart: Default::default(),
             #[cfg(windows)]
             bt_rx: None,
             bt: Vec::new(),
@@ -543,23 +557,40 @@ impl Shell {
                 }
                 Event::ToggleMinimal => {
                     self.app.set_minimal(!self.app.settings.minimal);
-                    self.app.say(if self.app.settings.minimal { "极简刘海已打开" } else { "极简刘海已关闭" });
+                    self.app.say(if self.app.settings.minimal { "Mini 胶囊已打开" } else { "Mini 胶囊已关闭" });
                 }
-                Event::ToggleAutostart => {
-                    let want = !self.autostart;
-                    match tray::set_autostart(want) {
-                        Ok(()) => {
-                            self.autostart = want;
-                            self.app.say(if want { "已设为开机启动" } else { "已取消开机启动" });
-                        }
-                        Err(e) => self.app.say(e),
-                    }
-                }
+                Event::SetAutostart(on) => self.set_autostart(on),
             }
         }
         if let Some(t) = &self.tray {
-            t.sync(tray::State { pet: self.app.settings.pet, minimal: self.app.settings.minimal, autostart: self.autostart });
+            t.sync(tray::State { pet: self.app.settings.pet, minimal: self.app.settings.minimal });
         }
+    }
+
+    #[cfg(windows)]
+    fn set_autostart(&mut self, on: bool) {
+        use auralsle::model::AutostartState;
+        let mode = auralsle::tray::AutostartMode::from_u8(auralsle::auralsle_ai_status::config::get().autostart_mode);
+        let result = auralsle::tray::set_autostart_mode(on, mode);
+        let status = auralsle::tray::autostart_status();
+        self.autostart = (status, PollClock::now());
+        if let Err(error) = result {
+            self.app.say(error);
+            return;
+        }
+        let message = match (on, status) {
+            (true, AutostartState::DisabledByWindows) => {
+                if open_path(std::path::Path::new("ms-settings:startupapps")).is_ok() {
+                    "请在 Windows「启动应用」中启用 AuraIsle"
+                } else {
+                    "请在任务管理器的「启动应用」中启用 AuraIsle"
+                }
+            }
+            (true, AutostartState::On) => "已设为开机启动",
+            (false, AutostartState::Off) => "已取消开机启动",
+            _ => "无法确认开机启动状态",
+        };
+        self.app.say(message);
     }
 
     fn env(&mut self, ctx: &egui::Context) -> Env {
@@ -572,8 +603,8 @@ impl Shell {
             }
         }
         let (clock, today, date) = local_now();
-        // 电量变化很慢，每 5 秒读一次就够
-        if self.sys.2.ready(Duration::from_secs(5)) {
+        // 高频低开销轮询，保证状态切换及时响应
+        if self.sys.2.ready(Duration::from_secs(2)) {
             let (b, c) = read_power();
             if self.app.settings.show_battery && self.sys.0.is_some() && self.sys.1!=c && self.app.settings.system_hud {self.app.alert(if c {"电源已连接"}else{"已切换电池供电"},b.map(|v|format!("当前电量 {v}%")).unwrap_or_else(||"桌面电源状态已更新".into()),5,false);}
             if self.app.settings.show_battery && b.is_some_and(|v|v<=20) && !c && self.sys.0.is_some_and(|v|v>20) {self.app.alert("电量偏低",format!("剩余 {}% · 请连接电源",b.unwrap()),5,true);}
@@ -803,15 +834,21 @@ impl eframe::App for Shell {
                 }
                 self.system_state=new;
                 self.system_ready=true;
-                self.fullscreen=observation.fullscreen;
+                self.fullscreen=observation.fullscreen_monitors;
             }
             let island_bounds = auralsle::display_layout::selected(&self.app.displays, &self.app.settings.display_id).map(|d| d.bounds);
-            let fs_on_island = auralsle::display_layout::hide_for_fullscreen(true, self.fullscreen, island_bounds);
+            let fs_on_island = auralsle::display_layout::hide_for_fullscreen_monitors(true, &self.fullscreen, island_bounds);
             let temp_avoid_cfg = auralsle::auralsle_ai_status::config::get();
             self.app.sync_fullscreen_avoid(fs_on_island, temp_avoid_cfg.temp_avoid_fullscreen);
             let keep_visible_temp_avoid = fs_on_island && (self.app.is_temp_avoiding() || self.app.fullscreen_avoid_dismissed);
             self.hidden = !keep_visible_temp_avoid
-                && auralsle::display_layout::hide_for_fullscreen(self.app.settings.hide_fullscreen, self.fullscreen, island_bounds);
+                && auralsle::display_layout::hide_for_fullscreen_monitors(self.app.settings.hide_fullscreen, &self.fullscreen, island_bounds);
+            {
+                let dt = ctx.input(|i| i.stable_dt).min(0.05);
+                let target = if self.hidden { 0.0 } else { 1.0 };
+                let rate = if self.hidden { 16.0 } else { 12.0 };
+                self.reveal = auralsle::anim::approach(self.reveal, target, rate, dt);
+            }
             // 毛玻璃：在岛体左右两侧和画布底边（都在窗口区域之外）取样，估计岛背后的明暗。
             if self.app.settings.skin.supports_blur()
                 && !self.hidden
@@ -1113,33 +1150,66 @@ impl eframe::App for Shell {
             // 兼容渲染：读回的画面交给分层窗口，边缘保留抗锯齿。画面变化（或有其他输入）时才请求下一次读回，
             // 读回完成本身触发的那一帧若画面没变就停下，静止时不会一直空转。
             if native.wants_frames() {
-                let (shot,other_input)=ctx.input(|i|(
-                    i.events.iter().rev().find_map(|e|match e{egui::Event::Screenshot{image,..}=>Some(image.clone()),_=>None}),
-                    i.events.iter().any(|e|!matches!(e,egui::Event::Screenshot{..})),
+                let (shot, other_input) = ctx.input(|i| (
+                    i.events.iter().rev().find_map(|e| match e {
+                        egui::Event::Screenshot { image, user_data, .. } => {
+                            let region = user_data
+                                .data
+                                .as_ref()
+                                .and_then(|data| data.downcast_ref::<eframe::egui_wgpu::capture::ReadbackRegion>())
+                                .copied();
+                            Some((image.clone(), region))
+                        }
+                        _ => None,
+                    }),
+                    i.events.iter().any(|e| !matches!(e, egui::Event::Screenshot { .. })),
                 ));
-                let changed=shot.as_ref().is_some_and(|image|native.present_frame(image.size,image.as_raw()));
-                if shot.is_none() || changed || other_input {
-                    let now=Instant::now();
-                    match auralsle::layered::readback_delay(self.readback_at,now,other_input,out.repaint_after) {
-                        None=>{self.readback_at=Some(now);ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));}
-                        Some(wait)=>ctx.request_repaint_after(wait),
+                let result = shot.as_ref().and_then(|(image, region)| {
+                    native.present_readback(image.size, image.as_raw(), *region)
+                });
+                if result != Some(false) || other_input {
+                    let now = Instant::now();
+                    match auralsle::layered::readback_delay(self.readback_at, now, other_input, out.repaint_after) {
+                        None => {
+                            self.readback_at = Some(now);
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                        }
+                        Some(wait) => ctx.request_repaint_after(wait),
                     }
                 }
             }
             let r = |r: egui::Rect| (r.left(), r.top(), r.width(), r.height());
-            // 保留主窗口的事件循环，避免全屏隐藏后设置窗口无法关闭或重新打开。
-            let region=if self.hidden {(0.0,0.0,0.0,0.0)} else {r(out.region)};
-            let hit=if self.hidden {(0.0,0.0,0.0,0.0)} else {r(out.hit)};
-            let glass = if self.hidden || self.material.is_some() { None } else { out.glass.as_deref() };
+            let scale_center = |rect: egui::Rect, k: f32| -> (f32, f32, f32, f32) {
+                let (x, y, w, h) = (rect.left(), rect.top(), rect.width(), rect.height());
+                let (cx, cy) = (x + w * 0.5, y + h * 0.5);
+                let (nw, nh) = (w * k, h * k);
+                (cx - nw * 0.5, cy - nh * 0.5, nw, nh)
+            };
+            let reveal = self.reveal.clamp(0.0, 1.0);
+            let shown = !self.hidden && reveal > 0.01;
+            // 保留主窗口的事件循环，避免全屏隐藏后设置窗口无法关闭或重新打开；reveal 退场归零、恢复缓动揭示。
+            let region = if reveal <= 0.005 {
+                (0.0, 0.0, 0.0, 0.0)
+            } else if reveal < 0.995 {
+                scale_center(out.region, reveal)
+            } else {
+                r(out.region)
+            };
+            let hit = if !shown { (0.0, 0.0, 0.0, 0.0) } else { r(out.hit) };
+            let revealing = (!self.hidden && reveal < 0.995) || (self.hidden && reveal > 0.005);
+            if revealing {
+                ctx.request_repaint();
+            }
+            let glass = if !shown || self.material.is_some() { None } else { out.glass.as_deref() };
             let ppp = ctx.pixels_per_point();
-            native.update(region, hit, if self.hidden{None}else{out.notice_hit.map(r)},if self.hidden{None}else{out.file_drop_zone.map(r)}, glass, ppp, out.editing, !self.hidden && out.expanded);
-            let pill_hover = (!self.hidden && !out.expanded
+            native.update(region, hit, if shown{out.notice_hit.map(r)}else{None},if shown{out.file_drop_zone.map(r)}else{None}, glass, ppp, out.editing, shown && out.expanded);
+            let pill_hover = (shown && !out.expanded
                 && self.app.settings.island_shape == auralsle::model::IslandShape::Pill)
                 .then_some(out.hit);
-            let outside_hover_cursor = env.desktop_cursor.filter(|_| !self.hidden && out.watch_outside_hover);
+            let outside_hover_cursor = env.desktop_cursor.filter(|_| shown && out.watch_outside_hover);
             native.watch_outside_hover(pill_hover, outside_hover_cursor, ppp, self.app.settings.dock);
-            native.set_page_scroll_area(out.page_scroll_area.filter(|_| !self.hidden && out.expanded), ppp);
-            if !self.hidden && self.app.settings.dock == auralsle::model::Dock::Top {
+            native.set_page_scroll_area(out.page_scroll_area.filter(|_| shown && out.expanded), ppp);
+            if shown && self.app.settings.dock == auralsle::model::Dock::Top {
                 let on_top = self.app.settings.avoids_top_bar() && self.app.settings.top_bar_on_top;
                 if let Some(display) = auralsle::display_layout::selected(&self.app.displays, &self.app.settings.display_id)
                     .filter(|_| on_top || out.top_bar_notice.is_some())
@@ -1300,15 +1370,9 @@ impl eframe::App for Shell {
                     }else{self.app.say("请稍后再刷新");}
                 },
                 Cmd::QuotaConnected=>{self.quota_sig=None;},
-                Cmd::ToggleAutostart=>{
-                    #[cfg(windows)] {
-                        let want = !self.autostart;
-                        let mode = auralsle::tray::AutostartMode::from_u8(auralsle::auralsle_ai_status::config::get().autostart_mode);
-                        match auralsle::tray::set_autostart_mode(want, mode) {
-                            Ok(()) => self.autostart = want,
-                            Err(e) => self.app.say(e),
-                        }
-                    }
+                Cmd::SetAutostart(on)=>{
+                    #[cfg(windows)] self.set_autostart(on);
+                    #[cfg(not(windows))] let _ = on;
                 },
                 Cmd::SetVolume(v)=>{
                     #[cfg(windows)] auralsle::system::set_volume(v);
@@ -1364,8 +1428,19 @@ impl eframe::App for Shell {
         }
 
 
-        #[cfg(windows)] let autostart = self.autostart;
-        #[cfg(not(windows))] let autostart = false;
+        #[cfg(windows)]
+        let autostart = {
+            if self.app.settings_open {
+                if self.autostart.1.ready(Duration::from_secs(1)) {
+                    self.autostart = (auralsle::tray::autostart_status(), PollClock::now());
+                }
+                ctx.request_repaint_after(Duration::from_secs(1));
+            } else {
+                self.autostart.1 = PollClock::default();
+            }
+            self.autostart.0
+        };
+        #[cfg(not(windows))] let autostart = auralsle::model::AutostartState::Off;
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("auralsle_child_scrolling"), false));
         auralsle::frame_watch::mark_stage("main:settings_ui");
         self.app.settings_ui(ctx, autostart);
@@ -1376,7 +1451,7 @@ impl eframe::App for Shell {
             ctx.request_repaint();
         }
         auralsle::frame_watch::end_frame();
-        #[cfg(windows)] let repaint_after=if self.hidden{Duration::from_secs(1)}else{out.repaint_after};
+        #[cfg(windows)] let repaint_after=if self.hidden && self.reveal <= 0.005 {Duration::from_secs(1)}else{out.repaint_after};
         #[cfg(not(windows))] let repaint_after=out.repaint_after;
         let fast_island_tx = !self.hidden && self.app.is_fast_transitioning();
         let combo_busy = auralsle::combo_active(ctx);
@@ -1401,8 +1476,12 @@ impl eframe::App for Shell {
             if child_active {
                 ctx.request_repaint();
             } else {
-                let d = if out.animating {
-                    Duration::from_millis(33)
+                let d = if out.animating || self.app.media_playing() {
+                    repaint_after.min(Duration::from_millis(16))
+                } else if self.app.open {
+                    repaint_after.min(Duration::from_millis(33))
+                } else if ctx.data(|d| d.get_temp::<bool>(egui::Id::new("auralsle_settings_text_focused")).unwrap_or(false)) {
+                    Duration::from_millis(120)
                 } else {
                     Duration::from_millis(250)
                 };
@@ -1455,8 +1534,8 @@ fn messenger_foreground_sources(pending:&[app::Unread],changed:bool,poll_due:boo
     let mut sources=Vec::new();
     if changed || poll_due{
         for unread in pending{
-            // 办公窗口的前台事件可能早于最小化状态的恢复，同一窗口恢复后无需再次换前台。
-            if !changed && (unread.pid==0 || !app::Messenger::OFFICE.contains(&unread.source)){continue;}
+            // 任务栏窗口切到前台时可能仍在最小化，定期复查已知账号，覆盖同一窗口恢复的情况。
+            if !changed && (unread.pid==0 || unread.source.adapter().capture!=messenger::Capture::Taskbar){continue;}
             if !sources.contains(&unread.source){sources.push(unread.source);}
         }
     }
@@ -1469,15 +1548,16 @@ mod messenger_foreground_tests {
     use app::{Messenger,Unread};
 
     #[test]
-    fn a_restored_office_window_gets_rechecked_without_another_foreground_event(){
+    fn restored_taskbar_clients_get_rechecked_without_another_foreground_event(){
         let pending=[
             Unread{source:Messenger::Feishu,pid:21,window:42},
             Unread::of(Messenger::DingTalk),
             Unread{source:Messenger::Wechat,pid:22,window:43},
+            Unread{source:Messenger::Qq,pid:23,window:44},
         ];
-        assert_eq!(messenger_foreground_sources(&pending,true,false),[Messenger::Feishu,Messenger::DingTalk,Messenger::Wechat]);
+        assert_eq!(messenger_foreground_sources(&pending,true,false),[Messenger::Feishu,Messenger::DingTalk,Messenger::Wechat,Messenger::Qq]);
         assert!(messenger_foreground_sources(&pending,false,false).is_empty());
-        assert_eq!(messenger_foreground_sources(&pending,false,true),[Messenger::Feishu]);
+        assert_eq!(messenger_foreground_sources(&pending,false,true),[Messenger::Feishu,Messenger::Wechat]);
     }
 }
 
@@ -1747,7 +1827,37 @@ fn main() -> std::process::ExitCode {
     }
 }
 
+#[cfg(windows)]
+struct WinTimerResolutionGuard;
+#[cfg(windows)]
+impl WinTimerResolutionGuard {
+    fn acquire() -> Self {
+        #[link(name = "winmm")]
+        extern "system" {
+            fn timeBeginPeriod(u_period: u32) -> u32;
+        }
+        unsafe {
+            timeBeginPeriod(1);
+        }
+        Self
+    }
+}
+#[cfg(windows)]
+impl Drop for WinTimerResolutionGuard {
+    fn drop(&mut self) {
+        #[link(name = "winmm")]
+        extern "system" {
+            fn timeEndPeriod(u_period: u32) -> u32;
+        }
+        unsafe {
+            timeEndPeriod(1);
+        }
+    }
+}
+
 fn run() -> eframe::Result<()> {
+    #[cfg(windows)]
+    let _timer_guard = WinTimerResolutionGuard::acquire();
     // 自动重启或「立即重启」拉起的新进程：先等旧进程退出，再做单实例检查。
     diagnostics::wait_for_previous_instance();
     // 单实例（与原版同名互斥体）

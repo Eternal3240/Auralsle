@@ -111,6 +111,8 @@ impl App {
                     oppo_badge: false,
                     verification_code: None,
                     verification_copied: false,
+                    expanded_detail: false,
+                    detail_copied: false,
                     icon_png: None,
                     dedupe_key: None,
                 };

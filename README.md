@@ -211,6 +211,7 @@ cargo build --locked --target x86_64-pc-windows-msvc --release --bin AuraIsle
 **灵屿 · AuraIsle** 在演进过程中参考并致谢以下优秀开源项目与资源：
 
 - **xiaotang-daozai** ([Renly1994/xiaotang-daozai](https://github.com/Renly1994/xiaotang-daozai)) — 原生桌面灵动岛核心底座、物理弹簧动画与系统服务架构
+- **DotIsle 点屿** ([Heiamer/DotIsle](https://github.com/Heiamer/DotIsle)) — Windows 桌面歌词、音乐控制、通知提醒及曜光玻璃 / 亚克力 / Mini 形态交互参考
 - **BrimDeck** ([MoFeng2223/BrimDeck](https://github.com/MoFeng2223/BrimDeck)) — 图文剪贴板与四合一无线外设低电设备胶囊交互参考
 - **fly-island** ([flyl1u/fly-island](https://github.com/flyl1u/fly-island)) — 剪贴板历史、消息聚合、快捷翻译与 Agent 审批钩子思路
 - **React Bits** ([DavidHDev/react-bits](https://github.com/DavidHDev/react-bits)) — `AnimatedContent`、`MagnetSpring`、`ClickSpark` 等动效灵感

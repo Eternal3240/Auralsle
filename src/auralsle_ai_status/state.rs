@@ -2574,6 +2574,77 @@ fn normalize_phase_for_age(
     (age <= max_age).then_some(phase)
 }
 
+fn extract_antigravity_bg_task_id(text: &str) -> Option<String> {
+    for marker in ["task id:", "Task id", "sender="] {
+        if let Some(pos) = text.find(marker) {
+            let rest = text[pos + marker.len()..].trim_start();
+            let raw = rest
+                .trim_start_matches(['"', '\'', ' '])
+                .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | ')' | ']'))
+                .next()
+                .unwrap_or("")
+                .trim();
+            if !raw.is_empty() && raw.contains("task-") {
+                return Some(raw.to_owned());
+            }
+            if marker == "sender=" && !raw.is_empty() {
+                return Some(raw.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn antigravity_dir_aux_activity(conv_dir: &std::path::Path) -> (i64, bool) {
+    let sys_gen = conv_dir.join(".system_generated");
+    let mut best_mtime = 0i64;
+    let mut has_task_log = false;
+
+    let tasks_dir = sys_gen.join("tasks");
+    if let Ok(rd) = fs::read_dir(&tasks_dir) {
+        for entry in rd.flatten().take(64) {
+            let p = entry.path();
+            if p.is_file() {
+                let mt = file_unix(&p);
+                if mt > best_mtime {
+                    best_mtime = mt;
+                }
+                if mt > 0 {
+                    has_task_log = true;
+                }
+            }
+        }
+    }
+
+    let steps_dir = sys_gen.join("steps");
+    if let Ok(rd) = fs::read_dir(&steps_dir) {
+        for entry in rd.flatten().take(64) {
+            let p = entry.path();
+            if p.is_dir() {
+                if let Ok(sub) = fs::read_dir(&p) {
+                    for s_entry in sub.flatten().take(16) {
+                        let sp = s_entry.path();
+                        if sp.is_file() {
+                            let mt = file_unix(&sp);
+                            if mt > best_mtime {
+                                best_mtime = mt;
+                            }
+                        }
+                    }
+                }
+            } else if p.is_file() {
+                let mt = file_unix(&p);
+                if mt > best_mtime {
+                    best_mtime = mt;
+                }
+            }
+        }
+    }
+
+    (best_mtime, has_task_log)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 fn parse_antigravity_transcript(
     head: &str,
     tail: &str,
@@ -2583,11 +2654,26 @@ fn parse_antigravity_transcript(
     cfg: &config::Config,
     proc_running: bool,
 ) -> Option<Agent> {
+    parse_antigravity_transcript_with_aux(head, tail, conv_id, mtime, 0, now_u, cfg, proc_running)
+}
+
+fn parse_antigravity_transcript_with_aux(
+    head: &str,
+    tail: &str,
+    conv_id: &str,
+    mtime: i64,
+    aux_mtime: i64,
+    now_u: i64,
+    cfg: &config::Config,
+    proc_running: bool,
+) -> Option<Agent> {
     let mut title = String::new();
     let mut model = String::new();
     let mut last_phase: Option<Phase> = None;
     let mut last_msg = String::new();
     let mut last_ts = mtime;
+    let mut open_bg_tasks: std::collections::BTreeMap<String, (i64, String)> = std::collections::BTreeMap::new();
+    let mut seq_fallback: usize = 0;
 
     for line in head.lines() {
         let l = line.trim();
@@ -2607,38 +2693,40 @@ fn parse_antigravity_transcript(
         }
     }
 
-    for line in tail.lines().rev() {
+    // 正序扫描尾部事件，完整跟踪后台任务启停、SYSTEM_MESSAGE 唤醒与长时命令状态。
+    for line in tail.lines() {
         let l = line.trim();
         if !l.starts_with('{') {
             continue;
         }
         let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
-        if model.is_empty() {
-            let m = string_field(&v, "model");
-            if !m.is_empty() {
-                model = m;
-            }
+        let m = string_field(&v, "model");
+        if !m.is_empty() {
+            model = m;
         }
-        if title.is_empty() && string_field(&v, "type") == "USER_INPUT" {
+        let ev_type = string_field(&v, "type");
+        if title.is_empty() && ev_type == "USER_INPUT" {
             let content = string_field(&v, "content");
             for seg in content.lines() {
                 let s = seg.trim();
-                if !s.is_empty() && !s.starts_with('<') && !s.starts_with('[') {
+                if !s.is_empty() && !s.starts_with('<') && !s.starts_with('[') && !s.starts_with('#') {
                     title = s.chars().take(24).collect();
                     break;
                 }
             }
         }
-        if last_phase.is_some() {
-            continue;
-        }
-        let ev_type = string_field(&v, "type");
+
         let status = string_field(&v, "status");
-        last_ts = parse_json_timestamp_secs(&v, mtime);
-        let age = (now_u - last_ts).max(0);
+        let ts = parse_json_timestamp_secs(&v, mtime);
+        last_ts = ts;
+        let age = (now_u - ts).max(0);
+        let content = string_field(&v, "content");
+        let content_low = content.to_ascii_lowercase();
+
         if status.eq_ignore_ascii_case("ERROR") {
             last_phase = Some(Phase::Error);
             last_msg = "执行出错，请回 Antigravity 查看".to_owned();
+            open_bg_tasks.clear();
         } else if ev_type == "PLANNER_RESPONSE" {
             if let Some(calls) = v.get("tool_calls").and_then(Value::as_array).filter(|a| !a.is_empty()) {
                 let tool_name = calls
@@ -2646,41 +2734,125 @@ fn parse_antigravity_transcript(
                     .and_then(|c| c.get("name").and_then(Value::as_str))
                     .unwrap_or("工具");
                 let is_ask = tool_name == "ask_question";
-                let is_cmd = matches!(tool_name, "run_command" | "edit_file" | "write_file");
-                let ph = if is_ask && age <= 600 {
+                let explicit_wait = matches!(
+                    status.to_ascii_uppercase().as_str(),
+                    "WAITING" | "PENDING_APPROVAL" | "BLOCKED"
+                );
+                let ph = if (is_ask || explicit_wait) && age <= 600 {
                     Phase::Waiting
-                } else if is_cmd && age >= 12 && age <= 300 {
-                    Phase::Waiting
-                } else if age <= 120 {
-                    Phase::Tool
                 } else {
-                    Phase::Done
+                    Phase::Tool
                 };
                 last_phase = Some(ph);
                 last_msg = if is_ask {
                     "等待你回答确认问题".to_owned()
+                } else if explicit_wait {
+                    format!("等待确认 {tool_name}")
                 } else {
                     format!("正在调用 {tool_name}")
                 };
+            } else if status.eq_ignore_ascii_case("RUNNING") {
+                last_phase = Some(Phase::Working);
+                last_msg = "正在思考与生成回复…".to_owned();
             } else {
-                let content = string_field(&v, "content");
                 let short: String = content.lines().next().unwrap_or("已完成回复").trim().chars().take(40).collect();
                 last_phase = Some(Phase::Done);
                 last_msg = if short.is_empty() { "已完成回复".to_owned() } else { short };
             }
         } else if ev_type == "USER_INPUT" {
-            last_phase = Some(if age <= 120 { Phase::Working } else { Phase::Done });
+            last_phase = Some(Phase::Working);
             last_msg = "正在思考与分析任务…".to_owned();
         } else if ev_type == "GENERIC" {
-            last_phase = Some(if age <= 120 { Phase::Working } else { Phase::Done });
-            last_msg = "工具执行完毕，继续推理…".to_owned();
+            let is_bg_start = content_low.contains("background task with task id:")
+                || content_low.contains("running in background")
+                || content_low.contains("running as a background task");
+            if is_bg_start || status.eq_ignore_ascii_case("RUNNING") {
+                seq_fallback += 1;
+                let tid = extract_antigravity_bg_task_id(&content)
+                    .unwrap_or_else(|| format!("bg-{seq_fallback}"));
+                let desc = if is_bg_start {
+                    "正在执行后台任务…".to_owned()
+                } else {
+                    "工具执行中…".to_owned()
+                };
+                open_bg_tasks.insert(tid, (ts, desc.clone()));
+                last_phase = Some(Phase::Tool);
+                last_msg = desc;
+            } else {
+                if content_low.contains("killed") || content_low.contains("cancelled") || content_low.contains("canceled") {
+                    if let Some(tid) = extract_antigravity_bg_task_id(&content) {
+                        open_bg_tasks.remove(&tid);
+                    }
+                }
+                last_phase = Some(Phase::Working);
+                last_msg = "工具执行完毕，继续推理…".to_owned();
+            }
+        } else if ev_type == "SYSTEM_MESSAGE" {
+            let finished = content_low.contains("finished with result:")
+                || content_low.contains("completed")
+                || content_low.contains("exited")
+                || content_low.contains("cancelled")
+                || content_low.contains("canceled")
+                || content_low.contains("killed");
+            if finished {
+                if let Some(sender) = extract_antigravity_bg_task_id(&content) {
+                    if open_bg_tasks.remove(&sender).is_none() {
+                        if let Some(matched_key) = open_bg_tasks
+                            .keys()
+                            .find(|k| k.ends_with(&sender) || sender.ends_with(k.as_str()))
+                            .cloned()
+                        {
+                            open_bg_tasks.remove(&matched_key);
+                        } else if open_bg_tasks.len() == 1 {
+                            open_bg_tasks.clear();
+                        }
+                    }
+                } else if open_bg_tasks.len() == 1 {
+                    open_bg_tasks.clear();
+                }
+                last_phase = Some(Phase::Working);
+                last_msg = "收到后台任务结果，正在继续处理…".to_owned();
+            } else {
+                last_phase = Some(Phase::Working);
+                last_msg = "收到系统消息，正在处理…".to_owned();
+            }
         }
     }
 
-    let raw_phase = last_phase?;
-    let age = (now_u - last_ts).max(0);
+    // 清理已超时超过 15 分钟的僵尸后台任务条目
+    open_bg_tasks.retain(|_, (started, _)| (now_u - *started).max(0) <= 900);
+
+    let mut raw_phase = last_phase?;
+    let mut effective_ts = last_ts;
+    let mut active_timeout = 300i64;
+
+    if proc_running {
+        if !open_bg_tasks.is_empty() {
+            effective_ts = effective_ts.max(aux_mtime);
+            let bg_age = (now_u - effective_ts).max(0);
+            if bg_age <= 900 && !matches!(raw_phase, Phase::Waiting | Phase::Error) {
+                raw_phase = Phase::Tool;
+                last_msg = if open_bg_tasks.len() > 1 {
+                    format!("正在执行 {} 个后台任务…", open_bg_tasks.len())
+                } else {
+                    "正在执行后台任务…".to_owned()
+                };
+                active_timeout = 900;
+            }
+        } else if aux_mtime > last_ts && (now_u - aux_mtime).max(0) <= 90 {
+            // 启动记录可能已滚出 128KB 尾窗，但 tasks/*.log 或 steps/* 仍在持续更新
+            effective_ts = aux_mtime;
+            if !matches!(raw_phase, Phase::Waiting | Phase::Error) {
+                raw_phase = Phase::Tool;
+                last_msg = "正在执行后台任务…".to_owned();
+                active_timeout = 300;
+            }
+        }
+    }
+
+    let age = (now_u - effective_ts).max(0);
     let done_keep = if cfg.done_timeout_secs > 0 { cfg.done_timeout_secs } else { 45 };
-    let phase = normalize_phase_for_age(raw_phase, age, 120, done_keep, proc_running)?;
+    let phase = normalize_phase_for_age(raw_phase, age, active_timeout, done_keep, proc_running)?;
     if title.is_empty() {
         title = "Antigravity 任务".to_owned();
     }
@@ -2697,7 +2869,7 @@ fn parse_antigravity_transcript(
         message: last_msg.clone(),
         detail: last_msg.clone(),
         project: "Antigravity".to_owned(),
-        updated: last_ts,
+        updated: effective_ts,
         age_secs: age,
         step: last_msg,
         step_index: 0,
@@ -2724,8 +2896,15 @@ fn scan_antigravity_sessions(
     if !brain_root.is_dir() {
         return Vec::new();
     }
-    let proc_running = has_any_proc(procs, &["antigravity.exe"]);
-    let mut candidates: Vec<(PathBuf, String, i64)> = Vec::new();
+    let proc_running = has_any_proc(
+        procs,
+        &[
+            "antigravity.exe",
+            "language_server.exe",
+            "language_server_windows_x64.exe",
+        ],
+    );
+    let mut candidates: Vec<(PathBuf, String, i64, i64, i64)> = Vec::new();
     if let Ok(rd) = fs::read_dir(&brain_root) {
         for entry in rd.flatten() {
             let dir = entry.path();
@@ -2741,19 +2920,23 @@ fn scan_antigravity_sessions(
                 continue;
             }
             let mtime = file_unix(&transcript);
-            if mtime > 0 && now_u - mtime <= 1800 {
-                candidates.push((transcript, conv_id, mtime));
+            let (aux_mtime, _) = antigravity_dir_aux_activity(&dir);
+            let effective_mtime = mtime.max(aux_mtime);
+            if effective_mtime > 0 && now_u - effective_mtime <= 1800 {
+                candidates.push((transcript, conv_id, mtime, aux_mtime, effective_mtime));
             }
         }
     }
-    candidates.sort_by(|a, b| b.2.cmp(&a.2));
-    candidates.truncate(4);
+    candidates.sort_by(|a, b| b.4.cmp(&a.4));
+    candidates.truncate(8);
     let mut out = Vec::new();
-    for (path, conv_id, mtime) in candidates {
-        let Some((head, tail)) = read_file_head_and_tail_shared(&path, 4096, 20480) else {
+    for (path, conv_id, mtime, aux_mtime, _) in candidates {
+        let Some((head, tail)) = read_file_head_and_tail_shared(&path, 8192, 131072) else {
             continue;
         };
-        if let Some(ag) = parse_antigravity_transcript(&head, &tail, &conv_id, mtime, now_u, cfg, proc_running) {
+        if let Some(ag) =
+            parse_antigravity_transcript_with_aux(&head, &tail, &conv_id, mtime, aux_mtime, now_u, cfg, proc_running)
+        {
             out.push(ag);
         }
     }
@@ -3511,5 +3694,69 @@ mod doubao_window_tests {
         let done_agents = tr.collect_agents(now_u, &cfg, true);
         assert_eq!(done_agents[0].phase, Phase::Done);
         assert_eq!(done_agents[0].model, "DeepSeek V4.1 Flash");
+    }
+}
+
+#[cfg(test)]
+mod antigravity_transcript_tests {
+    use super::{parse_antigravity_transcript, parse_antigravity_transcript_with_aux, Phase};
+    use crate::auralsle_ai_status::config::Config;
+
+    #[test]
+    fn background_task_keeps_tool_active_after_planner_status_message() {
+        let cfg = Config::default();
+        let now_u = 1_760_000_100;
+        let head = r#"{"type":"USER_INPUT","content":"运行打包并检查测试","timestamp":1760000000}"#;
+        let tail = concat!(
+            r#"{"type":"PLANNER_RESPONSE","status":"DONE","model":"Gemini 2.5 Pro","tool_calls":[{"name":"run_command"}],"timestamp":1760000010}"#, "\n",
+            r#"{"type":"GENERIC","status":"RUNNING","content":"Tool is running as a background task with task id: conv-abc/task-18270","timestamp":1760000012}"#, "\n",
+            r#"{"type":"PLANNER_RESPONSE","status":"DONE","content":"正在后台执行测试，等待返回。","tool_calls":[],"timestamp":1760000015}"#, "\n"
+        );
+        let ag = parse_antigravity_transcript(head, tail, "conv-abc-1234", 1_760_000_015, now_u, &cfg, true).unwrap();
+        assert_eq!(ag.phase, Phase::Tool);
+        assert!(ag.step.contains("后台任务"), "got {}", ag.step);
+    }
+
+    #[test]
+    fn system_message_wakeup_transitions_to_working_then_done() {
+        let cfg = Config::default();
+        let now_u = 1_760_000_120;
+        let head = r#"{"type":"USER_INPUT","content":"分析状态","timestamp":1760000000}"#;
+        let tail_woke = concat!(
+            r#"{"type":"GENERIC","status":"RUNNING","content":"Tool is running as a background task with task id: conv-abc/task-99","timestamp":1760000020}"#, "\n",
+            r#"{"type":"PLANNER_RESPONSE","status":"DONE","content":"等待完成。","tool_calls":[],"timestamp":1760000022}"#, "\n",
+            r#"{"type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-12-01T16:40:19Z sender=conv-abc/task-99 priority=HIGH content=Task id \"conv-abc/task-99\" finished with result: ok","timestamp":1760000110}"#, "\n"
+        );
+        let working = parse_antigravity_transcript(head, tail_woke, "conv-abc", 1_760_000_110, now_u, &cfg, true).unwrap();
+        assert_eq!(working.phase, Phase::Working);
+
+        let tail_done = format!(
+            "{tail_woke}{{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"content\":\"全部完成了。\",\"tool_calls\":[],\"timestamp\":1760000118}}\n"
+        );
+        let done = parse_antigravity_transcript(head, &tail_done, "conv-abc", 1_760_000_118, now_u, &cfg, true).unwrap();
+        assert_eq!(done.phase, Phase::Done);
+    }
+
+    #[test]
+    fn aux_task_log_mtime_keeps_tool_active_when_start_scrolled_past_tail() {
+        let cfg = Config::default();
+        let now_u = 1_760_000_200;
+        let head = r#"{"type":"USER_INPUT","content":"构建包","timestamp":1760000000}"#;
+        let tail = r#"{"type":"PLANNER_RESPONSE","status":"DONE","content":"正在等待构建。","tool_calls":[],"timestamp":1760000050}"#;
+        let ag = parse_antigravity_transcript_with_aux(head, tail, "conv-aux", 1_760_000_050, 1_760_000_185, now_u, &cfg, true).unwrap();
+        assert_eq!(ag.phase, Phase::Tool);
+    }
+
+    #[test]
+    fn long_run_command_stays_tool_after_12s_and_ask_question_is_waiting() {
+        let cfg = Config::default();
+        let now_u = 1_760_000_100;
+        let cmd_tail = r#"{"type":"PLANNER_RESPONSE","status":"RUNNING","tool_calls":[{"name":"run_command"}],"timestamp":1760000055}"#;
+        let cmd_ag = parse_antigravity_transcript("", cmd_tail, "conv-cmd", 1_760_000_055, now_u, &cfg, true).unwrap();
+        assert_eq!(cmd_ag.phase, Phase::Tool);
+
+        let ask_tail = r#"{"type":"PLANNER_RESPONSE","status":"RUNNING","tool_calls":[{"name":"ask_question"}],"timestamp":1760000080}"#;
+        let ask_ag = parse_antigravity_transcript("", ask_tail, "conv-ask", 1_760_000_080, now_u, &cfg, true).unwrap();
+        assert_eq!(ask_ag.phase, Phase::Waiting);
     }
 }

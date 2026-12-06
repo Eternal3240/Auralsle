@@ -190,7 +190,8 @@ fn plan() -> Option<Arc<Plan>> {
     if cfg!(test) {
         return None;
     }
-    if !crate::auralsle_ai_status::config::get().course_enabled {
+    let cfg = crate::auralsle_ai_status::config::get();
+    if !cfg.course_enabled || !cfg.mod_course_enabled {
         return None;
     }
     let path = file_path();

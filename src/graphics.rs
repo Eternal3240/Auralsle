@@ -125,6 +125,15 @@ fn prefers_wgpu() -> bool {
         if cfg_mode == 2 {
             return false;
         }
+        #[cfg(feature = "sdk-js")]
+        if !crate::material::falling_back()
+            && (crate::material::debug_requested()
+                || crate::sdk_spike::LocalPlugins::startup_material(
+                    &crate::model::config_dir().join("local-plugins"),
+                ))
+        {
+            return true;
+        }
     }
     false
 }

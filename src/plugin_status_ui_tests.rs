@@ -516,7 +516,7 @@ fn plugin_canvas_demo_renders_with_mixed_layout() {
     h.app.plugins.install(&path).unwrap();
     h.app.plugins.enable(id, true).unwrap();
     settled(&mut h, id, StatusHealth::Ready);
-    assert_eq!(h.app.plugins.status_height(id), 42.0 + 172.0 + 26.0 + 16.0 + 6.0 + 16.0);
+    assert_eq!(h.app.plugins.status_height(id, false), 42.0 + 172.0 + 26.0 + 16.0 + 6.0 + 16.0);
     h.app.show_status_page(id);
     let cursor = H::local(225.0, 85.0);
     if let Some(dir) = std::env::var_os("DAOZAI_CANVAS_SCREENSHOT_DIR") {

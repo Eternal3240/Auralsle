@@ -853,6 +853,21 @@ mod tests {
         assert!(!single_shortcut_account(Unread::of(Messenger::Wechat),&[host]));
         assert!(!single_shortcut_account(Unread{source:Messenger::Qq,..unread},&[host]));
     }
+
+    #[test]
+    fn wechat_shortcut_space_emits_the_windows_virtual_key() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        let chord = WechatWakeShortcut::parse("Alt+Space").unwrap();
+        let events = shortcut_inputs(chord);
+        let values: Vec<_> = events.iter().map(|event| unsafe {
+            let input = event.Anonymous.ki;
+            (input.wVk, input.dwFlags)
+        }).collect();
+        assert_eq!(values, [
+            (VK_MENU, KEYBD_EVENT_FLAGS(0)), (VK_SPACE, KEYBD_EVENT_FLAGS(0)),
+            (VK_SPACE, KEYEVENTF_KEYUP), (VK_MENU, KEYEVENTF_KEYUP),
+        ]);
+    }
     #[test]
     fn wechat_shortcut_presses_the_combination_and_releases_it_in_reverse(){
         use windows::Win32::UI::Input::KeyboardAndMouse::*;

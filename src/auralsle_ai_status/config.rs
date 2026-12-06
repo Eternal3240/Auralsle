@@ -551,6 +551,19 @@ pub struct Config {
     pub auralsle_hover_tooltip: bool,
     pub auralsle_custom_layout_json: String,
     pub auralsle_otp_capsule: bool,
+    // ---- 笔记本内置电池插件（fly-island PR #126）与隐藏形态（DotIsle 5.2.x） ----
+    pub notebook_battery_enabled: bool,
+    pub notebook_battery_page_visible: bool,
+    /// 收起态显示模式：0 = 百分比，1 = 剩余时间（H:MM）
+    pub notebook_battery_display_mode: u8,
+    /// 收起态外观样式：0 = 经典反色，1 = 半透明底，2 = 精简图标
+    pub notebook_battery_readout_style: u8,
+    pub notebook_battery_hide_when_full: bool,
+    pub notebook_battery_history_enabled: bool,
+    /// 电池电芯类型模式：0 = 自动识别（按标称/实时电压区分单/双电芯），1 = 强制单电芯 (×1)，2 = 强制双电芯 (×2)
+    pub notebook_battery_cell_mode: u8,
+    /// 隐藏/极简避让形态：0 = 无显示，1 = 蓝条，2 = Mini（默认）
+    pub hidden_display_mode: u8,
 }
 
 impl Default for Config {
@@ -735,7 +748,7 @@ impl Default for Config {
             copy_auto_open_clipboard: true,
             copy_auto_open_secs: 10,
             plugin_ui_mode: 0,
-            full_page_order: vec![0, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14],
+            full_page_order: vec![0, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15],
             show_island_page_title: true,
             clipboard_ui_mode: 0,
             clipboard_auto_paste: true,
@@ -834,6 +847,14 @@ impl Default for Config {
             auralsle_hover_tooltip: true,
             auralsle_custom_layout_json: String::new(),
             auralsle_otp_capsule: true,
+            notebook_battery_enabled: true,
+            notebook_battery_page_visible: true,
+            notebook_battery_display_mode: 0,
+            notebook_battery_readout_style: 0,
+            notebook_battery_hide_when_full: true,
+            notebook_battery_history_enabled: true,
+            notebook_battery_cell_mode: 0,
+            hidden_display_mode: 2,
         }
     }
 }
@@ -1019,8 +1040,7 @@ impl Config {
                     6
                 } else {
                     let raw_val = i64_or(field(&v, "music_ui_style"), d.music_ui_style as i64).clamp(0, 6) as u8;
-                    let raw = if matches!(raw_val, 2 | 3) { 6 } else { raw_val };
-                    if raw == 4 { 1 } else { raw }
+                    if matches!(raw_val, 1 | 2 | 3 | 4) { 6 } else { raw_val }
                 }
             },
             music_auto_hide_when_idle: bool_or(field(&v, "music_auto_hide_when_idle"), d.music_auto_hide_when_idle),
@@ -1106,7 +1126,10 @@ impl Config {
                 })
                 .unwrap_or_else(|| d.plugin_sizes.clone()),
             gpu_backend: i64_or(field(&v, "gpu_backend"), d.gpu_backend as i64).clamp(0, 3) as u8,
-            battery_style: i64_or(field(&v, "battery_style"), d.battery_style as i64).clamp(0, 4) as u8,
+            battery_style: {
+                let raw = i64_or(field(&v, "battery_style"), d.battery_style as i64).clamp(0, 4) as u8;
+                if raw == 3 { 0 } else { raw }
+            },
             wechat_read_content: bool_or(field(&v, "wechat_read_content"), d.wechat_read_content),
             wechat_camera_guard: bool_or(field(&v, "wechat_camera_guard"), d.wechat_camera_guard),
             wechat_fingerprint_lock: bool_or(field(&v, "wechat_fingerprint_lock"), d.wechat_fingerprint_lock),
@@ -1161,7 +1184,7 @@ impl Config {
             face_fill_alpha: i64_or(field(&v, "face_fill_alpha"), d.face_fill_alpha as i64).clamp(0, 255) as u8,
             face_stroke_alpha: i64_or(field(&v, "face_stroke_alpha"), d.face_stroke_alpha as i64).clamp(0, 255) as u8,
             msg_island_filter: i64_or(field(&v, "msg_island_filter"), d.msg_island_filter as i64).clamp(0, 10) as u8,
-            minimal_time_pill: bool_or(field(&v, "minimal_time_pill"), d.minimal_time_pill),
+            minimal_time_pill: true,
             temp_avoid_enabled: bool_or(field(&v, "temp_avoid_enabled"), d.temp_avoid_enabled),
             temp_avoid_fullscreen: bool_or(field(&v, "temp_avoid_fullscreen"), d.temp_avoid_fullscreen),
             temp_avoid_show_time: bool_or(field(&v, "temp_avoid_show_time"), d.temp_avoid_show_time),
@@ -1246,17 +1269,17 @@ impl Config {
                     .map(|arr| {
                         arr.iter()
                             .filter_map(|x| x.as_u64().map(|n| n as usize))
-                            .filter(|&p| p <= 14)
+                            .filter(|&p| p <= 15)
                             .collect()
                     })
                     .unwrap_or_default();
-                let mut dedup = Vec::with_capacity(15);
+                let mut dedup = Vec::with_capacity(16);
                 for p in ord.drain(..) {
                     if !dedup.contains(&p) {
                         dedup.push(p);
                     }
                 }
-                for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14] {
+                for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15] {
                     if !dedup.contains(&def_p) {
                         dedup.push(def_p);
                     }
@@ -1379,6 +1402,14 @@ impl Config {
             auralsle_hover_tooltip: bool_or(field(&v, "auralsle_hover_tooltip"), d.auralsle_hover_tooltip),
             auralsle_custom_layout_json: str_or(field(&v, "auralsle_custom_layout_json"), &d.auralsle_custom_layout_json),
             auralsle_otp_capsule: bool_or(field(&v, "auralsle_otp_capsule"), d.auralsle_otp_capsule),
+            notebook_battery_enabled: bool_or(field(&v, "notebook_battery_enabled"), d.notebook_battery_enabled),
+            notebook_battery_page_visible: bool_or(field(&v, "notebook_battery_page_visible"), d.notebook_battery_page_visible),
+            notebook_battery_display_mode: i64_or(field(&v, "notebook_battery_display_mode"), d.notebook_battery_display_mode as i64).clamp(0, 1) as u8,
+            notebook_battery_readout_style: i64_or(field(&v, "notebook_battery_readout_style"), d.notebook_battery_readout_style as i64).clamp(0, 2) as u8,
+            notebook_battery_hide_when_full: bool_or(field(&v, "notebook_battery_hide_when_full"), d.notebook_battery_hide_when_full),
+            notebook_battery_history_enabled: bool_or(field(&v, "notebook_battery_history_enabled"), d.notebook_battery_history_enabled),
+            notebook_battery_cell_mode: i64_or(field(&v, "notebook_battery_cell_mode"), d.notebook_battery_cell_mode as i64).clamp(0, 2) as u8,
+            hidden_display_mode: 2,
         }
     }
 
@@ -1459,7 +1490,7 @@ impl Config {
             head.insert("face_fill_alpha".to_owned(), json!(self.face_fill_alpha));
             head.insert("face_stroke_alpha".to_owned(), json!(self.face_stroke_alpha));
             head.insert("msg_island_filter".to_owned(), json!(self.msg_island_filter));
-            head.insert("minimal_time_pill".to_owned(), json!(self.minimal_time_pill));
+            head.insert("minimal_time_pill".to_owned(), json!(true));
             head.insert("temp_avoid_enabled".to_owned(), json!(self.temp_avoid_enabled));
             head.insert("temp_avoid_fullscreen".to_owned(), json!(self.temp_avoid_fullscreen));
             head.insert("temp_avoid_show_time".to_owned(), json!(self.temp_avoid_show_time));
@@ -1711,6 +1742,14 @@ impl Config {
             head.insert("auralsle_hover_tooltip".to_owned(), json!(self.auralsle_hover_tooltip));
             head.insert("auralsle_custom_layout_json".to_owned(), json!(self.auralsle_custom_layout_json));
             head.insert("auralsle_otp_capsule".to_owned(), json!(self.auralsle_otp_capsule));
+            head.insert("notebook_battery_enabled".to_owned(), json!(self.notebook_battery_enabled));
+            head.insert("notebook_battery_page_visible".to_owned(), json!(self.notebook_battery_page_visible));
+            head.insert("notebook_battery_display_mode".to_owned(), json!(self.notebook_battery_display_mode.min(1)));
+            head.insert("notebook_battery_readout_style".to_owned(), json!(self.notebook_battery_readout_style.min(2)));
+            head.insert("notebook_battery_hide_when_full".to_owned(), json!(self.notebook_battery_hide_when_full));
+            head.insert("notebook_battery_history_enabled".to_owned(), json!(self.notebook_battery_history_enabled));
+            head.insert("notebook_battery_cell_mode".to_owned(), json!(self.notebook_battery_cell_mode.min(2)));
+            head.insert("hidden_display_mode".to_owned(), json!(2));
         }
         v
     }

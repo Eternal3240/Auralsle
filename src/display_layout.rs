@@ -531,6 +531,12 @@ pub fn hide_for_fullscreen(enabled:bool,fullscreen:Option<Bounds>,island:Option<
     enabled && fullscreen.is_some() && fullscreen==island
 }
 
+/// 仅当岛体所在屏幕存在顶层可见全屏窗口时触发隐藏（其他屏幕全屏不影响当前屏幕；
+/// 焦点切到同屏普通非全屏窗口或弹窗时由 Z 序列表区分）。
+pub fn hide_for_fullscreen_monitors(enabled:bool,fullscreen_monitors:&[Bounds],island:Option<Bounds>)->bool {
+    enabled && island.is_some_and(|b| fullscreen_monitors.contains(&b))
+}
+
 #[cfg(test)]
 mod fullscreen_tests {
     use super::*;
@@ -547,5 +553,17 @@ mod fullscreen_tests {
         assert!(!hide_for_fullscreen(true,None,Some(primary)));
         assert!(!hide_for_fullscreen(true,None,None));
         assert!(!hide_for_fullscreen(true,Some(primary),None));
+    }
+
+    #[test]
+    fn fullscreen_monitors_hides_only_the_monitor_actually_covered() {
+        let primary = Bounds { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let secondary = Bounds { left: 1920, top: 0, right: 3840, bottom: 1080 };
+        assert!(!hide_for_fullscreen_monitors(true, &[secondary], Some(primary)));
+        assert!(hide_for_fullscreen_monitors(true, &[primary], Some(primary)));
+        assert!(hide_for_fullscreen_monitors(true, &[secondary, primary], Some(primary)));
+        assert!(!hide_for_fullscreen_monitors(false, &[primary], Some(primary)));
+        assert!(!hide_for_fullscreen_monitors(true, &[], Some(primary)));
+        assert!(!hide_for_fullscreen_monitors(true, &[primary], None));
     }
 }

@@ -76,12 +76,15 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
     let mut custom_ink_a = if cfg.aora_custom_ink_alpha == 0 { 255 } else { cfg.aora_custom_ink_alpha };
     let mut changed = false;
 
-    // 60fps 平滑预览重绘
+    // 60fps 平滑预览重绘（仅在设置窗激活/指针悬停或 AI 演示开启时请求，避免后台空转）
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| (d.as_secs_f64() % 86400.0) as f32)
         .unwrap_or_else(|_| ui.input(|i| i.time) as f32);
-    if enabled {
+    if enabled
+        && (ui.ctx().input(|i| i.focused || i.pointer.has_pointer())
+            || aora_face::ai_mascot_demo_active())
+    {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
     }
 
@@ -379,10 +382,8 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     egui::Color32::from_gray(155),
                 );
             } else {
-                let stage_state = if let Some(ai_st) = aora_face::active_ai_mascot_state(now as f64, &cfg)
-                    .filter(|_| aora_face::ai_mascot_demo_active())
-                {
-                    ai_st
+                let stage_state = if aora_face::ai_mascot_demo_active() {
+                    aora_face::active_ai_mascot_state(now as f64, &cfg).unwrap_or(preview_state)
                 } else {
                     preview_state
                 };
@@ -1195,29 +1196,37 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 7.0);
 
                     // 顶部仅保留简洁标题与当前编辑区块标识（移除多余的快捷圆点与重复色块）
-                    ui.horizontal(|ui| {
-                        ui.set_width(iw);
-                        ui.label(
-                            egui::RichText::new("公用 RGBA 调色盘")
-                                .size(11.0)
-                                .strong()
-                                .color(title_col),
-                        );
-                        let badge_bg = crate::paint::mix(skin.bg_card, accent, 0.20);
-                        egui::Frame::new()
-                            .fill(badge_bg)
-                            .stroke(egui::Stroke::new(0.8, crate::paint::mix(skin.border, accent, 0.55)))
-                            .corner_radius(4.0)
-                            .inner_margin(egui::Margin::symmetric(6, 1))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new(label)
-                                        .size(9.8)
-                                        .strong()
-                                        .color(accent),
-                                );
-                            });
-                    });
+                    let gap = 7.0_f32;
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, gap);
+                    let header_h = 20.0_f32;
+                    let bottom_h = 24.0_f32;
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(iw, header_h),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.label(
+                                egui::RichText::new("公用 RGBA 调色盘")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(title_col),
+                            );
+                            let badge_bg = crate::paint::mix(skin.bg_card, accent, 0.20);
+                            egui::Frame::new()
+                                .fill(badge_bg)
+                                .stroke(egui::Stroke::new(0.8, crate::paint::mix(skin.border, accent, 0.55)))
+                                .corner_radius(4.0)
+                                .inner_margin(egui::Margin::symmetric(6, 1))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new(label)
+                                            .size(9.8)
+                                            .strong()
+                                            .color(accent),
+                                    );
+                                });
+                        },
+                    );
 
                     // 计算并保持 Hue 记忆（黑白/灰阶拖动时不丢失色相角）
                     let hue_id = egui::Id::new(("aora_color_hue", ch_idx));
@@ -1232,7 +1241,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     let mut val = cur_v;
 
                     // 中段：圆角抗锯齿 2D SV 调色画布 + 圆角 Hue 条 + 圆角 Alpha 条
-                    let mid_h = (inner.height() - 20.0 - 24.0 - 16.0).max(62.0);
+                    let mid_h = (inner.height() - header_h - bottom_h - gap * 2.0).max(58.0);
                     let bar_w = 16.0_f32;
                     let sv_w = (iw - bar_w * 2.0 - 14.0).max(80.0);
                     ui.horizontal(|ui| {
@@ -1439,42 +1448,33 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     });
 
                     // 底栏：同一行固定高度像素对齐容器内排布 #RRGGBB(AA) 输入框、A:xx% 透明度控件与 RGBA 读数
-                    ui.add_space(2.0);
-                    let ctrl_bg = if dark {
-                        egui::Color32::from_rgb(0x1B, 0x1E, 0x24)
+                    let ctrl_bg_base = if dark {
+                        crate::paint::mix(skin.bg_main, skin.bg_card, 0.55)
                     } else {
-                        egui::Color32::from_rgb(0xFF, 0xFF, 0xFF)
+                        skin.bg_card
                     };
-                    let ctrl_stroke = if dark {
-                        egui::Color32::from_rgb(0x52, 0x58, 0x66)
-                    } else {
-                        egui::Color32::from_rgb(0xC0, 0xC7, 0xD2)
-                    };
-                    let ctrl_text = if dark {
-                        egui::Color32::from_rgb(0xF3, 0xF5, 0xF9)
-                    } else {
-                        egui::Color32::from_rgb(0x1E, 0x23, 0x2D)
-                    };
-                    let row_h = 26.0_f32;
-                    let (row_rect, _) = ui.allocate_exact_size(egui::vec2(iw, row_h), egui::Sense::hover());
-                    let hex_rect = egui::Rect::from_min_size(row_rect.min, egui::vec2(92.0, row_h));
+                    let ctrl_bg_hover = crate::paint::mix(
+                        ctrl_bg_base,
+                        title_col,
+                        if dark { 0.06 } else { 0.04 },
+                    );
+                    let ctrl_stroke_idle = skin.border;
+                    let ctrl_stroke_hover = crate::paint::mix(skin.border, title_col, 0.28);
+                    let ctrl_text = title_col;
+                    let (row_rect, _) = ui.allocate_exact_size(egui::vec2(iw, bottom_h), egui::Sense::hover());
+                    let hex_rect = egui::Rect::from_min_size(row_rect.min, egui::vec2(94.0, bottom_h));
                     let alpha_rect = egui::Rect::from_min_size(
                         egui::pos2(hex_rect.right() + 8.0, row_rect.top()),
-                        egui::vec2(66.0, row_h),
+                        egui::vec2(64.0, bottom_h),
                     );
-                    ui.painter().rect(
+                    let ptr_pos = ui.input(|i| i.pointer.hover_pos());
+                    let hex_te_id = egui::Id::new(("mascot_rgba_hex_te", ch_idx));
+                    let hex_focused = ui.ctx().memory(|m| m.has_focus(hex_te_id));
+                    let hex_hovered = ptr_pos.is_some_and(|p| hex_rect.contains(p));
+                    ui.painter().rect_filled(
                         hex_rect,
                         6.0,
-                        ctrl_bg,
-                        egui::Stroke::new(1.0, ctrl_stroke),
-                        egui::StrokeKind::Inside,
-                    );
-                    ui.painter().rect(
-                        alpha_rect,
-                        6.0,
-                        ctrl_bg,
-                        egui::Stroke::new(1.0, ctrl_stroke),
-                        egui::StrokeKind::Inside,
+                        if hex_hovered || hex_focused { ctrl_bg_hover } else { ctrl_bg_base },
                     );
 
                     let synced_hex = if *alpha_val < 255 {
@@ -1482,9 +1482,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     } else {
                         format!("#{:02X}{:02X}{:02X}", rgb_val[0], rgb_val[1], rgb_val[2])
                     };
-                    let hex_te_id = egui::Id::new(("mascot_rgba_hex_te", ch_idx));
                     let hex_buf_id = egui::Id::new(("mascot_rgba_hex_buf", ch_idx));
-                    let hex_focused = ui.ctx().memory(|m| m.has_focus(hex_te_id));
                     let mut hex_str = if hex_focused {
                         ui.ctx()
                             .data(|d| d.get_temp::<String>(hex_buf_id))
@@ -1510,6 +1508,19 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                             .horizontal_align(egui::Align::Center)
                             .vertical_align(egui::Align::Center),
                     );
+                    crate::bencho_ui::draw_label_input_chrome(
+                        ui.painter(),
+                        ui.ctx(),
+                        hex_te_id,
+                        hex_rect,
+                        "",
+                        hex_resp.has_focus(),
+                        !hex_str.is_empty(),
+                        6.0,
+                        ui.visuals().dark_mode,
+                        10.8,
+                        Some(accent),
+                    );
                     if hex_resp.has_focus() || hex_resp.changed() {
                         ui.ctx().data_mut(|d| d.insert_temp(hex_buf_id, hex_str.clone()));
                     } else {
@@ -1522,32 +1533,50 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         *changed = true;
                     }
 
+                    let alpha_id = egui::Id::new(("mascot_rgba_alpha_drag", ch_idx));
+                    let alpha_focused = ui.ctx().data(|d| d.get_temp::<bool>(alpha_id)).unwrap_or(false);
+                    let alpha_hovered = ptr_pos.is_some_and(|p| alpha_rect.contains(p));
+                    ui.painter().rect(
+                        alpha_rect,
+                        6.0,
+                        if alpha_hovered || alpha_focused { ctrl_bg_hover } else { ctrl_bg_base },
+                        egui::Stroke::new(
+                            if alpha_focused { 1.2 } else { 1.0 },
+                            if alpha_focused { accent } else if alpha_hovered { ctrl_stroke_hover } else { ctrl_stroke_idle },
+                        ),
+                        egui::StrokeKind::Inside,
+                    );
                     let mut alpha_pct = ((*alpha_val as f32 / 255.0) * 100.0).round() as u8;
                     let mut alpha_ui = ui.new_child(
                         egui::UiBuilder::new()
                             .max_rect(alpha_rect.shrink2(egui::vec2(4.0, 2.0)))
                             .layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)),
                     );
+                    alpha_ui.spacing_mut().button_padding = egui::Vec2::ZERO;
+                    alpha_ui.spacing_mut().interact_size = egui::vec2(56.0, bottom_h - 4.0);
+                    alpha_ui.style_mut().override_font_id = Some(egui::FontId::monospace(10.8));
                     alpha_ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
                     alpha_ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
-                    alpha_ui.visuals_mut().widgets.hovered.weak_bg_fill =
-                        egui::Color32::from_white_alpha(if dark { 12 } else { 8 });
+                    alpha_ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
                     alpha_ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::NONE;
                     alpha_ui.visuals_mut().widgets.active.weak_bg_fill = egui::Color32::TRANSPARENT;
                     alpha_ui.visuals_mut().widgets.active.bg_stroke = egui::Stroke::NONE;
                     alpha_ui.visuals_mut().widgets.inactive.fg_stroke.color = ctrl_text;
                     alpha_ui.visuals_mut().widgets.hovered.fg_stroke.color = ctrl_text;
+                    alpha_ui.visuals_mut().widgets.active.fg_stroke.color = ctrl_text;
                     alpha_ui.visuals_mut().text_cursor.blink = true;
                     alpha_ui.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.5, ctrl_text);
-                    if alpha_ui
-                        .add(
-                            egui::DragValue::new(&mut alpha_pct)
-                                .range(0..=100)
-                                .prefix("A:")
-                                .suffix("%"),
-                        )
-                        .changed()
-                    {
+                    let alpha_resp = alpha_ui.add(
+                        egui::DragValue::new(&mut alpha_pct)
+                            .range(0..=100)
+                            .prefix("A:")
+                            .suffix("%"),
+                    );
+                    let alpha_active = alpha_resp.has_focus() || alpha_resp.dragged();
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(alpha_id, alpha_active);
+                    });
+                    if alpha_resp.changed() {
                         *alpha_val = ((alpha_pct as f32 / 100.0) * 255.0).round() as u8;
                         *on_flag = true;
                         *changed = true;
@@ -1561,7 +1590,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                                 "RGBA({}, {}, {}, {})",
                                 rgb_val[0], rgb_val[1], rgb_val[2], *alpha_val
                             ),
-                            egui::FontId::monospace(9.8),
+                            egui::FontId::monospace(10.0),
                             crate::paint::mix(sub_text, title_col, 0.28),
                         );
                     }
@@ -2160,7 +2189,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
         ui.set_max_width(avail_w);
 
         ui.horizontal(|ui| {
-            if ui.checkbox(&mut ai_link, "").changed() {
+            if crate::extras::switch(ui, &mut ai_link) {
                 ai_changed = true;
             }
             ui.label(

@@ -416,45 +416,23 @@ fn chip(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
     response
 }
 
-const PLUGIN_SWITCH_WIDTH: f32 = 38.0;
+const PLUGIN_SWITCH_WIDTH: f32 = 40.0;
 
-/// 插件开关统一用紫色表示开启、灰色表示关闭。
+/// 插件开关统一使用 Bencho LiqToggle 液态液滴动效。
 fn plugin_switch(ui: &mut egui::Ui, id: &str, on: bool, label: &str) -> bool {
-    plugin_switch_sized(ui, id, on, label, egui::vec2(PLUGIN_SWITCH_WIDTH, 22.0))
+    plugin_switch_sized(ui, id, on, label, egui::vec2(PLUGIN_SWITCH_WIDTH, 20.0))
 }
 
 fn plugin_switch_sized(ui: &mut egui::Ui, id: &str, on: bool, label: &str, size: egui::Vec2) -> bool {
-    let (_, rect) = ui.allocate_space(size);
-    let radius = size.y / 2.0;
-    let response = ui.interact(
-        rect,
-        egui::Id::new(("settings-plugin-switch", id)),
-        egui::Sense::click(),
-    );
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, label));
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(response.id.with("t"), on, 0.15);
-    let off = color(
-        ui.ctx(),
-        Color32::from_gray(86),
-        Color32::from_rgb(203, 207, 214),
-    );
-    ui.painter()
-        .rect_filled(rect, radius, paint::mix(off, plugin_accent(ui), t));
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            rect.expand(2.0),
-            radius + 2.0,
-            egui::Stroke::new(1.0, plugin_accent(ui)),
-            egui::StrokeKind::Outside,
-        );
-    }
-    let x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), t);
-    ui.painter()
-        .circle_filled(egui::pos2(x, rect.center().y), radius - 3.0, Color32::WHITE);
-    response.on_hover_text(label).clicked()
+    let mut val = on;
+    let resp = ui.push_id(("settings-plugin-switch", id), |ui| {
+        let clicked = crate::bencho_ui::liq_toggle_sized(ui, &mut val, size.x, size.y);
+        (clicked, ui.min_rect())
+    });
+    let (clicked, rect) = resp.inner;
+    let _ = label;
+    let _ = rect;
+    clicked
 }
 
 fn plugin_setting_switch_row(
@@ -824,6 +802,15 @@ impl LocalPlugins {
         let mut enhancement_toggle = false;
         let mut enhancement_update = false;
         let component = enhancement.status();
+        if component.busy {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        let enhancement_title = match component.verified_install {
+            Some(Some([major, minor, patch])) => format!("电量增强 · v{major}.{minor}.{patch}"),
+            Some(None) => "电量增强 · 版本未知".to_owned(),
+            None if component.busy => "电量增强 · 正在准备".to_owned(),
+            None => "电量增强 · 未安装".to_owned(),
+        };
         let can_start = enabled && wireless_on;
 
         crate::extras::settings_label(ui, "设备兼容");
@@ -833,20 +820,29 @@ impl LocalPlugins {
             );
             ui.add_enabled_ui(can_start || component.enabled, |ui| {
                 enhancement_toggle = plugin_setting_switch_row(
-                    ui, "wireless-battery-component", "电量增强",
+                    ui, "wireless-battery-component", &enhancement_title,
                     if component.busy { "正在准备 HaloBattery 采集组件…" }
                     else if component.installed { "HaloBattery 采集组件已就绪" }
                     else { "首次开启时单独下载 HaloBattery 采集组件" },
                     component.enabled, true,
                 );
             });
-            if let Some(error) = &component.error {
-                settings_hint(ui, error);
-            }
-            if can_start && component.enabled && !component.busy {
-                enhancement_update = ui.small_button(
-                    if component.installed { "检查组件更新" } else { "重试下载" }
-                ).clicked();
+            if can_start && component.enabled {
+                if let Some(error) = &component.error {
+                    settings_hint(ui, error);
+                }
+                if component.busy {
+                    settings_hint(ui, "正在准备 HaloBattery 采集组件…");
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        enhancement_update = ui.small_button(
+                            if component.installed { "检查组件更新" } else { "重试" }
+                        ).clicked();
+                        if let Some(message) = component.update_message {
+                            settings_hint(ui, message);
+                        }
+                    });
+                }
             }
             egui::CollapsingHeader::new(egui::RichText::new("兼容接收器").size(12.5))
                 .id_salt("wireless-compat-receivers")
@@ -891,13 +887,20 @@ impl LocalPlugins {
         }
         if enhancement_toggle || enhancement_update {
             let ctx = ui.ctx().clone();
-            let wake = move || ctx.request_repaint();
+            let viewport = ctx.viewport_id();
+            let wake = move || {
+                ctx.request_repaint_of(viewport);
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
+            };
             if enhancement_toggle {
-                if let Err(error) = enhancement.set_enabled(!component.enabled, wake) {
+                if let Err(error) = enhancement.set_enabled(!component.enabled, true, wake) {
                     ui.data_mut(|data| data.insert_temp(error_id, Some(error)));
                 }
-            } else {
+                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+            } else if component.installed {
                 enhancement.check_update(wake);
+            } else {
+                enhancement.retry(wake);
             }
             ui.ctx().request_repaint();
         }

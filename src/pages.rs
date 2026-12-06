@@ -132,6 +132,15 @@ impl App {
     // ================= 音乐 =================
     /// 从当前正在播放的真实专辑封面像素中提取双主色调（左上高光色 + 右下氛围色，自动提升过暗或低饱和像素的明度与饱和度；无封面时回退到歌名哈希色板，需求 13）。
     pub(crate) fn extract_artwork_colors(&self) -> (Color32, Color32) {
+        if !cfg!(test) && self.settings.skin != crate::model::Skin::LiquidGlass {
+            let dcfg = crate::auralsle_ai_status::config::get();
+            if matches!(dcfg.auralsle_color_source.as_str(), "Custom" | "System") {
+                let (pal, _) = crate::auralsle_music::resolve_palette(&dcfg, None);
+                let ca = pal.accent;
+                let cb = mix(pal.accent, pal.background, 0.42);
+                return (ca, cb);
+            }
+        }
         static ART_COL_CACHE: std::sync::OnceLock<std::sync::Mutex<(usize, String, (Color32, Color32))>> = std::sync::OnceLock::new();
         let art_ptr = self.music_artwork.as_ref().map(|(img, _)| std::sync::Arc::as_ptr(img) as usize).unwrap_or(0);
         if !cfg!(test) {
@@ -314,236 +323,7 @@ impl App {
         }
     }
 
-    /// [eIsland × React Bits] 灵动频谱模式（修复图三：取消封面外部白色遮罩与 LIVE 标签、取消底部左右两枚按钮、声波跟随音乐旋律律动）：
-    fn page_music_eisland(&mut self, c: &Card, _env: &Env, cmds: &mut Vec<Cmd>) {
-        let np = self.media.clone();
-        let has = !np.title.is_empty();
-        let ctx = c.ui.ctx().clone();
-        let playing_t = ctx.animate_bool_with_time(egui::Id::new("np-playing-eisland"), np.playing, 0.24);
-        let cur_local = self.cursor_local;
 
-        let (accent_a, accent_b) = if has {
-            self.extract_artwork_colors()
-        } else {
-            (Color32::from_rgb(56, 189, 248), Color32::from_rgb(139, 92, 246))
-        };
-
-        // 1) 自适应双径向流光环境背光（仅在「悬浮云」和「毛玻璃」主题且开启封面取色时生效）
-        let allow_album_bg = cfg!(test)
-            || (self.settings.skin.supports_album_bg_tint()
-                && crate::auralsle_ai_status::config::get().fluid_cover_tint);
-        if allow_album_bg {
-            c.glow(76.0, 58.0, 74.0, paint::alpha(accent_a, 0.14 + 0.14 * playing_t));
-            c.glow(310.0, 62.0, 88.0, paint::alpha(accent_b, 0.10 + 0.12 * playing_t));
-        }
-
-        // 2) 左舱（优化图四 `image_aa0223.jpg` 专辑图与左下布局）：
-        // 80×80 高清圆角专辑封面 + 右侧微露黑胶唱盘边缘 + 下方配套「♪ 岛词」状态胶囊，使左舱与右舱底部 (y=127) 严格齐平！
-        let (art_x, art_y, art_s) = (38.0, 20.0, 78.0);
-        // 已移除右侧微露黑胶边，避免与右侧信息舱左缘及歌名重叠
-        if let Some((image, texture)) = &self.music_artwork {
-            let [w, h] = image.size;
-            let (uw, vh) = if w > h { (h as f32 / w as f32, 1.0) } else { (1.0, w as f32 / h as f32) };
-            let uv = Rect::from_center_size(Pos2::new(0.5, 0.5), egui::vec2(uw, vh));
-            c.painter.add(
-                egui::epaint::RectShape::filled(c.rect(art_x, art_y, art_s, art_s), 14.0 * c.s, Color32::WHITE)
-                    .with_texture(texture.id(), uv),
-            );
-        } else {
-            let cc = c.clipped(art_x, art_y, art_s, art_s);
-            cc.vgrad(art_x, art_y, art_s, art_s, 14.0, accent_a, accent_b);
-            paint::note(&cc, art_x + art_s * 0.5, art_y + art_s * 0.5, art_s * 0.38, Color32::from_white_alpha(240));
-        }
-        if has && !cfg!(test) && c.hit(art_x, art_y, art_s, art_s, "eisland-art-open").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("点击跳转到音乐软件").clicked() {
-            crate::auralsle_music::focus_player_source(&np.source);
-        }
-        // 封面左下配套「♪ 岛词」微胶囊 (x=38, y=104, w=78, h=22)，与右侧播控坞等高对齐
-        let il_on = self.settings.island_lyrics;
-        let (il_r, il_c) = capsule(
-            c,
-            38.0,
-            103.5,
-            78.0,
-            22.0,
-            "ei-island-lyric-btn",
-            if il_on { paint::alpha(accent_a, 0.24) } else { Color32::from_white_alpha(12) },
-            Color32::from_white_alpha(24),
-        );
-        if il_on {
-            c.stroke(38.0, 103.5, 78.0, 22.0, 11.0, 0.8, paint::alpha(accent_a, 0.65));
-        }
-        il_c.text(
-            77.0,
-            118.0,
-            if il_on { "♪ 岛词已开" } else { "♪ 岛上歌词" },
-            8.4,
-            W::Semibold,
-            if il_on { theme::WHITE } else { Color32::from_gray(180) },
-            H::Center,
-        );
-        if il_r.on_hover_text("切换收起状态下的灵动岛桌面歌词").clicked() {
-            self.settings.island_lyrics = !self.settings.island_lyrics;
-            self.settings.save();
-        }
-
-        // 3) 右上舱：内嵌音律与旋律频谱矩阵卡 (x=122, y=20, w=258, h=54)
-        let (card_x, card_y, card_w, card_h) = (122.0, 20.0, 258.0, 54.0);
-        c.fill(card_x, card_y, card_w, card_h, 11.5, Color32::from_white_alpha(12));
-        c.stroke(card_x, card_y, card_w, card_h, 11.5, 0.8, Color32::from_white_alpha(20));
-
-        // 右上舱右侧：14 柱跟随音乐旋律与人声律动的频谱画布 (x=298..373)
-        let eq_x0 = 298.0;
-        let eq_cy = card_y + card_h * 0.5;
-        for i in 0..14 {
-            let target_amp = self.melody_spectrum_amp(i, 14);
-            let amp = ctx.animate_value_with_time(egui::Id::new(("melody-ei-bar", i)), target_amp, 0.085);
-            let bh = (36.0 * amp).clamp(4.0, 36.0);
-            let bx = eq_x0 + i as f32 * 5.2;
-            let bar_col = mix(accent_a, accent_b, i as f32 / 13.0);
-            c.fill(bx, eq_cy - bh * 0.5, 3.2, bh, 1.6, bar_col);
-            let peak_y = (eq_cy - bh * 0.5 - 2.4).max(card_y + 4.0);
-            c.circle(bx + 1.6, peak_y, 1.15, paint::alpha(Color32::WHITE, 0.45 + 0.45 * amp));
-        }
-
-        // 右上舱左侧：歌名、歌手与同步歌词 (x=130..292)
-        let info_x = 130.0;
-        let info_w = 162.0;
-        if !has {
-            c.text(info_x, 38.0, "灵动频谱 · Audio Matrix", 12.8, W::Bold, theme::WHITE, H::Left);
-            c.text(info_x, 52.5, "播放音乐后频谱随音乐旋律实时律动", 9.4, W::Semibold, mix(accent_a, Color32::WHITE, 0.4), H::Left);
-            c.text(info_x, 66.0, "♪ 支持封面流光染色与双轨同步歌词", 8.8, W::Regular, theme::GRAY, H::Left);
-        } else {
-            c.text(info_x, 36.0, &c.fit(&np.title, 12.8, W::Bold, info_w), 12.8, W::Bold, theme::WHITE, H::Left);
-            let artist_line = if np.artist.is_empty() { "未知艺术家".to_owned() } else { np.artist.clone() };
-            c.text(info_x, 49.5, &c.fit(&artist_line, 9.4, W::Semibold, info_w), 9.4, W::Semibold, mix(accent_a, Color32::WHITE, 0.35), H::Left);
-            let (lyric_line, lyric_alpha) = self.current_music_lyric_text();
-            c.text(
-                info_x,
-                65.0,
-                &c.fit(&lyric_line, 9.6, W::Bold, info_w),
-                9.6,
-                W::Bold,
-                paint::alpha(Color32::WHITE, lyric_alpha),
-                H::Left,
-            );
-            if self.ly.error.is_some() && c.hit(info_x, 54.0, info_w, 16.0, "ei-lyric-retry").clicked() {
-                self.ly.key.clear();
-                self.ly.manual_retry = true;
-            }
-        }
-
-        // 4) 右下舱：流光进度轨 (x=122, y=78, w=258, h=19)
-        let (bx, bw, by) = (156.0, 190.0, 87.5);
-        c.fill(122.0, 78.0, 258.0, 19.0, 9.5, Color32::from_white_alpha(11));
-        let bar = c.hit_drag(bx - 4.0, by - 8.0, bw + 8.0, 16.0, "m-seek-eisland");
-        let seek_position = if has && np.duration > 0.0 && (bar.is_pointer_button_down_on() || bar.clicked() || bar.drag_stopped()) {
-            bar.interact_pointer_pos()
-                .or_else(|| ctx.input(|i| i.pointer.interact_pos()))
-                .map(|pointer| ((c.to_local(pointer).x - bx) / bw).clamp(0.0, 1.0) as f64 * np.duration)
-        } else {
-            None
-        };
-        let position = seek_position.unwrap_or(np.position);
-        let frac = if np.duration > 0.0 { (position / np.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
-        let (bh, bpress) = c.hover_t(&bar);
-        let th = lerp(4.2, 6.2, if has { bh.max(bpress) } else { 0.0 });
-        let _ = (bh, bpress, th);
-        #[cfg(windows)]
-        let glass_ctrl = self.glass_controls_ready();
-        #[cfg(windows)]
-        if glass_ctrl && has {
-            c.material_control(&bar, c.rect(bx + bw * frac - 12.0, by - 9.0, 24.0, 18.0), 9.0, crate::material::ControlRole::Seek);
-        }
-        paint_themed_music_progress_bar(c, bx, by, bw, frac, mix(accent_a, accent_b, 0.35), np.playing, self.t);
-        if bar.clicked() || bar.drag_stopped() {
-            if let Some(pos) = seek_position {
-                cmds.push(Cmd::Media(Transport::Seek(pos)));
-            }
-        }
-        let tc = if has { Color32::from_gray(210) } else { Color32::from_gray(115) };
-        c.text(128.0, 91.0, &mmss(position), 8.6, W::Semibold, tc, H::Left);
-        let rem = if has && np.duration <= 0.0 { "--:--".into() } else { format!("-{}", mmss((np.duration - position).max(0.0))) };
-        c.text(374.0, 91.0, &rem, 8.6, W::Semibold, tc, H::Right);
-
-        // 5) 底部全宽一体式磨砂播控坞 (x=122, y=103, w=258, h=23，与上方信息舱及进度轨等宽对齐，优化图四 `image_aa0223.jpg` 播放控件)
-        let y = 114.5;
-        let ic = if has { theme::WHITE } else { Color32::from_rgb(108, 112, 122) };
-        c.fill(122.0, y - 11.5, 258.0, 23.0, 11.5, Color32::from_white_alpha(12));
-        c.stroke(122.0, y - 11.5, 258.0, 23.0, 11.5, 0.8, Color32::from_white_alpha(20));
-
-        // 播控坞左端：歌词重匹按钮 [词] (x = 128..158)
-        let lyr_r = c.hit(126.0, y - 11.0, 32.0, 22.0, "m-lyr-ei");
-        let (lh, _) = c.hover_t(&lyr_r);
-        #[cfg(windows)]
-        if glass_ctrl {
-            c.material_control(&lyr_r, c.rect(128.0, y - 8.5, 28.0, 17.0), 8.5, crate::material::ControlRole::Lyric);
-        }
-        if lh > 0.01 {
-            c.fill(128.0, y - 8.5, 28.0, 17.0, 8.5, crate::auralsle_music::music_pause_pill_fill(accent_a, lh, false));
-        }
-        c.text(142.0, y + 3.6, "歌词", 8.2, W::Semibold, if self.ly.lyrics.is_some() { mix(accent_a, Color32::WHITE, 0.5) } else { theme::GRAY }, H::Center);
-        if lyr_r.on_hover_text("点击重新匹配同步当前歌曲歌词").clicked() && has {
-            self.ly.key.clear();
-            self.ly.manual_retry = true;
-        }
-
-        // 播控坞中央：对称磁吸三联播控 [ ⏮ (194)   ⏯ (242)   ⏭ (290) ]
-        let prev_r = c.hit(176.0, y - 11.5, 36.0, 23.0, "m-prev-ei");
-        let (ph, pp) = c.hover_t(&prev_r);
-        let pmag = crate::auralsle_ai_status::ui::magnet_offset(cur_local, Pos2::new(194.0, y), 24.0, 2.8);
-        #[cfg(windows)]
-        if glass_ctrl {
-            c.material_circle_with_role(&prev_r, 194.0 + pmag.x, y + pmag.y, 10.5, crate::material::ControlRole::Prev);
-        }
-        if ph > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(ph), 194.0 + pmag.x, y + pmag.y, 10.0, accent_a, ph, false); }
-        paint::skip(&c.scaled(194.0 + pmag.x, y + pmag.y, 1.0 - 0.1 * pp), 194.0 + pmag.x, y + pmag.y, -1.0, ic);
-
-        let play_resp = c.hit(216.0, y - 11.5, 52.0, 23.0, "m-play-ei");
-        let (play_hov, play_press) = c.hover_t(&play_resp);
-        let c_mag = crate::auralsle_ai_status::ui::magnet_offset(cur_local, Pos2::new(242.0, y), 26.0, 2.6);
-        #[cfg(windows)]
-        if glass_ctrl {
-            c.material_control(&play_resp, c.rect(242.0 + c_mag.x - 24.0, y + c_mag.y - 9.5, 48.0, 19.0), 9.5, crate::material::ControlRole::Play);
-        }
-        paint_music_play_button(c, 242.0 + c_mag.x, y + c_mag.y, 48.0, 19.0, play_hov, play_press, playing_t, accent_a, 11.2);
-
-        let next_r = c.hit(272.0, y - 11.5, 36.0, 23.0, "m-next-ei");
-        let (nh, np_p) = c.hover_t(&next_r);
-        let nmag = crate::auralsle_ai_status::ui::magnet_offset(cur_local, Pos2::new(290.0, y), 24.0, 2.8);
-        #[cfg(windows)]
-        if glass_ctrl {
-            c.material_circle_with_role(&next_r, 290.0 + nmag.x, y + nmag.y, 10.5, crate::material::ControlRole::Next);
-        }
-        if nh > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(nh), 290.0 + nmag.x, y + nmag.y, 10.0, accent_a, nh, false); }
-        paint::skip(&c.scaled(290.0 + nmag.x, y + nmag.y, 1.0 - 0.1 * np_p), 290.0 + nmag.x, y + nmag.y, 1.0, ic);
-
-        if has {
-            if prev_r.clicked() { cmds.push(Cmd::Media(Transport::Prev)); }
-            if play_resp.clicked() { cmds.push(Cmd::Media(Transport::Toggle)); }
-            if next_r.clicked() { cmds.push(Cmd::Media(Transport::Next)); }
-        }
-
-        // 播控坞右端：内嵌音量喇叭与百分比 (x = 334..376)
-        let vol_r = c.hit(332.0, y - 11.5, 44.0, 23.0, "m-vol-ei");
-        let (vh, vp) = c.hover_t(&vol_r);
-        #[cfg(windows)]
-        if glass_ctrl {
-            c.material_control(&vol_r, c.rect(334.0, y - 8.5, 40.0, 17.0), 8.5, crate::material::ControlRole::Volume);
-        }
-        if vh > 0.01 { c.fill(334.0, y - 8.5, 40.0, 17.0, 8.5, crate::auralsle_music::music_pause_pill_fill(accent_a, vh, false)); }
-        let (volume, muted) = self.music_volume_ui.unwrap_or((100, false));
-        paint::speaker(&c.scaled(346.0, y, 1.0 - 0.08 * vp), 346.0, y, muted, ic);
-        c.text(364.0, y + 3.4, &format!("{volume}%"), 7.6, W::Semibold, Color32::from_gray(205), H::Center);
-        if vol_r.clicked() && self.music_volume_ui.is_some() {
-            self.music_volume_open = !self.music_volume_open;
-        }
-        if vol_r.hovered() && self.music_volume_ui.is_some() {
-            let delta = c.ui.ctx().input(|i| i.raw_scroll_delta.y);
-            if delta.abs() > 0.5 {
-                self.change_music_volume(Transport::SetVolume((volume as f32 + delta / 120.0 * 4.0).round().clamp(0.0, 100.0) as u32), cmds);
-            }
-        }
-    }
 
     /// 音乐岛样式 2：黑胶唱片机 (Vinyl Studio Deck) — 修复图四：
     /// 取消外部方框遮罩与粗白圈，直接绘制与原白色圆同等大小（直径 52px，半径 26px）的大圆形专辑图 + 唱臂 + 旋律电平表 + 精简底部播控
@@ -562,7 +342,8 @@ impl App {
 
         let allow_album_bg = cfg!(test)
             || (self.settings.skin.supports_album_bg_tint()
-                && crate::auralsle_ai_status::config::get().fluid_cover_tint);
+                && (crate::auralsle_ai_status::config::get().fluid_cover_tint
+                    || matches!(crate::auralsle_ai_status::config::get().auralsle_color_source.as_str(), "Custom" | "System")));
         if allow_album_bg {
             c.glow(76.0, 58.0, 72.0, paint::alpha(accent_a, 0.14 + 0.14 * playing_t));
         }
@@ -814,7 +595,8 @@ impl App {
         // 1) 流光卡底层玻璃底座 + 双极光动态流光球 (Aurora Streaming Mesh)
         let allow_album_bg = cfg!(test)
             || (self.settings.skin.supports_album_bg_tint()
-                && crate::auralsle_ai_status::config::get().fluid_cover_tint);
+                && (crate::auralsle_ai_status::config::get().fluid_cover_tint
+                    || matches!(crate::auralsle_ai_status::config::get().auralsle_color_source.as_str(), "Custom" | "System")));
         let keep_lg_pure = self.settings.skin == crate::model::Skin::LiquidGlass;
         c.fill(
             cx_card,
@@ -961,11 +743,26 @@ impl App {
             c.fill(bx, eq_mid_y - bh * 0.5, 3.4, bh, 1.7, col);
         }
 
-        // 5) 中央磨砂流光逐字卡拉 OK 歌词舱 (x = 112, y = 53, w = 260, h = 24)
-        c.fill(112.0, 53.0, 260.0, 24.0, 8.0, Color32::from_white_alpha(14));
-        c.stroke(112.0, 53.0, 260.0, 24.0, 8.0, 0.75, paint::alpha(accent_a, 0.35));
+        // 5) 中央磨砂流光逐字卡拉 OK 歌词舱（双语译文 + 专辑氛围柔和透光）
+        let trans_l = self.current_music_lyric_translation();
+        c.fill(112.0, 51.0, 260.0, 27.0, 8.5, Color32::from_white_alpha(15));
+        c.stroke(112.0, 51.0, 260.0, 27.0, 8.5, 0.75, paint::alpha(accent_a, 0.38));
         let (_prev_l, cur_l, _next_l, word_prog) = self.glance_lyric_triplet();
-        draw_karaoke_lyric(c, 242.0, 68.5, 246.0, &cur_l, 10.4, word_prog);
+        let ambient_lit = mix(accent_a, Color32::WHITE, 0.52);
+        if let Some(tr) = trans_l {
+            draw_karaoke_lyric_tinted(c, 242.0, 62.5, 246.0, &cur_l, 9.8, word_prog, ambient_lit);
+            c.text(
+                242.0,
+                73.8,
+                &c.fit(&tr, 7.6, W::Regular, 244.0),
+                7.6,
+                W::Regular,
+                paint::alpha(mix(accent_b, Color32::WHITE, 0.55), 0.85),
+                H::Center,
+            );
+        } else {
+            draw_karaoke_lyric_tinted(c, 242.0, 68.5, 246.0, &cur_l, 10.4, word_prog, ambient_lit);
+        }
         if c.hit(112.0, 53.0, 260.0, 24.0, "fly-lyric-bar-hit")
             .on_hover_text("点击重新匹配或刷新当前歌曲同步歌词")
             .clicked()
@@ -1038,10 +835,6 @@ impl App {
     /// - 不写死岛体长度，整个岛体就是 Glance 音乐控件，岛体宽高随所选形态（紧凑歌词横条 / 三行歌词流光卡 / 黑胶频谱舞台）及当前歌名与歌词长度实时弹性伸缩！
     /// - 支持逐字点亮卡拉 OK 歌词、封面色彩流体烟雾背景、三形态一键无缝切换与音量滑条。
     fn page_music_glance(&mut self, c: &Card, _env: &Env, cmds: &mut Vec<Cmd>) {
-        // [修复需求 2 图1 `image_3d6619.jpg` & 需求 7 图8 `image_3d007d.jpg` / 图9 `image_3d0002.jpg`]：
-        // - 左右两侧各预留 36px 专属切页按钮通道 (`pad_l = x0 + 36.0`, `pad_r = x1 - 36.0`)，使 `<` 与 `>` 箭头与三种 Glance 形态完美适配、绝不压盖内容；
-        // - 形态 1（卡片，图9）：左侧 88×88 专辑图 (`y = 20..108`) 与右侧「歌名胶囊头 (`y = 20..38`) + 三行歌词舱 (`y = 42..108`)」上下边缘像素级严格对齐，彻底消除歌名被歌词框裁切的问题；
-        // - 形态 2（舞台，图8）：左侧黑胶唱盘 (`y = 24..108`) 与右侧「歌名 + 歌手 + 逐字歌词 + 下一句预览 + 22 柱频谱」全部严格左对齐于 `rx` (`pad_l + 94.0`)，进度条与内容区左右边界严丝合缝对齐！
         let np = self.media.clone();
         let has = !np.title.is_empty();
         let ctx = c.ui.ctx().clone();
@@ -1049,11 +842,9 @@ impl App {
         let cfg = crate::auralsle_ai_status::config::get();
         let form = cfg.glance_music_form % 3;
 
-        // [修复需求 3：调整音乐岛“Glance自适应”UI的宽度，和其他岛保持一致（标准 419.0px），并进行内容布局适配]
         let cur_w = 419.0_f32;
         let cur_h = self.h.pos.clamp(124.0, 240.0);
         let x0 = 0.0_f32;
-        let x1 = 419.0_f32;
         let pad_l = 38.0_f32;
         let pad_r = 381.0_f32;
         let inner_w = 343.0_f32;
@@ -1063,13 +854,10 @@ impl App {
         } else {
             (Color32::from_rgb(56, 189, 248), Color32::from_rgb(168, 85, 247))
         };
-        // [修复需求 12 图6 `image_3a2b44.jpg` 暂停/播放按钮右边泛白问题]：
-        // 对提取出的专辑强调色进行高饱和深色收敛（限制最高亮度 <= 198，确保纯白 `||` / `▶` 图标在按钮左右两侧都具有极高对比度，绝不泛白！）
         let clamp_vivid = |col: Color32| -> Color32 {
             let (mut r, mut g, mut b) = (col.r() as f32, col.g() as f32, col.b() as f32);
             let max_c = r.max(g).max(b).max(1.0);
             let min_c = r.min(g).min(b);
-            // 若颜色偏浅或饱和度不足（导致图6右侧发白），拉大色差并压低高亮通道
             if min_c > 135.0 {
                 let pull = (min_c - 110.0) * 0.72;
                 r = (r - pull).max(28.0);
@@ -1085,19 +873,19 @@ impl App {
             Color32::from_rgb(r.round() as u8, g.round() as u8, b.round() as u8)
         };
         let play_col_a = clamp_vivid(accent_a);
-        let play_col_b = clamp_vivid(mix(accent_a, accent_b, 0.45));
 
-        // 1) Glance 背景节拍流光（仅在「悬浮云」和「毛玻璃」主题下生效）
+        // 1) Glance 背景节拍流光（除液态玻璃外，所有支持取色的主题下生效）
         let allow_album_bg = cfg!(test)
             || (self.settings.skin.supports_album_bg_tint()
-                && crate::auralsle_ai_status::config::get().fluid_cover_tint);
+                && (crate::auralsle_ai_status::config::get().fluid_cover_tint
+                    || matches!(crate::auralsle_ai_status::config::get().auralsle_color_source.as_str(), "Custom" | "System")));
         if allow_album_bg {
             let beat_phase = (self.t as f32 * if np.playing { 2.4 } else { 0.6 }).sin() * 18.0;
-            c.glow(x0 + cur_w * 0.28 + beat_phase, cur_h * 0.46, cur_w * 0.34, paint::alpha(accent_a, 0.18 + 0.14 * playing_t));
-            c.glow(x0 + cur_w * 0.72 - beat_phase, cur_h * 0.52, cur_w * 0.32, paint::alpha(accent_b, 0.15 + 0.12 * playing_t));
+            c.glow(x0 + cur_w * 0.28 + beat_phase, cur_h * 0.42, cur_w * 0.34, paint::alpha(accent_a, 0.18 + 0.14 * playing_t));
+            c.glow(x0 + cur_w * 0.72 - beat_phase, cur_h * 0.48, cur_w * 0.32, paint::alpha(accent_b, 0.15 + 0.12 * playing_t));
         }
 
-        // 2) 顶栏安全区 (y = -5.5，对应岛体 y = 8.5)：Glance 三种形态平滑滑动切换胶囊 ([横条 | 卡片 | 舞台])，右缘对齐 `pad_r`
+        // 2) 顶栏安全区 (y = -5.5，对应岛体 y = 8.5)：Glance 三种形态平滑滑动切换胶囊
         let form_x0 = (pad_r - 78.0).max(246.0);
         let form_y0 = -5.5_f32;
         c.fill(form_x0, form_y0, 78.0, 17.5, 8.8, Color32::from_rgba_unmultiplied(24, 26, 34, 215));
@@ -1133,37 +921,36 @@ impl App {
             if let Some(lyrics) = &self.ly.lyrics {
                 if !lyrics.lines.is_empty() {
                     let pos = self.lyric_position();
-                    let idx = if lyrics.synced {
-                        lyrics.index_at(pos).unwrap_or(0)
+                    let k_pos = self.karaoke_position();
+                    let line_found = if lyrics.synced {
+                        lyrics.index_at(pos)
                     } else {
-                        ((pos.max(0.0) / 4.0) as usize) % lyrics.lines.len()
+                        Some(((pos.max(0.0) / 4.0) as usize) % lyrics.lines.len())
                     };
+                    let idx = line_found.unwrap_or(0);
                     let prev_s = if idx > 0 {
-                        lyrics.lines.get(idx - 1).map(|l| l.text.trim().to_owned()).unwrap_or_default()
+                        lyrics.lines.get(idx - 1).map(|l| crate::lyrics::normalize_lyric_whitespace(&l.text)).unwrap_or_default()
                     } else {
                         String::new()
                     };
                     let cur_s = lyrics
                         .lines
                         .get(idx)
-                        .map(|l| l.text.trim().to_owned())
+                        .map(|l| crate::lyrics::normalize_lyric_whitespace(&l.text))
                         .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| self.current_music_lyric_text().0);
                     let next_s = lyrics
                         .lines
                         .get(idx + 1)
-                        .map(|l| l.text.trim().to_owned())
+                        .map(|l| crate::lyrics::normalize_lyric_whitespace(&l.text))
                         .unwrap_or_default();
-                    let cur_t0 = lyrics.lines.get(idx).map(|l| l.t).unwrap_or(0.0);
-                    let cur_t1 = lyrics
-                        .lines
-                        .get(idx + 1)
-                        .map(|l| l.t)
-                        .unwrap_or((cur_t0 + 3.5).max(np.duration as f32));
-                    let p_word = if lyrics.synced {
-                        ((pos - cur_t0) / (cur_t1 - cur_t0).max(0.4)).clamp(0.0, 1.0)
-                    } else {
+                    let cur_t1 = crate::app::App::next_distinct_lyric_time(&lyrics.lines, idx, 3.5, np.duration as f32);
+                    let p_word = if !lyrics.synced {
                         0.85
+                    } else if line_found.is_none() {
+                        0.0
+                    } else {
+                        lyrics.lines.get(idx).map_or(1.0, |l| l.word_progress(cur_t1, k_pos))
                     };
                     (prev_s, cur_s, next_s, p_word)
                 } else {
@@ -1174,55 +961,125 @@ impl App {
             }
         };
 
-        // 辅助：居中逐字点亮 + 超宽平滑横向滚动歌词行
-        let draw_karaoke_lyric_center = |card: &Card, lx: f32, ly: f32, max_w: f32, text: &str, fsz: f32, prog: f32| {
+        // 辅助：居中/左对齐逐字点亮 + 专辑氛围透光 + 超宽跟随进度平滑横向滚动（含软淡出，绝不 `...` 截断）
+        let draw_karaoke_lyric_center = |card: &Card, lx: f32, ly: f32, max_w: f32, text: &str, fsz: f32, prog: f32, tint_col: Color32| {
+            let norm = crate::lyrics::normalize_lyric_whitespace(text);
+            let text = norm.as_str();
             let phase = if cfg!(test) { 0.0 } else { card.ui.ctx().input(|i| i.time) as f32 * 2.4 };
             let ly = ly + if cfg!(test) { 0.0 } else { phase.sin() * 0.8 };
             let raw_tw = card.text_w(text, fsz, W::Bold);
             let box_x = lx - max_w * 0.5;
             let viewport = card.clipped(box_x, ly - fsz - 4.0, max_w, fsz + 10.0);
-            let (draw_x, total_tw) = if !cfg!(test) && raw_tw > max_w {
-                let scroll_u = ((prog - 0.14) / 0.72).clamp(0.0, 1.0);
-                let sx = card.ui.ctx().animate_value_with_time(egui::Id::new("gl-karaoke-scroll-c"), (raw_tw - max_w + 6.0) * scroll_u, 0.12);
-                (box_x - sx, raw_tw)
+            let draw_x = if !cfg!(test) && raw_tw > max_w + 0.5 {
+                let target_sx = crate::auralsle_music::lyric_scroll_offset(raw_tw, max_w, prog);
+                let sx = card.ui.ctx().animate_value_with_time(egui::Id::new("gl-karaoke-scroll-c"), target_sx, 0.12);
+                box_x - sx
             } else {
-                (lx - raw_tw * 0.5, raw_tw)
+                lx - raw_tw * 0.5
             };
-            let lit_w = (total_tw * prog.clamp(0.18, 1.0)).clamp(0.0, total_tw + 2.0);
-            let clip_lit = viewport.clipped(draw_x - 2.0, ly - fsz - 4.0, lit_w + 2.0, fsz + 10.0);
-            clip_lit.text(draw_x, ly, text, fsz, W::Bold, theme::WHITE, H::Left);
-            if lit_w < total_tw {
-                let clip_dim = viewport.clipped(draw_x + lit_w, ly - fsz - 4.0, (total_tw - lit_w) + 6.0, fsz + 10.0);
-                clip_dim.text(draw_x, ly, text, fsz, W::Bold, Color32::from_white_alpha(115), H::Left);
-            }
-            karaoke_wave_crest(&viewport, draw_x + lit_w, ly, fsz, prog, phase, lit_w < total_tw);
+            viewport.karaoke_text_smooth_fade(
+                draw_x,
+                ly,
+                text,
+                fsz,
+                W::Bold,
+                H::Left,
+                prog.clamp(0.0, 1.0),
+                mix(tint_col, theme::WHITE, 0.55),
+                Color32::from_white_alpha(115),
+                Some(tint_col),
+                false,
+                (raw_tw > max_w + 0.5).then_some((box_x, box_x + max_w, 12.0)),
+            );
         };
 
-        // 辅助：左对齐逐字点亮 + 超宽平滑横向滚动歌词行
-        let draw_karaoke_lyric_left = |card: &Card, start_x: f32, ly: f32, max_w: f32, text: &str, fsz: f32, prog: f32| {
+        let draw_karaoke_lyric_left = |card: &Card, start_x: f32, ly: f32, max_w: f32, text: &str, fsz: f32, prog: f32, tint_col: Color32| {
+            let norm = crate::lyrics::normalize_lyric_whitespace(text);
+            let text = norm.as_str();
             let phase = if cfg!(test) { 0.0 } else { card.ui.ctx().input(|i| i.time) as f32 * 2.4 };
             let ly = ly + if cfg!(test) { 0.0 } else { phase.sin() * 0.8 };
             let raw_tw = card.text_w(text, fsz, W::Bold);
             let viewport = card.clipped(start_x, ly - fsz - 4.0, max_w, fsz + 10.0);
-            let draw_x = if !cfg!(test) && raw_tw > max_w {
-                let scroll_u = ((prog - 0.14) / 0.72).clamp(0.0, 1.0);
-                let sx = card.ui.ctx().animate_value_with_time(egui::Id::new("gl-karaoke-scroll-l"), (raw_tw - max_w + 6.0) * scroll_u, 0.12);
+            let draw_x = if !cfg!(test) && raw_tw > max_w + 0.5 {
+                let target_sx = crate::auralsle_music::lyric_scroll_offset(raw_tw, max_w, prog);
+                let sx = card.ui.ctx().animate_value_with_time(egui::Id::new("gl-karaoke-scroll-l"), target_sx, 0.12);
                 start_x - sx
             } else {
                 start_x
             };
-            let lit_w = (raw_tw * prog.clamp(0.18, 1.0)).clamp(0.0, raw_tw + 2.0);
-            let clip_lit = viewport.clipped(draw_x - 2.0, ly - fsz - 4.0, lit_w + 2.0, fsz + 10.0);
-            clip_lit.text(draw_x, ly, text, fsz, W::Bold, theme::WHITE, H::Left);
-            if lit_w < raw_tw {
-                let clip_dim = viewport.clipped(draw_x + lit_w, ly - fsz - 4.0, (raw_tw - lit_w) + 6.0, fsz + 10.0);
-                clip_dim.text(draw_x, ly, text, fsz, W::Bold, Color32::from_white_alpha(115), H::Left);
+            viewport.karaoke_text_smooth_fade(
+                draw_x,
+                ly,
+                text,
+                fsz,
+                W::Bold,
+                H::Left,
+                prog.clamp(0.0, 1.0),
+                mix(tint_col, theme::WHITE, 0.55),
+                Color32::from_white_alpha(115),
+                Some(tint_col),
+                false,
+                (raw_tw > max_w + 0.5).then_some((start_x, start_x + max_w, 12.0)),
+            );
+        };
+
+        let draw_long_progress = |by: f32, hit_id: &str, out_cmds: &mut Vec<Cmd>| {
+            let bx = pad_l + 36.0;
+            let bw = (inner_w - 72.0).max(160.0);
+            let bar = c.hit_drag(bx - 4.0, by - 7.0, bw + 8.0, 14.0, hit_id);
+            let seek_pos = if has && np.duration > 0.0 && (bar.is_pointer_button_down_on() || bar.clicked() || bar.drag_stopped()) {
+                bar.interact_pointer_pos()
+                    .or_else(|| ctx.input(|i| i.pointer.interact_pos()))
+                    .map(|p| ((c.to_local(p).x - bx) / bw).clamp(0.0, 1.0) as f64 * np.duration)
+            } else {
+                None
+            };
+            let pos = seek_pos.unwrap_or(np.position);
+            let frac = if np.duration > 0.0 { (pos / np.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+            c.text(pad_l, by + 3.4, &mmss(pos), 8.8, W::Semibold, Color32::from_gray(205), H::Left);
+            let rem = if has && np.duration <= 0.0 { "--:--".into() } else { format!("-{}", mmss((np.duration - pos).max(0.0))) };
+            c.text(pad_r, by + 3.4, &rem, 8.8, W::Semibold, Color32::from_gray(205), H::Right);
+            paint_themed_music_progress_bar(c, bx, by, bw, frac, accent_a, np.playing, self.t);
+            if (bar.clicked() || bar.drag_stopped()) && seek_pos.is_some() {
+                out_cmds.push(Cmd::Media(Transport::Seek(seek_pos.unwrap())));
             }
-            karaoke_wave_crest(&viewport, draw_x + lit_w, ly, fsz, prog, phase, lit_w < raw_tw);
+        };
+
+        let draw_long_dock = |y_ctrl: f32, tag: &str, out_cmds: &mut Vec<Cmd>| {
+            let mid_x = 209.5_f32;
+            let ic = if has { theme::WHITE } else { Color32::from_gray(110) };
+            c.fill(mid_x - 74.0, y_ctrl - 14.0, 148.0, 28.0, 14.0, Color32::from_rgba_unmultiplied(18, 20, 28, 210));
+            c.stroke(mid_x - 74.0, y_ctrl - 14.0, 148.0, 28.0, 14.0, 0.85, Color32::from_white_alpha(26));
+            let prev_gl = c.hit(mid_x - 64.0, y_ctrl - 13.0, 32.0, 26.0, (tag, "prev"));
+            let (ph, pp) = c.hover_t(&prev_gl);
+            if ph > 0.01 {
+                crate::auralsle_music::paint_music_trigger_circle(&c.faded(ph), mid_x - 48.0, y_ctrl, 11.0, accent_a, ph, false);
+            }
+            if prev_gl.clicked() && has {
+                out_cmds.push(Cmd::Media(Transport::Prev));
+            }
+            paint::skip(&c.scaled(mid_x - 48.0, y_ctrl, 1.0 - 0.08 * pp), mid_x - 48.0, y_ctrl, -1.0, ic);
+
+            let play_r = c.hit(mid_x - 24.0, y_ctrl - 14.0, 48.0, 28.0, (tag, "play"));
+            let (p_hov, p_press) = c.hover_t(&play_r);
+            paint_music_play_button(c, mid_x, y_ctrl, 46.0, 22.0, p_hov, p_press, playing_t, play_col_a, 12.0);
+            if play_r.clicked() && has {
+                out_cmds.push(Cmd::Media(Transport::Toggle));
+            }
+
+            let next_gl = c.hit(mid_x + 32.0, y_ctrl - 13.0, 32.0, 26.0, (tag, "next"));
+            let (nh, np_p) = c.hover_t(&next_gl);
+            if nh > 0.01 {
+                crate::auralsle_music::paint_music_trigger_circle(&c.faded(nh), mid_x + 48.0, y_ctrl, 11.0, accent_a, nh, false);
+            }
+            if next_gl.clicked() && has {
+                out_cmds.push(Cmd::Media(Transport::Next));
+            }
+            paint::skip(&c.scaled(mid_x + 48.0, y_ctrl, 1.0 - 0.08 * np_p), mid_x + 48.0, y_ctrl, 1.0, ic);
         };
 
         if form == 0 {
-            // ── 形态 0：Glance 紧凑歌词横条（图1 `image_3d6619.jpg`：严格位于 `pad_l .. pad_r` 内，绝不触碰左右切页按钮）──
+            // ── 形态 0：Glance 紧凑歌词横条（恢复自适应紧凑高度 142px，不拉长）──
             c.fill(pad_l, 18.0, inner_w, 74.0, 13.0, Color32::from_white_alpha(12));
             c.stroke(pad_l, 18.0, inner_w, 74.0, 13.0, 0.85, Color32::from_white_alpha(22));
             let art_x = pad_l + 8.0;
@@ -1252,15 +1109,12 @@ impl App {
             let artist_str = if has {
                 if np.artist.is_empty() { "正在播放" } else { np.artist.as_str() }
             } else {
-                "随歌名与歌词长度自适应岛体宽度"
+                "随歌词逐字点亮与实时进度自适应"
             };
             c.text(info_x, 37.0, &c.fit(title_str, 12.0, W::Bold, info_w), 12.0, W::Bold, theme::WHITE, H::Left);
             c.text(info_x, 50.0, &c.fit(artist_str, 8.8, W::Semibold, info_w), 8.8, W::Semibold, mix(accent_a, Color32::WHITE, 0.4), H::Left);
+            draw_karaoke_lyric_left(c, info_x, 66.5, info_w + ctrl_w - 6.0, &cur_line, 9.6, word_prog, accent_a);
 
-            // 逐字点亮当前歌词（与歌名、歌手严格左对齐于 `info_x`）
-            draw_karaoke_lyric_left(c, info_x, 66.5, info_w + ctrl_w - 6.0, &cur_line, 9.6, word_prog);
-
-            // 右侧磨砂三联播控胶囊 (Prev / Play / Next，右缘对齐 `pad_r - 8.0`，深色高对比度播放键杜绝泛白)
             let cy_ctrl = 41.0_f32;
             let cx_ctrl = pad_r - 45.0;
             let ic = if has { theme::WHITE } else { Color32::from_gray(115) };
@@ -1285,9 +1139,8 @@ impl App {
             if next_gl0.clicked() && has {
                 cmds.push(Cmd::Media(Transport::Next));
             }
-            paint::skip(c, cx_ctrl + 26.0, cy_ctrl, 0.82, ic);
+            paint::skip(&c.scaled(cx_ctrl + 26.0, cy_ctrl, 1.0 - 0.08 * n0p), cx_ctrl + 26.0, cy_ctrl, 0.82, ic);
 
-            // 底部贯穿式流光进度轨 (y = 82.0，左右对齐卡片内边距)
             let bx = pad_l + 8.0;
             let bw = (inner_w - 16.0).max(120.0);
             let by = 82.0_f32;
@@ -1311,7 +1164,7 @@ impl App {
                 cmds.push(Cmd::Media(Transport::Seek(seek_pos.unwrap())));
             }
         } else if form == 1 {
-            // ── 形态 1：Glance 三行歌词卡片（修复图9 `image_3d0002.jpg`：左专辑图与右栏顶底 y=20..108 像素级对齐，歌名与歌词舱留足间距绝不裁切！）──
+            // ── 形态 1：Glance 三行歌词卡片（恢复 188px 紧凑比例）──
             let art_x = pad_l;
             let art_y = 20.0_f32;
             let art_s = 88.0_f32;
@@ -1333,7 +1186,6 @@ impl App {
                 crate::auralsle_music::focus_player_source(&np.source);
             }
 
-            // 右栏 (rx = pad_l + 98.0 .. pad_r，总高 y = 20..108 = 88px，与左侧 88×88 专辑图上下边缘严格齐平！)
             let rx = art_x + art_s + 10.0;
             let rw = (pad_r - rx).max(160.0);
             let rcx = rx + rw * 0.5;
@@ -1342,7 +1194,6 @@ impl App {
             } else {
                 "Glance 三行歌词卡片 · 自适应岛体".to_owned()
             };
-            // 右上歌名标题条 (y = 20..38，基线 y = 33.2，下方留 4px 间距，绝不被 y=42 的歌词框遮挡！)
             c.fill(rx, 20.0, rw, 18.0, 6.0, Color32::from_white_alpha(10));
             c.circle(rx + 8.5, 29.0, 2.4, accent_a);
             c.text(
@@ -1355,65 +1206,19 @@ impl App {
                 H::Left,
             );
 
-            // 三行歌词磨砂内舱 (y = 42..108，高度 66px，底边 108.0 与左侧专辑图底边 108.0 像素级对齐！)
             c.fill(rx, 42.0, rw, 66.0, 10.0, Color32::from_white_alpha(12));
             c.stroke(rx, 42.0, rw, 66.0, 10.0, 0.85, Color32::from_white_alpha(22));
+            let trans_line = self.current_music_lyric_translation();
             let prev_disp = if prev_line.is_empty() { "· · ·" } else { prev_line.as_str() };
-            let next_disp = if next_line.is_empty() { "· · ·" } else { next_line.as_str() };
+            let next_disp = trans_line.as_deref().unwrap_or(if next_line.is_empty() { "· · ·" } else { next_line.as_str() });
             c.text(rcx, 57.5, &c.fit(prev_disp, 9.0, W::Regular, rw - 16.0), 9.0, W::Regular, Color32::from_white_alpha(105), H::Center);
-            draw_karaoke_lyric_center(c, rcx, 78.0, rw - 16.0, &cur_line, 11.2, word_prog);
-            c.text(rcx, 98.0, &c.fit(next_disp, 9.0, W::Regular, rw - 16.0), 9.0, W::Regular, Color32::from_white_alpha(120), H::Center);
+            draw_karaoke_lyric_center(c, rcx, 78.0, rw - 16.0, &cur_line, 11.2, word_prog, accent_a);
+            c.text(rcx, 98.0, &c.fit(next_disp, 9.0, W::Regular, rw - 16.0), 9.0, W::Regular, mix(accent_b, Color32::from_white_alpha(165), 0.5), H::Center);
 
-            // 进度轨 (y = 121.0)：左时间戳对齐 `pad_l` (专辑图左缘)，右时间戳对齐 `pad_r` (歌词框右缘)！
-            let by = 121.0_f32;
-            let bx = pad_l + 32.0;
-            let bw = (inner_w - 64.0).max(140.0);
-            let bar = c.hit_drag(bx - 4.0, by - 7.0, bw + 8.0, 14.0, "gl-m1-seek");
-            let seek_pos = if has && np.duration > 0.0 && (bar.is_pointer_button_down_on() || bar.clicked() || bar.drag_stopped()) {
-                bar.interact_pointer_pos()
-                    .or_else(|| ctx.input(|i| i.pointer.interact_pos()))
-                    .map(|p| ((c.to_local(p).x - bx) / bw).clamp(0.0, 1.0) as f64 * np.duration)
-            } else {
-                None
-            };
-            let pos = seek_pos.unwrap_or(np.position);
-            let frac = if np.duration > 0.0 { (pos / np.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
-            c.text(pad_l, by + 3.4, &mmss(pos), 8.6, W::Semibold, Color32::from_gray(200), H::Left);
-            let rem = if has && np.duration <= 0.0 { "--:--".into() } else { format!("-{}", mmss((np.duration - pos).max(0.0))) };
-            c.text(pad_r, by + 3.4, &rem, 8.6, W::Semibold, Color32::from_gray(200), H::Right);
-            paint_themed_music_progress_bar(c, bx, by, bw, frac, accent_a, np.playing, self.t);
-            if (bar.clicked() || bar.drag_stopped()) && seek_pos.is_some() {
-                cmds.push(Cmd::Media(Transport::Seek(seek_pos.unwrap())));
-            }
-
-            // 底部居中播控坞 (y = 144.0，修复图6暂停/播放键右侧泛白)
-            let y_ctrl = 144.0_f32;
-            let mid_x = 209.5_f32;
-            let ic = if has { theme::WHITE } else { Color32::from_gray(110) };
-            c.fill(mid_x - 66.0, y_ctrl - 12.0, 132.0, 24.0, 12.0, Color32::from_rgba_unmultiplied(18, 20, 28, 205));
-            c.stroke(mid_x - 66.0, y_ctrl - 12.0, 132.0, 24.0, 12.0, 0.8, Color32::from_white_alpha(24));
-            let prev_gl1 = c.hit(mid_x - 56.0, y_ctrl - 11.0, 28.0, 22.0, "gl-m1-prev");
-            let (p1h, p1p) = c.hover_t(&prev_gl1);
-            if p1h > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(p1h), mid_x - 42.0, y_ctrl, 10.0, accent_a, p1h, false); }
-            if prev_gl1.clicked() && has {
-                cmds.push(Cmd::Media(Transport::Prev));
-            }
-            paint::skip(&c.scaled(mid_x - 42.0, y_ctrl, 1.0 - 0.08 * p1p), mid_x - 42.0, y_ctrl, -0.95, ic);
-            let play_r = c.hit(mid_x - 21.0, y_ctrl - 12.0, 42.0, 24.0, "gl-m1-play");
-            let (p_hov, p_press) = c.hover_t(&play_r);
-            paint_music_play_button(c, mid_x, y_ctrl, 40.0, 19.6, p_hov, p_press, playing_t, play_col_a, 11.0);
-            if play_r.clicked() && has {
-                cmds.push(Cmd::Media(Transport::Toggle));
-            }
-            let next_gl1 = c.hit(mid_x + 28.0, y_ctrl - 11.0, 28.0, 22.0, "gl-m1-next");
-            let (n1h, n1p) = c.hover_t(&next_gl1);
-            if n1h > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(n1h), mid_x + 42.0, y_ctrl, 10.0, accent_a, n1h, false); }
-            if next_gl1.clicked() && has {
-                cmds.push(Cmd::Media(Transport::Next));
-            }
-            paint::skip(&c.scaled(mid_x + 42.0, y_ctrl, 1.0 - 0.08 * n1p), mid_x + 42.0, y_ctrl, 0.95, ic);
+            draw_long_progress(121.0, "gl-m1-seek", cmds);
+            draw_long_dock(144.0, "gl-m1", cmds);
         } else {
-            // ── 形态 2：Glance 黑胶频谱舞台（修复图8 `image_3d007d.jpg`：左侧黑胶与右栏歌名/歌手/歌词/22柱频谱全部严格对齐，进度条与内容区左右边界严丝合缝对齐！）──
+            // ── 形态 2：Glance 黑胶频谱舞台（恢复 196px 紧凑比例）──
             let outer_r = 42.0_f32;
             let art_r = 31.0_f32;
             let vcx = pad_l + outer_r;
@@ -1425,26 +1230,24 @@ impl App {
             c.circle(vcx, vcy, 5.4, Color32::from_rgb(18, 19, 24));
             c.circle(vcx, vcy, 2.1, Color32::from_white_alpha(190));
 
-            // 右栏舞台 (rx = pad_l + 94.0 .. pad_r，总高 y = 24..108 = 84px，与左侧直径 84px 的黑胶唱盘顶底严格齐平！)
             let rx = pad_l + outer_r * 2.0 + 10.0;
             let rw = (pad_r - rx).max(180.0);
             let title_str = if has { np.title.as_str() } else { "Glance 黑胶频谱音乐舞台" };
             let artist_str = if has {
                 if np.artist.is_empty() { "未知艺术家" } else { np.artist.as_str() }
             } else {
-                "转动唱片 + 逐字点亮大字歌词 + 22 柱旋律频谱舞台"
+                "转动唱片 + 逐字滚动歌词 + 22 柱旋律频谱"
             };
             c.text(rx, 35.0, &c.fit(title_str, 13.0, W::Bold, rw), 13.0, W::Bold, theme::WHITE, H::Left);
             c.text(rx, 49.0, &c.fit(artist_str, 9.2, W::Semibold, rw), 9.2, W::Semibold, mix(accent_a, Color32::WHITE, 0.40), H::Left);
 
-            // 当前句逐字点亮大歌词 (y = 67.5) 与下一句预览 (y = 82.0) 严格左对齐于 `rx`（修复图8红框处歌名左对齐而歌词居中造成的错位！）
-            draw_karaoke_lyric_left(c, rx, 67.5, rw, &cur_line, 11.4, word_prog);
-            let next_disp = if next_line.is_empty() { prev_line.as_str() } else { next_line.as_str() };
+            let trans_line = self.current_music_lyric_translation();
+            draw_karaoke_lyric_left(c, rx, 67.5, rw, &cur_line, 11.4, word_prog, accent_a);
+            let next_disp = trans_line.as_deref().unwrap_or(if next_line.is_empty() { prev_line.as_str() } else { next_line.as_str() });
             if !next_disp.is_empty() {
-                c.text(rx, 82.0, &c.fit(next_disp, 8.8, W::Regular, rw), 8.8, W::Regular, Color32::from_white_alpha(120), H::Left);
+                c.text(rx, 82.0, &c.fit(next_disp, 8.8, W::Regular, rw), 8.8, W::Regular, mix(accent_b, Color32::from_white_alpha(155), 0.55), H::Left);
             }
 
-            // 22 柱旋律律动频谱矩阵 (x = rx..rx+rw, y = 88..108，底边 108.0 与黑胶唱盘底边 108.0 严格齐平！)
             let eq_bars = 22usize;
             let eq_step = rw / eq_bars as f32;
             let eq_bot = 108.0_f32;
@@ -1456,54 +1259,8 @@ impl App {
                 c.fill(bx, eq_bot - bh, (eq_step - 2.2).clamp(3.2, 5.2), bh, 1.8, mix(accent_a, accent_b, bi as f32 / (eq_bars - 1) as f32));
             }
 
-            // 进度轨 (y = 125.0)：左时间戳对齐 `pad_l` (黑胶左缘)，右时间戳对齐 `pad_r` (频谱右缘)！
-            let by = 125.0_f32;
-            let bx = pad_l + 32.0;
-            let bw = (inner_w - 64.0).max(160.0);
-            let bar = c.hit_drag(bx - 4.0, by - 7.0, bw + 8.0, 14.0, "gl-m2-seek");
-            let seek_pos = if has && np.duration > 0.0 && (bar.is_pointer_button_down_on() || bar.clicked() || bar.drag_stopped()) {
-                bar.interact_pointer_pos()
-                    .or_else(|| ctx.input(|i| i.pointer.interact_pos()))
-                    .map(|p| ((c.to_local(p).x - bx) / bw).clamp(0.0, 1.0) as f64 * np.duration)
-            } else {
-                None
-            };
-            let pos = seek_pos.unwrap_or(np.position);
-            let frac = if np.duration > 0.0 { (pos / np.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
-            c.text(pad_l, by + 3.4, &mmss(pos), 8.6, W::Semibold, Color32::from_gray(200), H::Left);
-            let rem = if has && np.duration <= 0.0 { "--:--".into() } else { format!("-{}", mmss((np.duration - pos).max(0.0))) };
-            c.text(pad_r, by + 3.4, &rem, 8.6, W::Semibold, Color32::from_gray(200), H::Right);
-            paint_themed_music_progress_bar(c, bx, by, bw, frac, accent_a, np.playing, self.t);
-            if (bar.clicked() || bar.drag_stopped()) && seek_pos.is_some() {
-                cmds.push(Cmd::Media(Transport::Seek(seek_pos.unwrap())));
-            }
-
-            // 底部居中全功能播控坞 (y = 149.0，修复图6 `image_3a2b44.jpg` 暂停播放键右侧泛白)
-            let y_ctrl = 149.0_f32;
-            let mid_x = 209.5_f32;
-            let ic = if has { theme::WHITE } else { Color32::from_gray(110) };
-            c.fill(mid_x - 68.0, y_ctrl - 12.0, 136.0, 24.0, 12.0, Color32::from_rgba_unmultiplied(18, 20, 28, 210));
-            c.stroke(mid_x - 68.0, y_ctrl - 12.0, 136.0, 24.0, 12.0, 0.85, Color32::from_white_alpha(26));
-            let prev_gl2 = c.hit(mid_x - 60.0, y_ctrl - 11.0, 28.0, 22.0, "gl-m2-prev");
-            let (p2h, p2p) = c.hover_t(&prev_gl2);
-            if p2h > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(p2h), mid_x - 46.0, y_ctrl, 10.0, accent_a, p2h, false); }
-            if prev_gl2.clicked() && has {
-                cmds.push(Cmd::Media(Transport::Prev));
-            }
-            paint::skip(&c.scaled(mid_x - 46.0, y_ctrl, 1.0 - 0.08 * p2p), mid_x - 46.0, y_ctrl, -1.0, ic);
-            let play_r = c.hit(mid_x - 22.0, y_ctrl - 12.0, 44.0, 24.0, "gl-m2-play");
-            let (p_hov, p_press) = c.hover_t(&play_r);
-            paint_music_play_button(c, mid_x, y_ctrl, 42.0, 19.6, p_hov, p_press, playing_t, play_col_a, 11.2);
-            if play_r.clicked() && has {
-                cmds.push(Cmd::Media(Transport::Toggle));
-            }
-            let next_gl2 = c.hit(mid_x + 32.0, y_ctrl - 11.0, 28.0, 22.0, "gl-m2-next");
-            let (n2h, n2p) = c.hover_t(&next_gl2);
-            if n2h > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(n2h), mid_x + 46.0, y_ctrl, 10.0, accent_a, n2h, false); }
-            if next_gl2.clicked() && has {
-                cmds.push(Cmd::Media(Transport::Next));
-            }
-            paint::skip(&c.scaled(mid_x + 46.0, y_ctrl, 1.0 - 0.08 * n2p), mid_x + 46.0, y_ctrl, 1.0, ic);
+            draw_long_progress(125.0, "gl-m2-seek", cmds);
+            draw_long_dock(149.0, "gl-m2", cmds);
         }
     }
 
@@ -1568,7 +1325,7 @@ impl App {
         }
     }
 
-    /// 计算 Glance 音乐控件当前形态对应的岛体宽高 `(width, height)`（需求 3：宽度统一为 `419.0`，与其他所有岛保持一致）。
+    /// 计算 Glance 音乐控件当前形态对应的岛体宽高 `(width, height)`（按形态自适应长度）。
     pub(crate) fn glance_music_target_dims(&self) -> (f32, f32) {
         let cfg = crate::auralsle_ai_status::config::get();
         let form = cfg.glance_music_form % 3;
@@ -1620,15 +1377,11 @@ impl App {
     pub(crate) fn page_music(&mut self, c: &Card, _env: &Env, cmds: &mut Vec<Cmd>) {
         if !cfg!(test) {
             match crate::auralsle_ai_status::config::get().music_ui_style {
-                1 | 4 => {
-                    self.page_music_eisland(c, _env, cmds);
-                    return;
-                }
                 5 => {
                     self.page_music_glance(c, _env, cmds);
                     return;
                 }
-                2 | 3 | 6 => {
+                1 | 2 | 3 | 4 | 6 => {
                     self.page_music_auralsle(c, _env, cmds);
                     return;
                 }
@@ -1640,7 +1393,9 @@ impl App {
         let with_lyrics=has && self.show_lyrics;
         let ctx=c.ui.ctx().clone();
         let playing_t=ctx.animate_bool_with_time(egui::Id::new("np-playing"),np.playing,0.22);
-        let classic_tint_on = !cfg!(test) && crate::auralsle_ai_status::config::get().classic_music_cover_tint;
+        let classic_tint_on = !cfg!(test)
+            && (crate::auralsle_ai_status::config::get().classic_music_cover_tint
+                || matches!(crate::auralsle_ai_status::config::get().auralsle_color_source.as_str(), "Custom" | "System"));
         let (classic_acc_a, classic_acc_b) = if has {
             self.extract_artwork_colors()
         } else {
@@ -1654,23 +1409,24 @@ impl App {
             c.glow(68.0, 52.0, 68.0, paint::alpha(classic_acc_a, 0.22 + 0.12 * playing_t));
             c.glow(295.0, 62.0, 84.0, paint::alpha(classic_acc_b, 0.16 + 0.10 * playing_t));
         }
-        let art_size=if with_lyrics {44.0}else{62.0};
-        let art_y=if with_lyrics {23.0}else{13.0};
+        let art_x = 44.0;
+        let art_size = if with_lyrics { 44.0 } else { 62.0 };
+        let art_y = if with_lyrics { 23.0 } else { 13.0 };
         if let Some((image,texture))=&self.music_artwork {
             let [w,h]=image.size;
             let (uw,vh)=if w>h {(h as f32/w as f32,1.0)}else{(1.0,w as f32/h as f32)};
             let uv=Rect::from_center_size(Pos2::new(0.5,0.5),egui::vec2(uw,vh));
-            c.painter.add(egui::epaint::RectShape::filled(c.rect(44.0,art_y,art_size,art_size),10.0*c.s,Color32::WHITE).with_texture(texture.id(),uv));
+            c.painter.add(egui::epaint::RectShape::filled(c.rect(art_x,art_y,art_size,art_size),10.0*c.s,Color32::WHITE).with_texture(texture.id(),uv));
         } else if has {
             let (a,b)=cover_colors(&np.title);
-            let cc=c.clipped(44.0,art_y,art_size,art_size);
-            cc.vgrad(44.0,art_y,art_size,art_size,10.0,a,b);
-            paint::note(&cc,44.0+art_size/2.0,art_y+art_size/2.0,art_size*0.39,Color32::from_white_alpha(235));
+            let cc=c.clipped(art_x,art_y,art_size,art_size);
+            cc.vgrad(art_x,art_y,art_size,art_size,10.0,a,b);
+            paint::note(&cc,art_x+art_size/2.0,art_y+art_size/2.0,art_size*0.39,Color32::from_white_alpha(235));
         } else {
             c.fill(44.0,13.0,62.0,62.0,13.0,Color32::from_rgb(25,25,27));
             paint::note(c,75.0,44.0,26.0,Color32::from_rgb(110,110,114));
         }
-        if has && !cfg!(test) && c.hit(44.0, art_y, art_size, art_size, "classic-art-open").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("点击跳转到音乐软件").clicked() {
+        if has && !cfg!(test) && c.hit(art_x, art_y, art_size, art_size, "classic-art-open").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("点击跳转到音乐软件").clicked() {
             crate::auralsle_music::focus_player_source(&np.source);
         }
 
@@ -1686,7 +1442,11 @@ impl App {
         }
 
         let tc=if has {theme::WHITE}else{Color32::from_rgb(78,78,82)};
-        let (bx,bw,by)=if with_lyrics {(44.0,176.0,82.0)}else{(96.0,221.0,92.6)};
+        let (bx,bw,by)=if with_lyrics {
+            (44.0,176.0,82.0)
+        } else {
+            (96.0,221.0,92.6)
+        };
         let bar=c.hit_drag(bx-4.0,by-7.0,bw+8.0,14.0,"m-seek");
         let seek_position=if has && np.duration>0.0 && (bar.is_pointer_button_down_on() || bar.clicked() || bar.drag_stopped()) {
             bar.interact_pointer_pos().or_else(||ctx.input(|i|i.pointer.interact_pos()))
@@ -1699,8 +1459,12 @@ impl App {
             _=>np.position,
         });
         let frac=if np.duration>0.0 {(position/np.duration).clamp(0.0,1.0) as f32}else{0.0};
-        let (time_y,time_size,right)=if with_lyrics {(100.0,10.0,220.0)}else{(97.0,15.0,375.0)};
-        c.text(44.0,time_y,&mmss(position),time_size,W::Regular,tc,H::Left);
+        let (time_y,time_size,right)=if with_lyrics {
+            (100.0,10.0,220.0)
+        } else {
+            (97.0,15.0,375.0)
+        };
+        c.text(art_x,time_y,&mmss(position),time_size,W::Regular,tc,H::Left);
         let remaining=if has && np.duration<=0.0{"--:--".into()}else{format!("-{}",mmss((np.duration-position).max(0.0)))};
         c.text(right,time_y,&remaining,time_size,W::Regular,tc,H::Right);
         let (bh,_)=c.hover_t(&bar);
@@ -1738,10 +1502,10 @@ impl App {
             }
         }
 
-        let y=118.0;
+        let y = 118.0;
         let ic=if has {theme::WHITE}else{Color32::from_rgb(88,88,92)};
         if !cfg!(test) {
-            crate::auralsle_ai_status::ui::paint_glare_hover(c, 44.0, art_y, art_size, art_size, 10.0, Color32::from_rgb(244, 114, 182));
+            crate::auralsle_ai_status::ui::paint_glare_hover(c, art_x, art_y, art_size, art_size, 10.0, Color32::from_rgb(244, 114, 182));
         }
         let cur_local = self.cursor_local;
         let btn=|x:f32,w:f32,id:&str| {
@@ -1819,8 +1583,13 @@ impl App {
                 crate::auralsle_music::music_pause_pill_fill(classic_acc_a, 0.0, true)
             };
             let pill_hov = crate::auralsle_music::music_pause_pill_fill(classic_acc_a, 1.0, true);
-            let (button,button_card)=capsule(c,279.0,108.0,68.0,20.0,"m-island-lyrics",pill_rest,pill_hov);
-            button_card.text(313.0,122.0,"岛上歌词",10.0,W::Semibold,if self.settings.island_lyrics {theme::WHITE}else{theme::GRAY},H::Center);
+            let pill_y = y - 10.0;
+            let (button,button_card)=capsule(c,279.0,pill_y,68.0,20.0,"m-island-lyrics",pill_rest,pill_hov);
+            #[cfg(windows)]
+            if glass_ctrl {
+                c.material_control(&button, c.rect(279.0, pill_y, 68.0, 20.0), 10.0, crate::material::ControlRole::IslandLyrics);
+            }
+            button_card.text(313.0,y+4.0,"岛上歌词",10.0,W::Semibold,if self.settings.island_lyrics {theme::WHITE}else{theme::GRAY},H::Center);
             if button.on_hover_text(if self.settings.island_lyrics {"关闭收起时的歌词"}else{"收起时显示当前歌词"}).clicked() {
                 self.settings.island_lyrics=!self.settings.island_lyrics;
                 self.settings.save();
@@ -1878,15 +1647,17 @@ impl App {
             if let Some(lyrics) = &self.ly.lyrics {
                 if !lyrics.lines.is_empty() {
                     let pos = self.lyric_position();
-                    let idx = if lyrics.synced {
-                        lyrics.index_at(pos).unwrap_or(0)
+                    let k_pos = self.karaoke_position();
+                    let line_found = if lyrics.synced {
+                        lyrics.index_at(pos)
                     } else {
-                        ((pos.max(0.0) / 4.0) as usize) % lyrics.lines.len()
+                        Some(((pos.max(0.0) / 4.0) as usize) % lyrics.lines.len())
                     };
+                    let idx = line_found.unwrap_or(0);
                     let cur_s = lyrics
                         .lines
                         .get(idx)
-                        .map(|l| l.text.trim().to_owned())
+                        .map(|l| crate::lyrics::normalize_lyric_whitespace(&l.text))
                         .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| "···".to_owned());
                     let trans_s = if cfg.auralsle_show_translation {
@@ -1894,7 +1665,7 @@ impl App {
                             .lines
                             .get(idx)
                             .and_then(|l| l.translation.as_ref())
-                            .map(|s| s.trim().to_owned())
+                            .map(|s| crate::lyrics::normalize_lyric_whitespace(s))
                             .filter(|s| !s.is_empty())
                     } else {
                         None
@@ -1905,22 +1676,19 @@ impl App {
                             .iter()
                             .skip(idx + 1)
                             .find(|l| !l.text.trim().is_empty())
-                            .map(|l| l.text.trim().to_owned())
+                            .map(|l| crate::lyrics::normalize_lyric_whitespace(&l.text))
                             .unwrap_or_default()
                     } else {
                         String::new()
                     };
                     let secondary = trans_s.unwrap_or(next_s);
-                    let cur_t0 = lyrics.lines.get(idx).map(|l| l.t).unwrap_or(0.0);
-                    let cur_t1 = lyrics
-                        .lines
-                        .get(idx + 1)
-                        .map(|l| l.t)
-                        .unwrap_or((cur_t0 + 3.5).max(np.duration as f32));
-                    let prog = if lyrics.synced {
-                        ((pos - cur_t0) / (cur_t1 - cur_t0).max(0.4)).clamp(0.0, 1.0)
-                    } else {
+                    let cur_t1 = crate::app::App::next_distinct_lyric_time(&lyrics.lines, idx, 3.5, np.duration as f32);
+                    let prog = if !lyrics.synced {
                         0.88
+                    } else if line_found.is_none() {
+                        0.0
+                    } else {
+                        lyrics.lines.get(idx).map_or(1.0, |l| l.word_progress(cur_t1, k_pos))
                     };
                     (cur_s, secondary, prog, idx)
                 } else {
@@ -2188,10 +1956,16 @@ impl App {
     }
 
     fn draw_music_lyrics(&mut self,c:&Card) {
-        let col=c.clipped(243.0,28.0,136.0,74.0);
-        c.seg((233.0,32.0),(233.0,98.0),1.0,Color32::from_gray(35));
+        let (cx, cy, cw, ch) = (243.0, 28.0, 136.0, 74.0);
+        let tx = 246.0;
+        let col_w = 132.0;
+        let mid_y = 64.0;
+        let row_step = 29.0;
+        let col=c.clipped(cx,cy,cw,ch);
+        c.seg((cx - 10.0, 32.0),(cx - 10.0, 98.0),1.0,Color32::from_gray(35));
         if let Some(lyrics)=&self.ly.lyrics {
-            let current=if lyrics.synced {lyrics.index_at(self.lyric_position())}else{Some(0)};
+            let lyric_pos = self.lyric_position();
+            let current=if lyrics.synced {lyrics.index_at(lyric_pos)}else{Some(0)};
             let target=current.unwrap_or(0);
             let id=egui::Id::new("music-lyrics-scroll");
             if !self.ly.scroll_animation_started {
@@ -2200,14 +1974,19 @@ impl App {
             }
             let position=c.ui.ctx().animate_value_with_time(id,target as f32,0.3);
             let first=(position.floor() as usize).saturating_sub(2);
+            let (ca, cb) = if !self.media.title.is_empty() {
+                self.extract_artwork_colors()
+            } else {
+                (theme::WHITE, theme::GRAY)
+            };
+            let ambient_tint = mix(ca, theme::WHITE, 0.48);
             for (index,line) in lyrics.lines.iter().enumerate().skip(first).take(6) {
                 let distance=index as f32-position;
                 if distance.abs()>2.2 {continue;}
                 let active=current==Some(index);
                 let ink=if active {
                     if !cfg!(test) && crate::auralsle_ai_status::config::get().classic_music_cover_tint {
-                        let (ca, _) = self.extract_artwork_colors();
-                        mix(ca, theme::WHITE, 0.45)
+                        ambient_tint
                     } else {
                         theme::WHITE
                     }
@@ -2216,23 +1995,49 @@ impl App {
                 };
                 let row=col.faded((1.0-distance.abs()*0.35).clamp(0.0,1.0));
                 let font=row.font(if active {12.0}else{10.0},if active {W::Semibold}else{W::Regular});
+                let norm_line = crate::lyrics::normalize_lyric_whitespace(&line.text);
                 // 维语等从右往左的歌词：先按阅读顺序分行再逐行转换（#200）。
-                let text=crate::rtl_text::display_wrapped(&line.text,132.0*c.s,|s|row.painter.layout_no_wrap(s.to_owned(),font.clone(),ink).size().x).into_owned();
-                let mut job=egui::text::LayoutJob::simple(text,font,ink,132.0*c.s);
-                job.wrap.max_rows=if active {3}else{1};
+                let text=crate::rtl_text::display_wrapped(&norm_line,col_w*c.s,|s|row.painter.layout_no_wrap(s.to_owned(),font.clone(),ink).size().x).into_owned();
+                let mut job=egui::text::LayoutJob::simple(text,font,ink,col_w*c.s);
+                job.wrap.max_rows=if active {2}else{1};
                 job.wrap.break_anywhere=true;
                 let galley=row.painter.layout_job(job);
-                let y=64.0+distance*29.0-galley.size().y/(2.0*c.s);
-                row.painter.galley(row.pos(246.0,y),galley,ink);
+                let has_trans = active && line.translation.as_ref().is_some_and(|tr| !tr.trim().is_empty());
+                let extra_y = if has_trans { -5.0 } else if distance > 0.4 && lyrics.lines.get(target).is_some_and(|l| l.translation.as_ref().is_some_and(|tr| !tr.trim().is_empty())) { 8.0 } else { 0.0 };
+                let y=mid_y+distance*row_step+extra_y-galley.size().y/(2.0*c.s);
+                if active {
+                    let next_t = Self::next_distinct_lyric_time(&lyrics.lines, index, 3.5, self.media.duration as f32);
+                    let k_pos = self.karaoke_position();
+                    let wp = if lyrics.synced { line.word_progress(next_t, k_pos) } else { 1.0 };
+                    let gh = galley.size().y / c.s;
+                    row.karaoke_galley_smooth(
+                        row.pos(tx, y),
+                        galley,
+                        12.0,
+                        wp,
+                        ink,
+                        paint::alpha(ink, 0.55),
+                        Some(ca),
+                    );
+                    if let Some(ref tr) = line.translation {
+                        let tr_clean = crate::lyrics::normalize_lyric_whitespace(tr);
+                        if !tr_clean.is_empty() {
+                            let tr_col = mix(cb, Color32::from_gray(205), 0.55);
+                            row.text(tx, y + gh + 10.5, &row.fit(&tr_clean, 8.8, W::Regular, col_w - 2.0), 8.8, W::Regular, tr_col, H::Left);
+                        }
+                    }
+                } else {
+                    row.painter.galley(row.pos(tx,y),galley,ink);
+                }
             }
-            if !lyrics.synced {col.text(246.0,39.0,"文本歌词",8.0,W::Regular,theme::GRAY,H::Left);}
+            if !lyrics.synced {col.text(tx,cy + 11.0,"文本歌词",8.0,W::Regular,theme::GRAY,H::Left);}
         } else {
             let status=if self.ly.loading {"正在查找歌词…"}else if let Some(error)=&self.ly.error {error.label()}else{"暂无歌词"};
             let galley=col.painter.layout(status.into(),col.font(10.0,W::Regular),theme::GRAY,130.0*c.s);
-            col.painter.galley(col.pos(246.0,61.0-galley.size().y/(2.0*c.s)),galley,theme::GRAY);
+            col.painter.galley(col.pos(tx,mid_y-galley.size().y/(2.0*c.s)),galley,theme::GRAY);
             if self.ly.error.is_some() {
-                col.text(246.0,87.0,"点击重试",9.0,W::Regular,theme::GRAY,H::Left);
-                if c.hit(243.0,28.0,136.0,74.0,"lyrics-retry").on_hover_text("重新查询当前歌曲的歌词").clicked(){self.ly.key.clear();self.ly.manual_retry=true;}
+                col.text(tx,mid_y + 24.0,"点击重试",9.0,W::Regular,theme::GRAY,H::Left);
+                if c.hit(cx,cy,cw,ch,"lyrics-retry").on_hover_text("重新查询当前歌曲的歌词").clicked(){self.ly.key.clear();self.ly.manual_retry=true;}
             }
         }
     }
@@ -2303,6 +2108,11 @@ impl App {
             let accent=if phase==Phase::Focus{theme::RED_TOP}else{theme::SOFT_GREEN};
             let background=if selected{mix(theme::BTN,accent,0.22)}else{theme::BTN};
             let (response,button)=capsule(c,x,94.0,width,25.0,id,background,if selected{mix(theme::BTN_HOVER,accent,0.25)}else{theme::BTN_HOVER});
+            #[cfg(windows)]
+            if self.glass_controls_ready() {
+                let role = if phase == Phase::Focus { crate::material::ControlRole::Focus } else { crate::material::ControlRole::Rest };
+                c.material_control(&response, c.rect(x, 94.0, width, 25.0), 12.5, role);
+            }
             button.text(x+width/2.0,110.0,label,size::BODY,W::Semibold,if selected{mix(accent,theme::WHITE,0.5)}else{theme::WHITE},H::Center);
             if response.clicked(){self.set_phase(phase);}
         }
@@ -2345,30 +2155,36 @@ impl App {
         let c_shifted = c.shifted(0.0, if cfg!(test) { 0.0 } else { 8.0 });
         let c = &c_shifted;
 
-        // 共用的开关：位置不变，颜色和旋钮图标随模式过渡。
+        // 共用的开关：Bencho LiqToggle 液态开关 + 铃铛图标，颜色随模式过渡。
         let sit = self.sit_mode;
-        let sw = c.hit(160.0, 35.0, 38.0, 22.0, "w-remind")
-            .on_hover_text(match (sit, if sit { self.settings.sit_remind } else { self.water.remind }) {
-                (false, true) => "关闭喝水提醒", (false, false) => "打开喝水提醒",
-                (true, true) => "关闭久坐提醒", (true, false) => "打开久坐提醒",
-            });
-        let (sh, _) = c.hover_t(&sw);
-        let on = lerp(self.remind_t.pos, self.sit_t.pos, sv);
+        let mut remind_on = if sit { self.settings.sit_remind } else { self.water.remind };
+        let tip = match (sit, remind_on) {
+            (false, true) => "关闭喝水提醒", (false, false) => "打开喝水提醒",
+            (true, true) => "关闭久坐提醒", (true, false) => "打开久坐提醒",
+        };
         let accent = mix(theme::BLUE, theme::SIT_GREEN, sv);
-        let track = mix(Color32::from_rgb(58, 58, 62), accent, on.clamp(0.0, 1.0));
-        c.fill(162.0, 36.0, 34.0, 20.0, 10.0, mix(track, theme::WHITE, sh * 0.08));
-        let kx = lerp(172.0, 186.0, on);
-        c.circle(kx, 46.0, 8.0, theme::WHITE);
-        let ink = mix(Color32::from_gray(140), accent, on.clamp(0.0, 1.0));
-        paint::bell(&c.scaled(kx, 46.0, 0.9), kx, 46.0, ink, 0.0);
-        if sw.clicked() {
+        if crate::bencho_ui::liq_toggle_card_ex(
+            c,
+            160.0,
+            36.0,
+            38.0,
+            19.0,
+            &mut remind_on,
+            Some(accent),
+            Some(tip),
+            "w-remind",
+            |card, ctr, r, ink| {
+                let s = (r / 7.5).clamp(0.75, 1.15);
+                paint::bell(&card.scaled(ctr.x, ctr.y, s), ctr.x, ctr.y, ink, 0.0);
+            },
+        ) {
             if sit {
-                self.settings.sit_remind = !self.settings.sit_remind;
+                self.settings.sit_remind = remind_on;
                 self.settings.save();
                 self.confirm_health_reminder(crate::extras::HealthReminder::Sit);
                 self.say(if self.settings.sit_remind { "久坐提醒已打开" } else { "久坐提醒已关闭" });
             } else {
-                self.water.remind = !self.water.remind;
+                self.water.remind = remind_on;
                 self.water.save();
                 self.confirm_health_reminder(crate::extras::HealthReminder::Water);
                 self.say(if self.water.remind { "喝水提醒已打开" } else { "喝水提醒已关闭" });
@@ -3131,6 +2947,10 @@ impl App {
             let hint = c.fit("在设置 → 邮箱里添加；授权码只存进系统凭据管理器", 10.5, W::Regular, 344.0);
             c.text(42.0, 77.0, &hint, 10.5, W::Regular, theme::GRAY, H::Left);
             let (go, gc) = capsule(c, 42.0, 88.0, 84.0, 26.0, "mail-setup", theme::BTN, theme::BTN_HOVER);
+            #[cfg(windows)]
+            if self.glass_controls_ready() {
+                c.material_control(&go, c.rect(42.0, 88.0, 84.0, 26.0), 13.0, crate::material::ControlRole::MailSetup);
+            }
             gc.text(58.0, 105.0, "去添加", size::BODY, W::Regular, theme::WHITE, H::Left);
             if go.clicked() {
                 self.open_mail_settings();
@@ -3426,7 +3246,7 @@ impl App {
     /// 完美复刻 flyl1u/fly-island 的「消息岛」UI（图七）：
     /// 顶部水平排列 `[微信 •]`、`[QQ n]`、`[邮箱 n]` 图标胶囊切换栏 + 右侧清空电源图标，
     /// 下方为高对比分割线消息流列表（加粗发送者/群名、正文摘要、右侧 HH:MM 时间戳与独立滚动条）。
-    fn draw_fly_message_island(&mut self, c: &Card, cmds: &mut Vec<Cmd>) {
+    pub(crate) fn draw_fly_message_island(&mut self, c: &Card, cmds: &mut Vec<Cmd>) {
         let cfg_now = crate::auralsle_ai_status::config::get();
         // source_id: 0 = 邮箱（默认第一个！）, 1 = 微信, 2 = QQ
         let cur_src = (cfg_now.msg_island_filter % 3) as usize;
@@ -3719,7 +3539,21 @@ impl App {
             guard.1.clone()
         };
 
-        if rows.is_empty() {
+        let otp_mail = if cur_src == 0 && self.settings.mail_code && !self.mail.manage.trash_open {
+            self.visible_mail_code().cloned().or_else(|| {
+                self.mail_rows()
+                    .iter()
+                    .find(|m| m.code.is_some() && !self.mail_code_hidden(m))
+                    .cloned()
+            })
+        } else {
+            None
+        };
+        let otp_uid_account = otp_mail
+            .as_ref()
+            .map(|m| (m.account.clone(), m.uid));
+
+        if rows.is_empty() && otp_mail.is_none() {
             let line_y = if cur_src == 1 || cur_src == 2 { 60.0 } else { 41.0 };
             c.seg((40.0, line_y), (376.0, line_y), 0.7, Color32::from_white_alpha(18));
             let empty_title = match (cur_src, slot_filter) {
@@ -3751,7 +3585,61 @@ impl App {
             0.0
         };
         let msg_bottom = ((self.h.pos / c.s) - 22.0 - 25.0 - tab_inset).max(168.0);
-        let list_rect = Rect::from_min_max(Pos2::new(40.0, list_top), Pos2::new(378.0, msg_bottom));
+        if let Some(raw_otp) = &otp_mail {
+            let disp = self.display_mail(raw_otp);
+            if let Some(code_str) = disp.code.as_deref().filter(|s| !s.is_empty()) {
+                let card_x = 40.0_f32;
+                let card_y = list_top + 4.0;
+                let card_w = 136.0_f32;
+                let card_h = (msg_bottom - card_y).clamp(94.0, 120.0);
+                let copied_id = egui::Id::new("fly-msg-inline-otp-copied");
+                let copied_now = ctx_msg
+                    .data(|d| d.get_temp::<(String, f64)>(copied_id))
+                    .is_some_and(|(stored, at)| stored == code_str && self.t - at < 2.2);
+                let hit = c
+                    .hit(card_x, card_y, card_w, card_h, ("fly-msg-inline-otp", raw_otp.uid))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(format!("点击复制来自 {} 的验证码 {code_str}", disp.from));
+                let card_bg = if hit.hovered() {
+                    Color32::from_white_alpha(22)
+                } else {
+                    Color32::from_white_alpha(13)
+                };
+                let card_border = Color32::from_white_alpha(if copied_now { 68 } else { 24 });
+                c.fill(card_x, card_y, card_w, card_h, 11.0, card_bg);
+                c.stroke(card_x, card_y, card_w, card_h, 11.0, 0.85, card_border);
+                c.text(card_x + 11.0, card_y + 18.0, "验证码", 10.2, W::Regular, theme::GRAY, H::Left);
+                let code_size = 23.0 * (114.0 / c.text_w(code_str, 23.0, W::Bold).max(1.0)).min(1.0);
+                c.text(card_x + 11.0, card_y + 46.0, code_str, code_size, W::Bold, theme::GREEN, H::Left);
+                let sender_fit = c.fit(&disp.from, 9.8, W::Regular, card_w - 22.0);
+                c.text(card_x + 11.0, card_y + 68.0, &sender_fit, 9.8, W::Regular, Color32::from_gray(190), H::Left);
+                c.text(
+                    card_x + 11.0,
+                    card_y + card_h - 14.0,
+                    if copied_now { "已复制 ✓" } else { "点击复制" },
+                    10.0,
+                    W::Semibold,
+                    if copied_now { theme::GREEN } else { theme::DIM },
+                    H::Left,
+                );
+                if hit.clicked() {
+                    #[cfg(not(test))]
+                    {
+                        let _ = crate::auralsle_otp::copy_code(code_str);
+                    }
+                    cmds.push(Cmd::Copy(code_str.to_owned()));
+                    self.code_copied(code_str);
+                    ctx_msg.data_mut(|d| d.insert_temp(copied_id, (code_str.to_owned(), self.t)));
+                    ctx_msg.request_repaint_after(std::time::Duration::from_secs(2));
+                }
+            }
+        }
+        let has_inline_otp = otp_mail
+            .as_ref()
+            .and_then(|m| self.display_mail(m).code)
+            .is_some_and(|s| !s.is_empty());
+        let list_left = if has_inline_otp { 184.0 } else { 40.0 };
+        let list_rect = Rect::from_min_max(Pos2::new(list_left, list_top), Pos2::new(378.0, msg_bottom));
         let row_h = 44.0_f32;
         let mut content = egui::Ui::new(
             c.ui.ctx().clone(),
@@ -3778,17 +3666,32 @@ impl App {
                     let (ref title, ref body, ref time_str, unread_opt, ref mail_opt, slot_tag, source_tag) = rows[idx];
                     let r_w = list_rect.width() - 10.0;
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(r_w * c.s, row_h * c.s), egui::Sense::hover());
+                    let edge_a = Self::scroll_row_edge_alpha(rect, ui.clip_rect(), c.s);
+                    if edge_a <= 0.02 {
+                        continue;
+                    }
                     let stagger = ((idx.min(5) as f32) * 0.06).min(0.30);
                     let row_ease = ((msg_enter_t - stagger) / (1.0 - stagger).max(0.25)).clamp(0.0, 1.0);
                     let row_ease = 1.0 - (1.0 - row_ease).powi(3);
                     let y_lift = (1.0 - row_ease) * 8.0 * c.s;
-                    let mut rc = Card::new(ui, rect.min + egui::vec2(0.0, y_lift), ui.clip_rect()).faded(0.25 + 0.75 * row_ease);
+                    let mut rc = Card::new(ui, rect.min + egui::vec2(0.0, y_lift), ui.clip_rect()).faded((0.25 + 0.75 * row_ease) * edge_a);
                     rc.s = c.s;
-                    rc.live = c.live;
+                    rc.live = c.live && edge_a > 0.25;
                     let hit = rc.hit(0.0, 0.0, r_w, row_h - 1.0, ("fly-msg-row", cur_src, idx));
                     if hit.hovered() {
                         rc.fill(0.0, 1.0, r_w, row_h - 2.0, 7.0, Color32::from_white_alpha(14));
                     }
+                    let is_otp_row = cur_src == 0
+                        && has_inline_otp
+                        && otp_uid_account.as_ref().is_some_and(|(o_acc, o_uid)| {
+                            mail_opt.as_ref().is_some_and(|(acc, uid)| uid == o_uid && acc.eq_ignore_ascii_case(o_acc))
+                        });
+                    let title_x = if is_otp_row {
+                        rc.circle(5.5, 12.2, 2.5, Color32::from_rgb(74, 222, 128));
+                        12.5
+                    } else {
+                        4.0
+                    };
                     let slot_reserve = if let Some((tag_label, _)) = slot_tag {
                         rc.text_w(tag_label, 7.8, W::Semibold) + 14.0
                     } else {
@@ -3800,9 +3703,9 @@ impl App {
                         0.0
                     };
                     let badge_reserve = slot_reserve + src_reserve;
-                    let t_fit = rc.fit(title, 11.2, W::Bold, (r_w - 52.0 - badge_reserve).max(52.0));
-                    rc.text(4.0, 16.5, &t_fit, 11.2, W::Bold, theme::WHITE, H::Left);
-                    let mut tag_x = 4.0 + rc.text_w(&t_fit, 11.2, W::Bold) + 6.0;
+                    let t_fit = rc.fit(title, 11.2, W::Bold, (r_w - 52.0 - badge_reserve - (title_x - 4.0)).max(46.0));
+                    rc.text(title_x, 16.5, &t_fit, 11.2, W::Bold, theme::WHITE, H::Left);
+                    let mut tag_x = title_x + rc.text_w(&t_fit, 11.2, W::Bold) + 6.0;
                     if let Some((tag_label, is_clone)) = slot_tag {
                         let bw = rc.text_w(tag_label, 7.8, W::Semibold) + 10.0;
                         let bx = tag_x.min(r_w - 46.0 - src_reserve - bw);
@@ -3827,8 +3730,8 @@ impl App {
                         rc.centered_text(bx + bw * 0.5, 13.2, src_label, 7.5, W::Semibold, fg_col, H::Center);
                     }
                     rc.text(r_w - 4.0, 16.0, time_str, 9.2, W::Regular, theme::GRAY, H::Right);
-                    let b_fit = rc.fit(body, 10.0, W::Regular, r_w - 12.0);
-                    rc.text(4.0, 34.0, &b_fit, 10.0, W::Regular, Color32::from_gray(178), H::Left);
+                    let b_fit = rc.fit(body, 10.0, W::Regular, (r_w - title_x - 8.0).max(48.0));
+                    rc.text(title_x, 34.0, &b_fit, 10.0, W::Regular, Color32::from_gray(178), H::Left);
                     rc.seg((2.0, row_h - 0.6), (r_w - 2.0, row_h - 0.6), 0.6, Color32::from_white_alpha(14));
                     if hit.clicked() {
                         if let Some(u) = unread_opt {
@@ -4166,8 +4069,7 @@ impl App {
         }
 
         // 右侧紧凑搜索框 (x = 240..380, y = 26..46)
-        c.fill(240.0, 26.0, 140.0, 20.0, 6.0, Color32::from_white_alpha(12));
-        c.stroke(240.0, 26.0, 140.0, 20.0, 6.0, 0.8, Color32::from_white_alpha(20));
+        c.fill(240.0, 26.0, 140.0, 20.0, 6.0, Color32::from_white_alpha(10));
         c.ring(249.5, 35.5, 3.2, 1.0, Color32::from_gray(150));
         c.seg((252.0, 38.0), (254.2, 40.2), 1.0, Color32::from_gray(150));
         if c.live {
@@ -4195,9 +4097,21 @@ impl App {
                     .font(theme::font(9.5, W::Regular))
                     .desired_width(srect.width()),
             );
-            if q.is_empty() && !resp.has_focus() {
-                c.text(258.0, 39.2, "搜索文字/图片", 9.2, W::Regular, Color32::from_gray(142), H::Left);
-            }
+            crate::bencho_ui::draw_label_input_chrome_ex(
+                &c.painter,
+                c.ui.ctx(),
+                resp.id,
+                c.rect(240.0, 26.0, 140.0, 20.0),
+                "搜索文字/图片",
+                resp.has_focus(),
+                !q.is_empty(),
+                6.0,
+                true,
+                9.2 * c.s,
+                None,
+                19.0 * c.s,
+                4.0 * c.s,
+            );
             if resp.clicked() || resp.gained_focus() {
                 self.pending.push(Cmd::Focus);
             }
@@ -4320,32 +4234,27 @@ impl App {
         content.spacing_mut().scroll.bar_outer_margin = 2.0 * c.s;
         content.spacing_mut().scroll.foreground_color = false;
 
-        let scroll_out = egui::ScrollArea::vertical()
+        let _ = egui::ScrollArea::vertical()
             .id_salt(("bd-clip-scroll", filter_tab, c.live))
             .max_height(list_rect.height() * c.s)
             .auto_shrink([false, false])
             .show_rows(&mut content, row_h * c.s, row_count, |ui, range| {
                 let vp_r = ui.clip_rect();
-                let fade_zone = 20.0 * c.s;
                 for r_idx in range {
                     let total_w = list_rect.width() - 14.0;
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(total_w * c.s, row_h * c.s), egui::Sense::hover());
-                    let top_vis = ((rect.bottom() - vp_r.top()) / fade_zone).clamp(0.0, 1.0);
-                    let bot_vis = ((vp_r.bottom() - rect.top()) / fade_zone).clamp(0.0, 1.0);
-                    let edge_vis = if rect.top() < vp_r.top() - 1.0 {
-                        top_vis * top_vis
-                    } else if rect.bottom() > vp_r.bottom() + 1.0 {
-                        bot_vis * bot_vis
-                    } else {
-                        1.0
-                    };
+                    let edge_vis = Self::scroll_row_edge_alpha(rect, vp_r, c.s);
+                    if edge_vis <= 0.02 {
+                        continue;
+                    }
                     let stagger = ((r_idx.min(4) as f32) * 0.065).min(0.28);
                     let r_ease = ((bd_enter_t - stagger) / (1.0 - stagger).max(0.25)).clamp(0.0, 1.0);
                     let r_ease = 1.0 - (1.0 - r_ease).powi(3);
                     let y_lift = (1.0 - r_ease) * 7.5 * c.s;
-                    let mut rc = Card::new(ui, rect.min + egui::vec2(0.0, y_lift), ui.clip_rect()).faded((0.28 + 0.72 * r_ease) * edge_vis.clamp(0.08, 1.0));
+                    let mut rc = Card::new(ui, rect.min + egui::vec2(0.0, y_lift), ui.clip_rect()).faded((0.28 + 0.72 * r_ease) * edge_vis);
                     rc.s = c.s;
-                    rc.live = c.live;
+                    rc.live = c.live && edge_vis > 0.25;
+                    let _ = r_idx;
 
                     let card_w = (total_w - 6.0) * 0.5;
                     let card_h = row_h - 5.0;
@@ -4470,16 +4379,6 @@ impl App {
                 }
             });
 
-        let offset_y = scroll_out.state.offset.y;
-        let max_scroll_y = (scroll_out.content_size.y - scroll_out.inner_rect.height()).max(0.0);
-        Self::paint_clipboard_edge_fades(
-            c,
-            list_rect,
-            list_rect.width() - 10.0,
-            self.preview_fill(),
-            offset_y,
-            max_scroll_y,
-        );
         c.seg((38.0, 53.0), (381.0, 53.0), 0.6, Color32::from_white_alpha(24));
 
         if let Some((index, act)) = clicked_action {
@@ -4504,46 +4403,19 @@ impl App {
         }
     }
 
-    fn paint_clipboard_edge_fades(
-        c: &Card,
-        list_rect: Rect,
-        mask_w: f32,
-        base_fade: Color32,
-        offset_y: f32,
-        max_scroll_y: f32,
-    ) {
-        // 仅在纯色/半实心皮肤上补细腻微渐隐；渐变流体/液态玻璃背景上跳过硬色块遮罩，由卡片边缘透明度平滑过渡，杜绝底部黑灰断层带
-        if base_fade.a() < 160 {
-            return;
+    /// 参考底部导航栏渐隐规则：按滚动条目进出视口边界的比例与距离平滑衰减透明度和交互权，绝不叠加任何遮罩色条。
+    fn scroll_row_edge_alpha(row_rect: Rect, clip_rect: Rect, scale: f32) -> f32 {
+        let row_h = row_rect.height().max(1.0);
+        let vis_top = row_rect.top().max(clip_rect.top());
+        let vis_bot = row_rect.bottom().min(clip_rect.bottom());
+        let vis_frac = ((vis_bot - vis_top).max(0.0) / row_h).clamp(0.0, 1.0);
+        if vis_frac <= 0.001 {
+            return 0.0;
         }
-        let top_t = if max_scroll_y > 1.0 {
-            (offset_y / (6.0 * c.s.max(0.5))).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let bot_t = if max_scroll_y > 1.0 {
-            ((max_scroll_y - offset_y) / (6.0 * c.s.max(0.5))).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        if top_t > 0.02 {
-            let a = (118.0 * top_t).round() as u8;
-            let solid = Color32::from_rgba_unmultiplied(base_fade.r(), base_fade.g(), base_fade.b(), a);
-            c.vgrad(list_rect.left() - 1.0, list_rect.top(), mask_w, 12.0, 0.0, solid, Color32::TRANSPARENT);
-        }
-        if bot_t > 0.02 {
-            let a = (135.0 * bot_t).round() as u8;
-            let solid = Color32::from_rgba_unmultiplied(base_fade.r(), base_fade.g(), base_fade.b(), a);
-            c.vgrad(
-                list_rect.left() - 1.0,
-                list_rect.bottom() - 14.0,
-                mask_w,
-                14.0,
-                0.0,
-                Color32::TRANSPARENT,
-                solid,
-            );
-        }
+        let cy = row_rect.center().y;
+        let edge_dist = (cy - clip_rect.top()).min(clip_rect.bottom() - cy);
+        let margin_a = crate::anim::smoothstep(0.0, 26.0 * scale, edge_dist);
+        (vis_frac * vis_frac).min(margin_a)
     }
 
     fn apply_clipboard_post_paste_mode(&mut self, auto_p: bool, compact_msg: bool) {
@@ -4632,8 +4504,7 @@ impl App {
         }
 
         // 右侧圆角搜索框 `🔍 搜索内容或备注` (x = 112..378, y = 51..75)
-        c.fill(112.0, 51.0, 266.0, 24.0, 6.5, Color32::from_white_alpha(12));
-        c.stroke(112.0, 51.0, 266.0, 24.0, 6.5, 0.8, Color32::from_white_alpha(20));
+        c.fill(112.0, 51.0, 266.0, 24.0, 6.5, Color32::from_white_alpha(10));
         c.ring(123.5, 62.2, 3.8, 1.15, Color32::from_gray(148));
         c.seg((126.4, 65.1), (129.2, 67.9), 1.2, Color32::from_gray(148));
 
@@ -4661,10 +4532,21 @@ impl App {
                 .font(theme::font(10.5, W::Regular))
                 .desired_width(search_rect.width());
             let resp = search_ui.add(te);
-            if q.is_empty() && !resp.has_focus() {
-                // 使用局部坐标直接绘制占位提示，确保与放大镜图标 (123.5) 严格左对齐，绝不向右偏移出界（修复图二）
-                c.text(134.0, 66.8, "搜索内容或备注", 10.5, W::Regular, Color32::from_gray(142), H::Left);
-            }
+            crate::bencho_ui::draw_label_input_chrome_ex(
+                &c.painter,
+                c.ui.ctx(),
+                resp.id,
+                c.rect(112.0, 51.0, 266.0, 24.0),
+                "搜索内容或备注",
+                resp.has_focus(),
+                !q.is_empty(),
+                6.5,
+                true,
+                10.5 * c.s,
+                None,
+                22.0 * c.s,
+                8.0 * c.s,
+            );
             if resp.clicked() || resp.gained_focus() {
                 self.pending.push(Cmd::Focus);
             }
@@ -4757,29 +4639,23 @@ impl App {
         content.spacing_mut().scroll.floating_width = 4.0 * c.s;
         content.spacing_mut().scroll.bar_outer_margin = 1.0 * c.s;
 
-        let scroll_out = egui::ScrollArea::vertical()
+        let _ = egui::ScrollArea::vertical()
             .id_salt(("fly-clip-v17-scroll", filter_tab, c.live))
             .max_height(list_rect.height() * c.s)
             .auto_shrink([false, false])
             .show_rows(&mut content, row_h * c.s, filtered.len(), |ui, range| {
                 let vp_r = ui.clip_rect();
-                let fade_zone = 16.0 * c.s;
                 for row_i in range {
                     let (orig_idx, clip, ref note_tag) = filtered[row_i];
                     let r_w = list_rect.width() - 12.0;
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(r_w * c.s, row_h * c.s), egui::Sense::hover());
-                    let top_vis = ((rect.bottom() - vp_r.top()) / fade_zone).clamp(0.0, 1.0);
-                    let bot_vis = ((vp_r.bottom() - rect.top()) / fade_zone).clamp(0.0, 1.0);
-                    let edge_vis = if rect.top() < vp_r.top() - 1.0 {
-                        top_vis * top_vis
-                    } else if rect.bottom() > vp_r.bottom() + 1.0 {
-                        bot_vis * bot_vis
-                    } else {
-                        1.0
-                    };
-                    let mut rc = Card::new(ui, rect.min, ui.clip_rect()).faded(edge_vis.clamp(0.08, 1.0));
+                    let edge_vis = Self::scroll_row_edge_alpha(rect, vp_r, c.s);
+                    if edge_vis <= 0.02 {
+                        continue;
+                    }
+                    let mut rc = Card::new(ui, rect.min, ui.clip_rect()).faded(edge_vis);
                     rc.s = c.s;
-                    rc.live = c.live;
+                    rc.live = c.live && edge_vis > 0.25;
 
                     let hit = rc.hit(0.0, 0.0, r_w, row_h - 1.0, ("fly-clip-r17", orig_idx, clip.at.as_str()));
                     let hovered = hit.hovered();
@@ -4835,17 +4711,6 @@ impl App {
                     }
                 }
             });
-
-        let offset_y = scroll_out.state.offset.y;
-        let max_scroll_y = (scroll_out.content_size.y - scroll_out.inner_rect.height()).max(0.0);
-        Self::paint_clipboard_edge_fades(
-            c,
-            list_rect,
-            list_rect.width() - 10.0,
-            self.preview_fill(),
-            offset_y,
-            max_scroll_y,
-        );
 
         if let Some((index, kind, key_txt)) = action {
             match kind {
@@ -4943,9 +4808,8 @@ impl App {
 
         // 2. 全宽添加待办输入框 `+ 添加 YYYY-MM-DD 的待办   📅 今天` (x = 38..378, y = 58..85)
         c.fill(38.0, 58.0, 340.0, 27.0, 6.5, Color32::from_white_alpha(10));
-        c.stroke(38.0, 58.0, 340.0, 27.0, 6.5, 0.9, Color32::from_white_alpha(22));
-        c.seg((46.5, 71.5), (54.5, 71.5), 1.3, Color32::from_gray(165));
-        c.seg((50.5, 67.5), (50.5, 75.5), 1.3, Color32::from_gray(165));
+        c.seg((45.5, 71.5), (51.5, 71.5), 1.3, Color32::from_gray(165));
+        c.seg((48.5, 68.5), (48.5, 74.5), 1.3, Color32::from_gray(165));
         let plus_hit = if c.live {
             Some(c.hit(38.0, 58.0, 20.0, 27.0, "fly-todo-plus-btn"))
         } else {
@@ -5006,10 +4870,21 @@ impl App {
                 }
             }
 
-            if is_empty && !resp.has_focus() {
-                // 使用局部坐标直接绘制占位提示，确保紧挨左侧 `+` 号 (50.5) 右侧，绝不向右偏出输入框（修复图三）
-                c.text(60.0, 75.2, &format!("添加 {} 的待办", env.today), 11.0, W::Regular, Color32::from_gray(145), H::Left);
-            }
+            crate::bencho_ui::draw_label_input_chrome_ex(
+                &c.painter,
+                c.ui.ctx(),
+                resp.id,
+                c.rect(38.0, 58.0, 340.0, 27.0),
+                &format!("添加 {} 的待办", env.today),
+                resp.has_focus(),
+                !is_empty,
+                6.5,
+                true,
+                10.5 * c.s,
+                None,
+                22.0 * c.s,
+                54.0 * c.s,
+            );
             // 不再把 `self.adding = true` 绑死到内联输入框，防止输入文字后 `is_editing()` 锁定岛体导致鼠标移出无法收起
             if resp.clicked() || resp.gained_focus() {
                 cmds.push(Cmd::Focus);
@@ -5052,23 +4927,41 @@ impl App {
                 self.todo_ime_active = false;
             }
         } else {
-            c.text(60.0, 75.2, &format!("添加 {} 的待办", env.today), 11.0, W::Regular, Color32::from_gray(145), H::Left);
+            crate::bencho_ui::draw_label_input_chrome_ex(
+                &c.painter,
+                c.ui.ctx(),
+                egui::Id::new("fly-todo-inline-input"),
+                c.rect(38.0, 58.0, 340.0, 27.0),
+                &format!("添加 {} 的待办", env.today),
+                false,
+                false,
+                6.5,
+                true,
+                10.5 * c.s,
+                None,
+                22.0 * c.s,
+                54.0 * c.s,
+            );
         }
 
         // 3. 待办滚动列表 (x = 38..378, y = 89..202)
-        let order: Vec<usize> = self
-            .todos
-            .display_order(&env.today)
-            .into_iter()
-            .filter(|&i| {
-                let item = &self.todos.items[i];
-                match sub_tab {
-                    1 => !item.done_for(&env.today),
-                    2 => item.is_repeating() || item.due.is_some(),
-                    _ => true,
-                }
-            })
-            .collect();
+        // sub_tab == 0 时保持稳定顺序以便就地播放 Bencho Checklist 勾选、划掉与重力塌落堆叠动效。
+        let order: Vec<usize> = if sub_tab == 0 {
+            (0..self.todos.items.len()).collect()
+        } else {
+            self.todos
+                .display_order(&env.today)
+                .into_iter()
+                .filter(|&i| {
+                    let item = &self.todos.items[i];
+                    match sub_tab {
+                        1 => !item.done_for(&env.today),
+                        2 => item.is_repeating() || item.due.is_some(),
+                        _ => true,
+                    }
+                })
+                .collect()
+        };
 
         if order.is_empty() {
             c.text(208.0, 138.0, "今天还没有待办安排", 11.5, W::Semibold, Color32::from_gray(165), H::Center);
@@ -5084,7 +4977,160 @@ impl App {
         let todo_bottom = ((self.h.pos / c.s) - 6.0 - 28.0 - tab_inset).clamp(150.0, 244.0);
         let list_rect = Rect::from_min_max(Pos2::new(38.0, 89.0), Pos2::new(378.0, todo_bottom));
         let row_h = 34.0_f32;
+        let r_w = list_rect.width() - 4.0;
         let mut todo_action: Option<(usize, u8)> = None; // 0 切换完成 1 开始专注 2 删除 3 编辑提醒
+
+        let instant = cfg!(test) || c.ui.ctx().style().animation_time <= 0.0;
+        let fell = sub_tab == 0
+            && !order.is_empty()
+            && order.iter().all(|&i| self.todos.items[i].done_for(&env.today));
+        let runs: Vec<f32> = if sub_tab == 0 {
+            order
+                .iter()
+                .map(|&i| {
+                    let item = &self.todos.items[i];
+                    let checked = item.done_for(&env.today);
+                    let right_pad = if checked { 28.0 } else { 74.0 };
+                    let fit_t = c.fit(&item.text, 11.4, W::Semibold, (r_w - 28.0 - right_pad).max(80.0));
+                    28.0 + c.text_w(&fit_t, 11.4, W::Semibold)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let heap_offsets = if sub_tab == 0 {
+            let targets = crate::bencho_ui::compute_checklist_heap(
+                &runs,
+                row_h,
+                24.0,
+                (r_w - 64.0).max(120.0),
+                list_rect.height(),
+            );
+            crate::bencho_ui::step_checklist_heap(
+                c.ui.ctx(),
+                egui::Id::new("fly-todo-checklist-heap"),
+                fell,
+                &targets,
+                instant,
+            )
+        } else {
+            Vec::new()
+        };
+        let heap_active = fell
+            || heap_offsets
+                .iter()
+                .any(|o| o.0.abs() > 0.25 || o.1.abs() > 0.05 || o.2.abs() > 0.25);
+
+        let draw_row = |ui: &mut egui::Ui,
+                        row_origin: Pos2,
+                        i: usize,
+                        item: &crate::model::TodoItem,
+                        slip_dx: f32,
+                        slip_dy: f32,
+                        rot_deg: f32,
+                        opaque_slip: bool,
+                        todo_action: &mut Option<(usize, u8)>| {
+            let checked = item.done_for(&env.today);
+            let shifted = row_origin + egui::vec2(slip_dx * c.s, slip_dy * c.s);
+            let mut rc = Card::new(ui, shifted, ui.clip_rect());
+            rc.s = c.s;
+            rc.live = c.live;
+
+            let row_hit = rc.hit(0.0, 0.0, r_w, row_h - 1.0, ("fly-todo-r17", i, item.text.as_str()));
+            let pivot = egui::pos2(r_w * 0.72, row_h * 0.5);
+            let rot_pt = |x: f32, y: f32| -> Pos2 {
+                if opaque_slip && rot_deg.abs() > 0.05 {
+                    crate::bencho_ui::rotate_point_deg(egui::pos2(x, y), pivot, rot_deg)
+                } else {
+                    egui::pos2(x, y)
+                }
+            };
+            if opaque_slip {
+                let slip_bg = if row_hit.hovered() {
+                    Color32::from_rgb(32, 35, 44)
+                } else {
+                    Color32::from_rgb(24, 26, 33)
+                };
+                if rot_deg.abs() <= 0.05 {
+                    rc.fill(0.0, 1.0, r_w, row_h - 2.0, 7.0, slip_bg);
+                    rc.stroke(0.0, 1.0, r_w, row_h - 2.0, 7.0, 0.8, Color32::from_white_alpha(20));
+                } else {
+                    let base_corners = [
+                        egui::pos2(0.0, 1.0),
+                        egui::pos2(r_w, 1.0),
+                        egui::pos2(r_w, row_h - 2.0),
+                        egui::pos2(0.0, row_h - 2.0),
+                    ];
+                    let poly: Vec<Pos2> = base_corners
+                        .into_iter()
+                        .map(|p| {
+                            let rp = crate::bencho_ui::rotate_point_deg(p, pivot, rot_deg);
+                            rc.pos(rp.x, rp.y)
+                        })
+                        .collect();
+                    rc.painter.add(egui::Shape::convex_polygon(
+                        poly,
+                        slip_bg,
+                        egui::Stroke::new(0.8 * c.s, Color32::from_white_alpha(20)),
+                    ));
+                }
+            } else if row_hit.hovered() {
+                rc.fill(0.0, 1.0, r_w, row_h - 2.0, 6.0, Color32::from_white_alpha(10));
+            }
+
+            let (raw_t, held, cut, word_alpha) = crate::bencho_ui::step_checklist_row(
+                c.ui.ctx(),
+                egui::Id::new(("fly-todo-chk", i, item.text.as_str())),
+                checked,
+                instant,
+            );
+
+            // 左侧 14×14 Bencho 弹性方框 + 渐进折线对勾（与倾斜纸条同步锚定）
+            let box_c = rot_pt(11.5, row_h * 0.5);
+            crate::bencho_ui::draw_checklist_checkbox(&rc, box_c.x - 7.0, box_c.y - 7.0, 14.0, raw_t, held);
+
+            // 右侧 `▷ 开始` 按钮（未完成项显示）与 `🗑` 删除按钮
+            let del_c = rot_pt(r_w - 12.0, row_h * 0.5);
+            let del_hit = rc.hit(del_c.x - 10.0, del_c.y - 12.0, 20.0, 24.0, ("fly-todo-del17", i));
+            let del_col = if del_hit.hovered() { theme::RED } else { Color32::from_gray(148) };
+            Self::draw_fly_trash_icon(&rc, del_c.x, del_c.y, del_col);
+
+            let mut right_pad = 28.0_f32;
+            if !checked {
+                let start_hit = rc.hit(r_w - 68.0, 5.0, 42.0, row_h - 10.0, ("fly-todo-start17", i));
+                let scol = if start_hit.hovered() { theme::WHITE } else { Color32::from_gray(205) };
+                let tri_cx = r_w - 60.0;
+                let tri_cy = row_h * 0.5;
+                rc.path(&[(tri_cx - 2.8, tri_cy - 3.6), (tri_cx + 3.2, tri_cy), (tri_cx - 2.8, tri_cy + 3.6), (tri_cx - 2.8, tri_cy - 3.6)], 1.15, scol);
+                rc.text(r_w - 52.0, row_h * 0.5 + 3.6, "开始", 10.4, W::Semibold, scol, H::Left);
+                right_pad = 74.0;
+                if start_hit.clicked() {
+                    *todo_action = Some((i, 1));
+                }
+            }
+
+            // 中间待办标题 + word_alpha 墨水渐隐 + cut 滞后扫过删除线
+            let txt_col = paint::alpha(theme::WHITE, word_alpha);
+            let fit_t = rc.fit(&item.text, 11.4, W::Semibold, (r_w - 28.0 - right_pad).max(80.0));
+            let txt_c = rot_pt(26.0, row_h * 0.5);
+            let tw = rc.text(txt_c.x, txt_c.y + 4.0, &fit_t, 11.4, W::Semibold, txt_col, H::Left);
+            if cut > 0.005 {
+                let strike_col = Color32::from_rgba_unmultiplied(185, 190, 200, (cut.clamp(0.0, 1.0) * 195.0) as u8);
+                rc.seg((txt_c.x, txt_c.y - 0.3), (txt_c.x + tw * cut, txt_c.y - 0.3), 1.25, strike_col);
+            }
+
+            if !opaque_slip {
+                rc.seg((2.0, row_h - 0.6), (r_w - 2.0, row_h - 0.6), 0.6, Color32::from_white_alpha(14));
+            }
+
+            if del_hit.clicked() {
+                *todo_action = Some((i, 2));
+            } else if row_hit.secondary_clicked() {
+                *todo_action = Some((i, 3));
+            } else if row_hit.clicked() && todo_action.is_none() {
+                *todo_action = Some((i, 0));
+            }
+        };
 
         let mut content = egui::Ui::new(
             c.ui.ctx().clone(),
@@ -5095,7 +5141,15 @@ impl App {
                 .style(c.ui.style().clone()),
         );
         content.visuals_mut().extreme_bg_color = Color32::TRANSPARENT;
-        content.set_clip_rect(c.rect(list_rect.left(), list_rect.top(), list_rect.width(), list_rect.height()).intersect(c.painter.clip_rect()));
+        content.set_clip_rect(
+            c.rect(
+                list_rect.left() - if heap_active { 10.0 } else { 0.0 },
+                list_rect.top(),
+                list_rect.width() + if heap_active { 20.0 } else { 0.0 },
+                list_rect.height() + if heap_active { 10.0 } else { 0.0 },
+            )
+            .intersect(c.painter.clip_rect()),
+        );
         content.set_opacity(c.painter.opacity());
         if !c.live {
             content.disable();
@@ -5104,75 +5158,30 @@ impl App {
         content.spacing_mut().scroll.floating = true;
         content.spacing_mut().scroll.bar_width = 3.0 * c.s;
 
-        egui::ScrollArea::vertical()
-            .id_salt(("fly-todo-v17-scroll", sub_tab, c.live))
-            .max_height(list_rect.height() * c.s)
-            .auto_shrink([false, false])
-            .show_rows(&mut content, row_h * c.s, order.len(), |ui, range| {
-                for r_idx in range {
-                    let i = order[r_idx];
-                    let item = &self.todos.items[i];
-                    let checked = item.done_for(&env.today);
-                    let r_w = list_rect.width() - 4.0;
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(r_w * c.s, row_h * c.s), egui::Sense::hover());
-                    let mut rc = Card::new(ui, rect.min, ui.clip_rect());
-                    rc.s = c.s;
-                    rc.live = c.live;
-
-                    let row_hit = rc.hit(0.0, 0.0, r_w, row_h - 1.0, ("fly-todo-r17", i, item.text.as_str()));
-                    if row_hit.hovered() {
-                        rc.fill(0.0, 1.0, r_w, row_h - 2.0, 6.0, Color32::from_white_alpha(10));
+        if heap_active && sub_tab == 0 {
+            let base_origin = c.pos(list_rect.left(), list_rect.top());
+            // 倒序绘制（n-1 到 0），使上层滑落纸条落于下层之上形成完整物理压叠层次
+            for r_idx in (0..order.len()).rev() {
+                let i = order[r_idx];
+                let item = &self.todos.items[i];
+                let (dy, dx, rot) = heap_offsets.get(r_idx).copied().unwrap_or((0.0, 0.0, 0.0));
+                let row_origin = base_origin + egui::vec2(0.0, r_idx as f32 * row_h * c.s);
+                draw_row(&mut content, row_origin, i, item, dx, dy, rot, true, &mut todo_action);
+            }
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt(("fly-todo-v17-scroll", sub_tab, c.live))
+                .max_height(list_rect.height() * c.s)
+                .auto_shrink([false, false])
+                .show_rows(&mut content, row_h * c.s, order.len(), |ui, range| {
+                    for r_idx in range {
+                        let i = order[r_idx];
+                        let item = &self.todos.items[i];
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(r_w * c.s, row_h * c.s), egui::Sense::hover());
+                        draw_row(ui, rect.min, i, item, 0.0, 0.0, 0.0, false, &mut todo_action);
                     }
-
-                    // 左侧 15×15 圆角方形复选框（图二：已完成为翠绿底+白勾，未完成为圆角灰框）
-                    let box_x = 4.0_f32;
-                    let box_y = (row_h - 15.0) * 0.5;
-                    if checked {
-                        rc.fill(box_x, box_y, 15.0, 15.0, 4.0, Color32::from_rgb(34, 197, 94));
-                        paint::check(&rc, box_x + 7.5, box_y + 7.5, 6.2, 1.0, 1.5, Color32::WHITE);
-                    } else {
-                        rc.stroke(box_x, box_y, 15.0, 15.0, 4.0, 1.35, Color32::from_gray(135));
-                    }
-
-                    // 右侧 `▷ 开始` 按钮（未完成项显示）与 `🗑` 删除按钮
-                    let del_hit = rc.hit(r_w - 22.0, 5.0, 20.0, row_h - 10.0, ("fly-todo-del17", i));
-                    let del_col = if del_hit.hovered() { theme::RED } else { Color32::from_gray(148) };
-                    Self::draw_fly_trash_icon(&rc, r_w - 12.0, row_h * 0.5, del_col);
-
-                    let mut right_pad = 28.0_f32;
-                    if !checked {
-                        let start_hit = rc.hit(r_w - 68.0, 5.0, 42.0, row_h - 10.0, ("fly-todo-start17", i));
-                        let scol = if start_hit.hovered() { theme::WHITE } else { Color32::from_gray(205) };
-                        let tri_cx = r_w - 60.0;
-                        let tri_cy = row_h * 0.5;
-                        rc.path(&[(tri_cx - 2.8, tri_cy - 3.6), (tri_cx + 3.2, tri_cy), (tri_cx - 2.8, tri_cy + 3.6), (tri_cx - 2.8, tri_cy - 3.6)], 1.15, scol);
-                        rc.text(r_w - 52.0, row_h * 0.5 + 3.6, "开始", 10.4, W::Semibold, scol, H::Left);
-                        right_pad = 74.0;
-                        if start_hit.clicked() {
-                            todo_action = Some((i, 1));
-                        }
-                    }
-
-                    // 中间待办标题 + 完成态删除线
-                    let txt_col = if checked { Color32::from_gray(128) } else { theme::WHITE };
-                    let fit_t = rc.fit(&item.text, 11.4, W::Semibold, (r_w - 28.0 - right_pad).max(80.0));
-                    let tw = rc.text(26.0, row_h * 0.5 + 4.0, &fit_t, 11.4, W::Semibold, txt_col, H::Left);
-                    if checked {
-                        rc.fill(26.0, row_h * 0.5 - 0.5, tw, 1.2, 0.6, Color32::from_gray(128));
-                    }
-
-                    // 底部分割细线
-                    rc.seg((2.0, row_h - 0.6), (r_w - 2.0, row_h - 0.6), 0.6, Color32::from_white_alpha(14));
-
-                    if del_hit.clicked() {
-                        todo_action = Some((i, 2));
-                    } else if row_hit.secondary_clicked() {
-                        todo_action = Some((i, 3));
-                    } else if row_hit.clicked() && todo_action.is_none() {
-                        todo_action = Some((i, 0));
-                    }
-                }
-            });
+                });
+        }
 
         if let Some((i, act)) = todo_action {
             if i < self.todos.items.len() {
@@ -5286,11 +5295,13 @@ impl crate::app::App {
         if let Some(lyrics) = &self.ly.lyrics {
             if !lyrics.lines.is_empty() {
                 let pos = self.lyric_position();
-                let idx = if lyrics.synced {
-                    lyrics.index_at(pos).unwrap_or(0)
+                let k_pos = self.karaoke_position();
+                let line_found = if lyrics.synced {
+                    lyrics.index_at(pos)
                 } else {
-                    ((pos.max(0.0) / 4.0) as usize) % lyrics.lines.len()
+                    Some(((pos.max(0.0) / 4.0) as usize) % lyrics.lines.len())
                 };
+                let idx = line_found.unwrap_or(0);
                 let prev_s = if idx > 0 {
                     lyrics.lines.get(idx - 1).map(|l| l.text.trim().to_owned()).unwrap_or_default()
                 } else {
@@ -5299,41 +5310,79 @@ impl crate::app::App {
                 let cur_s = lyrics
                     .lines
                     .get(idx)
-                    .map(|l| l.text.trim().to_owned())
+                    .map(|l| crate::lyrics::normalize_lyric_whitespace(&l.text))
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| self.current_music_lyric_text().0);
-                let next_s = lyrics.lines.get(idx + 1).map(|l| l.text.trim().to_owned()).unwrap_or_default();
-                let cur_t0 = lyrics.lines.get(idx).map(|l| l.t).unwrap_or(0.0);
-                let cur_t1 = lyrics.lines.get(idx + 1).map(|l| l.t).unwrap_or((cur_t0 + 3.5).max(self.media.duration as f32));
-                let p_word = if lyrics.synced {
-                    ((pos - cur_t0) / (cur_t1 - cur_t0).max(0.4)).clamp(0.0, 1.0)
-                } else {
+                let next_s = lyrics.lines.get(idx + 1).map(|l| crate::lyrics::normalize_lyric_whitespace(&l.text)).unwrap_or_default();
+                let cur_t1 = Self::next_distinct_lyric_time(&lyrics.lines, idx, 3.5, self.media.duration as f32);
+                let p_word = if !lyrics.synced {
                     0.85
+                } else if line_found.is_none() {
+                    0.0
+                } else {
+                    lyrics.lines.get(idx).map_or(1.0, |l| l.word_progress(cur_t1, k_pos))
                 };
-                return (prev_s, cur_s, next_s, p_word);
+                return (crate::lyrics::normalize_lyric_whitespace(&prev_s), cur_s, next_s, p_word);
             }
         }
         (String::new(), self.current_music_lyric_text().0, String::new(), 1.0)
     }
+
+    pub(crate) fn current_music_lyric_translation(&self) -> Option<String> {
+        if self.media.title.is_empty() || !self.show_lyrics {
+            return None;
+        }
+        let lyrics = self.ly.lyrics.as_ref()?;
+        if lyrics.lines.is_empty() {
+            return None;
+        }
+        let pos = self.lyric_position();
+        let idx = if lyrics.synced { lyrics.index_at(pos).unwrap_or(0) } else { 0 };
+        lyrics
+            .lines
+            .get(idx)
+            .and_then(|l| l.translation.as_deref())
+            .map(crate::lyrics::normalize_lyric_whitespace)
+            .filter(|s| !s.is_empty())
+    }
 }
 
-fn draw_karaoke_lyric(c: &Card, lx: f32, ly: f32, max_w: f32, text: &str, fsz: f32, prog: f32) {
-    // [eIsland · rolling wave] 整行随节奏轻微浮动，已唱部分右端加一道呼吸光刃 + 波峰碎片，
-    // 读起来是"浪头推着字点亮"，而不是一条硬边色块划过。
+fn draw_karaoke_lyric_tinted(c: &Card, lx: f32, ly: f32, max_w: f32, text: &str, fsz: f32, prog: f32, tint: Color32) {
     let phase = if cfg!(test) { 0.0 } else { c.ui.ctx().input(|i| i.time) as f32 * 2.4 };
     let bob = if cfg!(test) { 0.0 } else { phase.sin() * 0.8 };
     let ly = ly + bob;
-    let fitted = c.fit(text, fsz, W::Bold, max_w);
-    let total_tw = c.text_w(&fitted, fsz, W::Bold);
-    let start_x = lx - total_tw * 0.5;
-    c.text(start_x, ly, &fitted, fsz, W::Bold, Color32::from_white_alpha(115), H::Left);
-    let lit_w = (total_tw * prog.clamp(0.18, 1.0)).max(2.0);
-    let clip_c = c.clipped(start_x - 1.0, ly - fsz - 4.0, lit_w + 2.0, fsz + 10.0);
-    clip_c.text(start_x, ly, &fitted, fsz, W::Bold, theme::WHITE, H::Left);
-    karaoke_wave_crest(c, start_x + lit_w, ly, fsz, prog, phase, lit_w < total_tw);
+    let norm = crate::lyrics::normalize_lyric_whitespace(text);
+    let total_tw = c.text_w(&norm, fsz, W::Bold);
+    let box_x = lx - max_w * 0.5;
+    let viewport = c.clipped(box_x, ly - fsz - 4.0, max_w, fsz + 10.0);
+    let draw_x = if !cfg!(test) && total_tw > max_w + 0.5 {
+        let sx = crate::auralsle_music::lyric_scroll_offset(total_tw, max_w, prog);
+        box_x - sx
+    } else {
+        lx - total_tw * 0.5
+    };
+    viewport.karaoke_text_smooth_fade(
+        draw_x,
+        ly,
+        &norm,
+        fsz,
+        W::Bold,
+        H::Left,
+        prog.clamp(0.0, 1.0),
+        tint,
+        Color32::from_white_alpha(115),
+        Some(tint),
+        false,
+        (total_tw > max_w + 0.5).then_some((box_x, box_x + max_w, 12.0)),
+    );
 }
 
-/// [eIsland · rolling wave] 已唱与未唱交界处的浪头：呼吸光刃 + 两条随相位平移的波峰光点。
+#[allow(dead_code)]
+fn draw_karaoke_lyric(c: &Card, lx: f32, ly: f32, max_w: f32, text: &str, fsz: f32, prog: f32) {
+    draw_karaoke_lyric_tinted(c, lx, ly, max_w, text, fsz, prog, theme::WHITE);
+}
+
+#[allow(dead_code)]
 fn karaoke_wave_crest(c: &Card, edge: f32, ly: f32, fsz: f32, prog: f32, phase: f32, mid_line: bool) {
     if cfg!(test) || !mid_line || prog >= 0.995 {
         return;

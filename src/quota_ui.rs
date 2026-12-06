@@ -298,7 +298,7 @@ fn relay_icon_picker(ui:&mut egui::Ui,provider:Provider,icon:&mut RelayIcon){
 }
 fn deepseek_badge_svg(skin:crate::model::Skin)->String{
     use crate::model::Skin;
-    let (fill,rim)=match skin{Skin::Classic=>("#e9edff","#cfd7ff"),Skin::Cream=>("#e9edff","#dce2fc"),Skin::GlassLight=>("#f5f7ff","#dfe5fa"),Skin::GlassDark|Skin::Fluid|Skin::LiquidGlass=>("#dce4fa","#b8c9ec")};
+    let (fill,rim)=match skin{Skin::Classic=>("#e9edff","#cfd7ff"),Skin::Cream=>("#e9edff","#dce2fc"),Skin::GlassLight=>("#f5f7ff","#dfe5fa"),Skin::GlassDark|Skin::Fluid|Skin::LiquidGlass|Skin::Lumen|Skin::Acrylic=>("#dce4fa","#b8c9ec")};
     let whale=include_str!("../assets/ai-icons/deepseek.svg").replace("currentColor","#4d6bfe").replace("width=\"1em\"","x=\"12.5\" width=\"75\"").replace("height=\"1em\"","y=\"12.5\" height=\"75\"");
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><circle cx=\"50\" cy=\"50\" r=\"48\" fill=\"{fill}\" stroke=\"{rim}\" stroke-width=\"3\"/>{whale}</svg>")
 }
@@ -579,7 +579,7 @@ impl App {
     pub fn quota_event(&mut self,event:quota::Event){self.quota.receive(event);}
     pub fn quota_set_source(&mut self,path:std::path::PathBuf){self.quota.source=path.to_string_lossy().into_owned();}
     pub(crate) fn quota_bar_indices(&self)->Vec<usize>{
-        if !self.quota.config.enabled || !self.quota.config.compact || !self.settings.visible_pages[6] || self.settings.minimal || self.t<self.notification_bell_until{return vec![];}
+        if !self.quota.config.enabled || !self.quota.config.compact || !self.module_on(crate::app::QUOTA_PAGE) || self.settings.minimal || self.t<self.notification_bell_until{return vec![];}
         // [ai-status-mod] 额度跟随「正在运行的 AI 工具」：识别到工具时只显示对应额度；
         // 一个都没识别到（网页版也算没识别到）就按配置全部显示。
         // [ai-status-mod] 同一个 AI 工具只占一个槽位；多账号在角标上标数量，
@@ -1051,6 +1051,10 @@ impl App {
                 Color32::from_rgba_unmultiplied(16, 185, 129, 56),
                 Color32::from_rgba_unmultiplied(16, 185, 129, 86),
             );
+            #[cfg(windows)]
+            if self.glass_controls_ready() {
+                c.material_control(&r, c.rect(cx - 58.0, card_y + 72.0, 116.0, 26.0), 13.0, crate::material::ControlRole::QuotaAdd);
+            }
             c.stroke(
                 cx - 58.0,
                 card_y + 72.0,
@@ -2302,7 +2306,8 @@ mod tests {
     }
     #[test]
     fn kiro_pool_details_include_monthly_reset_and_overage_once(){
-        let s=quota::parse(Provider::Kiro,&serde_json::json!({"userInfo":{"userId":"details-user"},"usageBreakdownList":[{"resourceType":"CREDIT","usageLimitWithPrecision":1000,"currentUsageWithPrecision":1080,"currentOveragesWithPrecision":80,"overageCapWithPrecision":200,"nextDateReset":1796083200_i64}],"overageConfiguration":{"overageStatus":"ENABLED"}})).unwrap();
+        let next_reset=(chrono::Utc::now()+chrono::Duration::days(30)).timestamp();
+        let s=quota::parse(Provider::Kiro,&serde_json::json!({"userInfo":{"userId":"details-user"},"usageBreakdownList":[{"resourceType":"CREDIT","usageLimitWithPrecision":1000,"currentUsageWithPrecision":1080,"currentOveragesWithPrecision":80,"overageCapWithPrecision":200,"nextDateReset":next_reset}],"overageConfiguration":{"overageStatus":"ENABLED"}})).unwrap();
         let details=snapshot_details(&s);
         assert_eq!(details.matches("月度额度").count(),1);
         assert!(details.contains("超额上限余量：120 / 200 点"));

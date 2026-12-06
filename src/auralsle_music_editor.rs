@@ -95,11 +95,23 @@ fn auralsle_slider(
     suffix: &str,
     precision: usize,
 ) -> bool {
-    let ctx = ui.ctx();
+    let ctx = ui.ctx().clone();
+    let enabled = ui.is_enabled();
+    let dark = ctx.style().visuals.dark_mode;
     let avail_w = crate::extras::layout_avail_w(ui).max(180.0);
-    let accent = Color32::from_rgb(10, 132, 255);
-    let track_bg = settings_color(ctx, Color32::from_rgb(64, 64, 64), Color32::from_rgb(218, 222, 230));
-    let title_col = settings_color(ctx, Color32::WHITE, Color32::from_rgb(24, 24, 28));
+    let accent = if enabled {
+        crate::auralsle_ai_status::plugins::active_accent_color()
+    } else if dark {
+        Color32::from_gray(110)
+    } else {
+        Color32::from_gray(168)
+    };
+    let track_bg = settings_color(&ctx, Color32::from_rgb(64, 64, 64), Color32::from_rgb(218, 222, 230));
+    let title_col = if enabled {
+        settings_color(&ctx, Color32::WHITE, Color32::from_rgb(24, 24, 28))
+    } else {
+        settings_color(&ctx, Color32::from_gray(116), Color32::from_gray(152))
+    };
     let prev = *value;
 
     ui.horizontal(|ui| {
@@ -116,41 +128,25 @@ fn auralsle_slider(
     });
     ui.add_space(6.0);
 
-    let h = 24.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(avail_w, h), egui::Sense::click_and_drag());
-    let span = (max - min).max(1e-4);
-    let mut frac = ((*value - min) / span).clamp(0.0, 1.0);
-    if resp.is_pointer_button_down_on() || resp.clicked() || resp.dragged() {
-        if let Some(pos) = resp.interact_pointer_pos() {
-            let f = ((pos.x - (rect.left() + 10.0)) / (rect.width() - 20.0).max(1.0)).clamp(0.0, 1.0);
-            let raw = min + f * span;
-            let snapped = if step > 0.0 {
-                ((raw / step).round() * step).clamp(min, max)
-            } else {
-                raw.clamp(min, max)
-            };
-            *value = snapped;
-            frac = ((snapped - min) / span).clamp(0.0, 1.0);
-        }
+    let _ = (ctx, &track_bg, dark);
+    let mut v = *value;
+    ui.add_enabled_ui(enabled, |ui| {
+        crate::bencho_ui::draw_wake_slider(
+            ui,
+            ui.make_persistent_id(&id_salt).with("wake"),
+            &mut v,
+            min..=max,
+            step,
+            avail_w,
+            24.0,
+            Some(accent),
+        );
+    });
+    if enabled {
+        *value = v;
     }
 
-    let _ = &id_salt;
-    let track_rect = Rect::from_min_max(
-        egui::pos2(rect.left() + 4.0, rect.center().y - 2.2),
-        egui::pos2(rect.right() - 4.0, rect.center().y + 2.2),
-    );
-    ui.painter().rect_filled(track_rect, 2.2, track_bg);
-    let fill_w = (track_rect.width() * frac).max(4.4);
-    let fill_rect = Rect::from_min_size(track_rect.min, egui::vec2(fill_w.min(track_rect.width()), 4.4));
-    ui.painter().rect_filled(fill_rect, 2.2, accent);
-
-    let thumb_x = (track_rect.left() + 7.0 + (track_rect.width() - 14.0) * frac)
-        .clamp(track_rect.left() + 7.0, track_rect.right() - 7.0);
-    let thumb_c = egui::pos2(thumb_x, track_rect.center().y);
-    ui.painter().circle_filled(thumb_c, 7.2, Color32::WHITE);
-    ui.painter().circle_stroke(thumb_c, 7.2, Stroke::new(1.2, accent));
-
-    (*value - prev).abs() > 1e-4
+    enabled && (*value - prev).abs() > 1e-4
 }
 
 #[allow(dead_code)]
@@ -161,6 +157,7 @@ fn auralsle_pill_tabs(ui: &mut egui::Ui, labels: &[&str], active: &mut usize) {
     ui.horizontal_wrapped(|ui| {
         ui.set_max_width(avail);
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+        let enabled = ui.is_enabled();
         for (idx, lbl) in labels.iter().enumerate() {
             let on = *active == idx;
             let tw = ui.fonts(|f| {
@@ -169,7 +166,12 @@ fn auralsle_pill_tabs(ui: &mut egui::Ui, labels: &[&str], active: &mut usize) {
                     .x
             });
             let (r, resp) = ui.allocate_exact_size(egui::vec2(tw + 24.0, 30.0), egui::Sense::click());
-            let bg = if on {
+            if enabled && resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let bg = if !enabled {
+                if dark { Color32::from_rgb(34, 36, 40) } else { Color32::from_rgb(236, 238, 242) }
+            } else if on {
                 Color32::from_rgb(50, 56, 68)
             } else if resp.hovered() {
                 if dark { Color32::from_rgb(38, 42, 49) } else { Color32::from_rgb(228, 232, 238) }
@@ -178,12 +180,16 @@ fn auralsle_pill_tabs(ui: &mut egui::Ui, labels: &[&str], active: &mut usize) {
             } else {
                 Color32::from_rgb(240, 242, 246)
             };
-            let stroke_col = if on {
+            let stroke_col = if !enabled {
+                Color32::TRANSPARENT
+            } else if on {
                 if dark { Color32::from_rgb(84, 92, 108) } else { Color32::from_rgb(180, 188, 200) }
             } else {
                 Color32::TRANSPARENT
             };
-            let text_col = if on {
+            let text_col = if !enabled {
+                if dark { Color32::from_gray(112) } else { Color32::from_gray(152) }
+            } else if on {
                 if dark { Color32::WHITE } else { Color32::from_rgb(20, 24, 30) }
             } else if dark {
                 Color32::from_rgb(174, 180, 192)
@@ -191,7 +197,7 @@ fn auralsle_pill_tabs(ui: &mut egui::Ui, labels: &[&str], active: &mut usize) {
                 Color32::from_rgb(88, 94, 104)
             };
             ui.painter().rect_filled(r, 8.0, bg);
-            if on {
+            if on && enabled {
                 ui.painter().rect_stroke(r, 8.0, Stroke::new(1.0, stroke_col), egui::StrokeKind::Inside);
             }
             ui.painter().text(
@@ -201,14 +207,14 @@ fn auralsle_pill_tabs(ui: &mut egui::Ui, labels: &[&str], active: &mut usize) {
                 egui::FontId::proportional(13.0),
                 text_col,
             );
-            if resp.clicked() {
+            if enabled && resp.clicked() {
                 *active = idx;
             }
         }
     });
 }
 
-fn color_row_hex(ui: &mut egui::Ui, title: &str, hex: &mut String, default_hex: &str) -> bool {
+pub(crate) fn color_row_hex(ui: &mut egui::Ui, title: &str, hex: &mut String, default_hex: &str) -> bool {
     let mut changed = false;
     crate::extras::settings_card(ui, |ui| {
         let avail_w = crate::extras::layout_avail_w(ui).max(200.0);
@@ -318,6 +324,9 @@ fn draw_wireframe_layout_cards(ui: &mut egui::Ui, selected: &mut String) -> bool
                 desc_col,
             );
 
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
             if resp.clicked() {
                 *selected = key.to_owned();
                 changed = true;
@@ -373,11 +382,23 @@ fn draw_inspector_slider(
     suffix: &str,
     avail_w: f32,
 ) -> bool {
-    let ctx = ui.ctx();
+    let ctx = ui.ctx().clone();
+    let enabled = ui.is_enabled();
+    let dark = ctx.style().visuals.dark_mode;
     let w = avail_w.max(120.0);
-    let accent = Color32::from_rgb(10, 132, 255);
-    let track_bg = settings_color(ctx, Color32::from_rgb(64, 64, 64), Color32::from_rgb(218, 222, 230));
-    let title_col = settings_color(ctx, Color32::from_rgb(225, 230, 238), Color32::from_rgb(30, 34, 42));
+    let accent = if enabled {
+        crate::auralsle_ai_status::plugins::active_accent_color()
+    } else if dark {
+        Color32::from_gray(110)
+    } else {
+        Color32::from_gray(168)
+    };
+    let track_bg = settings_color(&ctx, Color32::from_rgb(64, 64, 64), Color32::from_rgb(218, 222, 230));
+    let title_col = if enabled {
+        settings_color(&ctx, Color32::from_rgb(225, 230, 238), Color32::from_rgb(30, 34, 42))
+    } else {
+        settings_color(&ctx, Color32::from_gray(116), Color32::from_gray(152))
+    };
     let prev = *value;
 
     ui.horizontal(|ui| {
@@ -389,46 +410,45 @@ fn draw_inspector_slider(
         });
     });
     ui.add_space(2.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::click_and_drag());
-    let span = (max - min).max(1e-4);
-    let mut frac = ((*value - min) / span).clamp(0.0, 1.0);
-    if resp.is_pointer_button_down_on() || resp.clicked() || resp.dragged() {
-        if let Some(pos) = resp.interact_pointer_pos() {
-            let f = ((pos.x - (rect.left() + 8.0)) / (rect.width() - 16.0).max(1.0)).clamp(0.0, 1.0);
-            let raw = min + f * span;
-            let snapped = if step > 0.0 {
-                ((raw / step).round() * step).clamp(min, max)
-            } else {
-                raw.clamp(min, max)
-            };
-            *value = snapped;
-            frac = ((*value - min) / span).clamp(0.0, 1.0);
-        }
+    let _ = (&track_bg, dark);
+    let mut v = *value;
+    ui.add_enabled_ui(enabled, |ui| {
+        crate::bencho_ui::draw_wake_slider(
+            ui,
+            ui.make_persistent_id(&id_salt).with("insp-wake"),
+            &mut v,
+            min..=max,
+            step,
+            w,
+            24.0,
+            Some(accent),
+        );
+    });
+    if enabled {
+        *value = v;
     }
-    let _ = id_salt;
-    let cy = rect.center().y;
-    let x0 = rect.left() + 8.0;
-    let x1 = rect.right() - 8.0;
-    let tw = (x1 - x0).max(1.0);
-    let kx = x0 + tw * frac;
-    let p = ui.painter();
-    p.rect_filled(Rect::from_min_max(Pos2::new(x0, cy - 2.0), Pos2::new(x1, cy + 2.0)), 2.0, track_bg);
-    if kx > x0 + 0.5 {
-        p.rect_filled(Rect::from_min_max(Pos2::new(x0, cy - 2.0), Pos2::new(kx, cy + 2.0)), 2.0, accent);
-    }
-    let r = if resp.hovered() || resp.dragged() { 7.0 } else { 6.0 };
-    p.circle_filled(Pos2::new(kx, cy), r, Color32::WHITE);
-    p.circle_stroke(Pos2::new(kx, cy), r, Stroke::new(1.5, accent));
     ui.add_space(4.0);
-    (*value - prev).abs() > 1e-4
+    enabled && (*value - prev).abs() > 1e-4
 }
 
 fn draw_inspector_chip(ui: &mut egui::Ui, w: f32, h: f32, label: &str, selected: bool) -> bool {
     let ctx = ui.ctx().clone();
+    let enabled = ui.is_enabled();
     let dark = ctx.style().visuals.dark_mode;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
-    let blue = Color32::from_rgb(10, 132, 255);
-    let bg = if selected {
+    if enabled && resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let blue = crate::auralsle_ai_status::plugins::active_accent_color();
+    let bg = if !enabled {
+        if selected {
+            if dark { Color32::from_rgb(44, 46, 52) } else { Color32::from_rgb(226, 229, 236) }
+        } else if dark {
+            Color32::from_rgb(34, 36, 40)
+        } else {
+            Color32::from_rgb(238, 240, 244)
+        }
+    } else if selected {
         if dark { Color32::from_rgb(48, 54, 64) } else { Color32::from_rgb(224, 237, 255) }
     } else if resp.hovered() {
         if dark { Color32::from_rgb(64, 64, 64) } else { Color32::from_rgb(234, 238, 245) }
@@ -439,9 +459,18 @@ fn draw_inspector_chip(ui: &mut egui::Ui, w: f32, h: f32, label: &str, selected:
     };
     ui.painter().rect_filled(rect, (h * 0.45).min(14.0), bg);
     if selected {
-        ui.painter().rect_stroke(rect, (h * 0.45).min(14.0), Stroke::new(1.2, blue), egui::StrokeKind::Inside);
+        let stroke_col = if enabled {
+            blue
+        } else if dark {
+            Color32::from_rgb(84, 88, 96)
+        } else {
+            Color32::from_rgb(184, 190, 200)
+        };
+        ui.painter().rect_stroke(rect, (h * 0.45).min(14.0), Stroke::new(1.2, stroke_col), egui::StrokeKind::Inside);
     }
-    let text_col = if selected {
+    let text_col = if !enabled {
+        if dark { Color32::from_gray(110) } else { Color32::from_gray(152) }
+    } else if selected {
         settings_color(&ctx, Color32::WHITE, Color32::from_rgb(12, 70, 150))
     } else {
         settings_color(&ctx, Color32::from_rgb(200, 206, 218), Color32::from_rgb(65, 70, 82))
@@ -453,7 +482,7 @@ fn draw_inspector_chip(ui: &mut egui::Ui, w: f32, h: f32, label: &str, selected:
         egui::FontId::proportional(12.0),
         text_col,
     );
-    resp.clicked()
+    enabled && resp.clicked()
 }
 
 pub(crate) fn show_auralsle_music_settings(
@@ -516,14 +545,14 @@ fn show_tab_size_layout(
         let avail_w = crate::extras::layout_avail_w(ui).max(240.0);
         let card_w = crate::app::PW;
         let (geom, custom_opt) = auralsle_music::active_geometry(mcfg, card_w, app.auralsle_music_mix);
-        let card_h = (geom.height + 14.0).clamp(196.0, 290.0);
+        let card_h = geom.height.clamp(210.0, 294.0);
         let scale_k = ((avail_w - 8.0) / card_w).clamp(0.56, 1.05);
         let draw_w = card_w * scale_k;
         let draw_h = card_h * scale_k;
         ui.vertical_centered(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, draw_h + 10.0), egui::Sense::hover());
             let island_r = Rect::from_center_size(rect.center(), egui::vec2(draw_w, draw_h));
-            let pcard = Card::new(ui, island_r.min, island_r).scaled(0.0, 0.0, scale_k);
+            let pcard = Card::new(ui, island_r.min, island_r.intersect(ui.clip_rect())).scaled(0.0, 0.0, scale_k);
             let bar_style = custom_opt
                 .as_ref()
                 .map(|l| BarStyle::from_setting(&l.bar_style))
@@ -589,15 +618,15 @@ fn show_tab_size_layout(
     });
 }
 
-fn show_tab_material(
+pub(crate) fn show_music_color_source_settings(
     ui: &mut egui::Ui,
     mcfg: &mut crate::auralsle_ai_status::config::Config,
     bg_tint_locked: bool,
 ) {
     if bg_tint_locked {
-        crate::extras::settings_hint(ui, "展开岛背景跟随专辑图取色仅在「悬浮云」和「毛玻璃」主题下生效");
+        crate::extras::settings_hint(ui, "「液态玻璃」主题仅保留纯透液态玻璃材质，不支持背景取色；其余主题均支持专辑取色与自定义取色");
     }
-    crate::extras::settings_label(ui, "动态色彩");
+    crate::extras::settings_label(ui, "音乐岛背景取色");
     ui.add_enabled_ui(!bg_tint_locked, |ui| {
         crate::extras::settings_card(ui, |ui| {
             ui.label(egui::RichText::new("灵动岛颜色来源").size(14.5).strong());
@@ -628,6 +657,16 @@ fn show_tab_material(
                 crate::auralsle_ai_status::config::update(|c| c.auralsle_dynamic_seed = v);
             }
         }
+    });
+}
+
+fn show_tab_material(
+    ui: &mut egui::Ui,
+    mcfg: &mut crate::auralsle_ai_status::config::Config,
+    bg_tint_locked: bool,
+) {
+    show_music_color_source_settings(ui, mcfg, bg_tint_locked);
+    ui.add_enabled_ui(!bg_tint_locked, |ui| {
 
         let mut cap_dyn = mcfg.auralsle_capsule_dynamic_color;
         crate::extras::setting_row_card(ui, "胶囊与收起态动态色彩", "收起态独立取色", &mut cap_dyn);
@@ -756,7 +795,7 @@ fn show_tab_effects_motion(
 ) {
     crate::extras::settings_label(ui, "岛周围的光效");
     if bg_tint_locked {
-        crate::extras::settings_hint(ui, "展开岛背景跟随专辑图取色仅在「悬浮云」和「毛玻璃」主题下生效");
+        crate::extras::settings_hint(ui, "「液态玻璃」主题仅保留纯透液态玻璃材质，不支持背景取色；其余主题均支持专辑取色与自定义取色");
     }
     ui.add_enabled_ui(!bg_tint_locked, |ui| {
         let mut glow_on = mcfg.auralsle_music_glow;
@@ -765,15 +804,17 @@ fn show_tab_effects_motion(
             mcfg.auralsle_music_glow = glow_on;
             crate::auralsle_ai_status::config::update(|c| c.auralsle_music_glow = glow_on);
         }
-        crate::extras::settings_card(ui, |ui| {
-            ui.label(egui::RichText::new("音乐光晕方式").size(14.0).strong());
-            ui.add_space(6.0);
-            let mut gm = if mcfg.auralsle_music_glow_mode == "Rhythm" { 1usize } else { 0usize };
-            if crate::extras::settings_segmented(ui, &mut gm, &[(0usize, "柔和呼吸"), (1usize, "音乐律动")], 120.0) {
-                let mode = if gm == 1 { "Rhythm" } else { "Breath" };
-                mcfg.auralsle_music_glow_mode = mode.to_owned();
-                crate::auralsle_ai_status::config::update(|c| c.auralsle_music_glow_mode = mode.to_owned());
-            }
+        ui.add_enabled_ui(mcfg.auralsle_music_glow, |ui| {
+            crate::extras::settings_card(ui, |ui| {
+                ui.label(egui::RichText::new("音乐光晕方式").size(14.0).strong());
+                ui.add_space(6.0);
+                let mut gm = if mcfg.auralsle_music_glow_mode == "Rhythm" { 1usize } else { 0usize };
+                if crate::extras::settings_segmented(ui, &mut gm, &[(0usize, "柔和呼吸"), (1usize, "音乐律动")], 120.0) {
+                    let mode = if gm == 1 { "Rhythm" } else { "Breath" };
+                    mcfg.auralsle_music_glow_mode = mode.to_owned();
+                    crate::auralsle_ai_status::config::update(|c| c.auralsle_music_glow_mode = mode.to_owned());
+                }
+            });
         });
     });
 
@@ -824,7 +865,7 @@ pub(crate) fn show_music_bar_and_transport_settings(
         mcfg.auralsle_thumb_enabled = th_en;
         crate::auralsle_ai_status::config::update(|c| c.auralsle_thumb_enabled = th_en);
     }
-    if mcfg.auralsle_thumb_enabled {
+    ui.add_enabled_ui(mcfg.auralsle_thumb_enabled, |ui| {
         let mut spin = mcfg.auralsle_thumb_spin;
         crate::extras::setting_row_card(ui, "游标缓慢旋转", "播放期间旋转花瓣、四叶、饼干或三角游标", &mut spin);
         if spin != mcfg.auralsle_thumb_spin {
@@ -848,7 +889,7 @@ pub(crate) fn show_music_bar_and_transport_settings(
                 ui.add_space(6.0);
             }
         });
-    }
+    });
 
     crate::extras::settings_label(ui, "播放按钮主题");
     crate::extras::settings_card(ui, |ui| {
@@ -913,6 +954,9 @@ pub(crate) fn show_music_bar_and_transport_settings(
                         egui::FontId::proportional(12.5),
                         settings_color(&ctx, Color32::WHITE, Color32::from_rgb(24, 24, 28)),
                     );
+                    if resp.hovered() {
+                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
                     if resp.clicked() {
                         let k = tt.key().to_owned();
                         mcfg.auralsle_transport_theme = k.clone();
@@ -1025,8 +1069,9 @@ fn show_tab_layout_editor(
                     });
                     ui.add_space(8.0);
 
-                    let scale = (inner_w - 16.0) / 400.0;
-                    let canvas_h = (g.height * scale + 56.0).clamp(210.0, 290.0);
+                    let w_scale = ((inner_w - 24.0) / 400.0).clamp(0.45, 1.08);
+                    let canvas_h = (g.height * w_scale + 36.0).clamp(210.0, 340.0);
+                    let scale = w_scale.min(((canvas_h - 24.0) / g.height.max(1.0)).max(0.35));
                     let (canvas_rect, _) = ui.allocate_exact_size(egui::vec2(inner_w, canvas_h), egui::Sense::hover());
                     let grid_bg = if dark { Color32::from_rgb(32, 32, 32) } else { Color32::from_rgb(243, 243, 243) };
                     ui.painter().rect_filled(canvas_rect, 10.0, grid_bg);
@@ -1044,7 +1089,7 @@ fn show_tab_layout_editor(
 
                     let card_size = Vec2::new(400.0 * scale, g.height * scale);
                     let card_rect = Rect::from_center_size(canvas_rect.center(), card_size);
-                    let base_card = Card::new(ui, card_rect.min, canvas_rect).scaled(0.0, 0.0, scale);
+                    let base_card = Card::new(ui, card_rect.min, canvas_rect.intersect(ui.clip_rect())).scaled(0.0, 0.0, scale);
 
                     // 创建叠加 Draft 样式的临时配置供所见即所得绘制
                     let mut prev_cfg = mcfg.clone();
@@ -1202,16 +1247,15 @@ fn show_tab_layout_editor(
                 .inner_margin(12.0)
                 .show(ui, |ui| {
                     let iw = (right_w - 24.0).max(160.0);
-                    let tabs = ["元素", "布局", "模块", "按钮", "样式"];
-                    let tw = ((iw - 16.0) / 5.0).max(28.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        for (idx, lbl) in tabs.iter().enumerate() {
-                            if draw_inspector_chip(ui, tw, 28.0, lbl, ed.inspector_tab == idx) {
-                                ed.inspector_tab = idx;
-                            }
-                        }
-                    });
+                    let _ = &iw;
+                    let inspector_tabs = [
+                        (0usize, "元素"),
+                        (1usize, "布局"),
+                        (2usize, "模块"),
+                        (3usize, "按钮"),
+                        (4usize, "样式"),
+                    ];
+                    let _ = crate::extras::settings_segmented(ui, &mut ed.inspector_tab, &inspector_tabs, 42.0);
                     ui.add_space(10.0);
 
                     match ed.inspector_tab {
@@ -1382,20 +1426,6 @@ fn show_tab_layout_editor(
                                 ui.add_space(4.0);
                             }
                             ui.add_space(6.0);
-                            ui.label(egui::RichText::new("进度游标").size(13.0).strong());
-                            ui.add_space(4.0);
-                            for chunk in ThumbStyle::ALL.chunks(3) {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                    for &ts in chunk {
-                                        if draw_inspector_chip(ui, cw, 26.0, ts.label(), ed.draft.thumb_style == ts.key()) {
-                                            ed.mutate(|l| l.thumb_style = ts.key().to_owned());
-                                        }
-                                    }
-                                });
-                                ui.add_space(4.0);
-                            }
-                            ui.add_space(6.0);
                             let mut th_en = ed.draft.thumb_enabled;
                             ui.horizontal(|ui| {
                                 ui.label("显示进度游标");
@@ -1403,11 +1433,27 @@ fn show_tab_layout_editor(
                                     ed.mutate(|l| l.thumb_enabled = th_en);
                                 }
                             });
-                            let mut th_sp = ed.draft.thumb_spin;
-                            ui.horizontal(|ui| {
-                                ui.label("游标缓慢旋转");
-                                if crate::extras::switch(ui, &mut th_sp) {
-                                    ed.mutate(|l| l.thumb_spin = th_sp);
+                            ui.add_enabled_ui(ed.draft.thumb_enabled, |ui| {
+                                let mut th_sp = ed.draft.thumb_spin;
+                                ui.horizontal(|ui| {
+                                    ui.label("游标缓慢旋转");
+                                    if crate::extras::switch(ui, &mut th_sp) {
+                                        ed.mutate(|l| l.thumb_spin = th_sp);
+                                    }
+                                });
+                                ui.add_space(4.0);
+                                ui.label(egui::RichText::new("进度游标").size(13.0).strong());
+                                ui.add_space(4.0);
+                                for chunk in ThumbStyle::ALL.chunks(3) {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        for &ts in chunk {
+                                            if draw_inspector_chip(ui, cw, 26.0, ts.label(), ed.draft.thumb_style == ts.key()) {
+                                                ed.mutate(|l| l.thumb_style = ts.key().to_owned());
+                                            }
+                                        }
+                                    });
+                                    ui.add_space(4.0);
                                 }
                             });
                         }

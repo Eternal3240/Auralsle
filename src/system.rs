@@ -42,14 +42,14 @@ pub struct Snapshot {
 pub struct Observation {
     pub system: Snapshot,
     pub input: Option<crate::input::State>,
-    pub fullscreen: Option<crate::display_layout::Bounds>,
+    pub fullscreen_monitors: Vec<crate::display_layout::Bounds>,
 }
 
 /// 跨进程输入法查询和 COM 状态采样留在后台，只在状态改变时唤醒界面。
 pub fn observe(ctx:eframe::egui::Context,initial:Snapshot,input:Option<crate::input::State>)->Receiver<Observation> {
     let(tx,rx)=mpsc::sync_channel(1);
     std::thread::Builder::new().name("auralsle-system".into()).spawn(move||{
-        let mut current=Observation{system:initial,input,fullscreen:None};
+        let mut current=Observation{system:initial,input,fullscreen_monitors:Vec::new()};
         let mut delivered=None;
         let mut sampled=crate::poll_clock::PollClock::default();
         let mut input_at=sampled;
@@ -60,7 +60,7 @@ pub fn observe(ctx:eframe::egui::Context,initial:Snapshot,input:Option<crate::in
                 current.input=crate::input::State::read();input_at=crate::poll_clock::PollClock::now();
             }
             if sampled.ready(std::time::Duration::from_millis(500)){
-                current.system=Snapshot::read();current.fullscreen=fullscreen();sampled=crate::poll_clock::PollClock::now();
+                current.system=Snapshot::read();current.fullscreen_monitors=fullscreen_monitors();sampled=crate::poll_clock::PollClock::now();
             }
             if delivered.as_ref()!=Some(&current) {
                 match tx.try_send(current.clone()) {
@@ -243,8 +243,19 @@ unsafe fn foreground_info(hwnd: HWND) -> Foreground {
     Foreground { hwnd: hwnd.0 as isize, pid, root_owner, app_window }
 }
 
+unsafe fn is_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked = 0u32;
+    let _ = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
+        hwnd,
+        windows::Win32::Graphics::Dwm::DWMWA_CLOAKED,
+        (&mut cloaked as *mut u32).cast(),
+        std::mem::size_of::<u32>() as u32,
+    );
+    cloaked != 0
+}
+
 unsafe fn covering_monitor(hwnd: HWND) -> Option<crate::display_layout::Bounds> {
-    if !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+    if !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || is_cloaked(hwnd) {
         return None;
     }
     let mut r = RECT::default();
@@ -354,6 +365,69 @@ pub fn fullscreen() -> Option<crate::display_layout::Bounds> {
         *last = None;
         None
     }
+}
+
+/// 按 Z 序自顶向下枚举所有可见顶层窗口，收集被顶层真实全屏窗口遮挡的屏幕区域：
+/// - 在同一块屏幕上，若全屏窗口位于普通非置顶应用窗口之后（用户已 Alt+Tab 切到桌面/普通应用），不隐藏该屏；
+/// - 若用户焦点切到弹窗、任务栏或其他显示器，本屏全屏窗口仍处于顶层 Z 序，则保持隐藏不闪烁；
+/// - 通过 `DWMWA_CLOAKED` 排除虚拟桌面/UWP 挂起窗，并通过 `covering_monitor` 保留普通最大化窗口豁免。
+pub fn fullscreen_monitors() -> Vec<crate::display_layout::Bounds> {
+    use windows::Win32::Foundation::{BOOL, LPARAM};
+    struct Search {
+        monitors: Vec<crate::display_layout::Bounds>,
+        seen_normal_on: Vec<crate::display_layout::Bounds>,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> BOOL {
+        let search = &mut *(param.0 as *mut Search);
+        if is_shell_surface(hwnd) {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid != 0 && pid == GetCurrentProcessId() {
+            return BOOL(1);
+        }
+        if !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || is_cloaked(hwnd) {
+            return BOOL(1);
+        }
+        if let Some(bounds) = covering_monitor(hwnd) {
+            if !search.seen_normal_on.contains(&bounds) && !search.monitors.contains(&bounds) {
+                search.monitors.push(bounds);
+            }
+            return BOOL(1);
+        }
+        let info = foreground_info(hwnd);
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        if info.app_window && (ex & WS_EX_TOPMOST.0) == 0 {
+            let mut r = RECT::default();
+            if GetWindowRect(hwnd, &mut r).is_ok() && (r.right - r.left) >= 200 && (r.bottom - r.top) >= 120 {
+                let mut mi = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+                    let b = crate::display_layout::Bounds {
+                        left: mi.rcMonitor.left,
+                        top: mi.rcMonitor.top,
+                        right: mi.rcMonitor.right,
+                        bottom: mi.rcMonitor.bottom,
+                    };
+                    if !search.seen_normal_on.contains(&b) {
+                        search.seen_normal_on.push(b);
+                    }
+                }
+            }
+        }
+        BOOL(1)
+    }
+    let mut search = Search {
+        monitors: Vec::new(),
+        seen_normal_on: Vec::new(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(visit), LPARAM((&mut search as *mut Search) as isize));
+    }
+    search.monitors
 }
 
 #[cfg(test)]

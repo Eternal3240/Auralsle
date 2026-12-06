@@ -114,6 +114,307 @@ impl<'a> Card<'a> {
         let pos=self.pos(x,cy)-Vec2::new(dx,g.mesh_bounds.center().y);
         self.painter.galley(pos,g,color);
     }
+    /// 逐字卡拉 OK 平滑羽化渐亮文字：通过切割字形网格顶点色实现柔性渐变扫光与柔光晕染，彻底消除 `clip_rect` 竖切硬边。
+    #[allow(clippy::too_many_arguments)]
+    pub fn karaoke_text_smooth(
+        &self,
+        x: f32,
+        cy_or_base: f32,
+        text: &str,
+        size: f32,
+        w: W,
+        h: H,
+        progress: f32,
+        lit_color: Color32,
+        unlit_color: Color32,
+        glow_color: Option<Color32>,
+        centered: bool,
+    ) {
+        self.karaoke_text_smooth_fade(
+            x,
+            cy_or_base,
+            text,
+            size,
+            w,
+            h,
+            progress,
+            lit_color,
+            unlit_color,
+            glow_color,
+            centered,
+            None,
+        );
+    }
+
+    /// 带可选左右边缘柔和渐变淡出的逐字卡拉 OK 文字（用于超长横向滚动歌词，避免硬裁切）。
+    /// `fade_clip`: `Some((clip_left_local, clip_right_local, feather_local))`
+    #[allow(clippy::too_many_arguments)]
+    pub fn karaoke_text_smooth_fade(
+        &self,
+        x: f32,
+        cy_or_base: f32,
+        text: &str,
+        size: f32,
+        w: W,
+        h: H,
+        progress: f32,
+        lit_color: Color32,
+        unlit_color: Color32,
+        glow_color: Option<Color32>,
+        centered: bool,
+        fade_clip: Option<(f32, f32, f32)>,
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        let base_galley = self.galley(text, size, w, Color32::WHITE);
+        let dx = match h {
+            H::Left => 0.0,
+            H::Center => base_galley.size().x / 2.0,
+            H::Right => base_galley.size().x,
+        };
+        let dy = if centered {
+            base_galley.mesh_bounds.center().y
+        } else {
+            base_galley
+                .rows
+                .first()
+                .and_then(|r| r.glyphs.first())
+                .map(|g| g.pos.y)
+                .unwrap_or(size * self.s)
+        };
+        let pos = self.pos(x, cy_or_base) - Vec2::new(dx, dy);
+        self.karaoke_galley_smooth_with_fade(
+            pos,
+            base_galley,
+            size,
+            progress,
+            lit_color,
+            unlit_color,
+            glow_color,
+            fade_clip,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn karaoke_galley_smooth(
+        &self,
+        pos: Pos2,
+        base_galley: std::sync::Arc<egui::Galley>,
+        size: f32,
+        progress: f32,
+        lit_color: Color32,
+        unlit_color: Color32,
+        glow_color: Option<Color32>,
+    ) {
+        self.karaoke_galley_smooth_with_fade(
+            pos,
+            base_galley,
+            size,
+            progress,
+            lit_color,
+            unlit_color,
+            glow_color,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn karaoke_galley_smooth_with_fade(
+        &self,
+        pos: Pos2,
+        base_galley: std::sync::Arc<egui::Galley>,
+        size: f32,
+        progress: f32,
+        lit_color: Color32,
+        unlit_color: Color32,
+        glow_color: Option<Color32>,
+        fade_clip: Option<(f32, f32, f32)>,
+    ) {
+        if base_galley.is_empty() {
+            return;
+        }
+        let hi = progress.clamp(0.0, 1.0);
+        let feather_px = (size * self.s * 0.72).clamp(9.0 * self.s, 22.0 * self.s);
+        let total_galley_w = base_galley.size().x;
+        let edge_bounds = fade_clip.map(|(clip_l, clip_r, fade_w)| {
+            let gl_l = self.pos(clip_l, 0.0).x - pos.x;
+            let gl_r = self.pos(clip_r, 0.0).x - pos.x;
+            let fw = (fade_w * self.s).clamp(2.0, ((gl_r - gl_l) * 0.35).max(2.0));
+            let left_overflow = gl_l > 0.5;
+            let right_overflow = total_galley_w > gl_r + 0.5;
+            (gl_l, gl_r, fw, left_overflow, right_overflow)
+        });
+        let edge_fade_at = |gx: f32| -> f32 {
+            let Some((gl_l, gl_r, fw, left_overflow, right_overflow)) = edge_bounds else {
+                return 1.0;
+            };
+            let la = if left_overflow {
+                crate::anim::smoothstep(gl_l, gl_l + fw, gx)
+            } else {
+                1.0
+            };
+            let ra = if right_overflow {
+                crate::anim::smoothstep(gl_r, gl_r - fw, gx)
+            } else {
+                1.0
+            };
+            la * ra
+        };
+
+        let build_row_edges = |base: &egui::Galley| -> Vec<(f32, f32)> {
+            let widths: Vec<f32> = base.rows.iter().map(|r| r.rect.width().max(1.0)).collect();
+            let total_w: f32 = widths.iter().sum::<f32>().max(1.0);
+            let mut acc = 0.0_f32;
+            widths
+                .into_iter()
+                .map(|rw| {
+                    let u0 = acc / total_w;
+                    let u1 = (acc + rw) / total_w;
+                    acc += rw;
+                    let local_hi = if u1 > u0 { ((hi - u0) / (u1 - u0)).clamp(0.0, 1.0) } else { hi };
+                    let edge_x = -feather_px + local_hi * (rw + 2.0 * feather_px);
+                    (edge_x, rw)
+                })
+                .collect()
+        };
+
+        let row_edges = build_row_edges(&base_galley);
+        let build_feathered = |color_at: &dyn Fn(f32, f32) -> Color32| -> std::sync::Arc<egui::Galley> {
+            let mut g = (*base_galley).clone();
+            let mut total_verts = 0usize;
+            let mut total_indices = 0usize;
+            for (r_idx, row) in g.rows.iter_mut().enumerate() {
+                let (edge_x, _) = row_edges.get(r_idx).copied().unwrap_or((-feather_px, row.rect.width()));
+                let f_min = edge_x - feather_px;
+                let f_max = edge_x + feather_px;
+                let factor_at = |vx: f32| crate::anim::smoothstep(f_max, f_min, vx);
+
+                let old_verts = &row.visuals.mesh.vertices;
+                let v_range = row.visuals.glyph_vertex_range.clone();
+                let can_split = !v_range.is_empty()
+                    && v_range.start == 0
+                    && v_range.end == old_verts.len()
+                    && old_verts.len() % 4 == 0
+                    && row.visuals.mesh.indices.len() == (old_verts.len() / 4) * 6;
+                if can_split {
+                    let mut new_verts = Vec::with_capacity(old_verts.len() + 24);
+                    let mut new_indices = Vec::with_capacity(row.visuals.mesh.indices.len() + 36);
+                    let mut split_buf = [0.0f32; 7];
+                    let mut split_cnt = 0usize;
+                    for sx in [f_min, edge_x, f_max] {
+                        split_buf[split_cnt] = sx;
+                        split_cnt += 1;
+                    }
+                    if let Some((gl_l, gl_r, fw, left_ov, right_ov)) = edge_bounds {
+                        if left_ov {
+                            split_buf[split_cnt] = gl_l;
+                            split_cnt += 1;
+                            split_buf[split_cnt] = gl_l + fw;
+                            split_cnt += 1;
+                        }
+                        if right_ov {
+                            split_buf[split_cnt] = gl_r - fw;
+                            split_cnt += 1;
+                            split_buf[split_cnt] = gl_r;
+                            split_cnt += 1;
+                        }
+                    }
+                    let extra_splits = &split_buf[..split_cnt];
+                    for quad in old_verts.chunks_exact(4) {
+                        let mut min_x = f32::INFINITY;
+                        let mut max_x = f32::NEG_INFINITY;
+                        let mut min_y = f32::INFINITY;
+                        let mut max_y = f32::NEG_INFINITY;
+                        let mut uv_l = f32::INFINITY;
+                        let mut uv_r = f32::NEG_INFINITY;
+                        let mut uv_t = f32::INFINITY;
+                        let mut uv_b = f32::NEG_INFINITY;
+                        for v in quad {
+                            min_x = min_x.min(v.pos.x);
+                            max_x = max_x.max(v.pos.x);
+                            min_y = min_y.min(v.pos.y);
+                            max_y = max_y.max(v.pos.y);
+                            uv_l = uv_l.min(v.uv.x);
+                            uv_r = uv_r.max(v.uv.x);
+                            uv_t = uv_t.min(v.uv.y);
+                            uv_b = uv_b.max(v.uv.y);
+                        }
+                        let q_w = (max_x - min_x).max(1e-4);
+                        let mut xs = [min_x; 9];
+                        let mut n_xs = 1usize;
+                        for &sx in extra_splits {
+                            if sx > min_x + 0.25 && sx < max_x - 0.25 && n_xs < 8 {
+                                xs[n_xs] = sx;
+                                n_xs += 1;
+                            }
+                        }
+                        xs[n_xs] = max_x;
+                        n_xs += 1;
+                        xs[..n_xs].sort_by(|a, b| a.total_cmp(b));
+                        for seg in 0..(n_xs - 1) {
+                            let x0 = xs[seg];
+                            let x1 = xs[seg + 1];
+                            if x1 - x0 <= 1e-3 {
+                                continue;
+                            }
+                            let u0 = ((x0 - min_x) / q_w).clamp(0.0, 1.0);
+                            let u1 = ((x1 - min_x) / q_w).clamp(0.0, 1.0);
+                            let uv_x0 = uv_l + (uv_r - uv_l) * u0;
+                            let uv_x1 = uv_l + (uv_r - uv_l) * u1;
+                            let c0 = color_at(factor_at(x0), edge_fade_at(x0));
+                            let c1 = color_at(factor_at(x1), edge_fade_at(x1));
+                            let b = new_verts.len() as u32;
+                            new_verts.push(egui::epaint::Vertex { pos: Pos2::new(x0, min_y), uv: Pos2::new(uv_x0, uv_t), color: c0 });
+                            new_verts.push(egui::epaint::Vertex { pos: Pos2::new(x1, min_y), uv: Pos2::new(uv_x1, uv_t), color: c1 });
+                            new_verts.push(egui::epaint::Vertex { pos: Pos2::new(x1, max_y), uv: Pos2::new(uv_x1, uv_b), color: c1 });
+                            new_verts.push(egui::epaint::Vertex { pos: Pos2::new(x0, max_y), uv: Pos2::new(uv_x0, uv_b), color: c0 });
+                            new_indices.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+                        }
+                    }
+                    let n_v = new_verts.len();
+                    row.visuals.mesh.vertices = new_verts;
+                    row.visuals.mesh.indices = new_indices;
+                    row.visuals.glyph_vertex_range = 0..n_v;
+                } else {
+                    for (vi, v) in row.visuals.mesh.vertices.iter_mut().enumerate() {
+                        if v_range.contains(&vi) {
+                            v.color = color_at(factor_at(v.pos.x), edge_fade_at(v.pos.x));
+                        }
+                    }
+                }
+                total_verts += row.visuals.mesh.vertices.len();
+                total_indices += row.visuals.mesh.indices.len();
+            }
+            g.num_vertices = total_verts;
+            g.num_indices = total_indices;
+            std::sync::Arc::new(g)
+        };
+
+        if let Some(glow_col) = glow_color {
+            if hi > 0.002 {
+                let glow_env = crate::anim::smoothstep(0.0, 0.06, hi)
+                    * (1.0 - 0.30 * crate::anim::smoothstep(0.95, 1.0, hi))
+                    * edge_fade_at(total_galley_w * hi);
+                let text_w = base_galley.size().x / self.s;
+                let gx_local = ((pos.x - self.origin.x) / self.s) + text_w * hi;
+                let gy_local = ((pos.y + base_galley.size().y * 0.5 - self.origin.y) / self.s);
+                self.glow(gx_local, gy_local, size * 0.85, alpha(glow_col, 0.14 * glow_env));
+
+                let outer_galley = build_feathered(&|t, ea| alpha(glow_col, 0.12 * t * ea));
+                for (ox, oy) in [(-1.2_f32, 0.0), (1.2, 0.0), (0.0, -1.2), (0.0, 1.2)] {
+                    self.painter.galley(pos + Vec2::new(ox * self.s, oy * self.s), outer_galley.clone(), Color32::WHITE);
+                }
+                let inner_galley = build_feathered(&|t, ea| alpha(glow_col, 0.22 * t * ea));
+                for (ox, oy) in [(-0.55_f32, -0.55), (0.55, -0.55), (-0.55, 0.55), (0.55, 0.55)] {
+                    self.painter.galley(pos + Vec2::new(ox * self.s, oy * self.s), inner_galley.clone(), Color32::WHITE);
+                }
+            }
+        }
+
+        let main_galley = build_feathered(&|t, ea| alpha(mix(unlit_color, lit_color, t), ea));
+        self.painter.galley(pos, main_galley, Color32::WHITE);
+    }
     /// 超宽时末尾加省略号。
     pub fn fit(&self, t: &str, size: f32, w: W, max_w: f32) -> String {
         if self.text_w(t, size, w) <= max_w {
@@ -300,12 +601,26 @@ impl<'a> Card<'a> {
         let rect = self.rect(x, y, w, h).intersect(self.painter.clip_rect());
         let sense = if self.live { Sense::click() } else { Sense::hover() };
         let id = Id::new(("card", self.live, id));
-        self.ui.interact(rect, id, sense)
+        let resp = self.ui.interact(rect, id, sense);
+        if self.live {
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            resp
+        }
     }
 
     pub fn hit_drag(&self,x:f32,y:f32,w:f32,h:f32,id:impl std::hash::Hash)->Response {
         let rect=self.rect(x,y,w,h).intersect(self.painter.clip_rect());
-        self.ui.interact(rect,Id::new(("card-drag",self.live,id)),if self.live{Sense::click_and_drag()}else{Sense::hover()})
+        let resp = self.ui.interact(rect,Id::new(("card-drag",self.live,id)),if self.live{Sense::click_and_drag()}else{Sense::hover()});
+        if self.live {
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.dragged() {
+                self.ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+            resp
+        } else {
+            resp
+        }
     }
     /// 悬停 / 按下的平滑过渡量（0..1）。
     pub fn hover_t(&self, r: &Response) -> (f32, f32) {
@@ -425,6 +740,69 @@ mod gradient_tests {
             assert!(!covers(Pos2::new(x,y)),"渐变不能覆盖圆角之外的区域");
         }
     }
+
+    #[test]
+    fn karaoke_galley_smooth_preserves_glyph_width_and_smooth_transition() {
+        let ctx = egui::Context::default();
+        let lit = Color32::from_rgb(180, 240, 210);
+        let unlit = Color32::from_rgb(90, 96, 110);
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 80.0))),
+            ..Default::default()
+        };
+        let output = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
+                let c = Card::new(ui, Pos2::ZERO, ui.max_rect());
+                let galley = ctx.fonts(|f| {
+                    f.layout_no_wrap(
+                        "Moonlight lyrics test".to_owned(),
+                        egui::FontId::proportional(14.0),
+                        Color32::WHITE,
+                    )
+                });
+                c.karaoke_galley_smooth(
+                    Pos2::new(12.0, 18.0),
+                    galley,
+                    14.0,
+                    0.5,
+                    lit,
+                    unlit,
+                    None,
+                );
+            });
+        });
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut wide_quads = 0usize;
+        let mut saw_lit = false;
+        let mut saw_unlit = false;
+        for clipped in &output.shapes {
+            if let egui::Shape::Text(t) = &clipped.shape {
+                for row in &t.galley.rows {
+                    for q in row.visuals.mesh.vertices.chunks_exact(4) {
+                        let q_min = q.iter().map(|v| v.pos.x).fold(f32::INFINITY, f32::min);
+                        let q_max = q.iter().map(|v| v.pos.x).fold(f32::NEG_INFINITY, f32::max);
+                        min_x = min_x.min(q_min);
+                        max_x = max_x.max(q_max);
+                        if q_max - q_min > 0.5 {
+                            wide_quads += 1;
+                        }
+                        for v in q {
+                            if v.color == lit {
+                                saw_lit = true;
+                            }
+                            if v.color == unlit {
+                                saw_unlit = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(max_x - min_x > 20.0, "逐字歌词必须保留水平宽度，实际 span={}", max_x - min_x);
+        assert!(wide_quads > 0, "每个字形四边形宽度不能塌缩为 0");
+        assert!(saw_lit && saw_unlit, "进位 0.5 时应同时包含已唱高亮色与未唱暗色");
+    }
 }
 
 /// 胶囊按钮：悬停提亮、按下轻微缩小，返回 (响应, 内容画布)。
@@ -480,12 +858,13 @@ pub fn chevron_with_bg(c: &Card, x: f32, y: f32, dir: f32, hover: f32, press: f3
     c.path(&[(cx - dir * s * 0.75, y - s), (cx + dir * s * 0.45, y), (cx - dir * s * 0.75, y + s)], 1.6, ink);
 }
 
-/// 电池图标（支持 5 种精选矢量样式：0 经典圆环 / 1 iOS 横向胶囊电池 / 2 极简立式能量柱 / 3 双轨霓虹弧表 / 4 闪电护盾徽章）。
+/// 电池图标（支持 4 种矢量样式：0 经典圆环 / 1 iOS 横向胶囊电池 / 2 极简立式能量柱 / 4 闪电护盾徽章）。
 pub fn battery(c: &Card, cx: f32, cy: f32, pct: Option<u8>, charging: bool, k: f32) {
     let style = if cfg!(test) {
         0
     } else {
-        crate::auralsle_ai_status::config::get().battery_style.min(4)
+        let raw = crate::auralsle_ai_status::config::get().battery_style.min(4);
+        if raw == 3 { 0 } else { raw }
     };
     battery_styled(c, cx, cy, pct, charging, k, style);
 }
@@ -534,27 +913,6 @@ pub fn battery_styled(c: &Card, cx: f32, cy: f32, pct: Option<u8>, charging: boo
             );
             let sz = if num >= 100 { 4.8 * k } else { 5.8 * k };
             c.text(cx, cy + 2.6 * k, &format!("{num}"), sz, W::Bold, Color32::WHITE, H::Center);
-        }
-        // 样式 3：双轨霓虹弧表（外圈仪表刻度环 + 内圈高亮能量弧 + 底部闪电/状态点）
-        3 => {
-            let r_outer = 9.0 * k;
-            let r_inner = 6.4 * k;
-            let a_start = PI * 0.75;
-            let a_span = PI * 1.5;
-            c.arc(cx, cy + 0.6 * k, r_outer, a_start, a_start + a_span, 1.8 * k, alpha(col, 0.24));
-            c.arc(
-                cx,
-                cy + 0.6 * k,
-                r_outer,
-                a_start,
-                a_start + a_span * level.clamp(0.03, 1.0),
-                2.2 * k,
-                col,
-            );
-            c.ring(cx, cy + 0.6 * k, r_inner, 0.9 * k, alpha(col, 0.32));
-            c.circle(cx, cy + r_outer * 0.78, 1.5 * k, col);
-            let sz = if num >= 100 { 5.2 * k } else { 6.2 * k };
-            c.text(cx, cy + 2.4 * k, &format!("{num}"), sz, W::Bold, col, H::Center);
         }
         // 样式 4：闪电护盾徽章（六角能量晶盾 + 渐变底衬 + 醒目百分比）
         4 => {
@@ -1207,9 +1565,32 @@ pub(crate) fn page_shortcut_icon(c: &Card, page: usize, x: f32, y: f32, color: C
             outline(-5.8, -4.6, 11.6, 9.2);
             path(&[(-4.1, 0.5), (-2.2, 0.5), (-1.0, -2.3), (1.0, 2.4), (2.0, 0.2), (4.1, 0.2)]);
         }
+        11 => {
+            outline(-5.4, -4.8, 6.2, 5.6);
+            outline(-0.8, -0.8, 6.2, 5.6);
+        }
+        12 => {
+            outline(-4.4, -4.6, 8.8, 9.8);
+            line((-2.0, -5.2), (2.0, -5.2));
+            line((-2.2, -0.8), (2.2, -0.8));
+            line((-2.2, 1.8), (1.6, 1.8));
+        }
         BLUETOOTH_PAGE => {
             path(&[(0.0, -6.0), (4.0, -2.9), (-3.8, 3.2)]);
             path(&[(0.0, -6.0), (0.0, 6.0), (4.0, 2.9), (-3.8, -3.2)]);
+        }
+        14 => {
+            c.ring(0.0, 0.0, 2.5, stroke, color);
+            for i in 0..4 {
+                let (sin, cos) = ((i as f32 * std::f32::consts::FRAC_PI_2) + std::f32::consts::FRAC_PI_4).sin_cos();
+                line((cos * 4.1, sin * 4.1), (cos * 5.7, sin * 5.7));
+            }
+        }
+        crate::app::BATTERY_PAGE => {
+            outline(-5.8, -3.5, 10.4, 7.0);
+            line((5.2, -1.5), (5.2, 1.5));
+            line((-3.2, -1.2), (1.8, -1.2));
+            line((-3.2, 1.2), (0.6, 1.2));
         }
         _ => outline(-5.5, -4.5, 11.0, 9.0),
     }

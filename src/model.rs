@@ -49,6 +49,7 @@ impl WechatWakeShortcut {
         let key = parts.next_back()?.to_ascii_uppercase();
         let key = match key.as_bytes() {
             [key @ (b'A'..=b'Z' | b'0'..=b'9')] => u16::from(*key),
+            _ if matches!(key.as_str(), "SPACE" | "空格") => 0x20,
             _ => 0x6f + key.strip_prefix('F')?.parse::<u16>().ok().filter(|key| (1..=12).contains(key))?,
         };
         let mut modifiers = 0;
@@ -207,14 +208,18 @@ pub enum Skin {
     Fluid,
     /// [ai-status-mod] 液态玻璃：Apple 液态玻璃（liquid-glass-react）——折射高光 + RGB 色散 + 霜化。
     LiquidGlass,
+    /// DotIsle 5.2.x 曜光玻璃：柔和透光晶体折射边缘 + 专辑氛围染色（原生玻璃渲染）。
+    Lumen,
+    /// DotIsle 5.2.x 亚克力：Fluent 多层半透磨砂质感与细腻柔光高光。
+    Acrylic,
 }
 
 impl Skin {
-    pub const ALL: [Skin; 6] = [Skin::Classic, Skin::Cream, Skin::GlassLight, Skin::GlassDark, Skin::Fluid, Skin::LiquidGlass];
-    /// 供设置界面显示的 4 套正式皮肤（经典、毛玻璃、悬浮云、液态玻璃）。
-    pub const UI_SKINS: [Skin; 4] = [Skin::Classic, Skin::GlassDark, Skin::Fluid, Skin::LiquidGlass];
+    pub const ALL: [Skin; 8] = [Skin::Classic, Skin::Cream, Skin::GlassLight, Skin::GlassDark, Skin::Fluid, Skin::LiquidGlass, Skin::Lumen, Skin::Acrylic];
+    /// 供设置界面显示的 6 套正式皮肤（经典、毛玻璃、悬浮云、液态玻璃、曜光玻璃、亚克力）。
+    pub const UI_SKINS: [Skin; 6] = [Skin::Classic, Skin::GlassDark, Skin::Fluid, Skin::LiquidGlass, Skin::Lumen, Skin::Acrylic];
     pub fn key(self) -> &'static str {
-        match self { Self::Classic => "classic", Self::Fluid => "fluid", Self::Cream => "cream", Self::GlassLight => "glass_light", Self::GlassDark => "glass", Self::LiquidGlass => "liquid_glass" }
+        match self { Self::Classic => "classic", Self::Fluid => "fluid", Self::Cream => "cream", Self::GlassLight => "glass_light", Self::GlassDark => "glass", Self::LiquidGlass => "liquid_glass", Self::Lumen => "lumen", Self::Acrylic => "acrylic" }
     }
     pub fn parse(value: &str) -> Self {
         match value {
@@ -223,6 +228,8 @@ impl Skin {
             "glass_light" => Self::GlassLight,
             "glass" | "glass_dark" => Self::GlassDark,
             "liquid_glass" => Self::LiquidGlass,
+            "lumen" => Self::Lumen,
+            "acrylic" => Self::Acrylic,
             _ => Self::Classic,
         }
     }
@@ -234,6 +241,8 @@ impl Skin {
             Self::GlassLight => if cfg!(test) { "毛玻璃·浅" } else { "毛玻璃" },
             Self::GlassDark => if cfg!(test) { "毛玻璃·深" } else { "毛玻璃" },
             Self::LiquidGlass => "液态玻璃",
+            Self::Lumen => "曜光玻璃",
+            Self::Acrylic => "亚克力",
         }
     }
     pub fn description(self) -> &'static str {
@@ -244,13 +253,15 @@ impl Skin {
             Self::GlassLight => "浅色磨砂，透出桌面，自动适配明暗。",
             Self::GlassDark => "深色磨砂，透出桌面，自动适配明暗。",
             Self::LiquidGlass => "轻九九九（@cayww）社区液态玻璃：真实桌面折射、色散、霜化与弹性控件玻璃。",
+            Self::Lumen => "曜光玻璃：柔和透光与微光高光边，融合悬浮云/毛玻璃封面取色。",
+            Self::Acrylic => "亚克力材质：Fluent 半透磨砂质感，统一悬浮云/毛玻璃取色。",
         }
     }
-    pub fn is_glass(self) -> bool { matches!(self, Self::GlassLight | Self::GlassDark | Self::LiquidGlass) }
-    /// [ai-status-mod] 悬浮云也支持系统背景模糊。
-    pub fn supports_blur(self) -> bool { matches!(self, Self::GlassLight | Self::GlassDark | Self::Fluid | Self::LiquidGlass) }
-    /// 展开岛背景跟随专辑图取色仅在「悬浮云」和「毛玻璃」主题下生效。
-    pub fn supports_album_bg_tint(self) -> bool { matches!(self, Self::Fluid | Self::GlassDark | Self::GlassLight) }
+    pub fn is_glass(self) -> bool { matches!(self, Self::GlassLight | Self::GlassDark | Self::LiquidGlass | Self::Lumen | Self::Acrylic) }
+    /// [ai-status-mod] 悬浮云与曜光/亚克力同样支持系统背景模糊。
+    pub fn supports_blur(self) -> bool { matches!(self, Self::GlassLight | Self::GlassDark | Self::Fluid | Self::LiquidGlass | Self::Lumen | Self::Acrylic) }
+    /// 除「液态玻璃」保持纯透折射底片外，其余所有主题均支持展开音乐岛随专辑封面或自定义取色。
+    pub fn supports_album_bg_tint(self) -> bool { self != Self::LiquidGlass }
 }
 
 /// 岛体形状：贴着屏幕顶边的刘海，或悬浮在顶边下方的胶囊。
@@ -368,6 +379,20 @@ pub(crate) fn ordered_pages<'a>(
     )
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AutostartState {
+    #[default]
+    Off,
+    On,
+    DisabledByWindows,
+}
+
+impl From<bool> for AutostartState {
+    fn from(enabled: bool) -> Self {
+        if enabled { Self::On } else { Self::Off }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub display_id: String,
@@ -401,6 +426,8 @@ pub struct Settings {
     pub show_performance: bool,
     pub performance_bar: crate::performance::BarStyle,
     pub performance_metrics: u16,
+    pub performance_temperature: bool,
+    pub(crate) performance_metric_order: Vec<crate::performance::Metric>,
     pub performance_view: crate::performance::View,
     pub clock_12h: bool,
     pub clock_period: u8,
@@ -485,12 +512,20 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { display_id: String::new(), skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, minimal: false, browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true; 10], hidden_settings_pages: [false; 15], page_order: [0,1,2,3,4,5,6,7,8,9], plugin_page_order: Vec::new(), show_page_shortcuts: false, hide_page_arrows: false, show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: false, performance_bar: Default::default(), performance_metrics: 7, performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), system_hud: true, bluetooth_notifications: true, show_bluetooth: true, bluetooth_pinned: Vec::new(), bluetooth_resident_style: 0, bluetooth_resident_custom: false, bluetooth_battery_notifications: true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_only:false, unread_dot:false, notification_preview:false, alert_duration_secs: 5, island_open_mode: 0, notifications: true, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, lyric_delay_ms:-350, hide_fullscreen: true, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
+        Self { display_id: String::new(), skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, minimal: false, browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true; 10], hidden_settings_pages: [false; 15], page_order: [0,1,2,3,4,5,6,7,8,9], plugin_page_order: Vec::new(), show_page_shortcuts: false, hide_page_arrows: false, show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: false, performance_bar: Default::default(), performance_metrics: 7, performance_temperature: false, performance_metric_order: Vec::new(), performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), system_hud: true, bluetooth_notifications: true, show_bluetooth: true, bluetooth_pinned: Vec::new(), bluetooth_resident_style: 0, bluetooth_resident_custom: false, bluetooth_battery_notifications: true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_only:false, unread_dot:false, notification_preview:false, alert_duration_secs: 5, island_open_mode: 0, notifications: true, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, lyric_delay_ms:-350, hide_fullscreen: true, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
     }
 }
 
 impl Settings {
     pub fn avoids_top_bar(&self) -> bool { self.avoid_top_bar && !self.top_bar_on_top }
+
+    pub(crate) fn performance_visible_metrics(&self) -> u16 {
+        if self.performance_temperature {
+            self.performance_metrics
+        } else {
+            self.performance_metrics & !crate::performance::Metric::TEMPERATURE_MASK
+        }
+    }
 
     /// 主窗口（灵动岛）的界面缩放倍率。
     pub fn island_scale(&self) -> f32 {
@@ -521,6 +556,7 @@ impl Settings {
     pub fn load() -> Self {
         let mut s = Self::default();
         let mut resident_custom_seen=false;
+        let mut performance_temperature = None;
         for (k, v) in read_kv(&config_dir().join("settings.txt")) {
             match k.as_str() {
                 "settings_theme" => s.settings_theme=crate::settings_theme::SettingsTheme::parse(&v),
@@ -572,7 +608,21 @@ impl Settings {
                 "show_weather" => s.show_weather = v != "0",
                 "show_performance" => s.show_performance = v != "0",
                 "performance_bar" => s.performance_bar = crate::performance::BarStyle::parse(&v),
-                "performance_metrics" => s.performance_metrics = v.parse::<u16>().unwrap_or(s.performance_metrics) & 0x1ff,
+                "performance_metrics" => s.performance_metrics = v.parse::<u16>().unwrap_or(s.performance_metrics) & 0x0fff,
+                "performance_temperature" => performance_temperature = Some(v == "1"),
+                "performance_metric_order" => {
+                    use crate::performance::Metric;
+                    let mut seen = 0;
+                    s.performance_metric_order = v.split(',')
+                        .filter_map(|part| part.parse::<u16>().ok())
+                        .filter_map(|bit| Metric::ALL.into_iter().find(|m| m.bit() == bit))
+                        .filter(|m| {
+                            let exists = seen & m.bit() != 0;
+                            seen |= m.bit();
+                            !exists
+                        })
+                        .collect();
+                }
                 "performance_view" => s.performance_view = crate::performance::View::parse(&v),
                 "visible_pages" if (6..=10).contains(&v.len()) && v.bytes().all(|b| b==b'0' || b==b'1') => {
                     for (enabled,value) in s.visible_pages.iter_mut().zip(v.bytes()) { *enabled=value==b'1'; }
@@ -663,6 +713,8 @@ impl Settings {
             if !s.weather_saved.contains(&position) {s.weather_saved.insert(0,position);}
         }
         s.weather_saved.dedup();s.weather_saved.truncate(crate::weather::MAX_CITIES);
+        s.performance_temperature = performance_temperature
+            .unwrap_or(s.performance_metrics & crate::performance::Metric::TEMPERATURE_MASK != 0);
         s
     }
 
@@ -701,6 +753,8 @@ impl Settings {
                 ("show_performance".into(), (self.show_performance as u8).to_string()),
                 ("performance_bar".into(), self.performance_bar.key().into()),
                 ("performance_metrics".into(), self.performance_metrics.to_string()),
+                ("performance_temperature".into(), u8::from(self.performance_temperature).to_string()),
+                ("performance_metric_order".into(), self.performance_metric_order.iter().map(|m| m.bit().to_string()).collect::<Vec<_>>().join(",")),
                 ("performance_view".into(), self.performance_view.key().into()),
                 ("read_notifications".into(),(self.read_notifications as u8).to_string()),
                 ("wechat_notifications".into(),(self.wechat_notifications as u8).to_string()),
@@ -1137,6 +1191,11 @@ mod tests {
         assert_eq!(shortcut.modifiers, WechatWakeShortcut::CTRL | WechatWakeShortcut::ALT);
         assert_eq!(shortcut.key, u16::from(b'W'));
         assert_eq!(WechatWakeShortcut::parse("Shift+F1").unwrap().key, 0x70);
+        for spelling in ["Alt+Space", "alt + 空格"] {
+            assert_eq!(WechatWakeShortcut::parse(spelling), Some(WechatWakeShortcut {
+                modifiers: WechatWakeShortcut::ALT, key: 0x20,
+            }));
+        }
         for invalid in ["", "W", "Ctrl+Ctrl+W", "Ctrl++W", "Alt+F4", "Win+W", "Alt+F13"] {
             assert!(WechatWakeShortcut::parse(invalid).is_none(), "{invalid}");
         }
@@ -1206,6 +1265,42 @@ mod tests {
         assert!(legacy_disabled);
         assert!(enabled.exclude_from_capture && !enabled.hide_fullscreen);
         assert!(!disabled.exclude_from_capture && !disabled.hide_fullscreen);
+    }
+
+    #[test]
+    fn performance_temperature_preserves_legacy_selection_and_saves_disabled_state() {
+        use crate::performance::Metric;
+        let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = std::env::temp_dir().join(format!("auralsle-temperature-settings-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.txt");
+        let previous = std::env::var_os("AURALSLE_DATA_DIR");
+        std::env::set_var("AURALSLE_DATA_DIR", &dir);
+
+        fs::write(&path, "performance_metrics=7\n").unwrap();
+        let disabled_by_default = Settings::load();
+        let selected = Metric::Cpu.bit() | Metric::TEMPERATURE_MASK;
+        fs::write(&path, format!("performance_metrics={selected}\n")).unwrap();
+        let legacy = Settings::load();
+        let mut settings = legacy.clone();
+        settings.performance_temperature = false;
+        settings.save();
+        let disabled = Settings::load();
+
+        match previous {
+            Some(previous) => std::env::set_var("AURALSLE_DATA_DIR", previous),
+            None => std::env::remove_var("AURALSLE_DATA_DIR"),
+        }
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+
+        assert!(!Settings::default().performance_temperature);
+        assert!(!disabled_by_default.performance_temperature);
+        assert!(legacy.performance_temperature);
+        assert_eq!(legacy.performance_visible_metrics(), selected);
+        assert!(!disabled.performance_temperature);
+        assert_eq!(disabled.performance_metrics, selected);
+        assert_eq!(disabled.performance_visible_metrics(), Metric::Cpu.bit());
     }
 
     #[test]
@@ -1417,7 +1512,15 @@ mod skin_policy_tests {
         assert!(Skin::Fluid.supports_album_bg_tint());
         assert!(Skin::GlassDark.supports_album_bg_tint());
         assert!(Skin::GlassLight.supports_album_bg_tint());
-        assert!(!Skin::Classic.supports_album_bg_tint());
+        assert!(Skin::Classic.supports_album_bg_tint());
+        assert!(Skin::Cream.supports_album_bg_tint());
         assert!(!Skin::LiquidGlass.supports_album_bg_tint());
+        assert!(Skin::Lumen.supports_album_bg_tint());
+        assert!(Skin::Acrylic.supports_album_bg_tint());
+        assert!(Skin::Lumen.is_glass() && Skin::Acrylic.is_glass());
+        assert!(Skin::Lumen.supports_blur() && Skin::Acrylic.supports_blur());
+        assert_eq!(Skin::UI_SKINS.len(), 6);
+        assert_eq!(Skin::parse("lumen"), Skin::Lumen);
+        assert_eq!(Skin::parse("acrylic"), Skin::Acrylic);
     }
 }

@@ -4451,8 +4451,7 @@ pub fn draw_translate_island_page(c: &crate::paint::Card) {
     let box_y = 41.0_f32;
     let box_h = 72.0_f32;
     let box_r = 9.0_f32;
-    c.fill(left_x, box_y, total_w, box_h, box_r, Color32::from_white_alpha(14));
-    c.stroke(left_x, box_y, total_w, box_h, box_r, 1.0, Color32::from_white_alpha(32));
+    c.fill(left_x, box_y, total_w, box_h, box_r, Color32::from_white_alpha(10));
 
     // 原文多行可编辑输入（支持直接在框内输入文字，与图九一致）
     let edit_rect = c.rect(left_x + 10.0, box_y + 8.0, total_w - 38.0, box_h - 14.0);
@@ -4477,14 +4476,22 @@ pub fn draw_translate_island_page(c: &crate::paint::Card) {
         .margin(egui::Margin::symmetric(2, 0))
         .text_color(theme::WHITE)
         .font(theme::font(11.2, W::Semibold))
-        .hint_text(
-            egui::RichText::new("输入或粘贴要翻译的文本…")
-                .color(theme::GRAY)
-                .font(theme::font(10.8, W::Regular)),
-        )
         .desired_width(edit_rect.width())
         .desired_rows(2);
     let te_resp = ui_child.add(te);
+    crate::bencho_ui::draw_label_input_chrome(
+        &c.painter,
+        c.ui.ctx(),
+        te_resp.id,
+        c.rect(left_x, box_y, total_w, box_h),
+        "输入或粘贴要翻译的文本…",
+        te_resp.has_focus(),
+        !tr_in.is_empty(),
+        box_r,
+        true,
+        10.8 * c.s,
+        None,
+    );
     if te_resp.clicked() || te_resp.gained_focus() {
         c.ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("auralsle_island_inline_focus_req"), true));
     }
@@ -4638,7 +4645,8 @@ pub fn draw_weather_island_preview_card(app: &mut crate::app::App, ui: &mut egui
                 }
                 crate::model::Skin::Cream | crate::model::Skin::GlassLight => app.preview_fill(),
                 crate::model::Skin::GlassDark => Color32::from_rgb(30, 32, 38),
-                crate::model::Skin::LiquidGlass => Color32::from_rgb(36, 40, 48),
+                crate::model::Skin::LiquidGlass | crate::model::Skin::Lumen => Color32::from_rgb(36, 40, 48),
+                crate::model::Skin::Acrylic => Color32::from_rgb(32, 35, 42),
                 crate::model::Skin::Classic => active_win_fill(235).unwrap_or_else(|| Color32::from_rgb(24, 26, 32)),
             };
             let rim_col = if is_light_skin {

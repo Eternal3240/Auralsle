@@ -29,6 +29,18 @@ fn find_rc() -> Option<PathBuf> {
     found.pop()
 }
 
+/// 找不到 Windows SDK 的 rc.exe 时，回退到 MinGW 的 windres.exe（语法兼容，能编图标与版本资源）。
+fn find_windres() -> Option<PathBuf> {
+    for candidate in ["windres", "windres.exe"] {
+        if let Ok(out) = Command::new(candidate).arg("--version").output() {
+            if out.status.success() {
+                return Some(PathBuf::from(candidate));
+            }
+        }
+    }
+    None
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=app.rc");
     println!("cargo:rerun-if-changed=assets/auralsle.ico");
@@ -37,18 +49,37 @@ fn main() {
         return;
     }
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("auralsle.res");
-    let Some(rc) = find_rc() else {
-        println!("cargo:warning=rc.exe 未找到，跳过图标资源");
-        return;
-    };
-    let status = Command::new(&rc)
-        .arg("/nologo")
-        .arg("/fo")
-        .arg(&out)
-        .arg("app.rc")
-        .status();
-    if !status.map(|s| s.success()).unwrap_or(false) {
-        println!("cargo:warning=rc.exe 编译 app.rc 失败");
+    let mut ok = false;
+    if let Some(rc) = find_rc() {
+        let status = Command::new(&rc)
+            .arg("/nologo")
+            .arg("/fo")
+            .arg(&out)
+            .arg("app.rc")
+            .status();
+        ok = status.map(|s| s.success()).unwrap_or(false);
+        if !ok {
+            println!("cargo:warning=rc.exe 编译 app.rc 失败，尝试 windres");
+        }
+    } else {
+        println!("cargo:warning=rc.exe 未找到，尝试 windres 编译图标与版本资源");
+    }
+    if !ok {
+        if let Some(windres) = find_windres() {
+            let obj = PathBuf::from(env::var("OUT_DIR").unwrap()).join("auralsle_res.o");
+            let status = Command::new(&windres)
+                .arg("-i")
+                .arg("app.rc")
+                .arg("-o")
+                .arg(&obj)
+                .status();
+            ok = status.map(|s| s.success()).unwrap_or(false);
+            if ok {
+                println!("cargo:rustc-link-arg={}", obj.display());
+                return;
+            }
+        }
+        println!("cargo:warning=rc.exe 与 windres 均不可用或编译失败，跳过图标资源");
         return;
     }
     println!("cargo:rustc-link-arg={}", out.display());

@@ -1123,7 +1123,7 @@ impl App {
                     [42, 44, 48]
                 }
             }
-            crate::model::Skin::GlassDark => {
+            crate::model::Skin::GlassDark | crate::model::Skin::Lumen | crate::model::Skin::Acrylic => {
                 let (r, g, b) = crate::glass::GROUND_DARK;
                 [r, g, b]
             }

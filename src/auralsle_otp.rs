@@ -197,7 +197,81 @@ pub enum CapsuleAction {
     Dismiss,
 }
 
-/// 在验证码胶囊内绘制 Auralsle 原生视觉（图标盒 + 来源标题 + 大号验证码 + 右侧即刻复制按钮）。
+#[derive(Clone, Copy, Debug)]
+pub struct CapsuleTheme {
+    pub bg: Color32,
+    pub rim: Color32,
+    pub ink: Color32,
+    pub muted: Color32,
+    pub accent: Color32,
+    pub icon_bg: Color32,
+    pub btn_bg: Color32,
+    pub btn_hover: Color32,
+}
+
+impl Default for CapsuleTheme {
+    fn default() -> Self {
+        Self {
+            bg: Color32::from_rgba_unmultiplied(18, 21, 27, 232),
+            rim: Color32::from_white_alpha(28),
+            ink: Color32::from_rgb(245, 245, 247),
+            muted: Color32::from_rgb(174, 180, 192),
+            accent: Color32::from_rgb(117, 180, 255),
+            icon_bg: Color32::from_rgb(23, 37, 54),
+            btn_bg: Color32::from_rgb(36, 40, 48),
+            btn_hover: Color32::from_rgb(48, 55, 68),
+        }
+    }
+}
+
+pub fn capsule_theme_for(skin: crate::model::Skin, glass_fill: Color32, glass_rim: Color32) -> CapsuleTheme {
+    use crate::model::Skin;
+    match skin {
+        Skin::Cream => CapsuleTheme {
+            bg: Color32::from_rgba_unmultiplied(249, 241, 229, 238),
+            rim: Color32::from_rgba_unmultiplied(150, 128, 102, 64),
+            ink: Color32::from_rgb(46, 32, 22),
+            muted: Color32::from_rgb(118, 96, 76),
+            accent: Color32::from_rgb(232, 128, 32),
+            icon_bg: Color32::from_rgba_unmultiplied(240, 138, 36, 34),
+            btn_bg: Color32::from_rgba_unmultiplied(180, 152, 122, 42),
+            btn_hover: Color32::from_rgba_unmultiplied(180, 152, 122, 68),
+        },
+        Skin::GlassLight => CapsuleTheme {
+            bg: Color32::from_rgba_unmultiplied(glass_fill.r(), glass_fill.g(), glass_fill.b(), 155),
+            rim: glass_rim,
+            ink: Color32::from_rgb(20, 24, 32),
+            muted: Color32::from_rgb(78, 88, 106),
+            accent: Color32::from_rgb(10, 112, 230),
+            icon_bg: Color32::from_rgba_unmultiplied(10, 112, 230, 28),
+            btn_bg: Color32::from_rgba_unmultiplied(20, 32, 54, 24),
+            btn_hover: Color32::from_rgba_unmultiplied(20, 32, 54, 44),
+        },
+        Skin::LiquidGlass => CapsuleTheme {
+            bg: Color32::from_rgba_unmultiplied(glass_fill.r(), glass_fill.g(), glass_fill.b(), 44),
+            rim: glass_rim,
+            ink: Color32::from_rgb(248, 251, 255),
+            muted: Color32::from_rgb(204, 218, 236),
+            accent: Color32::from_rgb(122, 198, 255),
+            icon_bg: Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+            btn_bg: Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+            btn_hover: Color32::from_rgba_unmultiplied(255, 255, 255, 48),
+        },
+        Skin::Lumen | Skin::Acrylic | Skin::GlassDark | Skin::Fluid => CapsuleTheme {
+            bg: Color32::from_rgba_unmultiplied(glass_fill.r(), glass_fill.g(), glass_fill.b(), 74),
+            rim: glass_rim,
+            ink: Color32::from_rgb(245, 247, 250),
+            muted: Color32::from_rgb(188, 196, 210),
+            accent: Color32::from_rgb(117, 180, 255),
+            icon_bg: Color32::from_rgba_unmultiplied(117, 180, 255, 34),
+            btn_bg: Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+            btn_hover: Color32::from_rgba_unmultiplied(255, 255, 255, 42),
+        },
+        Skin::Classic => CapsuleTheme::default(),
+    }
+}
+
+/// 在验证码胶囊内绘制视觉（自动跟随当前岛体主题材质与高光描边）。
 pub fn draw_capsule(
     c: &Card,
     panel_w: f32,
@@ -207,14 +281,27 @@ pub fn draw_capsule(
     code: &str,
     copied: bool,
 ) -> CapsuleAction {
-    let g = layout(panel_w, panel_h);
-    let ink = Color32::from_rgb(245, 245, 247);
-    let blue = Color32::from_rgb(117, 180, 255);
-    let muted = Color32::from_rgb(174, 180, 192);
+    draw_capsule_themed(c, panel_w, panel_h, corner_r, source, code, copied, CapsuleTheme::default())
+}
 
-    // 胶囊底板与 1px 高光描边（不跟随外部皮肤反相）
-    c.fill(0.0, 0.0, panel_w, panel_h, corner_r, Color32::from_rgba_unmultiplied(18, 21, 27, 245));
-    c.stroke(0.5, 0.5, panel_w - 1.0, panel_h - 1.0, (corner_r - 0.5).max(0.0), 1.0, Color32::from_white_alpha(26));
+pub fn draw_capsule_themed(
+    c: &Card,
+    panel_w: f32,
+    panel_h: f32,
+    corner_r: f32,
+    source: &str,
+    code: &str,
+    copied: bool,
+    t: CapsuleTheme,
+) -> CapsuleAction {
+    let g = layout(panel_w, panel_h);
+    let ink = t.ink;
+    let blue = t.accent;
+    let muted = t.muted;
+
+    // 胶囊底板与 1px 高光描边（跟随当前主题材质）
+    c.fill(0.0, 0.0, panel_w, panel_h, corner_r, t.bg);
+    c.stroke(0.5, 0.5, panel_w - 1.0, panel_h - 1.0, (corner_r - 0.5).max(0.0), 1.0, t.rim);
 
     // 左侧图标容器 (30x30, r=10)
     c.fill(
@@ -223,7 +310,7 @@ pub fn draw_capsule(
         g.icon.width(),
         g.icon.height(),
         10.0,
-        Color32::from_rgb(23, 37, 54),
+        t.icon_bg,
     );
     if copied {
         paint::check(c, g.icon.center().x, g.icon.center().y, 13.0, 1.0, 2.0, blue);
@@ -303,14 +390,14 @@ pub fn draw_capsule(
     let (bh, bp) = c.hover_t(&btn_r);
     let btn_card = c.scaled(g.action.center().x, g.action.center().y, 1.0 - 0.05 * bp);
     let btn_bg = if copied {
-        Color32::from_rgb(25, 53, 77)
+        paint::alpha(blue, 0.24)
     } else {
-        paint::mix(Color32::from_rgb(36, 40, 48), Color32::from_rgb(48, 55, 68), bh)
+        paint::mix(t.btn_bg, t.btn_hover, bh)
     };
     let btn_stroke = if copied {
         paint::alpha(blue, 0.55)
     } else {
-        Color32::from_white_alpha((24.0 + 26.0 * bh) as u8)
+        paint::mix(t.rim, ink, bh * 0.25)
     };
     btn_card.fill(
         g.action.left(),

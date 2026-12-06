@@ -95,11 +95,21 @@ pub fn paint_text_selection(
 /// This will never blink.
 pub fn paint_cursor_end(painter: &Painter, visuals: &Visuals, cursor_rect: Rect) {
     let stroke = visuals.text_cursor.stroke;
+    let width = stroke.width.max(1.6);
+    let color = if stroke.color.a() == 0 {
+        if visuals.dark_mode {
+            crate::Color32::WHITE
+        } else {
+            crate::Color32::from_rgb(24, 28, 36)
+        }
+    } else {
+        stroke.color
+    };
 
     let top = cursor_rect.center_top();
     let bottom = cursor_rect.center_bottom();
 
-    painter.line_segment([top, bottom], (stroke.width, stroke.color));
+    painter.line_segment([top, bottom], (width, color));
 
     if false {
         // Roof/floor:

@@ -279,12 +279,34 @@ impl App {
     pub(crate) fn calendar_editor_inputs(&mut self,ui:&mut egui::Ui,origin:egui::Pos2,cmds:&mut Vec<Cmd>){
         let Some(d)=self.calendar.draft.as_mut() else{return;};
         if d.picker.is_some() {return;}
-        let mut input=|text:&mut String,id:&str,x:f32,y:f32,width:f32|ui.put(egui::Rect::from_min_size(origin+egui::vec2(x,y),egui::vec2(width,19.0)),
-            egui::TextEdit::singleline(text).id(egui::Id::new(id)).frame(false).margin(egui::Margin::ZERO).text_color(theme::WHITE).font(theme::font(11.0,W::Regular)));
-        let name=input(&mut d.title,"calendar-local-title",92.0,41.0,272.0);
-        input(&mut d.start_date,"calendar-local-start-date",92.0,74.0,86.0);
-        input(&mut d.end_date,"calendar-local-end-date",92.0,106.0,86.0);
-        if !d.all_day {input(&mut d.start_time,"calendar-local-start-time",220.0,74.0,36.0);input(&mut d.end_time,"calendar-local-end-time",220.0,106.0,36.0);}
+        let mut input=|text:&mut String,id:&str,x:f32,y:f32,width:f32,box_x:f32,box_w:f32|{
+            let filled = !text.is_empty();
+            let resp = ui.put(
+                egui::Rect::from_min_size(origin+egui::vec2(x,y),egui::vec2(width,19.0)),
+                egui::TextEdit::singleline(text).id(egui::Id::new(id)).frame(false).margin(egui::Margin::ZERO).text_color(theme::WHITE).font(theme::font(11.0,W::Regular)),
+            );
+            crate::bencho_ui::draw_label_input_chrome(
+                ui.painter(),
+                ui.ctx(),
+                resp.id,
+                egui::Rect::from_min_size(origin + egui::vec2(box_x, y - 3.0), egui::vec2(box_w, 23.0)),
+                "",
+                resp.has_focus(),
+                filled,
+                6.0,
+                true,
+                11.0,
+                None,
+            );
+            resp
+        };
+        let name=input(&mut d.title,"calendar-local-title",92.0,41.0,272.0,86.0,284.0);
+        input(&mut d.start_date,"calendar-local-start-date",92.0,74.0,86.0,86.0,120.0);
+        input(&mut d.end_date,"calendar-local-end-date",92.0,106.0,86.0,86.0,120.0);
+        if !d.all_day {
+            input(&mut d.start_time,"calendar-local-start-time",220.0,74.0,36.0,214.0,66.0);
+            input(&mut d.end_time,"calendar-local-end-time",220.0,106.0,36.0,214.0,66.0);
+        }
         let first=!d.focused;if first{name.request_focus();d.focused=true;cmds.push(Cmd::Focus);}
         if !first && ui.input(|i|i.key_pressed(egui::Key::Enter)){self.save_calendar_editor();}
     }

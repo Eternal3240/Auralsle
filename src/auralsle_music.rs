@@ -1122,8 +1122,9 @@ fn build_salt_flow_live_texture(
 ) -> egui::TextureHandle {
     const TW: usize = 64;
     const TH: usize = 36;
+    let q_t = (time_secs * 30.0).floor() as u64;
     let key = (
-        time_secs.to_bits(),
+        q_t,
         playing,
         base_bg.to_array(),
         [colors[0].to_array(), colors[1].to_array(), colors[2].to_array(), colors[3].to_array()],
@@ -1227,10 +1228,6 @@ pub fn paint_salt_flow_light_bg(
     let alpha_scale = intensity.clamp(0.0, 1.0);
     if alpha_scale <= 0.005 {
         return;
-    }
-
-    if c.live && !cfg!(test) {
-        c.ui.ctx().request_repaint();
     }
 
     let tex = build_salt_flow_live_texture(c.ui.ctx(), colors, base_bg, time_secs, playing);
@@ -2089,6 +2086,20 @@ pub fn draw_transport_button_surface(
 // 6. 发光逐字歌词渲染 (bloom glow + sweep highlight + slide-up)
 // ============================================================================
 
+pub fn lyric_scroll_offset(text_w: f32, viewport_w: f32, highlight: f32) -> f32 {
+    if text_w <= viewport_w + 0.5 || viewport_w <= 1.0 {
+        return 0.0;
+    }
+    let max_scroll = (text_w - viewport_w + 8.0).max(0.0);
+    let focus_x = highlight.clamp(0.0, 1.0) * text_w;
+    let lead = viewport_w * 0.42;
+    (focus_x - lead).clamp(0.0, max_scroll)
+}
+
+fn fnv1a_64(s: &str) -> u64 {
+    s.bytes().fold(14695981039346656037u64, |h, b| (h ^ b as u64).wrapping_mul(1099511628211))
+}
+
 pub fn draw_glowing_lyric(
     c: &Card,
     text: &str,
@@ -2101,41 +2112,63 @@ pub fn draw_glowing_lyric(
     age_phase: f32,
     word_highlight: bool,
 ) {
-    let clean = text.trim();
+    let clean_owned = crate::lyrics::normalize_lyric_whitespace(text);
+    let clean = clean_owned.as_str();
     if clean.is_empty() || rect.w <= 8.0 {
         return;
     }
     let phase = age_phase.clamp(0.0, 1.0);
     let dy = 4.0 * (1.0 - phase).powi(3);
     let weight = if font_size >= 18.0 { W::Bold } else { W::Semibold };
-    let fitted = c.fit(clean, font_size, weight, rect.w);
-    let text_w = c.text_w(&fitted, font_size, weight).min(rect.w);
-    let x = rect.x + (rect.w - text_w) * align.clamp(0.0, 1.0);
+    let raw_w = c.text_w(clean, font_size, weight);
     let cy = rect.y + rect.h * 0.5 + dy;
     let hi = if word_highlight { highlight.clamp(0.0, 1.0) } else { 1.0 };
-    let boundary = x + text_w * hi;
     let row = c.faded(phase);
 
-    // 已唱部分：柔和多向辉光 + 清晰强调色正文（复刻图一薄荷绿荧光歌词）
-    let lit_w = (boundary - rect.x).clamp(0.0, rect.w);
-    if lit_w > 0.5 {
-        let clip_lit = row.clipped(rect.x - 2.0, rect.y - 4.0, lit_w + 2.0, rect.h + 8.0);
-        let bloom_outer = paint::alpha(progress_color, 0.14);
-        let bloom_inner = paint::alpha(progress_color, 0.24);
-        for (ox, oy) in [(-1.6, 0.0), (1.6, 0.0), (0.0, -1.6), (0.0, 1.6)] {
-            clip_lit.centered_text(x + ox, cy + oy, &fitted, font_size, weight, bloom_outer, H::Left);
+    if raw_w <= rect.w + 0.5 {
+        let x = rect.x + (rect.w - raw_w) * align.clamp(0.0, 1.0);
+        row.karaoke_text_smooth(
+            x,
+            cy,
+            clean,
+            font_size,
+            weight,
+            H::Left,
+            hi,
+            progress_color,
+            paint::alpha(base_ink, 0.78),
+            Some(progress_color),
+            true,
+        );
+    } else {
+        let target_sx = lyric_scroll_offset(raw_w, rect.w, highlight);
+        let slot_key = (c.ui.layer_id(), rect.x.to_bits(), rect.y.to_bits());
+        let text_hash = fnv1a_64(clean);
+        let hash_id = egui::Id::new(("auralsle-lyric-scroll-hash", slot_key));
+        let scroll_id = egui::Id::new(("auralsle-lyric-scroll-x", slot_key));
+        let prev_hash = row.ui.ctx().data(|d| d.get_temp::<u64>(hash_id));
+        let line_changed = prev_hash != Some(text_hash);
+        if line_changed {
+            row.ui.ctx().data_mut(|d| d.insert_temp(hash_id, text_hash));
         }
-        for (ox, oy) in [(-0.7, -0.7), (0.7, -0.7), (-0.7, 0.7), (0.7, 0.7)] {
-            clip_lit.centered_text(x + ox, cy + oy, &fitted, font_size, weight, bloom_inner, H::Left);
-        }
-        clip_lit.centered_text(x, cy, &fitted, font_size, weight, progress_color, H::Left);
-    }
-
-    // 未唱部分：半透白底（逐字扫过即点亮）
-    let unlit_w = (rect.x + rect.w - boundary).clamp(0.0, rect.w);
-    if unlit_w > 0.5 {
-        let clip_unlit = row.clipped(boundary, rect.y - 4.0, unlit_w + 4.0, rect.h + 8.0);
-        clip_unlit.centered_text(x, cy, &fitted, font_size, weight, paint::alpha(base_ink, 0.78), H::Left);
+        let dur = if cfg!(test) || line_changed { 0.0 } else { 0.12 };
+        let sx = row.ui.ctx().animate_value_with_time(scroll_id, target_sx, dur);
+        let viewport = row.clipped(rect.x, rect.y - 4.0, rect.w, rect.h + 8.0);
+        let draw_x = rect.x - sx;
+        viewport.karaoke_text_smooth_fade(
+            draw_x,
+            cy,
+            clean,
+            font_size,
+            weight,
+            H::Left,
+            hi,
+            progress_color,
+            paint::alpha(base_ink, 0.78),
+            Some(progress_color),
+            true,
+            Some((rect.x, rect.x + rect.w, 14.0)),
+        );
     }
 }
 
@@ -2527,10 +2560,15 @@ pub fn paint_auralsle_music_card(
     let ctx = c.ui.ctx();
 
     let artwork_img = input.artwork.map(|(img, _)| img.as_ref());
-    let (palette, lyric_accent) = resolve_palette(cfg, artwork_img);
-    let blurred_tex = blur_cache.get_or_build(ctx, input.artwork, cfg.auralsle_acrylic_frost);
+    let use_cover = cfg.auralsle_color_source == "Content" && cfg.auralsle_expanded_dynamic_color;
+    let (palette, lyric_accent) = resolve_palette(cfg, if use_cover { artwork_img } else { None });
+    let blurred_tex = if use_cover {
+        blur_cache.get_or_build(ctx, input.artwork, cfg.auralsle_acrylic_frost)
+    } else {
+        None
+    };
     let is_glass = cfg.auralsle_card_material.eq_ignore_ascii_case("Glass");
-    let aurora_colors = extract_salt_aurora_colors(artwork_img, &palette);
+    let aurora_colors = extract_salt_aurora_colors(if use_cover { artwork_img } else { None }, &palette);
 
     if !input.skip_surface {
         paint_music_surface_flowing(
@@ -2988,5 +3026,29 @@ mod tests {
         let hovered = music_pause_pill_fill(accent, 1.0, true);
         assert!(hovered.a() > rest.a());
         assert!(rest.r() < 150 && hovered.r() < 150);
+    }
+
+    #[test]
+    fn lyric_scroll_offset_follows_highlight_without_truncating() {
+        assert_eq!(lyric_scroll_offset(180.0, 220.0, 0.5), 0.0);
+        let s0 = lyric_scroll_offset(420.0, 200.0, 0.05);
+        let s1 = lyric_scroll_offset(420.0, 200.0, 0.50);
+        let s2 = lyric_scroll_offset(420.0, 200.0, 0.98);
+        assert_eq!(s0, 0.0, "开唱前保持左对齐不提前晃动");
+        assert!(s1 > 50.0 && s2 > s1, "高亮推进时应连续向后滚动: s1={s1}, s2={s2}");
+        assert!((s2 - 228.0).abs() < 0.01, "末端应停在完整露出句尾的位置: s2={s2}");
+    }
+
+    #[test]
+    fn music_card_height_varies_by_layout_and_caps_custom_layout() {
+        let mut cfg = crate::auralsle_ai_status::config::Config::default();
+        let h0 = target_card_height(&cfg, 0.0);
+        let h1 = target_card_height(&cfg, 1.0);
+        assert!(h0 < 230.0 && h1 > h0, "布局高度应随形态变化: h0={h0}, h1={h1}");
+        let mut custom = CustomLayout::default();
+        custom.enabled = true;
+        cfg.auralsle_custom_layout_json = custom.to_json_string();
+        let ch = target_card_height(&cfg, 0.0);
+        assert!(ch <= 308.0 && ch >= 200.0, "自定义布局高度应在合理范围内: {ch}");
     }
 }

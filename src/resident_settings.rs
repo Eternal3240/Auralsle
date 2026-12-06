@@ -19,8 +19,8 @@ impl crate::app::App {
         ui.add_space(12.0);
         let indices=self.quota_bar_indices();let count=indices.len();
         let weather_snapshot=self.weather_pill().cloned();
-        let performance_enabled=self.module_on(crate::app::PERFORMANCE_PAGE) && self.settings.performance_bar.width(self.settings.performance_metrics)>0.0;
-        let performance_width=if performance_enabled {self.settings.performance_bar.width(self.settings.performance_metrics)}else{20.0};
+        let performance_enabled=self.module_on(crate::app::PERFORMANCE_PAGE) && self.settings.performance_bar.width(self.settings.performance_visible_metrics(), &self.settings.performance_metric_order)>0.0;
+        let performance_width=if performance_enabled {self.settings.performance_bar.width(self.settings.performance_visible_metrics(), &self.settings.performance_metric_order)}else{20.0};
         let mut layout=preview_layout(&order,count,performance_width);
         for (position,extra) in self.quota_balance_layout(ui.ctx()){layout.balance_tail(position,extra);}
         let now=chrono::Local::now();
@@ -45,7 +45,7 @@ impl crate::app::App {
         let fill=self.preview_fill();
         if pill {ui.painter().rect_filled(body,15.0*scale,fill);}
         else {crate::shape::fill(ui.painter(),body,8.0*scale,10.0*scale,12.0*scale,fill,1.0/ui.ctx().pixels_per_point());}
-        if self.settings.skin.is_glass() {
+        if self.settings.skin.is_glass() && !matches!(self.settings.skin, crate::model::Skin::Lumen | crate::model::Skin::Acrylic) {
             let rim=egui::Stroke::new(1.0_f32,Color32::from_white_alpha(60));
             if pill {ui.painter().rect_stroke(body,15.0*scale,rim,egui::StrokeKind::Inside);}
             else {
@@ -150,7 +150,7 @@ impl crate::app::App {
                 },
                 WEATHER=>if let Some(snapshot)=weather_snapshot.as_ref(){self.paint_pill_weather(&c,x,&layout,snapshot);}else{crate::weather_ui::icon(&c,x,15.0,16.0,crate::weather::Kind::Partly);},
                 PET=>self.pet.draw(&c,x,self.t,self.skin_palette()),
-                MUSIC=>paint::playback_bars(&c,x,15.0,self.t,self.media.playing,theme::WHITE),
+                MUSIC=>{paint::playback_bars(&c,x,15.0,self.t,self.media.playing,theme::WHITE);if self.media.playing{ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));}},
                 FOCUS=>crate::focus_bar::draw(&c,x,15.0,self.t,&self.pomo,self.phase_secs(self.pomo.phase),false),
                 QUOTA if count>0=>self.draw_quota_bar(&c,cx,&layout),
                 _=>{c.ring(x,15.0,10.0,2.0,theme::GRAY);c.text(x,18.0,"AI",7.0,W::Bold,theme::WHITE,H::Center);},

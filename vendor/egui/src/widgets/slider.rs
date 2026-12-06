@@ -750,79 +750,148 @@ impl Slider<'_> {
             });
         }
 
-        // Paint it:
+        // Paint it in Bencho WakeSlider bar style:
         if ui.is_rect_visible(response.rect) {
             let value = self.get_value();
-
             let visuals = ui.style().interact(response);
-            let widget_visuals = &ui.visuals().widgets;
-            let spacing = &ui.style().spacing;
+            let frac = (normalized_from_value(value, self.range(), &self.spec) as f32).clamp(0.0, 1.0);
+            let dark = ui.visuals().dark_mode;
+            let enabled = ui.is_enabled();
 
-            let rail_radius = (spacing.slider_rail_height / 2.0).at_least(0.0);
-            let rail_rect = self.rail_rect(rect, rail_radius);
-            let corner_radius = widget_visuals.inactive.corner_radius;
+            let mut lit = ui.visuals().selection.stroke.color;
+            if lit == Color32::TRANSPARENT {
+                lit = ui.visuals().selection.bg_fill;
+            }
+            if !enabled {
+                lit = Color32::from_rgba_unmultiplied(lit.r(), lit.g(), lit.b(), 110);
+            }
+            let unlit = if dark {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 48)
+            } else {
+                Color32::from_rgba_unmultiplied(20, 26, 36, 46)
+            };
 
-            ui.painter()
-                .rect_filled(rail_rect, corner_radius, widget_visuals.inactive.bg_fill);
+            let (main_len, cross_len) = match self.orientation {
+                SliderOrientation::Horizontal => (rect.width(), rect.height()),
+                SliderOrientation::Vertical => (rect.height(), rect.width()),
+            };
+            let nominal_bar = 3.0_f32;
+            let nominal_gap = 4.0_f32;
+            let count = (((main_len + nominal_gap) / (nominal_bar + nominal_gap)).floor() as usize)
+                .clamp(10, 64);
+            let span_req = count as f32 * nominal_bar + (count - 1) as f32 * nominal_gap;
+            let scale = if span_req > main_len && span_req > 1.0 {
+                main_len / span_req
+            } else {
+                1.0
+            };
+            let bar_t = (nominal_bar * scale).max(1.8);
+            let gap_t = nominal_gap * scale;
+            let stride = bar_t + gap_t;
+            let total_used = count as f32 * bar_t + (count - 1) as f32 * gap_t;
+            let start_off = ((main_len - total_used) * 0.5).max(0.0);
 
-            let position_1d = self.position_from_value(value, position_range);
-            let center = self.marker_center(position_1d, &rail_rect);
+            let wake_id = response.id.with("bencho_egui_wake");
+            #[derive(Clone, Default)]
+            struct EguiWakeState {
+                prev_frac: f32,
+                prev_time: f64,
+                energies: Vec<f32>,
+            }
+            let now = ui.input(|i| i.time);
+            let hovered = response.hovered();
+            let active = response.dragged() || response.is_pointer_button_down_on();
+            let kb_moved = kb_step.abs() > 0.0;
 
-            // Decide if we should add trailing fill.
-            let trailing_fill = self
-                .trailing_fill
-                .unwrap_or_else(|| ui.visuals().slider_trailing_fill);
-
-            // Paint trailing fill.
-            if trailing_fill {
-                let mut trailing_rail_rect = rail_rect;
-
-                // The trailing rect has to be drawn differently depending on the orientation.
-                match self.orientation {
-                    SliderOrientation::Horizontal => {
-                        trailing_rail_rect.max.x = center.x + corner_radius.nw as f32;
-                    }
-                    SliderOrientation::Vertical => {
-                        trailing_rail_rect.min.y = center.y - corner_radius.se as f32;
-                    }
+            let (energies, any_hot) = ui.ctx().data_mut(|d| {
+                let st = d.get_temp_mut_or_default::<EguiWakeState>(wake_id);
+                let dt = if st.prev_time <= 0.0 {
+                    1.0 / 60.0
+                } else {
+                    (now - st.prev_time).clamp(0.0, 0.1) as f32
                 };
-
-                ui.painter().rect_filled(
-                    trailing_rail_rect,
-                    corner_radius,
-                    ui.visuals().selection.bg_fill,
-                );
+                if st.energies.len() != count {
+                    st.energies = vec![0.0; count];
+                    st.prev_frac = frac;
+                }
+                let fall = (-dt * 6.5).exp();
+                for e in &mut st.energies {
+                    *e *= fall;
+                    if *e < 0.002 {
+                        *e = 0.0;
+                    }
+                }
+                let df = (frac - st.prev_frac).abs();
+                let speed = if dt > 1e-4 { (df * main_len) / dt } else { 0.0 };
+                let mut push = if enabled {
+                    (1.0 - (-speed / 900.0).exp()).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                if enabled && active && df > 0.001 {
+                    push = push.max(0.45);
+                } else if enabled && kb_moved {
+                    push = push.max(0.55);
+                } else if enabled && hovered {
+                    push = push.max(0.18);
+                }
+                if push > 0.01 {
+                    let hx = frac * main_len;
+                    let wake_px = 60.0_f32;
+                    for i in 0..count {
+                        let cx = start_off + (i as f32) * stride + bar_t * 0.5;
+                        let dist = (cx - hx).abs();
+                        if dist < wake_px {
+                            let w = 1.0 - dist / wake_px;
+                            st.energies[i] = st.energies[i].max(push * w);
+                        }
+                    }
+                }
+                st.prev_frac = frac;
+                st.prev_time = now;
+                let hot = st.energies.iter().any(|&e| e > 0.01);
+                (st.energies.clone(), hot)
+            });
+            if any_hot {
+                ui.ctx().request_repaint();
             }
 
-            let radius = self.handle_radius(rect);
+            let base_cross = (cross_len * 0.42).clamp(6.0, 11.0);
+            let max_cross = (cross_len - 2.0).max(base_cross);
+            let painter = ui.painter();
+            let nearest_idx = ((frac * ((count - 1).max(1) as f32)).round() as usize).min(count - 1);
+            let _ = &visuals;
 
-            let handle_shape = self
-                .handle_shape
-                .unwrap_or_else(|| ui.style().visuals.handle_shape);
-            match handle_shape {
-                style::HandleShape::Circle => {
-                    ui.painter().add(epaint::CircleShape {
-                        center,
-                        radius: radius + visuals.expansion,
-                        fill: visuals.bg_fill,
-                        stroke: visuals.fg_stroke,
-                    });
-                }
-                style::HandleShape::Rect { aspect_ratio } => {
-                    let v = match self.orientation {
-                        SliderOrientation::Horizontal => Vec2::new(radius * aspect_ratio, radius),
-                        SliderOrientation::Vertical => Vec2::new(radius, radius * aspect_ratio),
-                    };
-                    let v = v + Vec2::splat(visuals.expansion);
-                    let rect = Rect::from_center_size(center, 2.0 * v);
-                    ui.painter().rect(
-                        rect,
-                        visuals.corner_radius,
-                        visuals.bg_fill,
-                        visuals.fg_stroke,
-                        epaint::StrokeKind::Inside,
-                    );
-                }
+            for i in 0..count {
+                let t_i = if count > 1 {
+                    i as f32 / (count - 1) as f32
+                } else {
+                    1.0
+                };
+                let lit_on = t_i <= frac + 1e-4;
+                let e = energies.get(i).copied().unwrap_or(0.0);
+                let is_thumb = i == nearest_idx;
+                let boost = if is_thumb {
+                    (0.55 + e * 0.7).max(if active || hovered { 0.7 } else { 0.45 })
+                } else {
+                    e * 1.45
+                };
+                let bar_c = (base_cross * (1.0 + boost)).min(max_cross);
+                let along = start_off + (i as f32) * stride;
+                let bar_rect = match self.orientation {
+                    SliderOrientation::Horizontal => {
+                        let x0 = rect.left() + along;
+                        let cy = rect.center().y;
+                        Rect::from_min_max(pos2(x0, cy - bar_c * 0.5), pos2(x0 + bar_t, cy + bar_c * 0.5))
+                    }
+                    SliderOrientation::Vertical => {
+                        let y0 = rect.bottom() - along - bar_t;
+                        let cx = rect.center().x;
+                        Rect::from_min_max(pos2(cx - bar_c * 0.5, y0), pos2(cx + bar_c * 0.5, y0 + bar_t))
+                    }
+                };
+                let col = if lit_on || is_thumb { lit } else { unlit };
+                painter.rect_filled(bar_rect, bar_t * 0.5, col);
             }
         }
     }
@@ -841,17 +910,12 @@ impl Slider<'_> {
         }
     }
 
-    fn position_range(&self, rect: &Rect, handle_shape: &style::HandleShape) -> Rangef {
-        let handle_radius = self.handle_radius(rect);
-        let handle_radius = match handle_shape {
-            style::HandleShape::Circle => handle_radius,
-            style::HandleShape::Rect { aspect_ratio } => handle_radius * aspect_ratio,
-        };
+    fn position_range(&self, rect: &Rect, _handle_shape: &style::HandleShape) -> Rangef {
         match self.orientation {
-            SliderOrientation::Horizontal => rect.x_range().shrink(handle_radius),
+            SliderOrientation::Horizontal => rect.x_range().shrink(2.0),
             // The vertical case has to be flipped because the largest slider value maps to the
             // lowest y value (which is at the top)
-            SliderOrientation::Vertical => rect.y_range().shrink(handle_radius).flip(),
+            SliderOrientation::Vertical => rect.y_range().shrink(2.0).flip(),
         }
     }
 

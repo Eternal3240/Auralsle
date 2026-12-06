@@ -988,7 +988,12 @@ pub fn spawn_poller(state: Shared,ctx:eframe::egui::Context)->Poller {
                 artwork.clear(true);
             }
             if let Ok(mut cur) = state.lock() {
-                let changed=cur.title!=np.title || cur.artist!=np.artist || cur.playing!=np.playing
+                let expected_pos = match cur.sampled_at {
+                    Some(ts) if cur.playing => cur.position + ts.elapsed().as_secs_f64(),
+                    _ => cur.position,
+                };
+                let seek_jumped = cur.title == np.title && (np.position - expected_pos).abs() > 0.8;
+                let changed=seek_jumped || cur.title!=np.title || cur.artist!=np.artist || cur.playing!=np.playing
                     || cur.source!=np.source || cur.song_id!=np.song_id || cur.duration!=np.duration || cur.volume!=np.volume
                     || cur.sampled_at.is_some()!=np.sampled_at.is_some()
                     || cur.artwork.as_ref().zip(np.artwork.as_ref()).map_or(cur.artwork.is_some()!=np.artwork.is_some(),|(old,new)|!Arc::ptr_eq(old,new));

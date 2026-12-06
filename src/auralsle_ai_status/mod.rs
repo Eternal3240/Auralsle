@@ -111,9 +111,10 @@ pub const TEXT_BASE: f32 = 21.0;
 pub fn tick(now: f64) {
     shot::tick();
     state::tick(now);
-    // 每帧先清掉上一帧的课程卡矩形：没画就不会留下看不见的模糊/可点区域。
+    // 每帧先清掉上一帧的课程卡与设备药丸矩形：没画就不会留下看不见的模糊/可点/防收起区域。
     record_course_card_rect(None);
     record_device_pill_rects(Vec::new());
+    ui::clear_pill_hover_rects();
 }
 
 /// 主界面该显示的助手。

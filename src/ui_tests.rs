@@ -8622,7 +8622,8 @@ fn clicking_notice_banner_buttons_does_not_open_island_or_jump_pages() {
         assert_eq!(h.app.page(), 2);
     }
 
-    // 2a) 常规收起态横幅点击「查看」按钮：应直接触发跳转对应微信命令，且不误展开主岛跳转到其他页
+    // 2a) 常规收起态横幅点击「查看」按钮：只在当前消息胶囊内显示被隐藏的正文内容，绝不直接打开外部软件或展开主岛；
+    //     若在内联详情内再显式点击「去应用」，才派发 ViewMessenger 命令。
     {
         let mut h = H::new();
         h.app.settings.island_open_mode = 1;
@@ -8640,14 +8641,28 @@ fn clicking_notice_banner_buttons_does_not_open_island_or_jump_pages() {
         assert!(!h.app.open, "点击查看不应跳进音乐岛或展开其他页面");
         assert_eq!(h.app.page(), 2, "不应篡改当前主岛页码");
         assert!(
+            !h.cmds.iter().any(|c| matches!(c, crate::app::Cmd::ViewMessenger(_))),
+            "点击胶囊「查看」不得直接打开外部聊天软件"
+        );
+        assert!(
+            h.app.notice.as_ref().is_some_and(|a| a.expanded_detail),
+            "点击胶囊「查看」应在消息胶囊内原地展开被隐藏的内容"
+        );
+        for _ in 0..25 {
+            h.frame(vec![]);
+        }
+        let open_app_rect = h.ctx.read_response(egui::Id::new(("card", true, "notice-detail-open-app"))).unwrap().rect;
+        h.click(open_app_rect.center());
+        assert!(
             h.cmds.contains(&crate::app::Cmd::ViewMessenger(wx)),
-            "点击查看应正常派发 ViewMessenger 命令"
+            "在展开详情内显式点击「去应用」才应派发 ViewMessenger 命令"
         );
         h.app.discard_unread(wx);
         assert!(h.app.notice.is_none(), "处理完毕后横幅应清理");
     }
 
-    // 2b) 歌词条激活态下的外部系统通知横幅点击「查看」按钮：应进入消息通知页 5，不得误跳转到音乐页 0 或其他页
+    // 2b) 歌词条激活态下的外部系统通知横幅点击「查看」按钮：应在当前通知岛内展开详情，不得跳进音乐岛或消息岛 5；
+    //     再点击展开详情内的「复制」「消息岛」按钮分别触发复制与主动进入消息岛 5
     {
         let mut h = H::new();
         h.app.settings.island_open_mode = 0;
@@ -8670,8 +8685,82 @@ fn clicking_notice_banner_buttons_does_not_open_island_or_jump_pages() {
         }
         let view_rect = h.ctx.read_response(egui::Id::new(("card", true, "external-view"))).unwrap().rect;
         h.click(view_rect.center());
-        assert!(h.app.notice.is_none(), "点击查看应消掉当前横幅");
-        assert!(h.app.open && h.app.page() == 5, "点击外部通知查看应进入消息通知页 5，不得误跳转到音乐页 0 或其他页");
+        assert!(!h.app.open, "点击外部通知「查看」应在当前通知岛原地展开，不得展开主岛");
+        assert_eq!(h.app.page(), 2, "点击外部通知「查看」不得改变主岛当前页码");
+        {
+            let a = h.app.notice.as_ref().expect("点击查看后当前横幅应保持存在并切换为内联详情");
+            assert!(a.expanded_detail, "通知应进入内联详情展开状态");
+            assert_eq!(h.app.notice_pet_space(a), 0.0, "内联详情卡片应让出吉祥物宽度");
+        }
+        let (bw, bh) = h.app.base_size();
+        assert!((bw - 360.0).abs() < 0.01, "内联详情宽度应为 360，实际 {bw}");
+        assert!((112.0..=196.0).contains(&bh), "内联详情高度应在 112..=196 内，实际 {bh}");
+        for _ in 0..30 {
+            h.frame(vec![]);
+        }
+        let copy_rect = h.ctx.read_response(egui::Id::new(("card", true, "notice-detail-copy"))).unwrap().rect;
+        h.click(copy_rect.center());
+        assert!(
+            h.cmds.iter().any(|c| matches!(c, crate::app::Cmd::Copy(text) if text == "新消息")),
+            "内联详情点击「复制」应触发复制完整正文"
+        );
+        assert!(h.app.notice.as_ref().is_some_and(|a| a.detail_copied));
+        let open_rect = h.ctx.read_response(egui::Id::new(("card", true, "notice-detail-open"))).unwrap().rect;
+        h.click(open_rect.center());
+        assert!(h.app.notice.is_none(), "从内联详情主动进入消息岛应关闭横幅");
+        assert!(h.app.open && h.app.page() == 5, "点击「消息岛」按钮后应进入消息通知页 5");
+        assert!(
+            h.app.open_msg_detail.as_ref().is_some_and(|d| d.body == "新消息"),
+            "跳转到消息岛时应携带当前消息详情"
+        );
+    }
+
+    // 2c) 隐私隐藏开启时的手机镜像通知横幅点击「查看」：原地解锁展示完整内容，点击「关闭」清理横幅与镜像悬浮球
+    {
+        let mut h = H::new();
+        h.app.settings.island_open_mode = 1;
+        h.app.settings.notifications = true;
+        h.app.settings.read_notifications = true;
+        h.app.settings.notification_preview = false;
+        h.app.page = 2;
+        h.app.upsert_oppo_orb("com.ss.android.ugc.aweme".into(), "抖音".into(), "抖音·张三".into(), None);
+        h.app.notice = Some(crate::extras::Alert {
+            title: "抖音·张三".into(),
+            source: crate::extras::AlertSource::External("oppo-mirror:com.ss.android.ugc.aweme".into()),
+            body: "收到新消息 · 内容已隐藏".into(),
+            full_body: Some("完整抖音私信正文内容".into()),
+            page: 5,
+            at: h.app.t,
+            duration: 6.0,
+            bluetooth: None,
+            meeting: None,
+            unread: None,
+            oppo_badge: true,
+            verification_code: None,
+            verification_copied: false,
+            expanded_detail: false,
+            detail_copied: false,
+            icon_png: None,
+            dedupe_key: None,
+        });
+        for _ in 0..45 {
+            h.frame(vec![]);
+        }
+        let view_rect = h.ctx.read_response(egui::Id::new(("card", true, "external-view"))).unwrap().rect;
+        h.click(view_rect.center());
+        assert!(!h.app.open && h.app.page() == 2, "镜像通知点击「查看」应保留当前岛状态而不跳转消息岛");
+        assert!(
+            h.app.notice.as_ref().is_some_and(|a| a.expanded_detail && a.body == "完整抖音私信正文内容"),
+            "镜像通知内联展开后应直接解锁显示 full_body"
+        );
+        assert_eq!(h.app.pending_oppo_orbs.len(), 1, "查看期间镜像悬浮球记录仍应保留至关闭");
+        for _ in 0..25 {
+            h.frame(vec![]);
+        }
+        let close_rect = h.ctx.read_response(egui::Id::new(("card", true, "notice-detail-close"))).unwrap().rect;
+        h.click(close_rect.center());
+        assert!(h.app.notice.is_none(), "点击内联详情「关闭」应清除横幅");
+        assert!(h.app.pending_oppo_orbs.is_empty(), "关闭镜像详情后应一并清除对应镜像悬浮球");
     }
 
     // 3) 歌词与音乐播放期间的外部系统通知横幅点击「关闭」：同样不展开主岛也不切页
@@ -8846,4 +8935,534 @@ fn switching_from_performance_page_to_short_page_keeps_tall_hit_rect_while_hover
     );
     assert!(!h.app.long_to_short_latched, "光标彻底移出高框后应释放高度锁存");
     assert_eq!(h.app.latched_long_h, 0.0);
+}
+
+#[test]
+fn mascot_settings_tab_does_not_hang_or_spin_config() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.open_settings();
+    h.app.settings_tab = 17;
+    h.app.settings.pet = true;
+    h.ctx.set_embed_viewports(false);
+    let captured = std::sync::Arc::new(Mutex::new(None));
+    let capture = captured.clone();
+    egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+        let id = viewport.ids.this;
+        let input = egui::RawInput {
+            viewport_id: id,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(720.0, 620.0))),
+            viewports: std::iter::once((
+                id,
+                egui::ViewportInfo {
+                    native_pixels_per_point: Some(1.0),
+                    focused: Some(true),
+                    ..Default::default()
+                },
+            ))
+            .collect(),
+            ..Default::default()
+        };
+        *capture.lock().unwrap() = Some(ctx.run(input, |ctx| (viewport.viewport_ui_cb)(ctx)));
+    });
+
+    // Warmup frame
+    h.t += 1.0 / 60.0;
+    let _ = h.ctx.run(
+        egui::RawInput { time: Some(h.t), ..Default::default() },
+        |ctx| h.app.settings_ui(ctx, false),
+    );
+    let _ = captured.lock().unwrap().take();
+
+    let rev_before = crate::auralsle_ai_status::config::revision();
+    let t0 = std::time::Instant::now();
+    for _ in 0..60 {
+        h.t += 1.0 / 60.0;
+        let _ = h.ctx.run(
+            egui::RawInput { time: Some(h.t), ..Default::default() },
+            |ctx| h.app.settings_ui(ctx, false),
+        );
+        let child = captured.lock().unwrap().take().expect("settings child viewport output");
+        assert!(!child.shapes.is_empty(), "吉祥物设置页应正常输出绘制内容");
+    }
+    let elapsed_60 = t0.elapsed();
+    let rev_after = crate::auralsle_ai_status::config::revision();
+    eprintln!("mascot_settings_tab 60 frames elapsed: {:?}, rev {} -> {}", elapsed_60, rev_before, rev_after);
+    assert_eq!(rev_before, rev_after, "空闲连续渲染吉祥物页不得触发 CONFIG_GEN 自增写入");
+    assert!(
+        elapsed_60 < std::time::Duration::from_secs(2),
+        "60 帧吉祥物设置页渲染耗时过长: {:?}",
+        elapsed_60
+    );
+}
+
+#[cfg(feature = "sdk-js")]
+#[test]
+fn daozai_page_shortcuts_and_calendar_marker_plugins_render_and_navigate() {
+    use std::{fs, time::{Duration, Instant}};
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    let profile = crate::model::config_dir();
+
+    // 1. 安装 navigation.shortcuts 插件（模拟官方 daozai.page-shortcuts）
+    let shortcuts_dir = profile.join("src.page-shortcuts");
+    fs::create_dir_all(&shortcuts_dir).unwrap();
+    fs::write(
+        shortcuts_dir.join("cover.png"),
+        include_bytes!("../spike/examples/payday/cover.png"),
+    )
+    .unwrap();
+    let shortcuts_manifest = shortcuts_dir.join("plugin.json");
+    fs::write(
+        &shortcuts_manifest,
+        serde_json::json!({
+            "id": "test.page-shortcuts",
+            "name": "页面快捷切换",
+            "author": "兼容测试",
+            "version": "1.0.0",
+            "api": 1,
+            "runtime": "assets",
+            "entry": "shortcuts.json",
+            "cover": "cover.png",
+            "owner": "pages",
+            "capabilities": ["navigation.shortcuts"],
+            "dataVersion": 1,
+            "permissions": {},
+            "settings": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        shortcuts_dir.join("shortcuts.json"),
+        serde_json::json!({
+            "colors": {
+                "music": "#FA3E72",
+                "calendar": "#F08A24"
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // 2. 安装带 calendar.marker + status.page + navigationIcon 的脚本插件（模拟官方 daozai.days）
+    let cal_dir = profile.join("src.cal-days");
+    fs::create_dir_all(&cal_dir).unwrap();
+    fs::write(
+        cal_dir.join("cover.png"),
+        include_bytes!("../spike/examples/payday/cover.png"),
+    )
+    .unwrap();
+    let cal_manifest = cal_dir.join("plugin.json");
+    fs::write(
+        &cal_manifest,
+        serde_json::json!({
+            "id": "test.cal-days",
+            "name": "我的日子",
+            "titleAccent": "日子",
+            "author": "兼容测试",
+            "version": "1.0.0",
+            "api": 1,
+            "runtime": "js",
+            "entry": "main.js",
+            "cover": "cover.png",
+            "owner": "status",
+            "capabilities": ["calendar.marker", "status.page", "status.canvas", "timer"],
+            "navigationIcon": {
+                "path": "M6 7H18M6 12H14M6 17H11",
+                "background": "#D1584C"
+            },
+            "dataVersion": 1,
+            "permissions": {},
+            "settings": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        cal_dir.join("main.js"),
+        r#"function refresh(ctx) {
+  return {
+    marker: "纪念日 100天",
+    status: { state: "succeeded", label: "我的日子" },
+    canvas: { height: 112, nodes: [{ text: "已运行", at: [12, 24], size: 11 }] }
+  };
+}"#,
+    )
+    .unwrap();
+
+    h.app.plugins.install(&shortcuts_manifest).unwrap();
+    h.app.plugins.install(&cal_manifest).unwrap();
+    h.app.plugins.enable("test.page-shortcuts", true).unwrap();
+    h.app.plugins.enable("test.cal-days", true).unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        h.app.plugins.tick_features(true, true, true, "2026-10-28");
+        h.app.sync_status_pages();
+        if h.app.plugins.calendar_annotation("2026-10-28").is_some()
+            && !h.app.plugins.status_pages().collect::<Vec<_>>().is_empty()
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        h.app.plugins.calendar_annotation("2026-10-28").is_some(),
+        "JS calendar.marker 插件应在 5 秒内完成首次求值; status_pages={:?}",
+        h.app.plugins.status_pages().collect::<Vec<_>>()
+    );
+
+    h.app.settings.show_page_shortcuts = true;
+    h.app.show_page(crate::app::CALENDAR_PAGE);
+    h.hover(H::local(200.0, 60.0), 1.0);
+    h.frame(vec![]);
+
+    let texts: Vec<_> = h
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("纪念日")),
+        "日历页应渲染 calendar.marker 插件标注，实际文本: {texts:?}"
+    );
+    assert!(
+        h.app.active_page_order().iter().any(|&p| p >= crate::app::BUILTIN_PAGE_COUNT),
+        "启用的插件状态页应进入 active_page_order: {:?}",
+        h.app.active_page_order()
+    );
+    assert!(h.app.page_shortcuts_enabled(), "启用 navigation.shortcuts 后 page_shortcuts_enabled 应为真");
+
+    // 验证切换到插件状态页可渲染其标题与 canvas 内容，且 page_shortcuts_enabled 在开启时为真
+    h.app.show_status_page("test.cal-days");
+    assert!(h.app.is_plugin_status_page(), "应切换到插件状态页");
+    h.t += 0.5;
+    h.frame(vec![]);
+    let status_texts: Vec<_> = h
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        status_texts.iter().any(|t| t.contains("我的日子") || t.contains("已运行")),
+        "插件状态页应渲染名称与 canvas 内容，实际文本: {status_texts:?}"
+    );
+}
+
+#[test]
+fn notebook_battery_island_page_renders_capacity_and_accent() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.show_page(crate::app::BATTERY_PAGE);
+    assert_eq!(
+        h.app.page_accent_color(crate::app::BATTERY_PAGE),
+        crate::notebook_battery::ACCENT
+    );
+    h.hover(H::local(200.0, 60.0), 1.0);
+    h.t += 0.5;
+    h.frame(vec![]);
+    let texts: Vec<_> = h
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("电池健康") || t.contains("未检测到内置电池")),
+        "笔记本电池页应渲染容量/健康卡或无电池提示，实际文本: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("24 小时电量曲线") || t.contains("未检测到内置电池")),
+        "笔记本电池页应渲染 24 小时电量曲线面板，实际文本: {texts:?}"
+    );
+}
+
+#[test]
+fn mini_capsule_mode_replaces_minimal_notch_and_restores_on_click() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.minimal = true;
+    h.app.hidden_display_mode_test = Some(2); // Mini 胶囊
+    for _ in 0..90 { h.frame(vec![]); }
+    let (mw, mh) = h.app.minimal_pill_dims();
+    assert!((h.app.base_size().0 - mw).abs() < 0.5 && (h.app.base_size().1 - mh).abs() < 0.5);
+    let p = Pos2::new(WIN_W / 2.0, 10.0);
+    h.hover(p, 1.0);
+    assert!(!h.app.open, "Mini 胶囊形态悬停不应展开主岛");
+    h.click(p);
+    assert!(h.app.open, "点击 Mini 胶囊应通过 Spring 直接展开恢复");
+}
+
+#[test]
+fn lumen_and_acrylic_skins_and_otp_capsule_unify_theme() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for skin in [crate::model::Skin::Lumen, crate::model::Skin::Acrylic, crate::model::Skin::GlassLight] {
+        let mut h = H::new();
+        h.app.settings.skin = skin;
+        if matches!(skin, crate::model::Skin::Lumen | crate::model::Skin::Acrylic) {
+            assert_eq!(h.app.glass_rim(), egui::Color32::TRANSPARENT, "{skin:?} 不应存在白色描边");
+        }
+        h.app.notice = Some(crate::extras::Alert {
+            title: "测试银行".into(),
+            source: crate::extras::AlertSource::Internal,
+            body: "您的验证码是 654321".into(),
+            full_body: None,
+            page: 5,
+            at: h.app.t,
+            duration: 6.0,
+            bluetooth: None,
+            meeting: None,
+            unread: None,
+            oppo_badge: false,
+            verification_code: Some("654321".into()),
+            verification_copied: false,
+            expanded_detail: false,
+            detail_copied: false,
+            icon_png: None,
+            dedupe_key: None,
+        });
+        for _ in 0..45 {
+            h.frame(vec![]);
+        }
+        let texts: Vec<_> = h
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|t| t.contains("654321")),
+            "{skin:?} 下验证码胶囊应正常渲染验证码，实际文本: {texts:?}"
+        );
+    }
+}
+
+#[test]
+fn battery_island_gear_routes_to_dedicated_tab_and_removes_duplicate_button() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.show_page(crate::app::BATTERY_PAGE);
+    assert_eq!(h.app.page_settings_tab(crate::app::BATTERY_PAGE), 13);
+    h.hover(H::local(200.0, 60.0), 1.0);
+    h.t += 0.5;
+    h.frame(vec![]);
+    let texts: Vec<_> = h
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !texts.iter().any(|t| t == "设置"),
+        "电池岛顶部不应再渲染重复的「设置」按钮: {texts:?}"
+    );
+}
+
+#[test]
+fn fly_message_island_shows_inline_otp_card_and_copies_on_click() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.mail_code = true;
+    h.app.mail.recent.push(crate::mail::Item {
+        account: "test@example.com".to_owned(),
+        from: "GitHub".to_owned(),
+        subject: "Your login verification code".to_owned(),
+        time: "12-02 09:41".to_owned(),
+        code: Some("987654".to_owned()),
+        received_unix: None,
+        summary: std::sync::Arc::from("Use 987654 to sign in"),
+        html: std::sync::Arc::from(""),
+        links: vec![],
+        meeting: None,
+        uid: 901,
+    });
+    for item in h.app.mail.recent.clone() {
+        h.app.mail.privacy.observe(&item, true, h.app.t, chrono::Utc::now().timestamp());
+    }
+    let mut cmds = Vec::new();
+    let _ = h.ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let c = crate::paint::Card::new(ui, Pos2::ZERO, Rect::from_min_size(Pos2::ZERO, egui::vec2(PW, 278.0)));
+            h.app.draw_fly_message_island(&c, &mut cmds);
+        });
+    });
+    let out = h.ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let c = crate::paint::Card::new(ui, Pos2::ZERO, Rect::from_min_size(Pos2::ZERO, egui::vec2(PW, 278.0)));
+            cmds.clear();
+            h.app.draw_fly_message_island(&c, &mut cmds);
+        });
+    });
+    let texts: Vec<_> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.iter().any(|t| t == "验证码"), "应显示内联验证码标签: {texts:?}");
+    assert!(texts.iter().any(|t| t == "987654"), "应显示提取到的验证码: {texts:?}");
+    assert!(texts.iter().any(|t| t == "点击复制"), "应显示点击复制提示: {texts:?}");
+    // 点击内联验证码卡片中心
+    let click_at = Pos2::new(108.0, 100.0);
+    for down in [true, false] {
+        let mut inp = egui::RawInput::default();
+        inp.events.push(egui::Event::PointerMoved(click_at));
+        inp.events.push(egui::Event::PointerButton {
+            pos: click_at,
+            button: egui::PointerButton::Primary,
+            pressed: down,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let _ = h.ctx.run(inp, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let c = crate::paint::Card::new(ui, Pos2::ZERO, Rect::from_min_size(Pos2::ZERO, egui::vec2(PW, 278.0)));
+                h.app.draw_fly_message_island(&c, &mut cmds);
+            });
+        });
+    }
+    assert!(
+        cmds.iter().any(|c| matches!(c, crate::app::Cmd::Copy(code) if code == "987654")),
+        "点击内联验证码卡片应发送 Copy 命令: {cmds:?}"
+    );
+}
+
+#[test]
+fn disabled_module_master_switch_blocks_even_when_page_visible() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = crate::auralsle_ai_status::config::Config::default();
+    assert!(crate::app::App::module_master_enabled_for(&cfg, crate::app::MAIL_PAGE));
+    assert!(crate::app::App::module_master_enabled_for(&cfg, crate::app::BATTERY_PAGE));
+    cfg.mod_mail_enabled = false;
+    cfg.notebook_battery_enabled = false;
+    assert!(!crate::app::App::module_master_enabled_for(&cfg, crate::app::MAIL_PAGE));
+    assert!(!crate::app::App::module_master_enabled_for(&cfg, crate::app::BATTERY_PAGE));
+
+    let mut h = H::new();
+    h.app.show_page(crate::app::MAIL_PAGE);
+    assert_eq!(h.app.page, crate::app::MAIL_PAGE);
+    h.app.set_page_visible(crate::app::MAIL_PAGE, false);
+    assert!(h.app.ensure_valid_active_page());
+    assert_ne!(h.app.page, crate::app::MAIL_PAGE);
+}
+
+#[test]
+fn click_expanded_island_collapses_when_cursor_leaves_including_left_side() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.island_open_mode = 0;
+    let bar_center = H::local(PW * 0.5, 14.0);
+    h.hover(bar_center, 0.05);
+    h.click(bar_center);
+    for _ in 0..30 {
+        h.t += 1.0 / 60.0;
+        h.frame(vec![]);
+    }
+    assert!(h.app.open, "点击胶囊后应处于展开状态");
+
+    // 将光标移出至主岛左侧（原幽灵 244×240 course_zone 区域），无课程卡时必须正常收回
+    let left_outside = H::local(-60.0, 90.0);
+    for _ in 0..24 {
+        h.hover(left_outside, 0.02);
+    }
+    assert!(!h.app.open, "点击展开后鼠标移至岛体左侧空白区应立即收回");
+
+    // 再次点击展开，移到下方空白处同样应迅速收回
+    h.hover(bar_center, 0.02);
+    h.click(bar_center);
+    for _ in 0..30 {
+        h.t += 1.0 / 60.0;
+        h.frame(vec![]);
+    }
+    assert!(h.app.open, "再次点击应重新展开");
+    let below_outside = H::local(PW * 0.5, 360.0);
+    for _ in 0..24 {
+        h.hover(below_outside, 0.02);
+    }
+    assert!(!h.app.open, "鼠标移出岛体下方后应自动收回");
+}
+
+#[test]
+fn clicking_battery_icon_in_collapsed_and_expanded_header_opens_battery_page() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.power = (Some(85), false);
+    h.app.settings.show_battery = true;
+    h.app.settings.island_open_mode = 0;
+    for _ in 0..10 {
+        h.frame(vec![]);
+    }
+    let pill_resp = h
+        .ctx
+        .read_response(egui::Id::new(("card", true, "pill-battery-jump")))
+        .expect("收起态顶栏应注册 pill-battery-jump 热区");
+    h.click(pill_resp.rect.center());
+    for _ in 0..8 {
+        h.frame(vec![]);
+    }
+    assert!(h.app.open, "点击收起态电池图标应展开灵动岛");
+    assert_eq!(h.app.page(), crate::app::BATTERY_PAGE, "点击收起态电池图标应直达笔记本电池岛");
+
+    // 切到其他页面并完成展开过渡后，点击顶栏电池图标同样应跳转回电池岛
+    h.app.show_page(1);
+    for _ in 0..36 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.app.page(), 1);
+    let head_resp = h
+        .ctx
+        .read_response(egui::Id::new(("card", true, "header-battery-jump")))
+        .expect("展开态顶栏应注册 header-battery-jump 热区");
+    h.click(head_resp.rect.center());
+    h.frame(vec![]);
+    assert_eq!(h.app.page(), crate::app::BATTERY_PAGE, "点击展开态顶栏电池图标应跳转至电池岛");
+}
+
+#[test]
+fn double_click_temp_avoid_never_triggers_expand_animation_while_single_click_opens() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.temp_avoid_test_enabled = true;
+    h.app.settings.minimal = false;
+    h.app.settings.island_open_mode = 0;
+    h.frame(vec![]);
+    let p = Pos2::new(WIN_W / 2.0, 12.0);
+
+    // 第一次点击不应立即触发展开目标或打开状态
+    h.click(p);
+    assert!(!h.app.open, "启用双击避让时，第一击后不应立即展开");
+    assert!(h.app.w.target < 300.0, "第一击缓冲期内不应拉大展开目标宽度: {}", h.app.w.target);
+
+    // 短窗口内第二击：直接进入临时避让，全程无展开动画闪烁
+    h.click(p);
+    assert!(h.app.is_temp_avoiding(), "双击应进入临时避让");
+    assert!(!h.app.open, "双击进入避让时不应展开");
+    assert!(h.app.w.target < 300.0, "双击后目标宽度应保持收起态: {}", h.app.w.target);
+
+    // 间隔超过系统双击窗口后，再次双击退出临时避让并等待 settle
+    h.hover(p, 0.65);
+    h.click(p);
+    h.click(p);
+    assert!(!h.app.is_temp_avoiding());
+    h.hover(p, 0.65);
+
+    // 单击：0.05s 时仍在防抖窗口内未展开，推进超过 0.22s 后正常展开
+    h.click(p);
+    assert!(!h.app.open, "单击缓冲刚触发时暂未展开");
+    h.hover(p, 0.30);
+    assert!(h.app.open, "确认非双击后，单击应正常展开主岛");
 }

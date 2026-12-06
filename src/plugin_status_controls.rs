@@ -273,11 +273,8 @@ impl<'a> Interaction<'a> {
             .desired_rows(1)
             .char_limit(field.max)
             .interactive(c.live && self.enabled);
-        if let Some(anchor) = anchor {
+        if anchor.is_some() {
             input = input.frame(false).margin(egui::Margin::symmetric((6.0 * c.s).round() as i8, 0));
-            if let Some(hint) = &anchor.placeholder {
-                input = input.hint_text(hint);
-            }
         }
         let response = if field.multiline {
             egui::ScrollArea::vertical().id_salt(id.with("scroll"))
@@ -286,6 +283,21 @@ impl<'a> Interaction<'a> {
         } else {
             ui.put(rect, input)
         }.on_hover_text(&field.label);
+        if let Some(anchor) = anchor {
+            crate::bencho_ui::draw_label_input_chrome(
+                &c.painter,
+                c.ui.ctx(),
+                input_id,
+                rect,
+                anchor.placeholder.as_deref().unwrap_or(""),
+                response.has_focus(),
+                !value.is_empty(),
+                6.0,
+                true,
+                size::BODY * c.s,
+                None,
+            );
+        }
         if response.changed() {
             value.retain(|ch| field.accepts_char(ch));
             if field.multiline {

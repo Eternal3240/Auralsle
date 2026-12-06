@@ -419,7 +419,7 @@ impl LocalPlugins {
                 let version = catalog.is_official().then_some(entry.version);
                 let mut record = record;
                 record.presentation = entry.presentation.filter(|_| official);
-                let result = prepare_record(record, package).map_err(|error| error.to_string());
+                let result = prepare_record(record, package, &catalog.path).map_err(|error| error.to_string());
                 (version, result)
             }),
         });
@@ -551,7 +551,7 @@ impl LocalPlugins {
     }
 }
 
-fn prepare_record(mut record: Record, package: Package) -> Result<Record> {
+fn prepare_record(mut record: Record, package: Package, origin: &Path) -> Result<Record> {
     let manifest = &package.manifest;
     if let Some(old) = &record.package {
         let old = &old.manifest;
@@ -596,5 +596,6 @@ fn prepare_record(mut record: Record, package: Package) -> Result<Record> {
     }
     record.values = values;
     record.package = Some(package);
+    record.origin = origin.to_path_buf();
     Ok(record)
 }

@@ -245,6 +245,9 @@ impl State {
             && screen_size_in_points.y > 0.0)
             .then(|| Rect::from_min_size(Pos2::ZERO, screen_size_in_points));
 
+        // Synchronize native window focus on every pass (prevents missed WindowEvent::Focused on secondary/subclassed viewports).
+        self.egui_input.focused = window.has_focus();
+
         // Tell egui which viewport is now active:
         self.egui_input.viewport_id = self.viewport_id;
 
@@ -311,7 +314,15 @@ impl State {
             }
             WindowEvent::CursorLeft { .. } => {
                 self.pointer_pos_in_points = None;
+                self.current_cursor_icon = None;
                 self.egui_input.events.push(egui::Event::PointerGone);
+                EventResponse {
+                    repaint: true,
+                    consumed: false,
+                }
+            }
+            WindowEvent::CursorEntered { .. } => {
+                self.current_cursor_icon = None;
                 EventResponse {
                     repaint: true,
                     consumed: false,
@@ -406,6 +417,9 @@ impl State {
                 }
             }
             WindowEvent::Focused(focused) => {
+                if *focused {
+                    self.current_cursor_icon = None;
+                }
                 self.egui_input.focused = *focused;
                 self.egui_input
                     .events
@@ -476,7 +490,6 @@ impl State {
 
             // Things that may require repaint:
             WindowEvent::RedrawRequested
-            | WindowEvent::CursorEntered { .. }
             | WindowEvent::Destroyed
             | WindowEvent::Occluded(_)
             | WindowEvent::Resized(_)

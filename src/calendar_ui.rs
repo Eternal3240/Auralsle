@@ -428,6 +428,10 @@ impl App {
         }
         let add_x = if cfg!(test) { 101.0 } else { 102.0 };
         let (add,b)=paint::capsule(c,add_x,btn_y,46.0,18.0,"calendar-add-local",theme::BTN,theme::BTN_HOVER);
+        #[cfg(windows)]
+        if self.glass_controls_ready() {
+            c.material_control(&add, c.rect(add_x, btn_y, 46.0, 18.0), 9.0, crate::material::ControlRole::CalAdd);
+        }
         b.centered_text(add_x + 23.0,btn_y + 9.0,"＋ 新增",9.0,W::Semibold,theme::WHITE,H::Center);
         if add.clicked(){self.open_calendar_editor(None);return;}
 
@@ -463,6 +467,14 @@ impl App {
         c.text(40.0+date_width,65.0,weekday,8.0,W::Regular,accent,H::Left);
         if let Some(lunar)=crate::lunar_calendar::for_date(day) {
             draw_calendar_annotation(c,&lunar);
+        }
+        #[cfg(feature="sdk-js")]
+        if let Some(marker)=self.plugins.calendar_annotation(&env.today).filter(|_|day==today) {
+            let label=marker.lines().next().unwrap_or_default().trim();
+            if !label.is_empty() {
+                let text=c.fit(label,8.2,W::Regular,58.0);
+                c.centered_text(151.0,75.0,&text,8.2,W::Regular,muted,H::Right);
+            }
         }
         let month_y=89.0;
         let weekday_y=103.0;

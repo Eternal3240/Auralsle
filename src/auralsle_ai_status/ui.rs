@@ -1472,6 +1472,12 @@ pub fn pill_hover_rects() -> Vec<egui::Rect> {
     pill_hover_slot().lock().ok().map(|s| s.clone()).unwrap_or_default()
 }
 
+pub(crate) fn clear_pill_hover_rects() {
+    if let Ok(mut slot) = pill_hover_slot().lock() {
+        slot.clear();
+    }
+}
+
 fn record_pill_hover(rects: Vec<egui::Rect>) {
     if let Ok(mut slot) = pill_hover_slot().lock() {
         *slot = rects;
@@ -4391,14 +4397,21 @@ pub fn draw_venu_border_effects_panel(ui: &mut egui::Ui, skin_fill: Color32, is_
     let preview_mode_id = egui::Id::new("venu_live_preview_open_mode");
     let mut preview_open = ui.data(|d| d.get_temp::<bool>(preview_mode_id)).unwrap_or(false);
 
-    let pink = Color32::from_rgb(232, 62, 98);
-    let btn_idle = Color32::from_rgb(56, 58, 66);
+    let dark = ui.visuals().dark_mode;
+    let accent = crate::auralsle_ai_status::plugins::active_accent_color();
+    let accent_luma = accent.r() as u32 * 299 + accent.g() as u32 * 587 + accent.b() as u32 * 114;
+    let accent_text = if accent_luma >= 165_000 { Color32::from_rgb(20, 22, 28) } else { Color32::WHITE };
+    let btn_idle = if dark { Color32::from_rgb(56, 58, 66) } else { Color32::from_rgb(228, 232, 240) };
+    let btn_idle_text = if dark { Color32::from_gray(210) } else { Color32::from_rgb(48, 52, 62) };
+    let btn_disabled_fill = if dark { Color32::from_rgb(42, 44, 50) } else { Color32::from_rgb(236, 238, 243) };
+    let btn_disabled_text = if dark { Color32::from_gray(110) } else { Color32::from_rgb(156, 162, 174) };
+    let subtitle_col = if dark { Color32::from_gray(150) } else { Color32::from_rgb(108, 114, 128) };
 
     ui.add_space(4.0);
     ui.label(
         egui::RichText::new("LIVE PREVIEW · 实时预览")
             .size(10.5)
-            .color(Color32::from_gray(148)),
+            .color(subtitle_col),
     );
     ui.add_space(2.0);
 
@@ -4409,12 +4422,16 @@ pub fn draw_venu_border_effects_panel(ui: &mut egui::Ui, skin_fill: Color32, is_
             let btn = egui::Button::new(
                 egui::RichText::new(label)
                     .size(11.5)
-                    .color(if selected { Color32::WHITE } else { Color32::from_gray(210) }),
+                    .color(if selected { accent_text } else { btn_idle_text }),
             )
-            .fill(if selected { pink } else { btn_idle })
+            .fill(if selected { accent } else { btn_idle })
             .stroke(egui::Stroke::NONE)
             .corner_radius(6.0);
-            if ui.add_sized([112.0, 24.0], btn).clicked() {
+            if ui
+                .add_sized([112.0, 24.0], btn)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
                 preview_open = is_open;
                 ui.data_mut(|d| d.insert_temp(preview_mode_id, preview_open));
             }
@@ -4593,10 +4610,16 @@ pub fn draw_venu_border_effects_panel(ui: &mut egui::Ui, skin_fill: Color32, is_
                 &mut cfg.border_effect,
                 &opts,
             );
-            let prev_btn = egui::Button::new(egui::RichText::new("预览 (Preview)").size(11.5))
-                .fill(btn_idle)
-                .corner_radius(6.0);
-            if ui.add_sized([84.0, 26.0], prev_btn).clicked() {
+            let prev_btn = egui::Button::new(
+                egui::RichText::new("预览 (Preview)").size(11.5).color(btn_idle_text),
+            )
+            .fill(btn_idle)
+            .corner_radius(6.0);
+            if ui
+                .add_sized([84.0, 26.0], prev_btn)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
                 if cfg.border_effect == 0 {
                     cfg.border_effect = 1;
                 }
@@ -4609,67 +4632,91 @@ pub fn draw_venu_border_effects_panel(ui: &mut egui::Ui, skin_fill: Color32, is_
     crate::extras::twinkle_card_break(ui);
     ui.add_space(4.0);
 
-    // Plays on 行
-    ui.label(egui::RichText::new("生效范围 (Plays on)").size(12.5));
-    ui.label(
-        egui::RichText::new("让展开面板保持沉静，或仅在收起胶囊态展示流光。")
-            .size(11.0)
-            .color(Color32::from_gray(150)),
-    );
-    ui.add_space(2.0);
-    ui.horizontal_wrapped(|ui| {
-        for (val, label) in [
-            (0u8, "始终 (Always)"),
-            (1u8, "仅收起态 (Pill only)"),
-            (2u8, "仅展开态 (Open panel only)"),
-        ] {
-            let selected = cfg.border_plays_on == val;
-            let btn = egui::Button::new(
-                egui::RichText::new(label)
-                    .size(11.5)
-                    .color(if selected { Color32::WHITE } else { Color32::from_gray(210) }),
-            )
-            .fill(if selected { pink } else { btn_idle })
-            .stroke(egui::Stroke::NONE)
-            .corner_radius(6.0);
-            if ui.add(btn).clicked() {
-                cfg.border_plays_on = val;
-            }
-        }
-    });
+    let effect_enabled = cfg.border_effect != 0;
+    ui.add_enabled_ui(effect_enabled, |ui| {
+        let label_col = if effect_enabled {
+            ui.visuals().text_color()
+        } else {
+            btn_disabled_text
+        };
+        let sub_col = if effect_enabled { subtitle_col } else { btn_disabled_text };
 
-    ui.add_space(6.0);
-    crate::extras::twinkle_card_break(ui);
-    ui.add_space(4.0);
-
-    // Plays 间隔行
-    ui.label(egui::RichText::new("播放频率 (Plays)").size(12.5));
-    ui.label(
-        egui::RichText::new("按周期触发一次或持续流转；未触发时完全不占用绘制。")
-            .size(11.0)
-            .color(Color32::from_gray(150)),
-    );
-    ui.add_space(2.0);
-    ui.horizontal_wrapped(|ui| {
-        for (val, label) in [
-            (0u8, "持续常亮"),
-            (1u8, "每 15 秒"),
-            (2u8, "每 30 秒"),
-            (3u8, "每 60 秒"),
-        ] {
-            let selected = cfg.border_interval == val;
-            let btn = egui::Button::new(
-                egui::RichText::new(label)
-                    .size(11.5)
-                    .color(if selected { Color32::WHITE } else { Color32::from_gray(210) }),
-            )
-            .fill(if selected { pink } else { btn_idle })
-            .stroke(egui::Stroke::NONE)
-            .corner_radius(6.0);
-            if ui.add(btn).clicked() {
-                cfg.border_interval = val;
+        // Plays on 行
+        ui.label(egui::RichText::new("生效范围 (Plays on)").size(12.5).color(label_col));
+        ui.label(
+            egui::RichText::new("让展开面板保持沉静，或仅在收起胶囊态展示流光。")
+                .size(11.0)
+                .color(sub_col),
+        );
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            for (val, label) in [
+                (0u8, "始终 (Always)"),
+                (1u8, "仅收起态 (Pill only)"),
+                (2u8, "仅展开态 (Open panel only)"),
+            ] {
+                let selected = cfg.border_plays_on == val;
+                let (fill, txt) = if !effect_enabled {
+                    (btn_disabled_fill, btn_disabled_text)
+                } else if selected {
+                    (accent, accent_text)
+                } else {
+                    (btn_idle, btn_idle_text)
+                };
+                let btn = egui::Button::new(egui::RichText::new(label).size(11.5).color(txt))
+                    .fill(fill)
+                    .stroke(egui::Stroke::NONE)
+                    .corner_radius(6.0);
+                let mut resp = ui.add(btn);
+                if effect_enabled {
+                    resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    cfg.border_plays_on = val;
+                }
             }
-        }
+        });
+
+        ui.add_space(6.0);
+        crate::extras::twinkle_card_break(ui);
+        ui.add_space(4.0);
+
+        // Plays 间隔行
+        ui.label(egui::RichText::new("播放频率 (Plays)").size(12.5).color(label_col));
+        ui.label(
+            egui::RichText::new("按周期触发一次或持续流转；未触发时完全不占用绘制。")
+                .size(11.0)
+                .color(sub_col),
+        );
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            for (val, label) in [
+                (0u8, "持续常亮"),
+                (1u8, "每 15 秒"),
+                (2u8, "每 30 秒"),
+                (3u8, "每 60 秒"),
+            ] {
+                let selected = cfg.border_interval == val;
+                let (fill, txt) = if !effect_enabled {
+                    (btn_disabled_fill, btn_disabled_text)
+                } else if selected {
+                    (accent, accent_text)
+                } else {
+                    (btn_idle, btn_idle_text)
+                };
+                let btn = egui::Button::new(egui::RichText::new(label).size(11.5).color(txt))
+                    .fill(fill)
+                    .stroke(egui::Stroke::NONE)
+                    .corner_radius(6.0);
+                let mut resp = ui.add(btn);
+                if effect_enabled {
+                    resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    cfg.border_interval = val;
+                }
+            }
+        });
     });
 
     if cfg != before {

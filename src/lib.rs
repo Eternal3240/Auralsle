@@ -9,6 +9,7 @@
 #[path = "../spike/mod.rs"]
 pub mod sdk_spike;
 pub mod display_layout;
+pub mod bencho_ui;
 pub mod diagnostics_tool;
 pub mod hotkeys;
 pub mod monitors;
@@ -31,6 +32,7 @@ pub mod child_process;
 mod settings_window;
 pub mod bt;
 pub mod bluetooth_ui;
+pub mod notebook_battery;
 pub mod performance;
 pub mod performance_ui;
 #[cfg(windows)]

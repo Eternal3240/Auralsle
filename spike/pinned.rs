@@ -17,6 +17,8 @@ mod payroll;
 const ORDER_LIMIT: u64 = 64 * 1024;
 const ROTATION: Duration = Duration::from_secs(8);
 const MASKED_VALUE: &str = "••••";
+// Avoid reducing an ordinary 12–14 point label below about 8–9 points.
+const MIN_LEGACY_SIDE_SCALE: f32 = 2.0 / 3.0;
 const ORDER_FILE: &str = "island-pinned.json";
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -35,6 +37,12 @@ struct Slide {
     width: f32,
     canvas: Arc<Canvas>,
     fit_width: bool,
+}
+
+impl Slide {
+    fn scrolls_on_pin(&self) -> bool {
+        self.fit_width && plugin_canvas_ui::has_pinned_text_flow(&self.canvas.nodes)
+    }
 }
 
 impl<'de> Deserialize<'de> for Slide {
@@ -278,6 +286,56 @@ impl PinnedDisplay {
         self.draw_at(card, x, y, width, vertical, theme, chrono::Utc::now())
     }
 
+    fn needs_side_fallback(&self, width: f32, now: chrono::DateTime<chrono::Utc>) -> bool {
+        if self.payroll_counter(now).is_some() {
+            return false;
+        }
+        self.slide.as_ref().is_some_and(|slide| {
+            let natural = if slide.fit_width { self.slide_width.unwrap_or(slide.width) } else { slide.width };
+            !slide.scrolls_on_pin() && width < natural * MIN_LEGACY_SIDE_SCALE
+        })
+    }
+
+    pub(crate) fn draw_side(
+        &self,
+        card: &crate::paint::Card,
+        x: f32,
+        y: f32,
+        width: f32,
+        theme: CanvasTheme,
+        name: Option<&str>,
+        icon: Option<&super::NavigationIcon>,
+    ) -> (bool, Option<Duration>, bool) {
+        let now = chrono::Utc::now();
+        let collapsed_width = self.width(crate::side_dock::SIDE_BAR_W);
+        let Some(name) = name.filter(|_| width > 0.0 && self.needs_side_fallback(collapsed_width, now)) else {
+            return self.draw_at(card, x, y, self.width(width), true, theme, now);
+        };
+        let width = width.min(collapsed_width);
+
+        use crate::{paint::H, theme::{self, W}};
+        let height = crate::side_dock::PINNED_HEIGHT;
+        let hit = card.live && card.hit(x - width / 2.0, y - height / 2.0, width, height,
+            ("plugin-pinned", self.plugin.as_str())).clicked();
+        let card = card.clipped(x - width / 2.0, y - height / 2.0, width, height);
+        let ink = theme::WHITE;
+        let icon_y = y - 7.0;
+        if let Some(icon) = icon {
+            plugin_canvas_ui::draw_navigation_icon(
+                &card.painter, card.rect(x - 8.0, icon_y - 8.0, 16.0, 16.0),
+                icon.commands(), ink,
+            );
+        } else {
+            card.seg((x - 5.0, icon_y + 4.0), (x - 5.0, icon_y + 1.0), 1.7, ink);
+            card.seg((x, icon_y + 4.0), (x, icon_y - 4.0), 1.7, ink);
+            card.seg((x + 5.0, icon_y + 4.0), (x + 5.0, icon_y - 1.0), 1.7, ink);
+        }
+        let size = 10.5;
+        let label = card.fit(name, size, W::Semibold, (width - 4.0).max(0.0));
+        card.centered_text(x, y + 10.0, &label, size, W::Semibold, ink, H::Center);
+        (hit, None, false)
+    }
+
     fn draw_at(
         &self,
         card: &crate::paint::Card,
@@ -295,7 +353,7 @@ impl PinnedDisplay {
         };
         if width <= 0.0 { return (false, None, false); }
         let payroll = self.payroll_counter(now);
-        let height = if vertical && payroll.is_some() { 42.0 } else { 22.0 };
+        let height = if vertical && payroll.is_some() { crate::side_dock::PINNED_HEIGHT } else { 22.0 };
         let click = card.hit(x - width / 2.0, y - height / 2.0, width, height,
             ("plugin-pinned", self.plugin.as_str())).clicked();
         if let Some(counter) = payroll {
@@ -304,7 +362,7 @@ impl PinnedDisplay {
         }
         if let Some(slide) = &self.slide {
             let natural = if slide.fit_width { self.slide_width.unwrap_or(slide.width) } else { slide.width };
-            let scrolling = slide.fit_width && plugin_canvas_ui::has_pinned_text_flow(&slide.canvas.nodes);
+            let scrolling = slide.scrolls_on_pin();
             let canvas_width = if !vertical || scrolling { natural.min(width) } else { natural };
             let card = if vertical { card.scaled(x, y, (width / canvas_width).min(1.0)) } else { card.clone() };
             let area = card.rect(x - canvas_width / 2.0, y - 11.0, canvas_width, 22.0);
@@ -512,7 +570,7 @@ impl LocalPlugins {
         (displays, update)
     }
 
-    pub(super) fn pinned_name(&self, id: &str) -> Option<&str> {
+    pub(crate) fn pinned_name(&self, id: &str) -> Option<&str> {
         let package = self.records.get(id)?.package.as_ref()?;
         package
             .manifest
@@ -596,6 +654,63 @@ mod tests {
         assert_eq!(second.elapsed, Duration::ZERO);
         let first_again = state.displays(false, instant + ROTATION * 2, now).0.remove(0);
         assert_eq!(first_again.elapsed, ROTATION);
+    }
+
+    #[test]
+    fn side_pinned_legacy_canvas_fallback_keeps_other_rendering_paths() {
+        let canvas = |text, width| json!({"width":width,"nodes":[{"text":text,"at":[1,15],"size":12}]});
+        let display = |value| serde_json::from_value::<Pinned>(value).unwrap().display(chrono::Utc::now()).0;
+        let wide = display(json!({"canvas":canvas("Legacy",120)}));
+        let narrow = display(json!({"canvas":canvas("Fit",32)}));
+        let private = display(json!({"canvas":canvas("Secret",120),"sensitive":true}));
+        let text = display(json!({"text":"Only"}));
+        let flowing = display(json!({"canvas":{
+            "width":120,"fit_width":true,"nodes":[{"text":"Scrolling","at":[1,15],"size":11,"max_width":100,
+                "loop":{"kind":"flow","period_ms":60000}}]
+        }}));
+        let now = chrono::Utc::now();
+        assert!(wide.needs_side_fallback(36.0, now));
+        assert!(!wide.needs_side_fallback(80.0, now));
+        for unchanged in [&narrow, &private, &text, &flowing] {
+            assert!(!unchanged.needs_side_fallback(36.0, now));
+        }
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(180.0, 52.0));
+        let ctx = egui::Context::default();
+        crate::theme::load_fonts(&ctx);
+        let labels = |display: &PinnedDisplay, side, available| {
+            let mut labels = Vec::new();
+            for _ in 0..3 {
+                let out = ctx.run(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
+                        let card = crate::paint::Card::new(ui, egui::Pos2::ZERO, bounds);
+                        let theme = CanvasTheme { palette: None, accent: None, background: egui::Color32::BLACK };
+                        if side {
+                            display.draw_side(&card, 90.0, 26.0, display.width(available), theme, Some("Demo"), None);
+                        } else {
+                            display.draw(&card, 90.0, 26.0, 130.0, false, theme);
+                        }
+                    });
+                });
+                labels = out.shapes.into_iter().filter_map(|s| match s.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.galley.job.sections[0].format.font_id.size)),
+                    _ => None,
+                }).collect();
+                if !labels.is_empty() { break; }
+            }
+            labels
+        };
+        let fallback = labels(&wide, true, 36.0);
+        assert!(fallback.contains(&("Demo".to_owned(), 10.5)), "{fallback:?}");
+        assert!(!fallback.iter().any(|(label, _)| label == "Legacy"));
+        assert_eq!(labels(&wide, true, 120.0), fallback, "keep the fallback as the side pill widens");
+        for (display, side, expected) in [(&wide, false, "Legacy"), (&narrow, true, "Fit"), (&text, true, "Only")] {
+            let rendered = labels(display, side, 36.0);
+            assert!(rendered.iter().any(|(label, _)| label == expected), "{rendered:?}");
+            assert!(!rendered.iter().any(|(label, _)| label == "Demo"));
+        }
+        let masked = labels(&private, true, 36.0);
+        assert!(!masked.iter().any(|(label, _)| label == "Secret" || label == "Demo"));
+        assert!(masked.iter().any(|(label, _)| label.starts_with('•')), "{masked:?}");
     }
 
     #[test]
@@ -1116,6 +1231,8 @@ mod tests {
             oppo_badge: false,
             verification_code: None,
             verification_copied: false,
+            expanded_detail: false,
+            detail_copied: false,
             icon_png: None,
             dedupe_key: None,
         });

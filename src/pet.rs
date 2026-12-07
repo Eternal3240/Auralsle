@@ -218,6 +218,10 @@ pub(crate) struct Pet {
     pub hovered: bool,
     pub worried: bool,
     pub expressions: crate::pet_expressions::Expressions,
+    #[cfg(feature="sdk-js")]
+    body: Option<std::sync::Arc<crate::sdk_spike::local::pet_body::Body>>,
+    #[cfg(feature="sdk-js")]
+    body_player: crate::sdk_spike::local::pet_body::Player,
     age: f32,
     music_age:f32,
     eyes: [Eye; 2],
@@ -228,11 +232,34 @@ pub(crate) struct Pet {
 impl Default for Pet {
     fn default() -> Self {
         Self { state: PetState::Awake, reaction: None, waking_until: 0.0, last_idle: 0.0,
-            hovered: false, worried: false, expressions:Default::default(), age: 0.0, music_age:0.0, eyes: [Eye::open(4.4); 2], gaze: [0.0; 2], y: 0.0 }
+            hovered: false, worried: false, expressions:Default::default(), age: 0.0, music_age:0.0, eyes: [Eye::open(4.4); 2], gaze: [0.0; 2], y: 0.0,
+            #[cfg(feature="sdk-js")]
+            body: None,
+            #[cfg(feature="sdk-js")]
+            body_player: Default::default(),
+        }
     }
 }
 
 impl Pet {
+    #[cfg(feature="sdk-js")]
+    pub(crate) fn set_body(&mut self, body: Option<std::sync::Arc<crate::sdk_spike::local::pet_body::Body>>) {
+        match (&self.body, &body) {
+            (None, None) => return,
+            (Some(previous), Some(next)) if std::sync::Arc::ptr_eq(previous, next) => return,
+            _ => {}
+        }
+        if body.is_some() { self.age = 0.0; }
+        self.body = body;
+        self.body_player = Default::default();
+    }
+
+    #[cfg(feature="sdk-js")]
+    pub(crate) fn body_frame_delay(&self) -> Option<std::time::Duration> {
+        if !crate::bar_layout::animations_enabled() { return None; }
+        self.body.as_ref()?.frame_delay(self.state, self.age)
+    }
+
     pub fn react(&mut self, state: PetState) { self.reaction = Some((state, self.expressions.react(state))); self.age = 0.0; }
     /// 反馈只在实际可见时计时，避免用户还在面板里操作时就播完。
     pub fn advance(&mut self, dt: f32, visible: bool) {
@@ -338,6 +365,13 @@ impl Pet {
         // [ai-status-mod] 实际运行时优先由 Aora Bot / islo 吉祥物完全接管，彻底杜绝待机/悬停时闪回原版图集表情（-_ -）；
         // 单元测试（cfg!(test)）仍允许手动触发的 expressions.play 先执行以通过图集单测。
         if !cfg!(test) && crate::auralsle_ai_status::islo_face::decorate(c,cx,&format!("{:?}",self.state),self.age,self.y,self.gaze,crate::auralsle_ai_status::config::get().islo_fixed){return;}
+        #[cfg(feature="sdk-js")]
+        if let Some(body) = &self.body {
+            let age = if crate::bar_layout::animations_enabled() { self.age } else { 0.0 };
+            if self.body_player.draw(body, &c.painter, c.rect(cx-24.0,0.0,48.0,30.0), self.state, age) {
+                return;
+            }
+        }
         if self.expressions.draw(c,cx,palette) {return;}
         // [ai-status-mod] Aora Bot 吉祥物完全接管（身体 + 五官），必须先于原生眼睛绘制，
         // 否则透明画风（线条 / 玻璃）下原生白眼睛会从身体里透出来，形成重影。

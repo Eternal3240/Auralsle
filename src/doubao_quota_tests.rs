@@ -191,6 +191,7 @@ fn http_errors_redirects_and_limits_are_bounded_and_private() {
 }
 
 fn with_data_dir(run: impl FnOnce()) {
+    let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = std::env::temp_dir().canonicalize().unwrap();
     let dir = root.join(format!("auralsle-doubao-tests-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
     fs::create_dir(&dir).unwrap();

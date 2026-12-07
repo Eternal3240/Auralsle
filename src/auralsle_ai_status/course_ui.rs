@@ -1448,8 +1448,10 @@ fn draw_excel_import(ui: &mut egui::Ui, cfg: &mut config::Config) {
     ui.horizontal_wrapped(|ui| {
         let edit_w = (crate::extras::layout_avail_w(ui) - 172.0).max(150.0);
         ui.add_sized(
-            egui::vec2(edit_w, 24.0),
-            egui::TextEdit::singleline(&mut cfg.course_xlsx).hint_text("E:\\下载\\课表.xlsx"),
+            egui::vec2(edit_w, 28.0),
+            egui::TextEdit::singleline(&mut cfg.course_xlsx)
+                .vertical_align(egui::Align::Center)
+                .hint_text("选择或粘贴 .xlsx 课表路径"),
         );
         if ui.button("选择文件…").clicked() {
             crate::auralsle_ai_status::ui::pick_xlsx_async();
@@ -1605,7 +1607,12 @@ fn draw_editor_form(ui: &mut egui::Ui, rows: &[course::CourseRow]) {
     ui.horizontal_wrapped(|ui| {
         ui.set_max_width(ed_w);
         ui.label(egui::RichText::new("名称").size(11.0));
-        ui.add(egui::TextEdit::singleline(&mut e.name).desired_width(142.0_f32.min((ed_w - 110.0).max(80.0))));
+        ui.add(
+            egui::TextEdit::singleline(&mut e.name)
+                .vertical_align(egui::Align::Center)
+                .min_size(egui::vec2(0.0, 26.0))
+                .desired_width(142.0_f32.min((ed_w - 110.0).max(80.0))),
+        );
         ui.label(egui::RichText::new("星期").size(11.0));
         ui.add(egui::DragValue::new(&mut e.weekday).range(1..=7));
     });
@@ -1616,14 +1623,30 @@ fn draw_editor_form(ui: &mut egui::Ui, rows: &[course::CourseRow]) {
         ui.label(egui::RichText::new("→").size(11.0));
         ui.add(egui::DragValue::new(&mut e.to).range(1..=13));
         ui.label(egui::RichText::new("周次").size(11.0));
-        ui.add(egui::TextEdit::singleline(&mut e.weeks).desired_width(68.0).hint_text("1-16 / 1-15单"));
+        ui.add(
+            egui::TextEdit::singleline(&mut e.weeks)
+                .vertical_align(egui::Align::Center)
+                .min_size(egui::vec2(0.0, 26.0))
+                .desired_width(68.0)
+                .hint_text("1-16"),
+        );
     });
     ui.horizontal_wrapped(|ui| {
         ui.set_max_width(ed_w);
         ui.label(egui::RichText::new("教室").size(11.0));
-        ui.add(egui::TextEdit::singleline(&mut e.room).desired_width(112.0_f32.min((ed_w * 0.4).max(76.0))));
+        ui.add(
+            egui::TextEdit::singleline(&mut e.room)
+                .vertical_align(egui::Align::Center)
+                .min_size(egui::vec2(0.0, 26.0))
+                .desired_width(112.0_f32.min((ed_w * 0.4).max(76.0))),
+        );
         ui.label(egui::RichText::new("老师").size(11.0));
-        ui.add(egui::TextEdit::singleline(&mut e.teacher).desired_width(76.0));
+        ui.add(
+            egui::TextEdit::singleline(&mut e.teacher)
+                .vertical_align(egui::Align::Center)
+                .min_size(egui::vec2(0.0, 26.0))
+                .desired_width(76.0),
+        );
     });
     let mut save = false;
     let mut remove = false;

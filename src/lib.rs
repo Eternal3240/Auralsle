@@ -16,12 +16,15 @@ pub mod monitors;
 pub mod twinkle_page;
 pub mod rtl_text;
 mod mail_privacy;
+pub mod locale;
 #[cfg(windows)]
 mod plugin_notice;
 #[cfg(any(windows, test))]
 mod plugin_notice_settings;
 #[cfg(any(windows, test))]
 mod plugin_notice_ui;
+#[cfg(all(windows, feature = "sdk-js"))]
+mod codex_live_ui;
 pub mod poll_clock;
 pub mod resources;
 pub mod anim;
@@ -47,6 +50,8 @@ pub mod skin_paint;
 pub mod icons;
 pub mod input;
 pub mod lyrics;
+#[cfg(feature="sdk-js")]
+mod lyrics_style;
 pub mod mail;
 pub mod mail_format;
 mod mail_reader;

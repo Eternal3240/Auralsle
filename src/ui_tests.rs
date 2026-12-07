@@ -987,6 +987,8 @@ struct H {
     network: Option<bool>,
     system_idle: Option<f64>,
     screen_locked: bool,
+    fullscreen: bool,
+    fullscreen_game: bool,
     browser_at_top: Option<bool>,
     file_drop_zone:Option<Rect>,
     hovered_files:Vec<egui::HoveredFile>,
@@ -999,13 +1001,17 @@ impl H {
         std::env::set_var("AURALSLE_DATA_DIR", &dir);
         let ctx = egui::Context::default();
         let app = App::new(&ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
-        Self { ctx, app, t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,animating:false,shapes:Vec::new(), bt:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
+        Self { ctx, app, t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,animating:false,shapes:Vec::new(), bt:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,fullscreen_game:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
     }
     fn frame(&mut self, events: Vec<egui::Event>) {
-        self.t += 1.0 / 60.0;
+        self.frame_at_refresh(events, 60.0);
+    }
+    fn frame_at_refresh(&mut self, events: Vec<egui::Event>, hz: f64) -> std::time::Duration {
+        self.t += 1.0 / hz;
         let mut raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(crate::app::CANVAS_W, WIN_H))),
             time: Some(self.t),
+            predicted_dt: (1.0 / hz) as f32,
             events,
             hovered_files:self.hovered_files.clone(),
             dropped_files:std::mem::take(&mut self.dropped_files),
@@ -1013,8 +1019,11 @@ impl H {
             ..Default::default()
         };
         self.app.filter_todo_input(&mut raw);
+        let monitor = crate::display_layout::Bounds { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let activity = crate::display_layout::Fullscreen { monitor, game: self.fullscreen_game };
         let env = Env {
             t: self.t,
+            interaction_interval: std::time::Duration::from_secs_f64(1.0 / hz),
             clock: "09:41:00".into(),
             today: "2026-10-28".into(),
             date: "10月28日 周三".into(),
@@ -1027,6 +1036,7 @@ impl H {
             network:self.network,
             idle_seconds:self.system_idle,
             screen_locked:self.screen_locked,
+            fullscreen_hidden:self.fullscreen && activity.hides_island(&self.app.settings, Some(monitor), false),
             browser_at_top:self.browser_at_top,
             ..Default::default()
         };
@@ -1036,13 +1046,16 @@ impl H {
         let animating=&mut self.animating;
         let app = &mut self.app;
         let file_drop_zone=&mut self.file_drop_zone;
+        let mut repaint_after = std::time::Duration::ZERO;
         let output = self.ctx.run(raw, |ctx| {
             egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
                 let win = Rect::from_min_size(ui.max_rect().min,Vec2::new(WIN_W,WIN_H));
                 let frame=app.frame(ui, win, &env);*region=frame.region;*hit=frame.hit;*animating=frame.animating;*file_drop_zone=frame.file_drop_zone;cmds.extend(frame.cmds);
+                repaint_after = frame.repaint_after;
             });
         });
         self.shapes=output.shapes;
+        repaint_after
     }
     fn hover(&mut self, p: Pos2, secs: f64) {
         self.cursor = Some(p);
@@ -1184,8 +1197,8 @@ fn island_position_drag_crosses_shared_edge_and_persists_target(){
     let b=Bounds{left:0,top:-240,right:2560,bottom:1200};
     let mut h=H::new();
     h.app.displays=vec![
-        Display{id:"A".into(),label:"左屏".into(),bounds:a,work:a,auto_bottom:0,primary:true,dpi:96},
-        Display{id:"B".into(),label:"右屏".into(),bounds:b,work:b,auto_bottom:0,primary:false,dpi:144},
+        Display{id:"A".into(),label:"左屏".into(),bounds:a,work:a,auto_bottom:0,primary:true,dpi:96,refresh_millihertz:60_000},
+        Display{id:"B".into(),label:"右屏".into(),bounds:b,work:b,auto_bottom:0,primary:false,dpi:144,refresh_millihertz:60_000},
     ];
     h.app.settings.display_id="A".into();
     h.app.settings.save();
@@ -1286,7 +1299,7 @@ fn bottom_dock_drag_snaps_at_taskbar_top_before_cursor_enters_taskbar() {
     let bounds=Bounds{left:0,top:0,right:1920,bottom:1080};
     let work=Bounds{bottom:968,..bounds};
     let mut h=H::new();
-    h.app.displays=vec![Display{id:"primary".into(),label:String::new(),primary:true,dpi:96,bounds,work,auto_bottom:0}];
+    h.app.displays=vec![Display{id:"primary".into(),label:String::new(),primary:true,dpi:96,refresh_millihertz:60_000,bounds,work,auto_bottom:0}];
     let start=island_drag_header(&mut h,bounds,1.0);
     island_drag_frame(&mut h,bounds,1.0,Some(start),Some(true));
     let end=Pos2::new(1050.0,work.bottom as f32-8.0);
@@ -1301,7 +1314,7 @@ fn island_position_drag_below_a_top_bar_switches_edges_like_the_bare_screen(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     use crate::model::{Dock,Settings};
     let monitor=crate::display_layout::Bounds{left:0,top:0,right:1920,bottom:1080};
-    let display=crate::display_layout::Display{id:"d".into(),label:"d".into(),bounds:monitor,work:crate::display_layout::Bounds{top:28,..monitor},auto_bottom:0,primary:true,dpi:96};
+    let display=crate::display_layout::Display{id:"d".into(),label:"d".into(),bounds:monitor,work:crate::display_layout::Bounds{top:28,..monitor},auto_bottom:0,primary:true,dpi:96,refresh_millihertz:60_000};
     let bounds=crate::display_layout::placement_bounds(&display,true);
     for to in [Dock::Left,Dock::Right] {
         let mut h=H::new();h.app.settings.save();
@@ -1500,13 +1513,13 @@ fn settings_opening_restores_focus_once_without_becoming_topmost() {
         raw.viewports.insert(id,egui::ViewportInfo{focused:Some(focused),..Default::default()});
         let mut output=h.ctx.run(raw,|ctx|h.app.settings_ui(ctx,false));
         let viewport=output.viewport_output.remove(&id).unwrap();
-        assert!(viewport.commands.iter().any(|cmd|matches!(cmd,egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark))),"浅色系统下窗口标题栏和边框也应使用深色");
         (viewport.builder,viewport.commands)
     };
     h.app.open_mail_settings();
     let (builder,commands)=frame(&mut h,false);
     assert_eq!(builder.visible,Some(false),"设置窗口应隐藏创建，避免首帧绘制前露出白色背景");
     assert_eq!(builder.active,Some(false),"隐藏窗口不能提前激活");
+    assert!(commands.iter().any(|cmd|matches!(cmd,egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark))),"浅色系统下窗口标题栏和边框也应使用深色");
     let show=commands.iter().position(|cmd|matches!(cmd,egui::ViewportCommand::Visible(true))).expect("首帧绘制后应显示设置窗口");
     let focus=commands.iter().position(|cmd|matches!(cmd,egui::ViewportCommand::Focus)).unwrap();
     let theme=commands.iter().position(|cmd|matches!(cmd,egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark))).unwrap();
@@ -1516,6 +1529,7 @@ fn settings_opening_restores_focus_once_without_becoming_topmost() {
     assert!(commands.iter().any(|cmd|matches!(cmd,egui::ViewportCommand::Minimized(false))),"应恢复已最小化的设置窗口：{commands:?}");
     assert!(commands.iter().any(|cmd|matches!(cmd,egui::ViewportCommand::Focus)),"应将焦点交给设置窗口");
     let (builder,commands)=frame(&mut h,true);
+    assert!(!commands.iter().any(|cmd|matches!(cmd,egui::ViewportCommand::SetTheme(_))),"重复设置边框主题会让主岛持续重绘");
     assert!(!commands.iter().any(|cmd|matches!(cmd,egui::ViewportCommand::Visible(_))),"正常重绘不应重复显示窗口，避免打断最小化");
     assert_eq!(builder.window_level,Some(egui::WindowLevel::Normal),"操作设置时也不能切换到置顶层");
     assert!(!commands.iter().any(|cmd|matches!(cmd,egui::ViewportCommand::Focus)),"正常绘制不应反复抢焦点");
@@ -1532,6 +1546,7 @@ fn settings_opening_restores_focus_once_without_becoming_topmost() {
     h.app.open_settings();
     let (builder,commands)=frame(&mut h,false);
     assert_eq!(builder.visible,Some(false),"关闭后重新创建也应隐藏到首帧完成");
+    assert!(commands.iter().any(|cmd|matches!(cmd,egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark))),"新建窗口须重新设置边框主题");
     assert!(commands.iter().any(|cmd|matches!(cmd,egui::ViewportCommand::Visible(true))),"重开设置应正常显示");
 }
 
@@ -4324,8 +4339,8 @@ fn display_choice_saves_and_keeps_disconnected_selection(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.app.settings_open=true;h.ctx.set_embed_viewports(false);
     let bounds=crate::display_layout::Bounds{left:0,top:0,right:1920,bottom:1080};
     h.app.displays=vec![
-        crate::display_layout::Display{id:"internal".into(),label:"显示器 1 · 主屏".into(),bounds,work:bounds,auto_bottom:0,primary:true,dpi:96},
-        crate::display_layout::Display{id:r"\\?\DISPLAY#external".into(),label:"显示器 2 · 外接屏".into(),bounds,work:bounds,auto_bottom:0,primary:false,dpi:96},
+        crate::display_layout::Display{id:"internal".into(),label:"显示器 1 · 主屏".into(),bounds,work:bounds,auto_bottom:0,primary:true,dpi:96,refresh_millihertz:60_000},
+        crate::display_layout::Display{id:r"\\?\DISPLAY#external".into(),label:"显示器 2 · 外接屏".into(),bounds,work:bounds,auto_bottom:0,primary:false,dpi:96,refresh_millihertz:60_000},
     ];
     let mut raster=crate::preview_raster::Raster::new(690,560);
     fn frame(h:&mut H,raster:&mut crate::preview_raster::Raster,events:Vec<egui::Event>){
@@ -5851,7 +5866,11 @@ fn settings_theme_follows_system_and_preserves_island_style() {
                 let root=h.ctx.run(Default::default(),|ctx|h.app.settings_ui(ctx,false));
                 assert!(h.ctx.style().visuals.dark_mode,"设置页主题不能泄漏到岛体");
                 let commands=&root.viewport_output[&egui::ViewportId::from_hash_of("auralsle-settings")].commands;
-                assert!(commands.iter().any(|c|matches!(c,egui::ViewportCommand::SetTheme(t) if *t==if dark{egui::SystemTheme::Dark}else{egui::SystemTheme::Light})),"原生边框必须与页面一致");
+                if tab==0 && frame==0 {
+                    assert!(commands.iter().any(|c|matches!(c,egui::ViewportCommand::SetTheme(t) if *t==if dark{egui::SystemTheme::Dark}else{egui::SystemTheme::Light})),"原生边框必须与页面一致");
+                } else {
+                    assert!(!commands.iter().any(|c|matches!(c,egui::ViewportCommand::SetTheme(_))),"主题未变时不应重复发送 SetTheme");
+                }
                 let child=output.lock().unwrap().take().unwrap();
                 if frame==2 {
                     let pairs:&[(&str,&str)]=match tab {
@@ -7989,7 +8008,7 @@ fn weather_page_shows_the_local_snapshot_and_forecast(){
     let mut h=H::new();
     h.app.settings.pet=false;
     h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),position:None,auto:false,temp:9.0,feels:Some(5.6),humidity:Some(58),wind:Some(13.9),code:51,condition:None,day:true,high:Some(15.2),low:Some(6.8),
-        sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,attributions:Vec::new(),
+        sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,next_sun_times:None,attributions:Vec::new(),hourly:Vec::new(),
         days:vec![
             crate::weather::Day{label:"今天".into(),date:"2026-11-09".into(),high:15.2,low:6.8,code:51,rain:60},
             crate::weather::Day{label:"明天".into(),date:"2026-11-10".into(),high:14.5,low:4.7,code:2,rain:0},
@@ -8022,7 +8041,7 @@ fn weather_page_explains_when_data_is_missing(){
 fn weather_chip_sits_after_the_clock_on_the_resident_bar(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();h.app.settings.pet=false;
-    h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),position:None,auto:false,temp:9.0,feels:Some(5.6),humidity:Some(58),wind:Some(13.9),code:51,condition:None,day:true,high:Some(15.2),low:Some(6.8),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,attributions:Vec::new(),days:vec![],at:chrono::Utc::now().timestamp()});
+    h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),position:None,auto:false,temp:9.0,feels:Some(5.6),humidity:Some(58),wind:Some(13.9),code:51,condition:None,day:true,high:Some(15.2),low:Some(6.8),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,next_sun_times:None,attributions:Vec::new(),hourly:Vec::new(),days:vec![],at:chrono::Utc::now().timestamp()});
     for _ in 0..60{h.frame(vec![]);}
     let layout=h.app.resident.current();
     let clock=layout.x[crate::bar_layout::CLOCK].expect("时钟应常驻");
@@ -8042,7 +8061,7 @@ fn weather_chip_hides_without_data_or_when_the_page_is_hidden(){
     let mut h=H::new();h.app.settings.pet=false;
     for _ in 0..60{h.frame(vec![]);}
     assert!(h.app.resident.current().x[crate::bar_layout::WEATHER].is_none(),"没有快照时不占位");
-    h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),position:None,auto:false,temp:9.0,feels:None,humidity:None,wind:None,code:0,condition:None,day:true,high:None,low:None,sunrise:None,sunset:None,sun_times:None,attributions:Vec::new(),days:vec![],at:chrono::Utc::now().timestamp()});
+    h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),position:None,auto:false,temp:9.0,feels:None,humidity:None,wind:None,code:0,condition:None,day:true,high:None,low:None,sunrise:None,sunset:None,sun_times:None,next_sun_times:None,attributions:Vec::new(),hourly:Vec::new(),days:vec![],at:chrono::Utc::now().timestamp()});
     for _ in 0..60{h.frame(vec![]);}
     assert!(h.app.resident.current().x[crate::bar_layout::WEATHER].is_some(),"有快照时占位");
     h.app.settings.visible_pages[8]=false;
@@ -8057,7 +8076,7 @@ fn weather_resident_bar_preview(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let dest=std::path::PathBuf::from(std::env::var_os("AURALSLE_WEATHER_PREVIEW_DIR").expect("需指定预览目录"));std::fs::create_dir_all(&dest).unwrap();
     let mut h=H::new();h.app.settings.pet=false;
-    h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),position:None,auto:false,temp:9.0,feels:Some(5.6),humidity:Some(58),wind:Some(13.9),code:51,condition:None,day:true,high:Some(15.2),low:Some(6.8),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,attributions:Vec::new(),days:vec![],at:chrono::Utc::now().timestamp()});
+    h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),position:None,auto:false,temp:9.0,feels:Some(5.6),humidity:Some(58),wind:Some(13.9),code:51,condition:None,day:true,high:Some(15.2),low:Some(6.8),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,next_sun_times:None,attributions:Vec::new(),hourly:Vec::new(),days:vec![],at:chrono::Utc::now().timestamp()});
     let mut raster=crate::preview_raster::Raster::new(1280,380);
     for frame in 0..90{
         let t=frame as f64/60.0;let env=Env{t,clock:"18:07:00".into(),battery:Some(80),charging:false,..Default::default()};
@@ -8071,7 +8090,7 @@ fn weather_resident_bar_preview(){
     }
     // 设置页「常驻排列」预览：天气徽标应跟随时钟一起出现。换一个 H，避免复用纹理缓存。
     let mut h=H::new();h.app.settings.pet=false;h.quota_accounts(1);
-    h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),position:None,auto:false,temp:9.0,feels:Some(5.6),humidity:Some(58),wind:Some(13.9),code:51,condition:None,day:true,high:Some(15.2),low:Some(6.8),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,attributions:Vec::new(),days:vec![],at:chrono::Utc::now().timestamp()});
+    h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),position:None,auto:false,temp:9.0,feels:Some(5.6),humidity:Some(58),wind:Some(13.9),code:51,condition:None,day:true,high:Some(15.2),low:Some(6.8),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,next_sun_times:None,attributions:Vec::new(),hourly:Vec::new(),days:vec![],at:chrono::Utc::now().timestamp()});
     let mut raster=crate::preview_raster::Raster::new(1200,300);
     for frame in 0..3{
         let raw=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(600.0,150.0))),time:Some(frame as f64),
@@ -9465,4 +9484,119 @@ fn double_click_temp_avoid_never_triggers_expand_animation_while_single_click_op
     assert!(!h.app.open, "单击缓冲刚触发时暂未展开");
     h.hover(p, 0.30);
     assert!(h.app.open, "确认非双击后，单击应正常展开主岛");
+}
+
+#[test]
+fn fullscreen_preferences_round_trip_independently() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _h = H::new();
+    let path = crate::model::config_dir().join("settings.txt");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for hide in [false, true] {
+        std::fs::write(&path, format!("hide_fullscreen={}\n", hide as u8)).unwrap();
+        let mut settings = crate::model::Settings::load();
+        assert_eq!(settings.hide_fullscreen, hide);
+        assert!(settings.fullscreen_game_guard);
+        for guard in [false, true] {
+            settings.fullscreen_game_guard = guard;
+            settings.save();
+            let saved = crate::model::Settings::load();
+            assert_eq!((saved.hide_fullscreen, saved.fullscreen_game_guard), (hide, guard));
+        }
+    }
+}
+
+#[test]
+fn fullscreen_hover_stays_closed_until_the_pointer_reenters() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.hide_fullscreen = false;
+    h.fullscreen = true;
+    let island = Pos2::new(WIN_W / 2.0, 12.0);
+    h.hover(island, 0.8);
+    assert!(h.app.open, "只开游戏防误触时，全屏视频仍可展开灵屿");
+    h.fullscreen_game = true;
+    h.frame(vec![]);
+    assert!(!h.app.open, "进入全屏应立即收起已展开的灵屿");
+    h.hover(island, 0.8);
+    h.click(island);
+    assert!(!h.app.open, "鼠标停在隐藏的岛上不能触发展开");
+    h.fullscreen = false;
+    h.hover(island, 0.8);
+    assert!(!h.app.open, "切出时不能沿用游戏里的悬停");
+    h.hover(Pos2::new(WIN_W - 1.0, PH + 30.0), 0.1);
+    h.hover(island, 0.8);
+    assert!(h.app.open, "重新移入后应能照常展开");
+}
+
+#[test]
+fn expanded_focus_completion_stays_visible_until_acknowledged() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+    let mut h = H::new();
+    h.app.settings.notifications = true;
+    h.app.settings.system_notify = false;
+    h.hover(H::local(209.0, 15.0), 0.8);
+    h.app.pomo.running = true;
+    h.app.pomo.remaining = 0.01;
+    h.frame(vec![]);
+    let id = egui::Id::new(("card", true, "focus-completion"));
+    assert!(h.ctx.read_response(id).is_some(), "展开时应显示专注结束入口");
+    h.t += 10.0;
+    h.frame(vec![]);
+    assert!(h.app.notice.is_none(), "收起态的横幅应已过期");
+    let point = h.ctx.read_response(id).expect("确认前应保留提醒").rect.center();
+    h.click(point);
+    assert!(!h.app.pomo.completion_pending);
+    assert!(h.app.open);
+    assert_eq!(h.app.page, crate::app::MUSIC_PAGE);
+}
+
+#[test]
+fn focus_completion_starting_next_phase_also_acknowledges_reminder() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+    let mut h = H::new();
+    h.app.settings.notifications = true;
+    h.app.settings.system_notify = false;
+    h.app.pomo.running = true;
+    h.app.pomo.remaining = 0.01;
+    for _ in 0..55 { h.frame(vec![]); }
+    assert!(h.app.pomo.completion_pending);
+    h.click_text("开始");
+    assert!(h.app.pomo.running);
+    assert!(!h.app.pomo.completion_pending);
+}
+
+#[test]
+fn mouse_passthrough_enabled_keeps_hover_expansion_and_automatic_avoidance() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut h = H::new();
+    let center = Pos2::new(WIN_W / 2.0, 12.0);
+    assert!(h.app.active_mouse_passthrough_key().is_none());
+    h.app.mouse_passthrough_enabled = true;
+    assert_eq!(h.app.active_mouse_passthrough_key().map(|key| key.name()), Some("Alt"));
+
+    h.hover(center, 1.0);
+    assert!(h.app.progress() > 0.95, "启用鼠标穿透时，普通悬停仍能展开");
+    h.app.settings.browser_minimal = true;
+    h.browser_at_top = Some(true);
+    h.cursor = None;
+    for _ in 0..90 { h.frame(vec![]); }
+    assert!(h.app.effective_minimal());
+    h.hover(Pos2::new(center.x, 2.0), 0.6);
+    assert!(h.app.progress() > 0.95, "自动避让后仍可用悬停展开");
+}
+
+#[cfg(windows)]
+#[test]
+fn tray_shortcut_button_respects_setting_and_stays_inside_header() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+    let mut h = H::new();
+    h.app.show_page(crate::app::MUSIC_PAGE);
+    h.hover(H::local(210.0, 18.0), 1.0);
+    let tray_id = egui::Id::new(("card", true, "system-tray"));
+    assert!(h.ctx.read_response(tray_id).is_none(), "默认关闭时不应在顶栏显示系统托盘按钮");
+    h.app.settings.show_tray_shortcut = true;
+    h.frame(vec![]);
+    let tray_rect = h.ctx.read_response(tray_id).expect("开启后应在展开顶栏显示系统托盘按钮").rect;
+    assert!(tray_rect.right() < H::local(367.0, 18.0).x, "托盘按钮应位于图钉左侧");
 }

@@ -244,6 +244,7 @@ fn relay_logo_texture(ctx:&egui::Context,provider:Provider,icon:RelayIcon,pixels
         RelayIcon::Link=>include_bytes!("../assets/ai-icons/relay-link.svg"),
         RelayIcon::Arrows=>include_bytes!("../assets/ai-icons/relay-arrows.svg"),
         RelayIcon::Box=>include_bytes!("../assets/ai-icons/relay-box.svg"),
+        RelayIcon::Blossom=>include_bytes!("../assets/ai-icons/relay-blossom.svg"),
     };
     let cache_px = if cfg!(test) { pixels } else { 64 };
     let key=egui::Id::new(("relay-logo-v30",icon.key(),cache_px));
@@ -1611,10 +1612,14 @@ impl App {
             if candidate.selected==id{candidate.selected=candidate.accounts.iter().find(|a|a.enabled).map(|a|a.id.clone()).unwrap_or_default();}
             if let Err(error)=candidate.save_checked(){self.quota.note=error;return;}
             self.quota.config=candidate;self.quota.rows.remove(id);self.quota.stale.remove(id);self.quota.busy.remove(id);self.quota.save_snapshots();
+            #[cfg(feature = "sdk-js")]
+            self.plugins.revoke_removed_quota_account(id);
             self.quota.note=match if a.provider==Provider::Doubao{quota::doubao::forget(&a)}else{quota::api::cleanup_pending(&self.quota.config)}{Ok(())=>"账号已移除".into(),Err(error)=>error};return;
         }
         if let Some(a)=self.quota.config.accounts.iter().find(|a|a.id==id){match a.provider{Provider::GrokBot=>quota::grok::forget(a),Provider::Gemini=>quota::gemini::forget(a),Provider::Antigravity=>quota::antigravity::forget(a),Provider::DeepSeek=>quota::deepseek::forget(a),Provider::WorkBuddy=>quota::workbuddy::forget(a),_=>{}}}
         self.quota.config.accounts.retain(|a|a.id!=id);self.quota.config.colors.remove(id);self.quota.config.relay_icons.remove(id);self.quota.rows.remove(id);self.quota.stale.remove(id);self.quota.busy.remove(id);self.quota.save_snapshots();
+        #[cfg(feature = "sdk-js")]
+        self.plugins.revoke_removed_quota_account(id);
         if self.quota.config.selected==id{self.quota.config.selected=self.quota.config.accounts.first().map(|a|a.id.clone()).unwrap_or_default();}
     }
     pub(crate) fn quota_settings(&mut self,ui:&mut egui::Ui){
@@ -1704,7 +1709,7 @@ impl App {
                         if rem_for_alias >= 52.0 {
                         let alias_w = rem_for_alias.clamp(52.0, 148.0);
                         ui.scope(|ui| {
-                            ui.visuals_mut().extreme_bg_color = st_skin.bg_ctrl;
+                            ui.visuals_mut().extreme_bg_color = crate::settings_theme::color(ui.ctx(), Color32::from_rgb(0x23, 0x23, 0x25), Color32::WHITE);
                             ui.add_sized(
                                 [alias_w, 24.0],
                                 egui::TextEdit::singleline(&mut a.alias)
@@ -1917,7 +1922,7 @@ impl App {
             ui.style_mut().wrap_mode=Some(egui::TextWrapMode::Wrap);
             ui.spacing_mut().item_spacing.y=10.5;
             ui.spacing_mut().button_padding = egui::vec2(12.0, 6.0);
-            let input_bg = crate::settings_theme::color(ctx, Color32::from_rgb(32, 32, 32), Color32::from_rgb(255, 255, 255));
+            let input_bg = crate::settings_theme::color(ctx, Color32::from_rgb(0x23, 0x23, 0x25), Color32::WHITE);
             let input_border = crate::settings_theme::color(ctx, Color32::from_rgba_unmultiplied(255, 255, 255, 28), Color32::from_rgba_unmultiplied(15, 23, 42, 36));
             ui.visuals_mut().extreme_bg_color = input_bg;
             ui.visuals_mut().widgets.inactive.bg_fill = crate::settings_theme::color(ctx, Color32::from_rgb(51, 51, 51), Color32::from_rgb(236, 240, 246));
@@ -2057,7 +2062,7 @@ impl App {
                     ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.gemini_email).vertical_align(egui::Align::Center).hint_text("可选：指定要连接的 Google 邮箱"))
                 });
                 ui.collapsing("高级：手动 Cookie 连接",|ui|{
-                    ui.label("在 Gemini 用量页按 F12，打开网络，刷新后找到 executeQuery 请求，复制 Cookie 请求头。");
+                    ui.label("在已登录的 Gemini 用量页按 F12，打开「网络」并刷新。选择 gemini.google.com 的用量页文档请求，复制请求头中的 Cookie。");
                     let w = crate::extras::layout_avail_w(ui).min(ui.available_width()).max(120.0);
                     ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.gemini_cookie).vertical_align(egui::Align::Center).password(true).hint_text("粘贴 Cookie 请求头"));
                     if ui.add_enabled(self.quota.gemini_connecting.is_none() && !self.quota.gemini_cookie.trim().is_empty()&&!self.quota.gemini_email.trim().is_empty(),egui::Button::new("验证并连接")).clicked(){self.quota.note.clear();self.quota.gemini_connecting=Some(quota::gemini::Connect::start(self.quota.alias.clone(),self.quota.gemini_email.clone(),Some(std::mem::take(&mut self.quota.gemini_cookie)),self.quota.connect_target.as_ref().and_then(|id|self.quota.config.accounts.iter().find(|a|&a.id==id)).and_then(|a|a.slot.clone())));}
@@ -2171,7 +2176,7 @@ impl App {
                     if ui.button("从本机导入").clicked(){self.quota.note=match quota::grok::native_path(){Some(path)=>match self.quota.config.import_grok(&path,&self.quota.alias){Ok(n)=>format!("新增 {n} 个 Grok Bot 账号"),Err(e)=>e},None=>"请先安装 Grok Bot 并登录，或使用浏览器连接".into()};}
                 });
                 ui.collapsing("导入其他登录文件",|ui|{self.quota_file_form(ui);});
-                ui.label(egui::RichText::new("使用 Grok Bot 对应的 Cursor 账号登录，浏览器授权支持自动续期。").size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75))));
+                ui.label(egui::RichText::new("使用 Grok Bot 对应的账号登录。已有 Grok Build（原 Cursor）账号可继续使用，浏览器授权支持自动续期。").size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75))));
             }else if self.quota.provider==Provider::ZCode{
                 if ui.button("连接本机 ZCode").clicked(){self.quota.note=match quota::zcode::path().ok_or_else(||"未找到 ZCode 登录目录".to_owned()).and_then(|p|quota::zcode::add(&mut self.quota.config,&p,&self.quota.alias)){Ok(())=>"ZCode 已连接".into(),Err(e)=>e};}
             }else if self.quota.provider==Provider::Kiro{
@@ -2530,7 +2535,8 @@ fn draw_plugin_quota(c:&Card,name:&str,quota:&crate::quota_plugin::PluginQuota){
         let value=if *percent>0.0&&*percent<1.0{"<1".into()}else{format!("{percent:.0}")};
         quota_ring_number(c,103.0,105.0,&value);
     }else{
-        c.centered_text(103.0,105.0,"额度",12.0,W::Semibold,theme::GRAY,H::Center);
+        let label=if quota.windows.iter().all(|w|w.used.is_some()){crate::tr!("用量", "Usage")}else{crate::tr!("额度", "Quota")};
+        c.centered_text(103.0,105.0,label,12.0,W::Semibold,theme::GRAY,H::Center);
     }
     c.text(157.0,64.0,&c.fit(&format!("{name} · 插件"),12.0,W::Semibold,197.0),12.0,W::Semibold,theme::WHITE,H::Left);
     let now=chrono::Local::now();

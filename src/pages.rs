@@ -14,6 +14,40 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 pub(crate) const CLIP_ROWS: usize = 6;
 pub(crate) const MUSIC_VOLUME_RECT: Rect = Rect::from_min_max(Pos2::new(345.0,6.0),Pos2::new(389.0,104.0));
 
+struct TodoRowText {
+    lines: Vec<String>,
+    tag: String,
+}
+
+impl TodoRowText {
+    fn new(c: &Card, item: &crate::model::TodoItem) -> Self {
+        let tag = c.fit(&crate::model::repeat_tag(item.repeat), size::TINY, W::Regular, 56.0);
+        let tag_width = if tag.is_empty() { 0.0 } else { c.text_w(&tag, size::TINY, W::Regular) + 6.0 };
+        let mut lines = c.wrap(&item.text, size::BODY, W::Regular, 104.0 - tag_width, 2);
+        if lines.len() == 2 {
+            lines.truncate(1);
+            let first = &mut lines[0];
+            let rest = &item.text[first.len()..];
+            if rest.starts_with(['，','。','、','；','：','！','？','）','》','】','”','’']) && first.chars().nth(1).is_some() {
+                first.pop();
+            } else if first.ends_with(|c: char| c.is_ascii_alphanumeric()) && rest.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+                if let Some(space) = first.rfind(' ') { first.truncate(space + 1); }
+            }
+            // 标签只占第一行，续行使用完整宽度；显式换行保留在两行之间。
+            let rest = &item.text[first.len()..];
+            let second = c.wrap(rest.strip_prefix('\n').unwrap_or(rest), size::BODY, W::Regular, 104.0, 2);
+            if let Some(line) = second.first() {
+                lines.push(if second.len() == 1 { line.clone() } else { c.fit(&format!("{line}…"), size::BODY, W::Regular, 104.0) });
+            }
+        }
+        Self { lines, tag }
+    }
+
+    fn height(&self) -> f32 {
+        if self.lines.len() > 1 { 33.0 } else { 22.0 }
+    }
+}
+
 fn mmss(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     format!("{:02}:{:02}", s / 60, s % 60)
@@ -2098,7 +2132,7 @@ impl App {
         rc.circle(329.0, 50.0, 11.0, mix(Color32::from_rgb(28, 28, 30), Color32::from_rgb(50, 50, 54), h));
         paint::reset(&rc, 329.0, 50.0, -self.reset_spin.pos, Color32::from_gray(230));
         if r.clicked() {
-            self.pomo.remaining = self.phase_secs(self.pomo.phase);
+            self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
             self.pomo.running = false;
             self.reset_spin.target += TAU;
         }
@@ -2120,8 +2154,9 @@ impl App {
         paint::play_pause(&c2, 264.0, 106.5, 11.0, run, theme::WHITE);
         let b2=b2.on_hover_text(if self.pomo.running{"暂停计时"}else{"开始计时"});
         if b2.clicked() {
+            self.pomo.completion_pending = false;
             if self.pomo.remaining <= 0.0 {
-                self.pomo.remaining = self.phase_secs(self.pomo.phase);
+                self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
             }
             self.pomo.running = !self.pomo.running;
         }
@@ -2130,7 +2165,7 @@ impl App {
     fn set_phase(&mut self, ph: Phase) {
         if self.pomo.phase==ph {return;}
         self.pomo.phase = ph;
-        self.pomo.remaining = self.phase_secs(ph);
+        self.pomo.reset_remaining(self.phase_secs(ph));
         self.pomo.running = false;
     }
 
@@ -2627,7 +2662,7 @@ impl App {
             let mut guard = mtx.lock().unwrap();
             if guard.0 != cur_ver {
                 guard.0 = cur_ver;
-                guard.1 = std::sync::Arc::new(self.clipboard.lock().items.clone());
+                guard.1 = std::sync::Arc::new(self.clipboard.lock().display_items());
             }
             guard.1.clone()
         };
@@ -2689,10 +2724,13 @@ impl App {
             c.fill(375.0, top, 2.5, track, 1.25, Color32::from_white_alpha(14));
             c.fill(375.0, y, 2.5, thumb, 1.25, Color32::from_white_alpha(70));
         }
-        let mut action: Option<(usize, u8)> = None; // 0 复制 1 固定 2 删除
-        for (row, (index, clip)) in items.iter().enumerate().skip(self.clip_first).take(CLIP_ROWS).enumerate() {
+        enum Action { Copy, Top, Pin, Delete }
+        let mut action = None;
+        for (row, clip) in items.iter().skip(self.clip_first).take(CLIP_ROWS).enumerate() {
             let y = 46.5 + row as f32 * 25.2;
-            let r = c.hit(44.0, y - 11.0, 329.0, 22.5, ("clip", index, clip.text.len(), clip.at.as_str()));
+            let key = clip.text.as_str();
+            let widget_key = egui::Id::new(key);
+            let r = c.hit(44.0, y - 11.0, 258.0, 22.5, ("clip", widget_key));
             let (h, _) = c.hover_t(&r);
             if h > 0.01 {
                 c.fill(44.0, y - 11.0, 329.0, 22.5, 7.5, Color32::from_white_alpha((14.0 * h) as u8));
@@ -2702,31 +2740,55 @@ impl App {
             } else {
                 c.circle(54.0, y, 2.2, Color32::from_gray(110));
             }
-            let text = c.fit(&crate::clipboard::preview(&clip.text), size::BODY, W::Regular, 226.0);
+            let text = c.fit(&crate::clipboard::preview(&clip.text), size::BODY, W::Regular, 206.0);
             c.text(64.0, y + 3.8, &text, size::BODY, W::Regular, Color32::from_gray(238), H::Left);
-            c.text(324.0, y + 3.5, &clip.at, size::TINY, W::Regular, theme::DIM, H::Right);
+            c.text(302.0, y + 3.5, &clip.at, size::TINY, W::Regular, theme::DIM, H::Right);
             let tip: String = clip.text.chars().take(240).collect();
-            let r = r.on_hover_text(format!("{tip}{}
-点击复制", if clip.text.len() > 240 { "…" } else { "" }));
-            let pin = c.hit(329.0, y - 9.0, 18.0, 18.0, ("clip-pin", index)).on_hover_text(if clip.pinned { "取消固定" } else { "固定（清空时保留）" });
+            let r = r.on_hover_text(format!("{tip}{}\n点击复制", if clip.text.chars().count() > 240 { "…" } else { "" }));
+            let topped = clip.top_order.is_some();
+            let top = c.hit(307.0, y - 9.0, 18.0, 18.0, ("clip-top", widget_key)).on_hover_text(if topped {
+                "取消置顶"
+            } else {
+                "置顶显示"
+            });
+            let top_color = if topped || top.hovered() { theme::BLUE } else { theme::GRAY };
+            c.seg((311.5, y - 4.5), (320.5, y - 4.5), 1.2, top_color);
+            c.seg((316.0, y - 1.5), (316.0, y + 5.0), 1.2, top_color);
+            c.seg((316.0, y - 1.5), (312.9, y + 1.5), 1.2, top_color);
+            c.seg((316.0, y - 1.5), (319.1, y + 1.5), 1.2, top_color);
+            let pin = c.hit(329.0, y - 9.0, 18.0, 18.0, ("clip-pin", widget_key)).on_hover_text(if clip.pinned { "取消固定" } else { "固定（清空时保留）" });
             paint::pin(c, 338.0, y, 9.0, if clip.pinned || pin.hovered() { theme::BLUE } else { theme::GRAY });
-            let delete = c.hit(350.0, y - 9.0, 17.0, 18.0, ("clip-delete", index)).on_hover_text("删除这条记录");
+            let delete = c.hit(350.0, y - 9.0, 17.0, 18.0, ("clip-delete", widget_key)).on_hover_text("删除这条记录");
             paint::close(c, 358.5, y, 2.4, theme::GRAY);
-            if delete.clicked() { action = Some((index, 2)); }
-            else if pin.clicked() { action = Some((index, 1)); }
-            else if r.clicked() { action = Some((index, 0)); }
+            if delete.clicked() { action = Some((key, Action::Delete)); }
+            else if pin.clicked() { action = Some((key, Action::Pin)); }
+            else if top.clicked() { action = Some((key, Action::Top)); }
+            else if r.clicked() { action = Some((key, Action::Copy)); }
         }
         match action {
-            Some((index, 0)) => {
-                #[cfg(windows)]
-                self.say(if crate::clipboard::copy_history(&items[index].text) { "已复制" } else { "复制失败，请重试" });
-                #[cfg(not(windows))]
-                _cmds.push(Cmd::Copy(items[index].text.clone()));
+            Some((key, Action::Copy)) => {
+                #[cfg(all(windows, not(test)))]
+                self.say(if crate::clipboard::copy_history(key) { "已复制" } else { "复制失败，请重试" });
+                #[cfg(any(not(windows), test))]
+                _cmds.push(Cmd::Copy(key.to_string()));
             }
-            Some((index, 1)) => {
-                if !self.clipboard.lock().toggle_pin(index) { self.say(format!("最多固定 {} 条", crate::clipboard::MAX_PINNED)); }
+            Some((key, Action::Top)) => {
+                let topped = self.clipboard.lock().toggle_top(key);
+                if let Some(topped) = topped {
+                    if topped { self.clip_first = 0; }
+                    c.ui.ctx().request_repaint();
+                }
             }
-            Some((index, _)) => { self.clipboard.lock().remove(index); }
+            Some((key, Action::Pin)) => {
+                let mut history = self.clipboard.lock();
+                let limit_reached = history.position(key).is_some_and(|index| !history.toggle_pin(index));
+                drop(history);
+                if limit_reached { self.say(format!("最多固定 {} 条", crate::clipboard::MAX_PINNED)); }
+            }
+            Some((key, Action::Delete)) => {
+                let mut history = self.clipboard.lock();
+                if let Some(index) = history.position(key) { history.remove(index); }
+            }
             None => {}
         }
     }
@@ -2766,8 +2828,9 @@ impl App {
         }
         // 今天未完成优先，已完成沉底；不在今天的重复待办变暗显示、不能勾选。
         let (done, total) = self.todos.progress(&env.today);
-        let order = self.todos.display_order(&env.today);
+        let mut order = self.todos.display_order(&env.today);
         let count = order.len();
+        if let Some(edited) = self.editing { order.retain(|&i| i != edited); }
         let pop = self.todo_pop.pos.abs().min(0.4);
         let hc = c.scaled(60.0, 50.0, 1.0 + pop * 0.25);
         let w = hc.text(42.0, 61.0, &format!("{done}"), size::HERO, W::Bold, if done > 0 && done == total { theme::GREEN } else { theme::WHITE }, H::Left);
@@ -2786,14 +2849,14 @@ impl App {
         c.fill(196.0, 31.0, 181.0, 93.0, 12.0, theme::CARD);
         let editing = self.adding || self.editing.is_some();
         if count == 0 && !editing {
+            self.todo_first = 0;
+            self.todo_scroll_max = 0;
             paint::checklist(c, 286.5, 64.0, 32.0, Color32::from_gray(150), Color32::from_rgb(52, 54, 58));
             c.text(286.5, 99.0, "今天还没有安排", size::SMALL, W::Regular, theme::GRAY, H::Center);
         } else {
-            let mut row = 0;
-            let row_y = |r: usize| 46.0 + r as f32 * 22.0;
             if editing {
                 // 输入行（文本框本身由 app::input_field 放置）
-                let y = row_y(0);
+                let y = 46.0;
                 c.fill(203.0, y - 10.0, 167.0, 20.0, 7.0, Color32::from_rgb(34, 34, 38));
                 c.stroke(203.0, y - 10.0, 167.0, 20.0, 7.0, 1.0, paint::alpha(theme::BLUE, 0.7));
                 if self.editing.is_some() {
@@ -2801,26 +2864,41 @@ impl App {
                 } else {
                     paint::plus(c, 212.0, y, 5.0, theme::BLUE, Color32::BLACK);
                 }
-                row = 1;
             }
             let ctx = c.ui.ctx().clone();
             let cap = if editing { 2 } else { 3 };
-            let mut shown = 0;
-            for &i in order.iter().skip(self.todo_first.min(count.saturating_sub(1))) {
-                if shown >= cap {
-                    break;
-                }
-                if Some(i) == self.editing {
-                    continue;
-                }
+            let mut top = if editing { 57.0 } else { 35.0 };
+            // 只测末页的候选项就能确定滚动终点，小列表直接复用这些排版。
+            let tail_start = order.len().saturating_sub(cap);
+            let tail: Vec<_> = order[tail_start..].iter().map(|&i| TodoRowText::new(c, &self.todos.items[i])).collect();
+            let overflow = tail_start > 0 || top + tail.iter().map(TodoRowText::height).sum::<f32>() > 123.0;
+            let bottom = if overflow || self.todo_choosing { 110.0 } else { 123.0 };
+            let mut remaining = bottom - top;
+            let fits = tail.iter().rev().take_while(|row| {
+                remaining -= row.height();
+                remaining >= 0.0
+            }).count();
+            self.todo_scroll_max = order.len() - fits;
+            self.todo_first = self.todo_first.min(self.todo_scroll_max);
+            for (index, &i) in order.iter().enumerate().skip(self.todo_first).take(cap) {
+                let measured;
+                let layout = if index >= tail_start {
+                    &tail[index - tail_start]
+                } else {
+                    measured = TodoRowText::new(c, &self.todos.items[i]);
+                    &measured
+                };
+                let height = layout.height();
+                if top + height > bottom { break; }
                 let item = self.todos.items[i].clone();
                 let today_item = item.scheduled_on(&env.today);
-                let y = row_y(row);
-                let r = c.hit(202.0, y - 10.0, 169.0, 20.0, ("todo", i, item.text.as_str()));
+                let y = top + 11.0;
+                let r = c.hit(202.0, top + 1.0, 169.0, height - 2.0, ("todo", i, item.text.as_str()));
                 let (h, _) = c.hover_t(&r);
                 if h > 0.01 {
-                    c.fill(202.0, y - 10.0, 169.0, 20.0, 7.0, Color32::from_white_alpha((12.0 * h) as u8));
+                    c.fill(202.0, top + 1.0, 169.0, height - 2.0, 7.0, Color32::from_white_alpha((12.0 * h) as u8));
                 }
+                top += height;
                 let checked = item.done_for(&env.today);
                 let ct = ctx.animate_bool_with_time(egui::Id::new(("todo-check", item.text.as_str())), checked, 0.28);
                 let rc = if today_item { c.clone() } else { c.faded(0.45) };
@@ -2831,24 +2909,23 @@ impl App {
                         paint::check(c, 212.0, y, 6.0, smoothstep(0.3, 1.0, ct), 1.4, Color32::BLACK);
                     }
                 }
-                // 每周重复：文字右侧小标签（周一三五 / 工作日 / 每天）。
-                let tag = crate::model::repeat_tag(item.repeat);
-                let tag_w = if tag.is_empty() { 0.0 } else { c.text_w(&tag, size::TINY, W::Regular) + 6.0 };
-                let text = c.fit(&item.text, size::BODY, W::Regular, 104.0 - tag_w);
                 let repeat_hint = if item.is_repeating() { format!("\n{}{}", crate::model::repeat_label(item.repeat), if today_item { "" } else { " · 今天不用做" }) } else { String::new() };
                 r.clone().on_hover_text(format!("{}{}{}",item.text,repeat_hint,item.reminder_text().map(|d|format!("\n提醒：{d}")).unwrap_or_default()));
                 let tcol = mix(Color32::from_gray(235), Color32::from_gray(110), ct);
-                let tw = rc.text(223.0, y + 3.8, &text, size::BODY, W::Regular, tcol, H::Left);
-                if !tag.is_empty() {
-                    rc.text(223.0 + tw + 5.0, y + 3.2, &tag, size::TINY, W::Regular, if today_item { theme::BLUE } else { theme::GRAY }, H::Left);
-                }
-                if ct > 0.0 {
-                    c.fill(223.0, y + 0.2, tw * smoothstep(0.2, 1.0, ct), 1.0, 0.5, Color32::from_gray(110));
+                for (line, text) in layout.lines.iter().enumerate() {
+                    let line_y = y + line as f32 * 12.0;
+                    let tw = rc.text(223.0, line_y + 3.8, text, size::BODY, W::Regular, tcol, H::Left);
+                    if line == 0 && !layout.tag.is_empty() {
+                        rc.text(223.0 + tw + 5.0, y + 3.2, &layout.tag, size::TINY, W::Regular, if today_item { theme::BLUE } else { theme::GRAY }, H::Left);
+                    }
+                    if ct > 0.0 {
+                        c.fill(223.0, line_y + 0.2, tw * smoothstep(0.2, 1.0, ct), 1.0, 0.5, Color32::from_gray(110));
+                    }
                 }
                 if self.todo_choosing{
                     c.text(366.0,y+3.8,"修改",size::TINY,W::Regular,theme::BLUE,H::Right);
                     if r.clicked(){self.todo_choosing=false;self.editing=Some(i);self.adding=false;self.buf=item.text.clone();self.todo_input_focused=false;break;}
-                    row+=1;shown+=1;continue;
+                    continue;
                 }
                 let delete=c.hit(353.0,y-9.0,17.0,18.0,("todo-delete",i)).on_hover_text("删除待办").clicked();
                 paint::close(c,361.5,y,2.4,theme::GRAY);
@@ -2867,7 +2944,7 @@ impl App {
                 if delete {
                     self.todos.items.remove(i);
                     if let Some(index)=self.editing.as_mut(){if i<*index{*index-=1;}}
-                    self.todos.save();self.todo_first=self.todo_first.min(self.todos.items.len().saturating_sub(3));break;
+                    self.todos.save();break;
                 }
                 if r.clicked() && !edit_this && !reminder_clicked && !today_item {
                     self.say(format!("{}的待办，今天不用做", crate::model::repeat_label(item.repeat)));
@@ -2880,13 +2957,10 @@ impl App {
                         self.pet.react(crate::extras::PetState::Happy);
                     }
                 }
-                row += 1;
-                shown += 1;
             }
-            let rest = count.saturating_sub(shown + self.editing.map(|_|1).unwrap_or(0));
             if self.todo_choosing{
-                c.text(370.0,120.0,if rest>0{"点选修改 · 滚轮查看"}else{"点击要修改的事项"},size::TINY,W::Regular,theme::GRAY,H::Right);
-            }else if rest > 0 {
+                c.text(370.0,120.0,if self.todo_scroll_max>0{"点选修改 · 滚轮查看"}else{"点击要修改的事项"},size::TINY,W::Regular,theme::GRAY,H::Right);
+            }else if overflow {
                 c.text(370.0, 120.0, &format!("共 {count} 项 · 滚轮查看"), size::TINY, W::Regular, theme::DIM, H::Right);
             }
         }
@@ -4382,22 +4456,29 @@ impl App {
         c.seg((38.0, 53.0), (381.0, 53.0), 0.6, Color32::from_white_alpha(24));
 
         if let Some((index, act)) = clicked_action {
+            let key_txt = items.get(index).map(|c| c.text.clone());
             match act {
                 0 => {
-                    let text = self.clipboard.lock().items.get(index).map(|c| c.text.clone());
-                    if let Some(text) = text {
+                    if let Some(text) = key_txt {
                         crate::clipboard::paste_clip_to_active_window(c.ui.ctx(), &text, auto_p);
                         self.clip_first = 0;
                         self.apply_clipboard_post_paste_mode(auto_p, false);
                     }
                 }
                 1 => {
-                    if !self.clipboard.lock().toggle_pin(index) {
+                    let limit = key_txt.is_some_and(|k| {
+                        let mut h = self.clipboard.lock();
+                        h.position(&k).is_some_and(|p| !h.toggle_pin(p))
+                    });
+                    if limit {
                         self.say(format!("最多收藏 {} 条", crate::clipboard::MAX_PINNED));
                     }
                 }
                 _ => {
-                    self.clipboard.lock().remove(index);
+                    if let Some(k) = key_txt {
+                        let mut h = self.clipboard.lock();
+                        if let Some(p) = h.position(&k) { h.remove(p); }
+                    }
                 }
             }
         }
@@ -4712,19 +4793,20 @@ impl App {
                 }
             });
 
-        if let Some((index, kind, key_txt)) = action {
+        if let Some((_index, kind, key_txt)) = action {
             match kind {
                 0 => {
-                    let text = self.clipboard.lock().items.get(index).map(|c| c.text.clone());
-                    if let Some(text) = text {
-                        let auto_p = crate::auralsle_ai_status::config::get().clipboard_auto_paste;
-                        crate::clipboard::paste_clip_to_active_window(c.ui.ctx(), &text, auto_p);
-                        self.clip_first = 0;
-                        self.apply_clipboard_post_paste_mode(auto_p, true);
-                    }
+                    let auto_p = crate::auralsle_ai_status::config::get().clipboard_auto_paste;
+                    crate::clipboard::paste_clip_to_active_window(c.ui.ctx(), &key_txt, auto_p);
+                    self.clip_first = 0;
+                    self.apply_clipboard_post_paste_mode(auto_p, true);
                 }
                 1 => {
-                    if !self.clipboard.lock().toggle_pin(index) {
+                    let limit = {
+                        let mut h = self.clipboard.lock();
+                        h.position(&key_txt).is_some_and(|p| !h.toggle_pin(p))
+                    };
+                    if limit {
                         self.say(format!("最多收藏 {} 条", crate::clipboard::MAX_PINNED));
                     }
                 }
@@ -4742,7 +4824,8 @@ impl App {
                     });
                 }
                 _ => {
-                    self.clipboard.lock().remove(index);
+                    let mut h = self.clipboard.lock();
+                    if let Some(p) = h.position(&key_txt) { h.remove(p); }
                 }
             }
         }

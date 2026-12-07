@@ -292,17 +292,22 @@ pub fn draw_label_input_chrome_ex(
         Color32::from_rgb(23, 24, 26)
     };
     let ink_rest = if dark {
-        Color32::from_rgba_unmultiplied(242, 243, 246, 82)
+        Color32::from_rgba_unmultiplied(242, 243, 246, 46)
     } else {
-        Color32::from_rgba_unmultiplied(23, 24, 26, 82)
+        Color32::from_rgba_unmultiplied(23, 24, 26, 68)
     };
     let focus_stroke_col = accent_opt.unwrap_or(ink_full);
     let stroke_col = paint::mix(ink_rest, focus_stroke_col, st.focus_t);
     let stroke_w = 1.0 + 0.5 * st.focus_t;
     let stroke = Stroke::new(stroke_w, stroke_col);
 
-    // 上浮标签可能超越 box_rect.top() 半个字高，扩展绘制裁剪顶缘避免被截断
-    let expanded_clip = painter.clip_rect().expand2(Vec2::new(2.0, 9.0));
+    // 紧凑行内输入框（高度 <= 28px）顶部无富余空间，不向上溢出描边，直接做盒内渐隐占位符
+    let compact_inline = box_rect.height() <= 28.0;
+    let expanded_clip = if compact_inline {
+        painter.clip_rect().expand2(Vec2::new(2.0, 2.0))
+    } else {
+        painter.clip_rect().expand2(Vec2::new(2.0, 9.0))
+    };
     let p = painter.with_clip_rect(expanded_clip);
 
     let trim_label: String = label.trim().chars().take(24).collect();
@@ -318,14 +323,22 @@ pub fn draw_label_input_chrome_ex(
     let lx_rest = (r * 0.5 + 8.0)
         .max(leading_pad.max(0.0))
         .clamp(10.0, (box_rect.width() * 0.45).max(10.0));
-    let lx = lx_rest + (lx_up - lx_rest) * eased_up;
-    let scale_now = 1.0 + (0.78 - 1.0) * eased_up;
+    let lx = if compact_inline {
+        lx_rest
+    } else {
+        lx_rest + (lx_up - lx_rest) * eased_up
+    };
+    let scale_now = if compact_inline {
+        1.0
+    } else {
+        1.0 + (0.78 - 1.0) * eased_up
+    };
     let max_lw = (box_rect.width() - lx_up - 12.0).max(18.0);
     let lw_lifted = (full_galley.size().x * 0.78).min(max_lw);
     let x0 = (box_rect.left() + lx_up - 4.0).max(box_rect.left() + r * 0.65);
     let x1 = (box_rect.left() + lx_up + lw_lifted + 4.0).min(box_rect.right() - r * 0.65);
 
-    if x1 > x0 + 6.0 {
+    if !compact_inline && x1 > x0 + 6.0 {
         let (outline, gap_l, gap_r) = label_input_outline_paths(box_rect, r, x0, x1, eased_up);
         p.add(egui::Shape::line(outline, stroke));
         if let Some(gl) = gap_l {
@@ -348,17 +361,38 @@ pub fn draw_label_input_chrome_ex(
     } else {
         Color32::from_gray(86)
     };
-    let lbl_col = paint::mix(
-        paint::mix(lbl_idle, lbl_up, eased_up),
-        focus_stroke_col,
-        st.focus_t,
-    );
+    let mut lbl_col = if compact_inline {
+        lbl_idle
+    } else {
+        paint::mix(
+            paint::mix(lbl_idle, lbl_up, eased_up),
+            focus_stroke_col,
+            st.focus_t,
+        )
+    };
+    if compact_inline {
+        let vis = (1.0 - eased_up).clamp(0.0, 1.0);
+        if vis <= 0.01 {
+            ctx.data_mut(|d| d.insert_temp(state_id, st));
+            return;
+        }
+        lbl_col = Color32::from_rgba_unmultiplied(
+            lbl_col.r(),
+            lbl_col.g(),
+            lbl_col.b(),
+            (lbl_col.a() as f32 * vis).round().clamp(0.0, 255.0) as u8,
+        );
+    }
 
     let y_mid = box_rect.center().y;
     let y_top = box_rect.top();
-    let label_y = y_mid + (y_top - y_mid) * eased_up;
+    let label_y = if compact_inline {
+        y_mid
+    } else {
+        y_mid + (y_top - y_mid) * eased_up
+    };
     let cur_font = FontId::proportional(font_size * scale_now);
-    let hop_elapsed = if !instant && st.hop_start > 0.0 {
+    let hop_elapsed = if !instant && st.hop_start > 0.0 && !compact_inline {
         (now - st.hop_start) as f32
     } else {
         99.0
@@ -465,6 +499,44 @@ pub fn liq_toggle_sized(ui: &mut egui::Ui, value: &mut bool, track_w: f32, track
         |_, _, _, _, _| {},
     );
     changed
+}
+
+/// 指定 egui `Id` 与无障碍标签的自定义尺寸 Bencho `LiqToggle`。
+pub fn liq_toggle_sized_with_id(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    track_w: f32,
+    track_h: f32,
+    id: egui::Id,
+    label: &str,
+) -> bool {
+    let enabled = ui.is_enabled();
+    let (_, rect) = ui.allocate_space(egui::vec2(track_w, track_h));
+    let mut response = ui.interact(rect, id, Sense::click_and_drag());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *value, label)
+    });
+    if enabled {
+        response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    if !label.is_empty() {
+        response = response.on_hover_text(label);
+    }
+    let ctx = ui.ctx().clone();
+    let dark = ctx.style().visuals.dark_mode;
+    drive_and_paint_liq_toggle(
+        &ctx,
+        ui.painter(),
+        rect,
+        id.with("bencho-liq-toggle"),
+        value,
+        &response,
+        enabled,
+        dark,
+        1.0,
+        None,
+        |_, _, _, _, _| {},
+    )
 }
 
 /// 岛内 `Card` 上的 Bencho `LiqToggle`（如健康时段「午休不提醒」开关）。

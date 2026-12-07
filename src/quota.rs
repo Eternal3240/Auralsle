@@ -42,6 +42,14 @@ pub enum Provider { #[default] Codex, Claude, Kimi, GrokBot, Gemini, Antigravity
 impl Provider {
     pub const ALL: [Self; 19] = [Self::Codex, Self::Claude, Self::Kimi, Self::GrokBot, Self::Gemini, Self::Antigravity, Self::ZCode, Self::WorkBuddy, Self::DeepSeek, Self::OpenCodeGo, Self::MiniMax, Self::Glm, Self::NewApi, Self::OneApi, Self::Sub2Api, Self::Kiro, Self::Doubao, Self::RelayGeneral, Self::RelayCustom];
     pub fn name(self) -> &'static str { match self {Self::Codex=>"Codex",Self::Claude=>"Claude",Self::Kimi=>"Kimi",Self::GrokBot=>"Grok Bot",Self::Gemini=>"Gemini",Self::Antigravity=>"Antigravity",Self::ZCode=>"ZCode",Self::WorkBuddy=>"WorkBuddy",Self::DeepSeek=>"DeepSeek",Self::OpenCodeGo=>"OpenCode Go",Self::MiniMax=>"MiniMax",Self::Glm=>"GLM",Self::NewApi=>"New API",Self::OneApi=>"One API",Self::Sub2Api=>"Sub2API",Self::Kiro=>"Kiro",Self::Doubao=>"豆包",Self::RelayGeneral=>"通用余额",Self::RelayCustom=>"自定义查询"} }
+    pub(crate) fn display_name(self) -> &'static str {
+        match self {
+            Self::Doubao => crate::tr!("豆包", "Doubao"),
+            Self::RelayGeneral => crate::tr!("通用余额", "General balance"),
+            Self::RelayCustom => crate::tr!("自定义查询", "Custom query"),
+            _ => self.name(),
+        }
+    }
     pub fn api_key(self)->bool{matches!(self,Self::OpenCodeGo|Self::MiniMax|Self::Glm)||self.relay()}
     pub fn relay(self)->bool{matches!(self,Self::NewApi|Self::OneApi|Self::Sub2Api|Self::RelayGeneral|Self::RelayCustom)}
     pub fn balance(self)->bool{matches!(self,Self::WorkBuddy|Self::DeepSeek)||self.relay()}
@@ -68,10 +76,11 @@ pub(crate) enum RelayIcon {
     Link,
     Arrows,
     Box,
+    Blossom,
 }
 impl RelayIcon {
-    pub(crate) const ALL: [Self; 7] = [
-        Self::Key, Self::Layers, Self::Plane, Self::Bolt, Self::Link, Self::Arrows, Self::Box,
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Key, Self::Layers, Self::Plane, Self::Bolt, Self::Link, Self::Arrows, Self::Box, Self::Blossom,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -83,6 +92,7 @@ impl RelayIcon {
             Self::Link => "link",
             Self::Arrows => "arrows",
             Self::Box => "box",
+            Self::Blossom => "blossom",
         }
     }
 
@@ -95,6 +105,7 @@ impl RelayIcon {
             Self::Link => "连接",
             Self::Arrows => "双向箭头",
             Self::Box => "方盒",
+            Self::Blossom => "樱花",
         }
     }
 }

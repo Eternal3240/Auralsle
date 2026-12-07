@@ -1,21 +1,63 @@
-param([Parameter(Mandatory=$true)][string]$WorkPath, [Parameter(Mandatory=$true)][string]$TargetExe, [int]$ParentProcessId)
+﻿param([Parameter(Mandatory=$true)][string]$WorkPath, [Parameter(Mandatory=$true)][string]$TargetExe, [int]$ParentProcessId, [switch]$NoRestart)
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
+$cacheAlias = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Auralsle\Updates')).TrimEnd('\')
 $workRoot = [IO.Path]::GetFullPath($WorkPath).TrimEnd('\')
 $target = [IO.Path]::GetFullPath($TargetExe)
 $targetDir = Split-Path $target -Parent
-$stagedInWork = Join-Path $workRoot 'staged.exe'
-$backup = Join-Path $workRoot 'previous.exe'
-$errFile = Join-Path $workRoot 'error.txt'
+$stagedInWork = $null
+$workChecked = $false
 $replaced = $false
 $exited = $false
 
-function Write-UpdateError([string]$msg) {
-    try {
-        if (Test-Path -LiteralPath $workRoot -PathType Container) {
-            [IO.File]::WriteAllText($errFile, $msg, [Text.UTF8Encoding]::new($false))
+function Test-LinkedPath([string]$PathToCheck) {
+    $ancestor = [IO.Path]::GetFullPath($PathToCheck)
+    while ($ancestor) {
+        if ((Test-Path -LiteralPath $ancestor) -and ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $true }
+        $ancestor = Split-Path $ancestor -Parent
+    }
+    return $false
+}
+
+function Assert-PlainPath([string]$PathToCheck) {
+    if (Test-LinkedPath $PathToCheck) { throw '更新目录不能包含目录链接。' }
+}
+
+function Resolve-UpdateRoot([string]$Directory) {
+    $path = [IO.Path]::GetFullPath($Directory)
+    if ($path.Length -gt [IO.Path]::GetPathRoot($path).Length) { $path = $path.TrimEnd('\') }
+    if (-not (Test-LinkedPath $path)) { return $path }
+    # Windows PowerShell 5.1 的 Resolve-Path 不会展开父目录联接，按目录句柄取得最终路径。
+    if (-not ('AuralsleUpdatePath' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class AuralsleUpdatePath {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security,
+        uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder name, uint size, uint flags);
+    public static string Directory(string path) {
+        using (var file = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (file.IsInvalid) throw new Win32Exception();
+            var name = new StringBuilder(32768);
+            uint size = GetFinalPathNameByHandle(file, name, (uint)name.Capacity, 0);
+            if (size == 0) throw new Win32Exception();
+            if (size >= name.Capacity) throw new System.IO.PathTooLongException();
+            string result = name.ToString();
+            if (result.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + result.Substring(8);
+            if (result.StartsWith(@"\\?\", StringComparison.Ordinal) && result.Length > 5 && result[5] == ':') return result.Substring(4);
+            return result;
         }
-    } catch { }
+    }
+}
+'@
+    }
+    return [AuralsleUpdatePath]::Directory($path)
 }
 
 function Test-DirWritable([string]$dir) {
@@ -30,8 +72,20 @@ function Test-DirWritable([string]$dir) {
 }
 
 try {
+    if (-not $workRoot.StartsWith($cacheAlias + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '更新缓存目录无效。' }
+    # 仅解析系统配置根和当前程序所在目录；专用缓存内的目录与目标文件继续逐项检查。
+    $cacheRoot = Join-Path (Resolve-UpdateRoot $env:LOCALAPPDATA) 'Auralsle\Updates'
+    $workRoot = Join-Path $cacheRoot $workRoot.Substring($cacheAlias.Length + 1)
+    Assert-PlainPath $workRoot
+    $workChecked = $true
     if (-not (Test-Path -LiteralPath $workRoot -PathType Container)) { throw '更新缓存目录不存在。' }
+    $targetDir = Resolve-UpdateRoot $targetDir
+    $target = Join-Path $targetDir ([IO.Path]::GetFileName($target))
+    Assert-PlainPath $target
     if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { throw "找不到当前程序：$target" }
+
+    $stagedInWork = Join-Path $workRoot 'staged.exe'
+    $backup = Join-Path $workRoot 'previous.exe'
 
     $version = (Get-Content -LiteralPath (Join-Path $workRoot 'version.txt') -Raw).Trim()
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "更新版本号无效：$version" }
@@ -130,6 +184,7 @@ throw '无法覆盖受保护目录中的主程序文件。'
         }
         $replaced = $true
     } else {
+        # 缓存可能启用 EFS；先复制备份再覆盖目标，避免跨加密边界移动旧程序。
         [IO.File]::Copy($target, $backup, $true)
         $copied = $false
         $lastErr = ''
@@ -146,15 +201,18 @@ throw '无法覆盖受保护目录中的主程序文件。'
         $replaced = $true
     }
 
-    Start-Process -FilePath $target -WorkingDirectory $targetDir -WindowStyle Hidden
+    if (-not $NoRestart) { Start-Process -FilePath $target -WorkingDirectory $targetDir -WindowStyle Hidden }
 
     foreach ($key in @(
         'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AuraIsle',
         'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Auralsle'
     )) {
         $registered = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
-        if ($registered -and $registered.InstallLocation -and [string]::Equals($registered.InstallLocation.TrimEnd('\'), $targetDir, [StringComparison]::OrdinalIgnoreCase)) {
+        $registeredDir = $null
+        if ($registered -and $registered.InstallLocation) { try { $registeredDir = Resolve-UpdateRoot $registered.InstallLocation } catch { } }
+        if ($registeredDir -and [string]::Equals($registeredDir, $targetDir, [StringComparison]::OrdinalIgnoreCase)) {
             Set-ItemProperty -LiteralPath $key -Name DisplayVersion -Value $version -ErrorAction SilentlyContinue
+            # 只统计灵屿 AuraIsle 自己的文件，不把共享目录里的其他软件算进来。
             $own = @('AuraIsle.exe','auralsle.exe','Uninstall.exe','LICENSE','THIRD_PARTY_NOTICES.txt') | ForEach-Object { Join-Path $targetDir $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
             $sizeKb = [int][Math]::Ceiling((($own | ForEach-Object { (Get-Item -LiteralPath $_).Length }) | Measure-Object -Sum).Sum / 1KB)
             if ($sizeKb -gt 0) { Set-ItemProperty -LiteralPath $key -Name EstimatedSize -Value $sizeKb -Type DWord -ErrorAction SilentlyContinue }
@@ -167,11 +225,22 @@ throw '无法覆盖受保护目录中的主程序文件。'
     if ($replaced -and (Test-Path -LiteralPath $backup)) {
         try { [IO.File]::Copy($backup, $target, $true) } catch { }
     }
-    if (Test-Path -LiteralPath $stagedInWork) {
+    if ($stagedInWork -and (Test-Path -LiteralPath $stagedInWork)) {
         Remove-Item -LiteralPath $stagedInWork -Force -ErrorAction SilentlyContinue
     }
-    if (-not $exited) {
-        Write-UpdateError $message
+    if (-not $exited -or $NoRestart) {
+        if ($workChecked) {
+            $errorPath = Join-Path $workRoot 'error.txt'
+            Assert-PlainPath $errorPath
+            [IO.File]::WriteAllText($errorPath, $message, [Text.UTF8Encoding]::new($false))
+            if ($NoRestart) {
+                try {
+                    $archive = Join-Path $workRoot 'update.zip'
+                    Assert-PlainPath $archive
+                    Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
+                } catch { }
+            }
+        }
         exit 1
     }
     if ($exited) {

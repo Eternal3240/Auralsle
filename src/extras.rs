@@ -98,6 +98,23 @@ impl Alert {
     }
     pub(crate) fn is_hud(&self)->bool {self.source==AlertSource::Internal && matches!(self.title.as_str(),"系统音量"|"大写锁定"|"键盘输入语言"|"网络连接"|"电源已连接"|"已切换电池供电"|"蓝牙设备")}
 }
+fn reminder_module(title: &str) -> Option<usize> {
+    use crate::app::*;
+    match title {
+        "灵屿已暂停音乐功能" | "岛仔已暂停音乐功能" => Some(MUSIC_PAGE),
+        "专注计时" => Some(FOCUS_PAGE),
+        "喝水时间到了" | SIT_TITLE | "今日饮水目标达成" => Some(WATER_PAGE),
+        "待办到时间了" => Some(TODO_PAGE),
+        "新邮件" => Some(MAIL_PAGE),
+        "会议提醒" => Some(CALENDAR_PAGE),
+        _ => None,
+    }
+}
+
+fn mail_invitation(title: &str, body: &str) -> bool {
+    title == "会议提醒" && body.ends_with(" · 邮件邀请")
+}
+
 fn bluetooth_notice_content(body:&str)->(&str,&str,Option<u8>){
     if let Some(name)=body.strip_suffix(" · 已断开") {return (name,"已断开",None);}
     if body=="已断开连接" {return ("蓝牙设备","已断开",None);}
@@ -245,9 +262,9 @@ fn notice_icon(c:&Card,x:f32,y:f32,a:&Alert) {
         },
         "大写锁定"=>{
             let ink=if a.body=="已开启"{theme::GREEN}else{theme::GRAY};
-            c.poly(&[(x-8.0,y-1.0),(x,y-9.0),(x+8.0,y-1.0)],ink);
-            c.fill(x-3.0,y-1.5,6.0,6.5,0.5,ink);
-            c.fill(x-4.0,y+7.0,8.0,2.0,0.8,ink);
+            const SVG:&str=concat!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="white" d=""#,include_str!("../assets/settings-icons/caps-lock.path"),r#""/></svg>"#);
+            let icon=egui::ImageSource::Bytes{uri:"bytes://caps-lock.svg".into(),bytes:SVG.as_bytes().into()};
+            paint_icon(c,icon,x-12.0,y-12.0,24.0,ink);
         },
         "键盘输入语言"=>{
             c.stroke(x-10.0,y-8.5,20.0,17.0,4.0,1.2,theme::GRAY);
@@ -301,7 +318,7 @@ fn notice_icon(c:&Card,x:f32,y:f32,a:&Alert) {
 
 impl App {
     pub(crate) fn health_badges(&self)->Vec<HealthReminder> {
-        if self.fullscreen_hidden || !self.module_on(crate::app::WATER_PAGE){return Vec::new();}
+        if !self.settings.notifications || self.fullscreen_hidden || !self.module_on(crate::app::WATER_PAGE){return Vec::new();}
         HealthReminder::ALL.into_iter().filter(|kind|self.health_pending[*kind as usize]
             && (match kind {HealthReminder::Water=>self.water.remind,HealthReminder::Sit=>self.settings.sit_remind})
             && (self.open || !self.notice.as_ref().is_some_and(|a|a.health()==Some(*kind)))).collect()
@@ -399,7 +416,7 @@ impl App {
     ) {
         let title = title.into();
         if let Some(kind)=HealthReminder::ALL.into_iter().find(|kind|title==kind.title()) {
-            if self.health_pending[kind as usize]{return;}
+            if !self.settings.notifications || self.health_pending[kind as usize]{return;}
             self.health_pending[kind as usize]=true;
             crate::model::save_health_pending(self.health_pending);
         }
@@ -788,6 +805,24 @@ impl App {
                 self.alerts.pop_front();
             }
         }
+    }
+    /// 清除模块尚在显示、排队或等待交给系统的提醒。跳转页码可能与其他提醒共用。
+    pub(crate) fn clear_module_reminders(&mut self, page: usize) {
+        let belongs = |title: &str, body: &str| {
+            reminder_module(title) == Some(page)
+                || page == crate::app::MAIL_PAGE && mail_invitation(title, body)
+        };
+        let matches = |a: &Alert| {
+            matches!(a.source, AlertSource::Internal | AlertSource::MailCode(..)) && belongs(&a.title, &a.body)
+        };
+        self.alerts.retain(|a| !matches(a));
+        if self.notice.as_ref().is_some_and(matches) {
+            self.notice = None;
+        }
+        if self.hud_notice.as_ref().is_some_and(matches) {
+            self.hud_notice = None;
+        }
+        self.pending.retain(|cmd| !matches!(cmd, Cmd::Notify(title, body, _) if belongs(title, body)));
     }
     /// 该来源的所有账号都已查看。
     pub fn viewed_messenger(&mut self,source:crate::app::Messenger){
@@ -2367,6 +2402,7 @@ impl App {
                     }
                     if is_focus {
                         self.notice=None;self.notification_bell_until=0.0;
+                        self.pomo.completion_pending=false;
                         self.pomo.running=true;
                     } else if a.page == 5 {
                         let matched_mail = if !cfg!(test) && a.title == "新邮件" {
@@ -2394,7 +2430,7 @@ impl App {
                         if a.page==4 {
                             let order=self.todos.display_order(&self.today);
                             if let Some(index)=order.iter().position(|&i|self.todos.items[i].text==a.body && !self.todos.items[i].done_for(&self.today)){
-                                self.todo_first=index.min(order.len().saturating_sub(3));
+                                self.todo_first=index;
                             }
                         }
                     } else {
@@ -3246,7 +3282,7 @@ pub(crate) fn settings_apply_style(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
     ui.style_mut().text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
     ui.visuals_mut().override_text_color = Some(settings_color(ctx, Color32::WHITE, Color32::from_rgb(30, 34, 41)));
-    ui.visuals_mut().extreme_bg_color = settings_color(ctx, Color32::from_rgb(25, 25, 28), Color32::from_rgb(244, 246, 249));
+    ui.visuals_mut().extreme_bg_color = settings_color(ctx, Color32::from_rgb(0x23, 0x23, 0x25), Color32::WHITE);
     let fill = settings_color(ctx, Color32::from_rgb(50, 50, 54), Color32::from_rgb(228, 231, 236));
     let hover = settings_color(ctx, Color32::from_rgb(65, 65, 71), Color32::from_rgb(216, 222, 231));
     ui.visuals_mut().widgets.inactive.bg_fill = fill;
@@ -5755,7 +5791,7 @@ const SETTINGS_SEARCH_ENTRIES: &[(&str, &str, usize, Option<usize>, &str)] = &[
     ("开机启动", "登录 Windows 时自动打开灵屿 AuraIsle", 0, Some(0), "常规 · 启动与性能"),
     ("设置主题 跟随系统 浅色 深色", "明暗配色主题", 0, Some(0), "常规 · 启动与性能"),
     ("Direct3D 12 兼容渲染 硬件渲染后端", "GPU 图形加速接口与显卡驱动详情", 0, Some(0), "常规 · 启动与性能"),
-    ("全屏时隐藏 截图 录屏 硬件渲染 Direct3D 12", "全屏隐藏与截图隐私保护", 0, Some(0), "常规 · 启动与性能"),
+    ("全屏时隐藏 游戏全屏防误触 截图 录屏 系统托盘 隐藏图标 鼠标穿透 快捷键 硬件渲染 Direct3D 12", "全屏隐藏、防误触、托盘图标与截图隐私保护", 0, Some(0), "常规 · 启动与性能"),
     ("岛体风格 外观 经典 毛玻璃 悬浮云 液态玻璃", "主岛与设备卡片皮肤材质、模糊", 0, Some(1), "常规 · 岛体外观"),
     ("岛体形状 胶囊 灵动岛 圆角 大小 缩放", "外观配色、流光边框、圆角半径", 0, Some(1), "常规 · 岛体外观"),
     ("屏幕位置 水平偏移 多显示器 避开顶栏 灵屿置顶 临时避让 双击", "停靠位置、防烧屏位移与临时避让", 0, Some(2), "常规 · 显示与停靠"),
@@ -6202,7 +6238,7 @@ impl App {
             let prev_dark = ctx.data(|d| d.get_temp::<bool>(theme_cache_id));
             if opening || focus_requested || prev_dark != Some(dark) {
                 ctx.data_mut(|d| d.insert_temp(theme_cache_id, dark));
-                ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if dark{egui::SystemTheme::Dark}else{egui::SystemTheme::Light}));
+                self.window_layout().apply_theme(ctx, dark);
             }
             if self.settings.settings_theme==crate::settings_theme::SettingsTheme::System {
                 ctx.request_repaint_after(std::time::Duration::from_secs(1));
@@ -6668,12 +6704,12 @@ impl App {
                             ctx.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_sysmon_subtab"), 1usize));
                         }
                         let mut drawn_groups = std::collections::HashSet::new();
-                        let draw_builtin_group = |ui: &mut egui::Ui, name: &str, start: usize, end: usize, drawn: &mut std::collections::HashSet<usize>, cur_tab: &mut usize, cur_plugin: &mut Option<String>| {
+                        let draw_builtin_group = |ui: &mut egui::Ui, name: &str, start: usize, end: usize, drawn: &mut std::collections::HashSet<usize>, cur_tab: &mut usize, cur_plugin: &mut Option<String>| -> Option<egui::Response> {
                             if start == 15 || !drawn.insert(start) {
-                                return;
+                                return None;
                             }
                             if !self.settings_group_visible(start, end) {
-                                return;
+                                return None;
                             }
                             if !is_compact && text_alpha > 0.05 {
                                 if let Some((sec, _)) = SETTINGS_SECTIONS.iter().find(|(_, first)| *first == name) {
@@ -6822,6 +6858,7 @@ impl App {
                                     text_col.gamma_multiply(text_alpha),
                                 );
                             }
+                            Some(response)
                         };
                         let mut next_tab = self.settings_tab;
                         #[cfg(feature="sdk-js")]
@@ -6961,8 +6998,20 @@ impl App {
                                 }
                             }
                         }
+                        let mut plugins_tab_resp: Option<egui::Response> = None;
                         for (name, start, end) in SETTINGS_GROUPS {
-                            draw_builtin_group(ui, name, start, end, &mut drawn_groups, &mut next_tab, &mut next_plugin);
+                            if let Some(resp) = draw_builtin_group(ui, name, start, end, &mut drawn_groups, &mut next_tab, &mut next_plugin) {
+                                if start == SETTINGS_TAB_PLUGINS {
+                                    plugins_tab_resp = Some(resp);
+                                }
+                            }
+                        }
+                        #[cfg(all(windows, feature="sdk-js"))]
+                        if let Some(resp) = plugins_tab_resp.as_ref() {
+                            if self.plugins.sidebar_market_listings(ui, resp) {
+                                next_tab = SETTINGS_TAB_PLUGINS;
+                                next_plugin = None;
+                            }
                         }
                         if let Some((pill_left, target_rel_y, pill_col)) = side_target_pill.get() {
                             let anim_y = if cfg!(test) {
@@ -7039,7 +7088,7 @@ impl App {
                 ui.spacing_mut().scroll.bar_corner_radius = Some(egui::CornerRadius::same(3));
                 ui.style_mut().text_styles.insert(egui::TextStyle::Small,egui::FontId::proportional(12.0));
                 ui.visuals_mut().override_text_color=Some(settings_color(ctx,Color32::WHITE,Color32::from_rgb(30,34,41)));
-                ui.visuals_mut().extreme_bg_color=skin_theme.bg_side;
+                ui.visuals_mut().extreme_bg_color=settings_color(ctx, Color32::from_rgb(0x23, 0x23, 0x25), Color32::WHITE);
                 ui.visuals_mut().widgets.inactive.bg_fill=skin_theme.bg_ctrl;
                 ui.visuals_mut().widgets.hovered.bg_fill=settings_color(ctx,Color32::from_rgb(63,63,70),Color32::from_rgb(212,218,228));
                 // 统一按钮：高度 28、圆角 7、内边距 12×5，无描边；默认按钮也套用这套样式。
@@ -8804,6 +8853,7 @@ impl App {
                                 }
                             });
                         }
+                        #[cfg(feature="sdk-js")] self.plugins.settings(ui, "pages", true);
                         settings_label(ui,"展开态功能页面");
                         settings_card(ui,|ui|{
                             let descriptions=["音乐播放控制、封面流光与同步歌词","番茄钟专注与休息计时","每日饮水进度记录与定时提醒",if cfg!(test) { "临时文件收纳架与历史剪贴板" } else { "临时文件拖放收纳架" },"待办任务清单与到期提醒","邮箱新邮件摘要与验证码一键复制","AI 服务剩余额度与多账号切换","月历视图、课程表与工作日程","AI 助手实时工作阶段与完成提醒","硬件性能、电源、时间与课表定制组件"];
@@ -9408,6 +9458,8 @@ impl App {
                         settings_card(ui, |ui| {
                             setting_row(ui, "全屏时隐藏", "游戏、视频或演示全屏时自动隐藏", &mut self.settings.hide_fullscreen);
                             twinkle_card_break(ui);
+                            setting_row(ui, "游戏全屏防误触", "识别到同屏全屏游戏时收起灵屿，鼠标经过也不会展开", &mut self.settings.fullscreen_game_guard);
+                            twinkle_card_break(ui);
                             #[cfg(windows)]
                             let supported = crate::native::Window::capture_exclusion_supported();
                             #[cfg(not(windows))]
@@ -9439,6 +9491,35 @@ impl App {
                                 );
                             }
                         });
+                        #[cfg(windows)]
+                        {
+                            settings_label(ui, crate::tr!("系统托盘", "System tray"));
+                            settings_card(ui, |ui| {
+                                let before = self.settings.show_tray_shortcut;
+                                setting_row(ui, crate::tr!("在岛上显示托盘按钮", "Show tray button on the island"),
+                                    "", &mut self.settings.show_tray_shortcut);
+                                if self.settings.show_tray_shortcut != before {
+                                    ctx.request_repaint_of(egui::ViewportId::ROOT);
+                                }
+                                twinkle_card_break(ui);
+                                crate::settings_window::hidden_icons_action(ui);
+                            });
+                            settings_card(ui, |ui| {
+                                setting_row(ui, crate::tr!("鼠标穿透", "Mouse click-through"),
+                                    crate::tr!("开启后，按住下方快捷键再点击，可操作灵屿下方的应用。", "Enable to hold the key below and click through to the app behind AuraIsle."),
+                                    &mut self.mouse_passthrough_enabled);
+                                twinkle_card_break(ui);
+                                let key = &mut self.settings.mouse_passthrough_key;
+                                settings_control_row_right(ui, crate::tr!("鼠标穿透快捷键", "Click-through key"), |ui| {
+                                    egui::ComboBox::from_id_salt("mouse-passthrough-key").width(100.0)
+                                        .selected_text(key.name()).show_ui(ui, |ui| {
+                                            for &(name, choice) in crate::model::MousePassthroughKey::CHOICES {
+                                                ui.selectable_value(key, choice, name);
+                                            }
+                                        });
+                                });
+                            });
+                        }
 
                         } else if gen_tab == 1 {
                         // ── Section 2: 岛体外观（每项独立一张 `.settings-option-elem` 卡片，间距 6px）──
@@ -11457,7 +11538,7 @@ impl App {
                         settings_label(ui,"连接账号");
                         settings_card(ui,|ui|{
                             ui.scope(|ui|{
-                                ui.visuals_mut().extreme_bg_color=settings_color(ctx,Color32::from_rgb(25,25,28),Color32::from_rgb(244,246,249));
+                                ui.visuals_mut().extreme_bg_color=settings_color(ctx,Color32::from_rgb(0x23,0x23,0x25),Color32::WHITE);
                             let input_width=(layout_avail_w(ui)-50.0-48.0-2.0*ui.spacing().item_spacing.x).max(80.0);
                                 ui.horizontal(|ui|{
                                     ui.allocate_ui_with_layout(egui::vec2(50.0,30.0),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.set_min_size(egui::vec2(50.0,30.0));ui.label(egui::RichText::new("用户名").size(13.0).color(settings_color(ctx,Color32::from_gray(210),Color32::from_gray(55))));});
@@ -11559,6 +11640,13 @@ impl App {
                             ui.horizontal(|ui|{
                                 ui.label(egui::RichText::new(format!("版本 {}",env!("CARGO_PKG_VERSION"))).size(13.0));
                                 ui.add_space(8.0);
+                                let toggle = ui.add_enabled(crate::updates::AUTO_UPDATE_AVAILABLE, egui::Checkbox::new(
+                                    &mut self.settings.auto_update, crate::tr!("自动更新", "Automatic updates")));
+                                if toggle.changed() {
+                                    self.updates.set_auto_update(self.settings.auto_update);
+                                }
+                                toggle.on_hover_text(crate::tr!("后台下载，从托盘退出灵屿时安装，下次打开即生效。", "Download updates in the background and install when you quit from the tray."))
+                                    .on_disabled_hover_text(crate::tr!("自动更新仅在 Windows 正式版中可用。", "Automatic updates are available in Windows release builds."));
                                 ui.vertical(|ui|self.updates.ui(ui));
                             });
                             if !cfg!(test) {

@@ -1,6 +1,6 @@
 use crate::app::App;
 use crate::extras::{settings_card, settings_control_row, settings_hint, settings_label};
-use crate::plugin_notice::{Bridge, Event};
+use crate::plugin_notice::{Bridge, Decision, Event};
 use eframe::egui;
 
 #[derive(Default)]
@@ -9,6 +9,7 @@ pub(crate) struct NoticeHost {
     source_id: String,
     source_name: String,
     message: String,
+    screen_locked: bool,
 }
 
 impl App {
@@ -17,7 +18,7 @@ impl App {
             Ok(bridge) => {
                 bridge.display(
                     self.settings.notifications,
-                    self.settings.notification_preview,
+                    self.settings.notification_preview && !self.plugin_notice_host.screen_locked,
                 );
                 self.plugin_notice_host.bridge = Some(bridge);
             }
@@ -34,7 +35,7 @@ impl App {
         {
             bridge.display(
                 self.settings.notifications,
-                self.settings.notification_preview,
+                self.settings.notification_preview && !self.plugin_notice_host.screen_locked,
             );
             for event in bridge.drain() {
                 self.receive_plugin_notice(event);
@@ -58,6 +59,30 @@ impl App {
                 ok: false,
             });
         }
+    }
+
+    pub(crate) fn set_plugin_notice_screen_locked(&mut self, locked: bool) {
+        if self.plugin_notice_host.screen_locked == locked {
+            return;
+        }
+        self.plugin_notice_host.screen_locked = locked;
+        if let Some(bridge) = &self.plugin_notice_host.bridge {
+            bridge.display(
+                self.settings.notifications,
+                self.settings.notification_preview && !locked,
+            );
+        }
+    }
+
+    pub(crate) fn submit_plugin_notice_decision(&mut self, source: &str, id: &str, decision: Decision) -> bool {
+        self.settings.notifications
+            && self.settings.notification_preview
+            && !self.plugin_notice_host.screen_locked
+            && self
+                .plugin_notice_host
+                .bridge
+                .as_ref()
+                .is_some_and(|bridge| bridge.decide(source, id, decision))
     }
 
     pub(crate) fn plugin_notice_settings(&mut self, ui: &mut egui::Ui) {
@@ -102,13 +127,17 @@ impl App {
             settings_control_row(ui, "来源 ID", 104.0, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut host.source_id)
+                        .vertical_align(egui::Align::Center)
+                        .min_size(egui::vec2(0.0, 28.0))
                         .char_limit(64)
-                        .hint_text("由接入端提供，例如 author.tool"),
+                        .hint_text("例如 author.tool"),
                 )
             });
             settings_control_row(ui, "显示名称", 104.0, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut host.source_name)
+                        .vertical_align(egui::Align::Center)
+                        .min_size(egui::vec2(0.0, 28.0))
                         .char_limit(40)
                         .hint_text("显示在岛上提醒中"),
                 )
@@ -147,7 +176,7 @@ impl App {
         if let Some(bridge) = &self.plugin_notice_host.bridge {
             bridge.display(
                 self.settings.notifications,
-                self.settings.notification_preview,
+                self.settings.notification_preview && !self.plugin_notice_host.screen_locked,
             );
         }
     }

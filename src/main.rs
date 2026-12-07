@@ -15,6 +15,7 @@ use auralsle::graphics;
 struct Shell {
     app: App,
     t0: Instant,
+    interaction_interval: Duration,
     #[cfg(windows)]
     frame_at: Instant,
     #[cfg(windows)]
@@ -466,6 +467,7 @@ impl Shell {
         Self {
             app,
             t0: Instant::now(),
+            interaction_interval: auralsle::display_layout::DEFAULT_INTERACTION_INTERVAL,
             #[cfg(windows)]
             frame_at: Instant::now(),
             #[cfg(windows)]
@@ -631,6 +633,7 @@ impl Shell {
         let (backdrop,glass_blur)=(None,false);
         Env {
             t: self.t0.elapsed().as_secs_f64(),
+            interaction_interval: self.interaction_interval,
             clock,
             today,
             date,
@@ -710,7 +713,9 @@ impl Shell {
 
 impl eframe::App for Shell {
     fn raw_input_hook(&mut self,_ctx:&egui::Context,input:&mut egui::RawInput) {
-        if input.viewport_id==egui::ViewportId::ROOT {self.app.filter_todo_input(input);}
+        if input.viewport_id!=egui::ViewportId::ROOT {return;}
+        input.predicted_dt=self.interaction_interval.as_secs_f32();
+        self.app.filter_todo_input(input);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -772,6 +777,7 @@ impl eframe::App for Shell {
         }
         #[cfg(windows)]
         if self.native.as_ref().is_some_and(|w|w.take_display_change()) {
+            auralsle::display_layout::invalidate_refresh_rates();
             self.placement_at=PollClock::default();
             auralsle::monitors::request_refresh();
         }
@@ -805,6 +811,11 @@ impl eframe::App for Shell {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             }
         }
+        #[cfg(windows)]
+        {
+            self.interaction_interval = auralsle::display_layout::selected(&self.app.displays, &self.app.settings.display_id)
+                .map_or(auralsle::display_layout::DEFAULT_INTERACTION_INTERVAL, |d| d.interaction_interval());
+        }
         #[cfg(not(windows))]
         if !self.placed {
             if let Some(mon)=ctx.input(|i|i.viewport().monitor_size) {
@@ -816,6 +827,8 @@ impl eframe::App for Shell {
         #[cfg(windows)]
         {
             while let Ok(observation)=self.system_rx.try_recv(){
+                #[cfg(feature="sdk-js")]
+                self.app.set_plugin_input_state(observation.plugin_input_state);
                 let next=observation.input;
                 let manual=next.is_some_and(|state|self.input_keys.as_ref().is_some_and(|keys|keys.allows(state.context)));
                 if let Some(label)=self.input_state.observe(next,manual){
@@ -837,12 +850,21 @@ impl eframe::App for Shell {
                 self.fullscreen=observation.fullscreen_monitors;
             }
             let island_bounds = auralsle::display_layout::selected(&self.app.displays, &self.app.settings.display_id).map(|d| d.bounds);
-            let fs_on_island = auralsle::display_layout::hide_for_fullscreen_monitors(true, &self.fullscreen, island_bounds);
+            let active_fullscreen = auralsle::system::fullscreen(foreground_changed);
+            let game_guard_hide = self.app.settings.fullscreen_game_guard
+                && active_fullscreen.is_some_and(|active| active.game && Some(active.monitor) == island_bounds);
+            let fg_hides_island = active_fullscreen.is_some_and(|active| {
+                active.hides_island(&self.app.settings, island_bounds, self.app.dragging_position())
+            });
+            let fs_on_island = auralsle::display_layout::hide_for_fullscreen_monitors(true, &self.fullscreen, island_bounds)
+                || active_fullscreen.is_some_and(|active| Some(active.monitor) == island_bounds);
             let temp_avoid_cfg = auralsle::auralsle_ai_status::config::get();
-            self.app.sync_fullscreen_avoid(fs_on_island, temp_avoid_cfg.temp_avoid_fullscreen);
-            let keep_visible_temp_avoid = fs_on_island && (self.app.is_temp_avoiding() || self.app.fullscreen_avoid_dismissed);
-            self.hidden = !keep_visible_temp_avoid
-                && auralsle::display_layout::hide_for_fullscreen_monitors(self.app.settings.hide_fullscreen, &self.fullscreen, island_bounds);
+            self.app.sync_fullscreen_avoid(fs_on_island && !game_guard_hide, temp_avoid_cfg.temp_avoid_fullscreen);
+            let keep_visible_temp_avoid = fs_on_island && !game_guard_hide && (self.app.is_temp_avoiding() || self.app.fullscreen_avoid_dismissed);
+            self.hidden = game_guard_hide || (!keep_visible_temp_avoid
+                && ((!self.app.dragging_position()
+                    && auralsle::display_layout::hide_for_fullscreen_monitors(self.app.settings.hide_fullscreen, &self.fullscreen, island_bounds))
+                    || fg_hides_island));
             {
                 let dt = ctx.input(|i| i.stable_dt).min(0.05);
                 let target = if self.hidden { 0.0 } else { 1.0 };
@@ -1202,7 +1224,9 @@ impl eframe::App for Shell {
             }
             let glass = if !shown || self.material.is_some() { None } else { out.glass.as_deref() };
             let ppp = ctx.pixels_per_point();
-            native.update(region, hit, if shown{out.notice_hit.map(r)}else{None},if shown{out.file_drop_zone.map(r)}else{None}, glass, ppp, out.editing, shown && out.expanded);
+            if let Some(wait) = native.update(region, hit, if shown{out.notice_hit.map(r)}else{None},if shown{out.file_drop_zone.map(r)}else{None}, glass, ppp, out.editing, shown && out.expanded) {
+                ctx.request_repaint_after(wait);
+            }
             let pill_hover = (shown && !out.expanded
                 && self.app.settings.island_shape == auralsle::model::IslandShape::Pill)
                 .then_some(out.hit);
@@ -1234,6 +1258,7 @@ impl eframe::App for Shell {
                     self.t0.elapsed().as_secs_f64(),
                     env.desktop_cursor,
                     force_cap || self.app.settings.exclude_from_capture,
+                    env.interaction_interval,
                 ) {
                     Ok(delay) => {
                         #[cfg(feature = "sdk-material")]
@@ -1444,6 +1469,8 @@ impl eframe::App for Shell {
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("auralsle_child_scrolling"), false));
         auralsle::frame_watch::mark_stage("main:settings_ui");
         self.app.settings_ui(ctx, autostart);
+        #[cfg(windows)]
+        auralsle::native::set_mouse_passthrough_key(self.app.active_mouse_passthrough_key());
         auralsle::frame_watch::mark_stage("main:mail_reader_ui");
         self.app.mail_reader_ui(ctx);
         #[cfg(windows)]
@@ -1605,14 +1632,27 @@ fn schedule_repaint(ctx:&egui::Context,interval:Duration){
 }
 
 #[cfg(test)]
+fn paced_frame_start(target:Instant,actual:Instant,interval:Duration,reset:bool)->Instant {
+    // 一帧内的小幅迟醒沿用原时基，错过较多则从现在起算，避免连续补帧。
+    if reset || actual.saturating_duration_since(target)>interval/4 {actual} else {target.min(actual)}
+}
+
+#[cfg(test)]
+fn transition_readback_wait(last:Option<Instant>,now:Instant,screen:Duration,visual:Duration,immediate:bool)->Option<Duration>{
+    if immediate || visual<=screen {return None;}
+    let wait=visual.saturating_sub(now.saturating_duration_since(last?));
+    (!wait.is_zero()).then_some(wait)
+}
+
+#[cfg(test)]
 mod repaint_tests {
     use super::*;
 
-    fn scheduled_delay(interval:Duration,immediate:bool)->Duration{
+    fn scheduled_delay(interval:Duration,predicted_dt:f32,immediate:bool)->Duration{
         let ctx=egui::Context::default();
         let mut delay=Duration::ZERO;
         for frame in 0..4 {
-            let output=ctx.run(egui::RawInput{time:Some(frame as f64),predicted_dt:1.0/60.0,..Default::default()},|ctx|{
+            let output=ctx.run(egui::RawInput{time:Some(frame as f64),predicted_dt,..Default::default()},|ctx|{
                 if immediate{ctx.request_repaint();}
                 schedule_repaint(ctx,interval);
             });
@@ -1623,16 +1663,56 @@ mod repaint_tests {
 
     #[test]
     fn background_repaint_keeps_the_requested_frame_interval(){
-        for fps in [60.0,30.0,20.0,10.0,1.0] {
+        for fps in [240.0,144.0,120.0,60.0,30.0,20.0,10.0,1.0] {
             let interval=Duration::from_secs_f64(1.0/fps);
-            let actual=scheduled_delay(interval,false);
-            assert!(actual.abs_diff(interval)<Duration::from_micros(1),"目标 {fps} 帧不应被提前唤醒：{actual:?}");
+            for screen_hz in [60.0,120.0,144.0] {
+                let actual=scheduled_delay(interval,1.0/screen_hz,false);
+                assert!(actual.abs_diff(interval)<Duration::from_micros(1),"屏幕 {screen_hz} Hz，目标 {fps} 帧：{actual:?}");
+            }
         }
     }
 
     #[test]
     fn interaction_and_service_events_still_repaint_immediately(){
-        assert_eq!(scheduled_delay(Duration::from_secs(1),true),Duration::ZERO);
+        assert_eq!(scheduled_delay(Duration::from_secs(1),1.0/144.0,true),Duration::ZERO);
+    }
+
+    #[test]
+    fn slight_wakeup_jitter_does_not_drift_over_many_frames(){
+        let start=Instant::now();
+        for hz in [60.0,144.0] {
+            let period=Duration::from_secs_f64(1.0/hz);
+            let mut frame=start;
+            for tick in 1..=240 {
+                let target=frame+period;
+                frame=paced_frame_start(target,target+Duration::from_millis(1),period,false);
+                assert_eq!(frame,start+period*tick,"{hz} Hz 的第 {tick} 帧丢失了时基");
+            }
+        }
+    }
+
+    #[test]
+    fn long_idle_or_a_missed_frame_starts_a_new_period(){
+        let target=Instant::now();
+        let period=Duration::from_secs_f64(1.0/120.0);
+        for late in [period/2,period*2,Duration::from_secs(2)] {
+            let now=target+late;
+            assert_eq!(paced_frame_start(target,now,period,false)+period,now+period);
+        }
+        let switched=target+Duration::from_millis(1);
+        assert_eq!(paced_frame_start(target,switched,period,true),switched);
+    }
+
+    #[test]
+    fn layered_canvas_keeps_its_rate_and_input_can_interrupt_the_wait(){
+        let at=Instant::now();
+        let screen=Duration::from_secs_f64(1.0/144.0);
+        let visual=Duration::from_secs_f64(1.0/30.0);
+        let elapsed=Duration::from_millis(10);
+        assert_eq!(transition_readback_wait(Some(at),at+elapsed,screen,visual,false),Some(visual-elapsed));
+        assert_eq!(transition_readback_wait(Some(at),at+elapsed,screen,visual,true),None);
+        assert_eq!(transition_readback_wait(Some(at),at+visual,screen,visual,false),None);
+        assert_eq!(transition_readback_wait(Some(at),at,screen,screen,false),None);
     }
 }
 

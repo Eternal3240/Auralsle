@@ -325,12 +325,9 @@ fn compatible(options: eframe::NativeOptions, backends: eframe::wgpu::Backends) 
 }
 
 /// 兼容渲染优先用 Direct3D 12（Windows 原生、睡眠唤醒与换屏处理最稳）；
-/// 设备不支持时再退到 Vulkan。两者都不经过显卡的 OpenGL 驱动。
+/// Direct3D 12 失败后不再自动尝试 Vulkan，避免虚拟显卡环境 vulkan-1.dll 进程级崩溃。
 fn launch_compatible(options:eframe::NativeOptions,launch:&mut impl FnMut(eframe::NativeOptions)->eframe::Result<()>)->eframe::Result<()> {
-    match launch(compatible(options.clone(),eframe::wgpu::Backends::DX12)) {
-        Err(eframe::Error::Wgpu(_))=>launch(compatible(options,eframe::wgpu::Backends::VULKAN)),
-        result=>result,
-    }
+    launch(compatible(options,eframe::wgpu::Backends::DX12))
 }
 
 fn launch_vulkan_preferred(

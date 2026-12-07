@@ -1,4 +1,5 @@
-//! 天气页与天气设置：实况、七日预报与日照时段，图标全部用面板矢量绘制。
+//! 天气页与天气设置：实况、逐日和逐小时预报、日照时段。
+mod hourly;
 use crate::app::{App, Cmd, Env, WEATHER_PAGE, WEATHER_H};
 use crate::paint::{self, Card, H};
 use crate::theme::{self, W};
@@ -404,9 +405,31 @@ fn stat_tile(c: &Card, x: f32, y: f32, w: f32, label: &str, value: &str, glyph: 
 
 fn weather_now(env: &Env) -> i64 {
     use chrono::TimeZone;
-    chrono::NaiveDateTime::parse_from_str(&format!("{} {}", env.today, env.clock), "%Y-%m-%d %H:%M:%S").ok()
-        .and_then(|time| chrono::Local.from_local_datetime(&time).earliest()).map(|time| time.timestamp())
-        .unwrap_or_else(|| chrono::Utc::now().timestamp())
+    let now = chrono::Utc::now().timestamp();
+    let Ok(time) = chrono::NaiveDateTime::parse_from_str(&format!("{} {}", env.today, env.clock), "%Y-%m-%d %H:%M:%S") else { return now; };
+    weather_timestamp(chrono::Local.from_local_datetime(&time), now)
+}
+
+fn weather_timestamp<T: chrono::TimeZone>(local: chrono::LocalResult<chrono::DateTime<T>>, now: i64) -> i64 {
+    match local {
+        chrono::LocalResult::Single(time) => time.timestamp(),
+        // 回拨时有两个相同的本地钟点，选择本次刷新真正所在的那个小时。
+        chrono::LocalResult::Ambiguous(first, second) => {
+            let (a, b) = (first.timestamp(), second.timestamp());
+            if now.abs_diff(a) <= now.abs_diff(b) { a } else { b }
+        }
+        chrono::LocalResult::None => now,
+    }
+}
+
+#[test]
+fn weather_clock_follows_both_occurrences_of_a_repeated_hour() {
+    use chrono::TimeZone;
+    let local = chrono_tz::America::New_York.with_ymd_and_hms(2026, 11, 1, 1, 30, 0);
+    let first = 1_793_511_000;
+    let second = 1_793_514_600;
+    assert_eq!(weather_timestamp(local, first + 120), first);
+    assert_eq!(weather_timestamp(local, second + 120), second);
 }
 
 // ---------- 日照视图 ----------
@@ -562,7 +585,7 @@ fn paint_sun_times(c: &Card, snapshot: &weather::Snapshot, now: i64, t: f32, sli
 // ---------- 天气视图 ----------
 
 /// `lift` / `press`：指针停在、按在日照入口卡上的过渡量。
-fn paint_forecast(c: &Card, snapshot: &weather::Snapshot, t: f32, lift: f32, press: f32) {
+fn paint_forecast(c: &Card, snapshot: &weather::Snapshot, t: f32, lift: f32, press: f32, hourly_now: Option<i64>) {
     let kind = weather::kind(snapshot.code, snapshot.day);
     if cfg!(test) {
         c.glow(66.0, 72.0, 56.0, paint::alpha(tint(kind), 0.16));
@@ -592,6 +615,7 @@ fn paint_forecast(c: &Card, snapshot: &weather::Snapshot, t: f32, lift: f32, pre
         c.path(&[(tx[1] + tw - 9.0 + nudge, 90.0), (tx[1] + tw - 6.0 + nudge, 94.0), (tx[1] + tw - 9.0 + nudge, 98.0)], 1.3, paint::alpha(SUN, 0.9));
 
         c.seg((24.0, 122.0), (395.0, 122.0), 0.8, Color32::from_white_alpha(16));
+        if let Some(now) = hourly_now { hourly::paint(c, snapshot, now, t); return; }
         let span = 371.0 / weather::FORECAST_DAYS as f32;
         let col = |index: usize| 24.0 + span * (index as f32 + 0.5);
         let days: Vec<_> = snapshot.days.iter().take(weather::FORECAST_DAYS).collect();
@@ -689,7 +713,13 @@ fn paint_forecast(c: &Card, snapshot: &weather::Snapshot, t: f32, lift: f32, pre
         c.path(&[(tx[1] + tw - 9.0 + nudge, 90.0), (tx[1] + tw - 6.0 + nudge, 94.0), (tx[1] + tw - 9.0 + nudge, 98.0)], 1.3, paint::alpha(SUN, 0.9));
     }
 
-    // 下方七日预报舱 (x = 34..385, y = 119..235, h = 116)
+    // 下方七日 / 逐小时预报舱 (x = 34..385, y = 119..235, h = 116)
+    if let Some(now) = hourly_now {
+        c.fill(20.0, 119.0, 379.0, 114.0, 11.0, Color32::from_white_alpha(7));
+        c.stroke(20.0, 119.0, 379.0, 114.0, 11.0, 0.8, Color32::from_white_alpha(16));
+        hourly::paint(c, snapshot, now, t);
+        return;
+    }
     let fc_x = 34.0_f32;
     let fc_y = 119.0_f32;
     let fc_w = 351.0_f32;
@@ -826,6 +856,9 @@ impl App {
             if enabled && !cfg!(test) {
                 if let Some(client) = &self.weather_source.client {
                     self.weather_source.runtime.refresh(client, now, false);
+                    if self.open && self.page == WEATHER_PAGE && self.weather.hourly_open && !self.weather.solar_open {
+                        self.weather_source.runtime.refresh_hourly(client, now);
+                    }
                 }
             }
             if let Some(snapshot) = &mut self.weather.snapshot {
@@ -1422,13 +1455,15 @@ impl App {
             let footer=WEATHER_H-4.0;
             let source_w=c.text(404.0,footer,&src_lbl,9.5,W::Regular,theme::DIM,H::Right);
             if source==crate::weather_source_ui::Provider::Qweather {
-                let forecast_at=self.weather_source.runtime.stamps().1;
+                let hourly=self.weather.hourly_open && !self.weather.solar_open;
+                let forecast_at=if hourly {self.weather_source.runtime.hourly_at()} else {self.weather_source.runtime.stamps().1};
                 let label=if forecast_at>0{format!("预报 {}",weather::clock(forecast_at))}else{"预报未取得".into()};
-                c.text(120.0,footer,&label,8.5,W::Regular,if forecast_at==0||chrono::Utc::now().timestamp()-forecast_at>crate::qweather::DAILY_INTERVAL{WARN}else{theme::DIM},H::Left);
+                let interval=if hourly {crate::qweather::CURRENT_INTERVAL} else {crate::qweather::DAILY_INTERVAL};
+                c.text(120.0,footer,&label,8.5,W::Regular,if forecast_at==0||chrono::Utc::now().timestamp()-forecast_at>interval{WARN}else{theme::DIM},H::Left);
                 c.hit(116.0,footer-11.0,100.0,15.0,"qweather-forecast-stamp").on_hover_text(format!("预报上次获取：{}",crate::weather_source_ui::updated_at(forecast_at)));
                 let sources=self.weather.snapshot.as_ref().map(|s|s.attributions.join("\n")).unwrap_or_default();
                 c.text(24.0,footer,"数据归因 ⓘ",9.5,W::Regular,theme::GRAY,H::Left);
-                if c.hit(20.0,footer-12.0,86.0,16.0,"qweather-attributions").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("天气服务由和风天气驱动\n{sources}\n降水概率：日夜较高值")).clicked(){
+                if c.hit(20.0,footer-12.0,86.0,16.0,"qweather-attributions").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("天气服务由和风天气驱动\n{sources}\n七日预报降水概率：日夜较高值")).clicked(){
                     let link=self.weather.snapshot.as_ref().and_then(|s|s.attributions.iter().find(|s|url::Url::parse(s).is_ok_and(|u|u.scheme()=="https"))).map(String::as_str).unwrap_or("https://dev.qweather.com/docs/terms/attribution/");
                     cmds.push(Cmd::OpenUrl(link.into()));
                 }
@@ -1550,8 +1585,29 @@ impl App {
         }
 
         let ctx=c.ui.ctx().clone();
+        let mut forecast_hover=false;
         let (hovered_body, on_entry, pressing_entry) = if cfg!(test) {
-            let response=c.hit(36.0,34.0,347.0,WEATHER_H-48.0,"weather-view").on_hover_cursor(egui::CursorIcon::PointingHand);
+            let solar = self.weather.solar_open;
+            let response=c.hit(36.0,34.0,347.0,if solar {WEATHER_H-48.0} else {88.0},"weather-view").on_hover_cursor(egui::CursorIcon::PointingHand);
+            if !solar {
+                let footer = WEATHER_H - 4.0;
+                let forecast=c.hit(24.0,122.0,371.0,94.0,"weather-forecast").on_hover_cursor(egui::CursorIcon::PointingHand);
+                forecast_hover=forecast.hovered();
+                let hourly=self.weather.hourly_open;
+                let mut toggle=forecast.clicked();
+                if hourly {
+                    if let Some(tip)=forecast.hover_pos().and_then(|p|hourly::tooltip(&snapshot,weather_now(env),c.to_local(p))) {
+                        forecast.on_hover_text_at_pointer(tip);
+                    }
+                } else {
+                    forecast.on_hover_text(crate::tr!("查看未来 12 小时预报", "View next 12 hours"));
+                    if source!=crate::weather_source_ui::Provider::Qweather {
+                        let w=c.text(26.0,footer,crate::tr!("看逐小时 ›", "Hourly ›"),8.5,W::Regular,theme::GRAY,H::Left);
+                        toggle |= c.hit(24.0,219.0,w+4.0,12.0,"weather-hourly-entry").on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                    }
+                }
+                if toggle { self.weather.hourly_open=!hourly; }
+            }
             if response.clicked(){
                 self.weather.solar_open=!self.weather.solar_open;
                 self.weather.solar_at=env.t;
@@ -1579,6 +1635,19 @@ impl App {
                 let at = sun_hit.interact_pointer_pos().map(|p|c.to_local(p)).unwrap_or(egui::pos2(342.0,94.0));
                 self.weather.tap = Some((at.x, at.y, env.t));
             }
+            let forecast = c.hit(24.0, 119.0, 371.0, 114.0, "weather-forecast").on_hover_cursor(egui::CursorIcon::PointingHand);
+            forecast_hover = forecast.hovered();
+            let forecast_clicked = forecast.clicked();
+            if self.weather.hourly_open {
+                if let Some(tip) = forecast.hover_pos().and_then(|p| hourly::tooltip(&snapshot, weather_now(env), c.to_local(p))) {
+                    forecast.on_hover_text_at_pointer(tip);
+                }
+            } else {
+                forecast.on_hover_text(crate::tr!("查看未来 12 小时预报", "View next 12 hours"));
+            }
+            if forecast_clicked {
+                self.weather.hourly_open = !self.weather.hourly_open;
+            }
             let in_body = ctx.input(|i| i.pointer.hover_pos()).map(|p| c.to_local(p)).is_some_and(|p| (34.0..385.0).contains(&p.x) && (33.0..236.0).contains(&p.y));
             (in_body, sun_hit.hovered(), sun_hit.is_pointer_button_down_on())
         };
@@ -1587,7 +1656,7 @@ impl App {
         let (mut seen,last)=ctx.data(|d|d.get_temp::<(f64,f64)>(seen_id)).unwrap_or((env.t,env.t));
         if env.t-last>0.5 {seen=env.t;}
         ctx.data_mut(|d|d.insert_temp(seen_id,(seen,env.t)));
-        let ambient=c.live && (hovered_body || env.t-seen<AMBIENT_SECS);
+        let ambient=c.live && (hovered_body || forecast_hover || env.t-seen<AMBIENT_SECS);
         let t=ambient_clock(&ctx,egui::Id::new(("weather-ambient",c.live)),ambient,env.t);
         // 日照入口卡的悬停与按下：只在指针落在卡片范围内时生效。
         let lift=ctx.animate_bool_with_time(egui::Id::new(("weather-entry-lift",c.live)),on_entry,0.25);
@@ -1597,7 +1666,7 @@ impl App {
         // 两个视图交叉淡入，同时轻微缩放，切换有景深感。
         if mix<1.0 {
             let forecast=c.faded((1.0-mix).powi(2)).scaled(209.5,128.0,1.0-0.04*mix).ghost();
-            paint_forecast(&forecast,&snapshot,t,lift,press);
+            paint_forecast(&forecast,&snapshot,t,lift,press,self.weather.hourly_open.then(||weather_now(env)));
         }
         if mix>0.0 {
             let solar=c.faded(mix.powi(2)).scaled(209.5,128.0,0.96+0.04*mix).ghost();

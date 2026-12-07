@@ -73,12 +73,21 @@ pub struct LyricWord {
     pub text: String,
 }
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct TimedSpan {
+    pub from: usize,
+    pub to: usize,
+    pub start_ms: u32,
+    pub end_ms: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct LyricsLine {
     pub t: f32,
     pub text: String,
     pub translation: Option<String>,
     pub words: Vec<LyricWord>,
+    pub(crate) spans: Vec<TimedSpan>,
 }
 
 /// 归一句内空白：剥离零宽字符（U+200B..=U+200D / U+FEFF），将全角空格与 NBSP 归并成单个半角空格，防止超长空白截断或逐字偏移（DotIsle 5.2.4）。
@@ -184,6 +193,11 @@ impl FetchError {
 }
 
 impl Lyrics {
+    pub(crate) fn line_end(&self, index: usize, fallback: f32) -> f32 {
+        let start = self.lines[index].t;
+        self.lines.iter().skip(index + 1).find(|line| line.t > start).map_or(fallback, |line| line.t)
+    }
+
     /// 返回当前时间点应显示的行号。
     pub fn index_at(&self, secs: f32) -> Option<usize> {
         self.lines.iter().rposition(|line|line.t<=secs)
@@ -341,7 +355,7 @@ fn parse_lrc_with_file_offset(raw: &str, apply_offset: bool) -> Lyrics {
             } else {
                 (body_norm.clone(), Vec::new())
             };
-            lines.push(LyricsLine { t, text: body, translation: None, words });
+            lines.push(LyricsLine { t, text: body, translation: None, words, spans: Vec::new() });
         }
     }
     lines.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
@@ -470,7 +484,7 @@ pub fn from_plain(raw: &str) -> Lyrics {
         .lines()
         .map(normalize_lyric_whitespace)
         .filter(|l| !l.is_empty())
-        .map(|l| LyricsLine { t: 0.0, text: l, translation: None, words: Vec::new() })
+        .map(|l| LyricsLine { t: 0.0, text: l, translation: None, words: Vec::new(), spans: Vec::new() })
         .collect();
     Lyrics { lines, synced: false }
 }
@@ -760,6 +774,7 @@ fn parse_krc(raw:&str)->Lyrics {
             text: text.clone(),
             translation: None,
             words: words.clone(),
+            spans: Vec::new(),
         });
         // 短暂换气保留上一句，只在至少 3 秒的间奏或尾奏清空歌词。
         if end > start && timed.get(i + 1).is_none_or(|next| next.0.saturating_sub(*end) >= 3000) {
@@ -768,6 +783,7 @@ fn parse_krc(raw:&str)->Lyrics {
                 text: String::new(),
                 translation: None,
                 words: Vec::new(),
+                spans: Vec::new(),
             });
         }
     }
@@ -1300,7 +1316,7 @@ pub fn parse_netease_yrc(raw: &str) -> Option<Lyrics> {
         if lines.len() >= MAX_LINES {
             return None;
         }
-        lines.push(LyricsLine { t: line_t, text, translation: None, words });
+        lines.push(LyricsLine { t: line_t, text, translation: None, words, spans: Vec::new() });
     }
     lines.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
     let body_timed = lines.iter().any(|l| !l.text.is_empty() && !is_credit(&l.text));

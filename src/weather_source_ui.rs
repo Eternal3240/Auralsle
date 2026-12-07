@@ -409,7 +409,7 @@ impl App {
                 settings_hint(ui,"和风账号每月免费额度 50,000 次，多设备与所有 Key 共享；超额可能收费。");
                 let(a,b)=self.weather_source.runtime.stamps();
                 settings_hint(ui,&format!("实况更新：{} · 预报更新：{}",updated_at(a),updated_at(b)));
-                settings_hint(ui,"实况约 60 分钟、预报约 6 小时刷新。降水概率为日夜较高值。");
+                settings_hint(ui,"实况约每小时刷新，七日预报约每 6 小时刷新。逐小时预报在查看时获取，当前城市的预报缓存 1 小时。");
                 if let Some(e)=self.weather_source.runtime.error {settings_hint(ui,e.text());}
                 if let Some(s)=&self.weather.snapshot {for attribution in &s.attributions {ui.label(attribution);}}
             });

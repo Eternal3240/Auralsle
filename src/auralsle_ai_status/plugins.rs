@@ -906,7 +906,9 @@ pub fn wisland_to_weather_snapshot(w_st: &WislandWeatherState) -> crate::weather
         sunrise: Some(sr_str),
         sunset: Some(ss_str),
         sun_times: None,
+        next_sun_times: None,
         days,
+        hourly: Vec::new(),
         at: chrono::Utc::now().timestamp(),
     }
 }

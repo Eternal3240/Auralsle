@@ -18,8 +18,10 @@ pub fn parse(v:&Value)->Result<Snapshot,String>{
     let used=super::number(&v["usagePercent"]).filter(|n|(0.0..=100.0).contains(n)).ok_or("服务未返回有效的额度百分比")?;
     let reset=super::reset(&v["nextResetTimestampUtc"]);
     let seconds=super::reset(&v["currentPeriodStart"]).zip(reset).and_then(|(start,end)|end.checked_sub(start)).filter(|n|*n>0);
-    let plan=["grokPlanLabel","cursorPlanName"].iter().find_map(|key|v[key].as_str().filter(|s|!s.trim().is_empty())).unwrap_or_default().to_owned();
-    Ok(Snapshot{kiro:None,relay:None,credits:None,wallet:None,antigravity:None,plan,at:chrono::Utc::now().timestamp(),windows:vec![Window{label:if v["isUnified"].as_bool()==Some(true){"共享周额度"}else{"本周"}.into(),seconds,remaining:(100.0-used) as f32,reset,amount:None}],extra:vec![]})
+    let unified=v["isUnified"].as_bool()==Some(true);
+    let plan_keys=if unified{["cursorPlanName","grokPlanLabel"]}else{["grokPlanLabel","cursorPlanName"]};
+    let plan=plan_keys.iter().find_map(|key|v[key].as_str().filter(|s|!s.trim().is_empty())).unwrap_or_default().to_owned();
+    Ok(Snapshot{kiro:None,relay:None,credits:None,wallet:None,antigravity:None,plan,at:chrono::Utc::now().timestamp(),windows:vec![Window{label:if unified{"共享周额度"}else{"本周"}.into(),seconds,remaining:(100.0-used) as f32,reset,amount:None}],extra:vec![]})
 }
 
 pub fn native_path()->Option<PathBuf>{std::env::var_os("APPDATA").map(|p|PathBuf::from(p).join("Grok Bot/sand-secrets.json")).filter(|p|p.is_file())}

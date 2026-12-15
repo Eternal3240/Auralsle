@@ -496,7 +496,7 @@ impl Shell {
         } else {
             None
         };
-        #[cfg(not(all(windows, feature = "sdk-js", feature = "sdk-material")))]
+        #[cfg(all(windows, not(all(feature = "sdk-js", feature = "sdk-material"))))]
         let material = None;
         #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
         let material_requested_id = app.material_spec().map(|spec| spec.id.to_owned());
@@ -678,7 +678,16 @@ impl Shell {
             date,
             battery: self.sys.0,
             charging: self.sys.1,
-            network: Some(self.system_state.network),
+            network: {
+                #[cfg(windows)]
+                {
+                    Some(self.system_state.network)
+                }
+                #[cfg(not(windows))]
+                {
+                    None
+                }
+            },
             cursor,
             desktop_cursor,
             primary_down: {
@@ -718,10 +727,28 @@ impl Shell {
                 #[cfg(not(windows))] { false }
             },
             media: self.media.lock().map(|m| m.clone()).unwrap_or_default(),
-            volume: self.system_state.volume,
+            volume: {
+                #[cfg(windows)]
+                {
+                    self.system_state.volume
+                }
+                #[cfg(not(windows))]
+                {
+                    None
+                }
+            },
             bt: self.bt.clone(),
             bt_ready: self.bt_ready,
-            receivers: self.receivers.clone(),
+            receivers: {
+                #[cfg(windows)]
+                {
+                    self.receivers.clone()
+                }
+                #[cfg(not(windows))]
+                {
+                    Vec::new()
+                }
+            },
             screen,
             backdrop,
             glass_blur,
@@ -1622,7 +1649,9 @@ impl eframe::App for Shell {
         auralsle::frame_watch::end_frame();
         #[cfg(windows)] let repaint_after=if self.hidden && self.reveal <= 0.005 {Duration::from_secs(1)}else{out.repaint_after};
         #[cfg(not(windows))] let repaint_after=out.repaint_after;
-        let fast_island_tx = !self.hidden && self.app.is_fast_transitioning();
+        #[cfg(windows)] let hidden = self.hidden;
+        #[cfg(not(windows))] let hidden = false;
+        let fast_island_tx = !hidden && self.app.is_fast_transitioning();
         let combo_busy = auralsle::combo_active(ctx);
         let child_scrolling = ctx
             .data(|d| d.get_temp::<bool>(egui::Id::new("auralsle_settings_scrolling")))
@@ -1656,9 +1685,9 @@ impl eframe::App for Shell {
                 };
                 ctx.request_repaint_after(d);
             }
-        } else if !self.hidden && out.animating {
+        } else if !hidden && out.animating {
             schedule_repaint(ctx, repaint_after);
-        } else if !self.hidden && self.app.open {
+        } else if !hidden && self.app.open {
             ctx.request_repaint_after(Duration::from_millis(33));
         } else {
             schedule_repaint(ctx, repaint_after);
@@ -2081,6 +2110,7 @@ fn main() -> std::process::ExitCode {
         return code;
     }
     diagnostics::install();
+    #[cfg(windows)]
     if auralsle::diagnostics_tool::requested(std::env::args()) {
         return match auralsle::diagnostics_tool::run(&auralsle::model::config_dir()) {
             Ok(()) => std::process::ExitCode::SUCCESS,

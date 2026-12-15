@@ -485,35 +485,18 @@ fn draw_inspector_chip(ui: &mut egui::Ui, w: f32, h: f32, label: &str, selected:
     enabled && resp.clicked()
 }
 
-pub(crate) fn show_auralsle_music_settings(
+pub(crate) fn show_auralsle_music_tab(
     ui: &mut egui::Ui,
     app: &mut crate::app::App,
     mcfg: &mut crate::auralsle_ai_status::config::Config,
+    subtab: usize,
 ) {
     let ctx = ui.ctx().clone();
-    let tab_id = egui::Id::new("auralsle_music_subtab");
-    let mut subtab = ctx.data(|d| d.get_temp::<usize>(tab_id)).unwrap_or(0).min(4);
-
-    crate::extras::settings_segmented(
-        ui,
-        &mut subtab,
-        &[
-            (0usize, "尺寸与排版"),
-            (1usize, "动态取色"),
-            (2usize, "交互与提示"),
-            (3usize, "光效与动效"),
-            (4usize, "布局编辑器"),
-        ],
-        86.0,
-    );
-    ctx.data_mut(|d| d.insert_temp(tab_id, subtab));
-    ui.add_space(12.0);
-
     let bg_tint_locked = !app.settings.skin.supports_album_bg_tint();
     match subtab {
         0 => show_tab_size_layout(ui, app, mcfg),
-        1 => show_tab_material(ui, mcfg, bg_tint_locked),
-        2 => show_tab_interactions(ui, app, mcfg),
+        1 => show_tab_interactions(ui, app, mcfg),
+        2 => show_tab_material(ui, mcfg, bg_tint_locked),
         3 => show_tab_effects_motion(ui, app, mcfg, bg_tint_locked),
         _ => show_tab_layout_editor(ui, app, mcfg),
     }
@@ -624,7 +607,7 @@ pub(crate) fn show_music_color_source_settings(
     bg_tint_locked: bool,
 ) {
     if bg_tint_locked {
-        crate::extras::settings_hint(ui, "「液态玻璃」主题仅保留纯透液态玻璃材质，不支持背景取色；其余主题均支持专辑取色与自定义取色");
+        crate::extras::settings_status(ui, "「液态玻璃」主题仅保留纯透液态玻璃材质，不支持背景取色；其余主题均支持专辑取色与自定义取色", false);
     }
     crate::extras::settings_label(ui, "音乐岛背景取色");
     ui.add_enabled_ui(!bg_tint_locked, |ui| {
@@ -795,7 +778,7 @@ fn show_tab_effects_motion(
 ) {
     crate::extras::settings_label(ui, "岛周围的光效");
     if bg_tint_locked {
-        crate::extras::settings_hint(ui, "「液态玻璃」主题仅保留纯透液态玻璃材质，不支持背景取色；其余主题均支持专辑取色与自定义取色");
+        crate::extras::settings_status(ui, "「液态玻璃」主题仅保留纯透液态玻璃材质，不支持背景取色；其余主题均支持专辑取色与自定义取色", false);
     }
     ui.add_enabled_ui(!bg_tint_locked, |ui| {
         let mut glow_on = mcfg.auralsle_music_glow;

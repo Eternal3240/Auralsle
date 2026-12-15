@@ -117,24 +117,25 @@ Function InstallPage
   SendMessage $0 ${WM_SETFONT} $1 0
   ${NSD_CreateLabel} 56u 28u 240u 14u "v${APP_VERSION} · 升级保留全部设置和历史数据"
   Pop $0
-  ${NSD_CreateLabel} 0 54u 300u 14u "音乐歌词 · 硬件监控 · 剪贴板 · AI 状态 · 日程与天气"
+  ${NSD_CreateLabel} 0 50u 300u 13u "音乐歌词 · 硬件监控 · 剪贴板 · AI 状态 · 日程与天气"
   Pop $0
-  ${NSD_CreateLabel} 0 72u 300u 12u "安装位置"
+  ${NSD_CreateLabel} 0 66u 300u 12u "安装位置"
   Pop $0
-  ${NSD_CreateDirRequest} 0 86u 245u 16u "$INSTDIR"
+  ${NSD_CreateDirRequest} 0 80u 245u 13u "$INSTDIR"
   Pop $PathInput
-  ${NSD_CreateBrowseButton} 250u 86u 50u 16u "浏览…"
+  ${NSD_CreateBrowseButton} 250u 79u 50u 15u "浏览…"
   Pop $0
   ${NSD_OnClick} $0 BrowseDirectory
-  ${NSD_CreateCheckbox} 0 110u 150u 14u "创建桌面快捷方式"
+  ${NSD_CreateCheckbox} 0 100u 150u 14u "创建桌面快捷方式"
   Pop $DesktopCheckbox
   ${NSD_SetState} $DesktopCheckbox $DesktopChoice
-  ${NSD_CreateCheckbox} 165u 110u 135u 14u "开机自启"
+  ${NSD_CreateCheckbox} 165u 100u 135u 14u "开机自启"
   Pop $AutoStartCheckbox
   ${NSD_SetState} $AutoStartCheckbox $AutoStartChoice
-  ${NSD_CreateLabel} 0 132u 212u 14u ""
+  ${NSD_CreateLabel} 0 118u 212u 15u ""
   Pop $RunningNoticeLabel
-  ${NSD_CreateButton} 216u 129u 84u 16u "关闭程序"
+  ${NSD_AddStyle} $RunningNoticeLabel ${SS_CENTERIMAGE}
+  ${NSD_CreateButton} 216u 117u 84u 16u "关闭程序"
   Pop $CloseRunningBtn
   ${NSD_OnClick} $CloseRunningBtn CloseRunningApp
   ShowWindow $RunningNoticeLabel ${SW_HIDE}
@@ -154,7 +155,7 @@ Function RefreshRunningState
 !endif
   ${If} $0 != 0
     System::Call 'kernel32::CloseHandle(p r0)'
-    ${NSD_SetText} $RunningNoticeLabel "检测到${APP_NAME}正在运行，请先关闭后再安装"
+    ${NSD_SetText} $RunningNoticeLabel "检测到${APP_NAME}正在运行，点击安装将自动关闭并升级"
     ShowWindow $RunningNoticeLabel ${SW_SHOW}
     ShowWindow $CloseRunningBtn ${SW_SHOW}
   ${Else}
@@ -164,8 +165,10 @@ Function RefreshRunningState
 FunctionEnd
 
 Function CloseRunningApp
-  ExecWait '"$SYSDIR\taskkill.exe" /F /IM AuraIsle.exe /IM auralsle.exe /IM daozai.exe /T'
-  Sleep 350
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM AuraIsle.exe /IM aura.exe /IM auralsle.exe /IM daozai.exe /T'
+  Pop $0
+  Pop $1
+  Sleep 300
   Call RefreshRunningState
   ${NSD_SetText} $RunningNoticeLabel "已关闭运行中的程序，可以点击「一键安装」"
   ShowWindow $RunningNoticeLabel ${SW_SHOW}
@@ -277,6 +280,7 @@ FunctionEnd
 
 !macro ClosedCheck Prefix
 Function ${Prefix}CheckClosed
+  StrCpy $R9 0
   retry:
   System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\${APP_ID}.SingleInstance") p .r0'
 !if "${APP_ID}" == "AuraIsle"
@@ -290,12 +294,19 @@ Function ${Prefix}CheckClosed
       SetErrorLevel 2
       Abort
     ${EndIf}
-    MessageBox MB_YESNOCANCEL|MB_ICONQUESTION "检测到${APP_NAME}正在运行。$\r$\n点击「是」立即关闭程序并继续，点击「否」重试检测，点击「取消」退出。" IDYES kill_app IDNO retry
+    ; 无感升级：首次检测到运行中实例时静默自动关闭，不再弹窗打断安装流程
+    ${If} $R9 == 0
+      StrCpy $R9 1
+      Goto kill_app
+    ${EndIf}
+    MessageBox MB_YESNOCANCEL|MB_ICONQUESTION "检测到${APP_NAME}正在运行且未能自动关闭。$\r$\n点击「是」再次尝试关闭，点击「否」重试检测，点击「取消」退出。" IDYES kill_app IDNO retry
     SetErrorLevel 2
     Abort
     kill_app:
-    ExecWait '"$SYSDIR\taskkill.exe" /F /IM AuraIsle.exe /IM auralsle.exe /IM daozai.exe /T'
-    Sleep 400
+    nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM AuraIsle.exe /IM aura.exe /IM auralsle.exe /IM daozai.exe /T'
+    Pop $1
+    Pop $2
+    Sleep 450
     Goto retry
   ${EndIf}
 FunctionEnd
@@ -312,6 +323,7 @@ Section "安装"
   Delete "$INSTDIR\auralsle.exe"
   Delete "$INSTDIR\daozai.exe"
   File /oname=AuraIsle.exe "${SOURCE_EXE}"
+  File /oname=aura.exe "${AURA_EXE}"
   File "${PROJECT_DIR}\LICENSE"
   File "${PROJECT_DIR}\THIRD_PARTY_NOTICES.txt"
   Delete "$INSTDIR\收集岛仔诊断.cmd"
@@ -352,6 +364,8 @@ Section "安装"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
   ${GetSize} "$INSTDIR" "/M=AuraIsle.exe /S=0K /G=0" $0 $1 $2
+  ${GetSize} "$INSTDIR" "/M=aura.exe /S=0K /G=0" $3 $1 $2
+  IntOp $0 $0 + $3
   ${GetSize} "$INSTDIR" "/M=Uninstall.exe /S=0K /G=0" $3 $1 $2
   IntOp $0 $0 + $3
   ${GetSize} "$INSTDIR" "/M=THIRD_PARTY_NOTICES.txt /S=0K /G=0" $3 $1 $2
@@ -360,6 +374,13 @@ Section "安装"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $0
   DeleteRegKey HKCU "${LEGACY_UNINSTALL_KEY}"
   Delete "$INSTDIR\uninstall.ps1"
+  ; 若系统尚未安装 PawnIO 硬件驱动，则自动静默安装随包附带的 PawnIO_setup.exe
+  ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\PawnIO" "ImagePath"
+  ${If} $0 == ""
+    InitPluginsDir
+    File /oname=$PLUGINSDIR\PawnIO_setup.exe "${PROJECT_DIR}\installer\PawnIO_setup.exe"
+    ExecShellWait "runas" "$PLUGINSDIR\PawnIO_setup.exe" "-install -silent" SW_HIDE
+  ${EndIf}
 SectionEnd
 
 Function un.onInit
@@ -370,6 +391,7 @@ FunctionEnd
 Section "Uninstall"
   Call un.CheckClosed
   Delete "$INSTDIR\AuraIsle.exe"
+  Delete "$INSTDIR\aura.exe"
   Delete "$INSTDIR\auralsle.exe"
   Delete "$INSTDIR\AuraIsle-previous.exe"
   Delete "$INSTDIR\auralsle-previous.exe"

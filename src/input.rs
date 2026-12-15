@@ -1,4 +1,5 @@
 //! 输入提示同时核对切换按键与实际输入状态。
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration,Instant};
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
 pub struct State {
@@ -176,37 +177,128 @@ impl SwitchKeys {
 #[cfg(windows)]
 mod shortcuts {
     use super::*;
-    use std::cell::RefCell;
-    use windows::Win32::{Foundation::{HINSTANCE,LPARAM,LRESULT,WPARAM},System::LibraryLoader::GetModuleHandleW,UI::WindowsAndMessaging::*};
-    thread_local!{static KEYS:RefCell<SwitchKeys>=RefCell::new(SwitchKeys::default());}
-    pub struct Shortcuts(HHOOK);
+    use windows::Win32::{
+        Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM},
+        System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
+        UI::WindowsAndMessaging::*,
+    };
+
+    static SWITCH_KEYS: OnceLock<Mutex<SwitchKeys>> = OnceLock::new();
+    fn switch_keys() -> &'static Mutex<SwitchKeys> {
+        SWITCH_KEYS.get_or_init(|| Mutex::new(SwitchKeys::default()))
+    }
+
+    pub struct Shortcuts {
+        tid: u32,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
     impl Shortcuts {
-        pub fn start()->Option<Self>{unsafe{
-            Some(Self(SetWindowsHookExW(WH_KEYBOARD_LL,Some(on_key),HINSTANCE(GetModuleHandleW(None).ok()?.0),0).ok()?))
-        }}
-        pub fn allows(&self,context:(usize,usize))->bool{KEYS.with(|keys|keys.borrow_mut().allows(context,Instant::now()))}
-        pub fn clear(&self){KEYS.with(|keys|keys.borrow_mut().clear());SWITCH_AT.store(0,std::sync::atomic::Ordering::Relaxed);}
+        pub fn start() -> Option<Self> {
+            let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Option<u32>>(1);
+            let thread = std::thread::Builder::new()
+                .name("auralsle-kbd-hook".into())
+                .spawn(move || unsafe {
+                    let tid = GetCurrentThreadId();
+                    let Ok(module) = GetModuleHandleW(None) else {
+                        let _ = ready_tx.send(None);
+                        return;
+                    };
+                    let Ok(hook) = SetWindowsHookExW(
+                        WH_KEYBOARD_LL,
+                        Some(on_key),
+                        HINSTANCE(module.0),
+                        0,
+                    ) else {
+                        let _ = ready_tx.send(None);
+                        return;
+                    };
+                    let _ = ready_tx.send(Some(tid));
+                    // 专用零阻塞消息泵线程：绝不与主 UI 线程共享渲染/睡眠耗时，避免前后台切换或设置窗聚焦时吞掉宏按键。
+                    let mut msg = MSG::default();
+                    while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                    let _ = UnhookWindowsHookEx(hook);
+                })
+                .ok()?;
+            let tid = ready_rx.recv().ok().flatten()?;
+            Some(Self {
+                tid,
+                thread: Some(thread),
+            })
+        }
+
+        pub fn allows(&self, context: (usize, usize)) -> bool {
+            switch_keys()
+                .lock()
+                .map(|mut keys| keys.allows(context, Instant::now()))
+                .unwrap_or(false)
+        }
+
+        pub fn clear(&self) {
+            if let Ok(mut keys) = switch_keys().lock() {
+                keys.clear();
+            }
+            SWITCH_AT.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
     }
+
     impl Drop for Shortcuts {
-        fn drop(&mut self){unsafe{let _=UnhookWindowsHookEx(self.0);}}
-    }
-    unsafe extern "system" fn on_key(code:i32,wp:WPARAM,lp:LPARAM)->LRESULT{
-        if code==0 {
-            let event=&*(lp.0 as *const KBDLLHOOKSTRUCT);
-            if !event.flags.contains(LLKHF_INJECTED){
-                let down=matches!(wp.0 as u32,WM_KEYDOWN|WM_SYSKEYDOWN);
-                crate::native::click_through_key_changed(event.vkCode, down);
-                let foreground=GetForegroundWindow();
-                let thread=GetWindowThreadProcessId(foreground,None);
-                let mut info=GUITHREADINFO{cbSize:std::mem::size_of::<GUITHREADINFO>()as u32,..Default::default()};
-                let focus=if GetGUIThreadInfo(thread,&mut info).is_ok()&&!info.hwndFocus.0.is_null(){info.hwndFocus}else{foreground};
-                KEYS.with(|keys|{
-                    let mut keys=keys.borrow_mut();keys.key(event.vkCode,down,(foreground.0 as usize,focus.0 as usize),Instant::now());
-                    if keys.pending.is_some(){SWITCH_AT.store(windows::Win32::System::SystemInformation::GetTickCount64(),std::sync::atomic::Ordering::Relaxed);}
-                });
+        fn drop(&mut self) {
+            if self.tid != 0 {
+                unsafe {
+                    let _ = PostThreadMessageW(self.tid, WM_QUIT, WPARAM(0), LPARAM(0));
+                }
+            }
+            if let Some(handle) = self.thread.take() {
+                let _ = handle.join();
             }
         }
-        CallNextHookEx(None,code,wp,lp)
+    }
+
+    #[inline]
+    pub(crate) fn should_ignore_injected(flags: KBDLLHOOKSTRUCT_FLAGS) -> bool {
+        flags.contains(LLKHF_INJECTED)
+    }
+
+    unsafe extern "system" fn on_key(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if code == 0 {
+            let event = &*(lp.0 as *const KBDLLHOOKSTRUCT);
+            if !should_ignore_injected(event.flags) {
+                let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+                crate::native::click_through_key_changed(event.vkCode, down);
+                let foreground = GetForegroundWindow();
+                let thread = GetWindowThreadProcessId(foreground, None);
+                let mut info = GUITHREADINFO {
+                    cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                    ..Default::default()
+                };
+                let focus = if GetGUIThreadInfo(thread, &mut info).is_ok()
+                    && !info.hwndFocus.0.is_null()
+                {
+                    info.hwndFocus
+                } else {
+                    foreground
+                };
+                if let Ok(mut keys) = switch_keys().try_lock() {
+                    keys.key(
+                        event.vkCode,
+                        down,
+                        (foreground.0 as usize, focus.0 as usize),
+                        Instant::now(),
+                    );
+                    if keys.pending.is_some() {
+                        SWITCH_AT.store(
+                            windows::Win32::System::SystemInformation::GetTickCount64(),
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
+                    }
+                }
+            }
+        }
+        CallNextHookEx(None, code, wp, lp)
     }
 }
 #[cfg(windows)]
@@ -363,6 +455,13 @@ mod tests {
         assert!(!keys.allows((2,22),now));assert!(!keys.allows(context,now));
         keys.key(0xa0,true,context,now);keys.key(0xa0,false,(2,22),now);
         assert!(!keys.allows((2,22),now),"切换窗口后释放旧窗口按键不能重新触发提示");
+    }
+    #[cfg(windows)]
+    #[test]
+    fn injected_macro_events_bypass_shortcut_tracking() {
+        use windows::Win32::UI::WindowsAndMessaging::{KBDLLHOOKSTRUCT_FLAGS, LLKHF_INJECTED};
+        assert!(shortcuts::should_ignore_injected(LLKHF_INJECTED));
+        assert!(!shortcuts::should_ignore_injected(KBDLLHOOKSTRUCT_FLAGS(0)));
     }
     #[cfg(windows)]
     #[test]

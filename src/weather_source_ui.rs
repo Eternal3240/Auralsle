@@ -1,5 +1,5 @@
 //! 天气来源草稿、连接验证与安全启用。
-use crate::{app::{App,WEATHER_PAGE},extras::{settings_card,settings_hint,settings_label},settings_theme::color,qweather::{self,Client,Config,Error,Location}};
+use crate::{app::{App,WEATHER_PAGE},extras::{settings_card,settings_label,settings_status},settings_theme::color,qweather::{self,Client,Config,Error,Location}};
 use eframe::egui::{self,Color32,RichText};
 use std::sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::Receiver};
 pub(crate) use qweather::{Provider,normalize_host};
@@ -247,15 +247,15 @@ impl App {
                 }
             });
             ui.add_space(5.0);
-            settings_hint(ui,&format!("当前生效：{}{}",self.weather_source.displayed.name(),if self.weather_source.selected!=self.weather_source.displayed{" · 所选来源尚未应用"}else{""}));
+            settings_status(ui,&format!("当前生效：{}{}",self.weather_source.displayed.name(),if self.weather_source.selected!=self.weather_source.displayed{" · 所选来源尚未应用"}else{""}),false);
             if self.weather_source.selected==Provider::OpenMeteo {
-                settings_hint(ui,"无需 Key。点击应用后使用 Open-Meteo 自己的城市与定位设置。");
                 if self.weather_source.displayed!=Provider::OpenMeteo&&ui.button("应用 Open-Meteo").clicked(){self.apply_weather_source();}
                 return;
             }
             ui.add_space(4.0);ui.separator();ui.add_space(3.0);
             ui.horizontal_wrapped(|ui|{
-                ui.label(RichText::new("和风配置").strong());
+                ui.label(RichText::new("和风配置").strong())
+                    .on_hover_text("只启用 GeoAPI 和天气预报两类权限；Key 安全保存在 Windows 凭据管理器。");
                 if ui.small_button(if self.weather_source.config_open{"收起"}else{"展开"}).clicked(){self.weather_source.config_open=!self.weather_source.config_open;}
                 ui.hyperlink_to("配置网站 ↗","https://console.qweather.com/");
                 if ui.link("配置教程 ↗").clicked(){self.weather_source.tutorial_open=true;}
@@ -287,11 +287,9 @@ impl App {
                     }
                 });
                 self.weather_source.connection_status(ui);
-                settings_hint(ui,"只启用 GeoAPI 和天气预报两类权限；Key 安全保存在 Windows 凭据管理器。");
                 egui::CollapsingHeader::new("免费额度详情").id_salt("qweather-free-details").show(ui,|ui|{
-                    ui.label("每自然月前 50,000 次免费");
-                    settings_hint(ui,"同一和风开发者账号合计，GeoAPI 与天气预报共享，并非每个 Key 各享一份。超额继续按量计费，不会自动停止。");
-                    settings_hint(ui,"岛仔限制本机每自然月最多 5,000 次请求，包含搜索、测试、刷新和失败尝试；不能限制同账号其他设备、应用或项目的用量。");
+                    ui.label("每自然月前 50,000 次免费（本机上限 5,000 次）")
+                        .on_hover_text("同一和风开发者账号下 GeoAPI 与天气预报共享额度，超额继续按量计费；岛仔额外限制本机每自然月最多 5,000 次请求（含搜索、测试与刷新），不能限制同账号其他设备。");
                     ui.hyperlink_to("官方计费说明","https://dev.qweather.com/docs/finance/pricing/");
                 });
             }
@@ -339,12 +337,12 @@ impl App {
         }
         egui::popup::popup_below_widget(ui,popup,&response,egui::popup::PopupCloseBehavior::CloseOnClickOutside,|ui|{
             ui.spacing_mut().item_spacing.y=2.0;
-            if self.weather_source.query.trim().is_empty(){settings_hint(ui,"输入名称或拼音，自动匹配城市、县和区。");}
-            else if self.weather_source.query.is_ascii()&&self.weather_source.query.trim().len()<2 {settings_hint(ui,"继续输入至少两个字母。");}
+            if self.weather_source.query.trim().is_empty(){settings_status(ui,"输入名称或拼音，自动匹配城市、县和区。",false);}
+            else if self.weather_source.query.is_ascii()&&self.weather_source.query.trim().len()<2 {settings_status(ui,"继续输入至少两个字母。",false);}
             else if let Some(error)=self.weather_source.search_error {
-                settings_hint(ui,error.text());if ui.button("重新搜索").clicked(){self.weather_source.search();}
+                settings_status(ui,error.text(),true);if ui.button("重新搜索").clicked(){self.weather_source.search();}
             }else if self.weather_source.search.is_some()||!self.weather_source.search_sent {ui.horizontal(|ui|{ui.spinner();ui.label("正在匹配城市…");});}
-            else if self.weather_source.results.is_empty(){settings_hint(ui,"没有匹配的城市，试试简称或选择省份；乡镇可改搜所属县区。");}
+            else if self.weather_source.results.is_empty(){settings_status(ui,"没有匹配的城市，试试简称或选择省份；乡镇可改搜所属县区。",false);}
             else {
                 let results=self.weather_source.results.clone();
                 egui::ScrollArea::vertical().id_salt("qweather-city-results").max_height(220.0).show(ui,|ui|{
@@ -356,7 +354,7 @@ impl App {
                     }
                 });
             }
-            for credit in &self.weather_source.geo_credits {settings_hint(ui,credit);}
+            for credit in &self.weather_source.geo_credits {settings_status(ui,credit,false);}
         });
         if let Some(location)=selected {self.weather_source.choose_city(location);ui.memory_mut(|m|m.close_popup());}
     }
@@ -365,7 +363,7 @@ impl App {
         let active=self.weather_source.displayed==Provider::Qweather;
         let configured=self.weather_source.configured();
         let accent=color(ui.ctx(),Color32::from_rgb(96,164,255),Color32::from_rgb(34,108,220));
-        settings_label(ui,"和风城市");
+        settings_label(ui, "和风城市");
         settings_card(ui,|ui|{
             ui.horizontal(|ui|{ui.label(RichText::new("已保存城市").strong());ui.label(RichText::new(format!("{} / 5",self.weather_source.config.saved.len())).color(ui.visuals().weak_text_color()));});
             let saved=self.weather_source.config.saved.clone();let(mut chosen,mut removed)=(None,None);
@@ -379,10 +377,9 @@ impl App {
                 self.weather_source.picked=Some(location.clone());self.weather_source.query.clear();self.weather_source.reset_search();
                 if active&&self.weather_source.tested.is_none(){self.qweather_select_location(location);}
             }
-            if self.weather_source.config.saved.is_empty(){settings_hint(ui,"还没有保存城市，搜索后点「添加城市」，最多保存 5 个。");}
-            else {settings_hint(ui,if active{"点击城市即可切换；只自动更新当前城市。"}else{"选择一个已保存城市，再点「保存并启用」。"});}
+            if self.weather_source.config.saved.is_empty(){settings_status(ui,"还没有保存城市，搜索后点「添加城市」，最多保存 5 个。",false);}
             ui.add_space(7.0);ui.separator();ui.add_space(6.0);
-            settings_hint(ui,if configured{"和风暂不支持自动定位，请手动选择城市。"}else{"自动定位不可用：先填写 Host / Key 并通过连接测试，再选择城市。"});
+            if !configured {settings_status(ui,"请先填写 Host / Key 并通过连接测试，再选择城市。",false);}
             let full=self.weather_source.config.saved.len()>=crate::weather::MAX_CITIES;
             ui.add_enabled_ui(configured,|ui|{self.qweather_city_picker(ui);});
             ui.add_space(5.0);
@@ -390,11 +387,12 @@ impl App {
             let exists=choice.as_ref().is_some_and(|l|self.weather_source.config.saved.contains(l));
             ui.horizontal_wrapped(|ui|{
                 if ui.add_enabled(configured&&choice.is_some()&&!exists&&!full,egui::Button::new("添加城市")).clicked(){self.qweather_add_city();}
-                settings_hint(ui,if exists{"这个城市已保存"}else if full{"已保存 5 个城市，移除一个后可继续添加。"}else if choice.is_none(){"输入关键词后，从下拉列表选择具体地区。"}else{"添加后可随时在上方列表切换。"});
+                if exists {settings_status(ui,"这个城市已保存",false);}
+                else if full {settings_status(ui,"已保存 5 个城市，移除一个后可继续添加。",false);}
             });
             let target=self.weather_source.city_choice.as_ref().or(self.weather_source.picked.as_ref());
             let ready=configured&&target.is_some_and(|l|!full||self.weather_source.config.saved.contains(l));
-            if let Some(location)=target {settings_hint(ui,&format!("已选择：{} · {}",location.position.label,location.position.region));}
+            if let Some(location)=target {settings_status(ui,&format!("已选择：{} · {}",location.position.label,location.position.region),false);}
             ui.add_space(7.0);
             if ui.add_enabled(ready,egui::Button::new(if active&&self.weather_source.tested.is_none(){"应用城市"}else{"保存并启用"})).clicked(){
                 if active&&self.weather_source.tested.is_none(){if let Some(location)=self.weather_source.city_choice.as_ref().or(self.weather_source.picked.as_ref()).cloned(){
@@ -405,12 +403,10 @@ impl App {
         if active {
             settings_card(ui,|ui|{
                 ui.hyperlink_to("天气数据来自 QWeather","https://www.qweather.com/");
-                settings_hint(ui,&format!("本机本月已请求 {} 次 · 仅更新当前城市",qweather::usage()));
-                settings_hint(ui,"和风账号每月免费额度 50,000 次，多设备与所有 Key 共享；超额可能收费。");
+                settings_status(ui,&format!("本机本月已请求 {} 次 · 仅更新当前城市",qweather::usage()),false);
                 let(a,b)=self.weather_source.runtime.stamps();
-                settings_hint(ui,&format!("实况更新：{} · 预报更新：{}",updated_at(a),updated_at(b)));
-                settings_hint(ui,"实况约每小时刷新，七日预报约每 6 小时刷新。逐小时预报在查看时获取，当前城市的预报缓存 1 小时。");
-                if let Some(e)=self.weather_source.runtime.error {settings_hint(ui,e.text());}
+                settings_status(ui,&format!("实况更新：{} · 预报更新：{}",updated_at(a),updated_at(b)),false);
+                if let Some(e)=self.weather_source.runtime.error {settings_status(ui,e.text(),true);}
                 if let Some(s)=&self.weather.snapshot {for attribution in &s.attributions {ui.label(attribution);}}
             });
         }
@@ -438,9 +434,6 @@ impl App {
                         &[(0.0f32, "适应宽度"), (1.0, "100%"), (1.5, "150%"), (2.0, "200%")],
                     );
                 });
-                ui.add_space(8.0);
-                settings_hint(ui,"仅需 GeoAPI + 天气预报两类权限，已涵盖搜索、实况、七日预报和日出日落。无需控制台 API。");
-                settings_hint(ui,"教程可离线连续滚动查看，支持适应宽度与放大。");
                 ui.add_space(8.0);
                 if self.weather_source.tutorial_textures.is_empty(){
                     for (index,bytes) in [include_bytes!("../assets/weather/qweather-01-project.png").as_slice(),include_bytes!("../assets/weather/qweather-02-api-key.png").as_slice(),include_bytes!("../assets/weather/qweather-03-auralsle.png").as_slice()].into_iter().enumerate(){

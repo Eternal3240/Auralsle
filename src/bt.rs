@@ -3,23 +3,32 @@ mod state;
 pub use state::{BatteryReading, BatterySource, Device, DeviceKind, FRESH_FOR};
 
 mod bas;
-pub mod compat;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-mod receivers;
-#[cfg(windows)]
-pub(crate) mod halo_component;
-#[cfg(windows)]
-mod halo_worker;
-#[cfg(windows)]
-mod usb_battery;
-#[cfg(all(windows, test))]
-pub(crate) use usb_battery::native_receiver_fixture;
-#[cfg(windows)]
-mod usb_battery_protocols;
-#[cfg(windows)]
 mod usb_hid;
+#[cfg(windows)]
+mod read_book;
+#[cfg(windows)]
+mod roster;
+#[cfg(windows)]
+mod phone_link;
+#[cfg(windows)]
+mod apple_advert;
+#[cfg(windows)]
+mod gamepads;
+#[cfg(windows)]
+mod hidpp;
+#[cfg(windows)]
+mod std_hid_battery;
+#[cfg(windows)]
+mod brand_families;
+#[cfg(windows)]
+mod brim_brands;
+#[cfg(windows)]
+mod encodeck;
+#[cfg(windows)]
+pub(crate) mod compat;
 
 /// 识别顺序：具体型号词 → 通用名称词 → 蓝牙类别码 → 兜底名称词。
 /// 短词（pen、mic、band…）按整词匹配，避免 OpenRun 里的 pen 被认成触控笔。
@@ -125,17 +134,6 @@ pub fn spawn() -> Service {
     }
     #[cfg(not(windows))]
     let _ = tx;
-    Service { rx, stop }
-}
-
-#[cfg(windows)]
-pub fn spawn_receivers(store: compat::Store, wake: impl Fn() + Send + 'static) -> Service {
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let stopped = stop.clone();
-    let _ = std::thread::Builder::new()
-        .name("auralsle-usb-receivers".into())
-        .spawn(move || receivers::run(tx, stopped, store, wake));
     Service { rx, stop }
 }
 

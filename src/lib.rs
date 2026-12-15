@@ -17,6 +17,7 @@ pub mod twinkle_page;
 pub mod rtl_text;
 mod mail_privacy;
 pub mod locale;
+pub mod translation;
 #[cfg(windows)]
 mod plugin_notice;
 #[cfg(any(windows, test))]
@@ -28,6 +29,7 @@ mod codex_live_ui;
 pub mod poll_clock;
 pub mod resources;
 pub mod anim;
+pub mod dot_motion;
 pub mod oled_shift;
 pub mod app;
 pub mod messenger;
@@ -41,6 +43,7 @@ pub mod performance_ui;
 #[cfg(windows)]
 pub mod material;
 pub mod calendar;
+pub mod notice_glow;
 mod calendar_ui;
 mod local_calendar;
 mod lunar_calendar;
@@ -96,6 +99,8 @@ pub mod backdrop;
 #[cfg(windows)]
 pub mod composition;
 #[cfg(windows)]
+pub mod drop_helper;
+#[cfg(windows)]
 pub mod layered;
 #[cfg(windows)]
 pub mod system;
@@ -109,6 +114,8 @@ pub mod graphics;
 pub mod auralsle_music;
 pub mod auralsle_music_editor;
 pub mod auralsle_otp;
+pub mod agent;
+pub mod quota_brim;
 pub mod auralsle_ai_status;  // [ai-status-mod] 独立模块
 pub mod oppo_bridge;
 pub mod oppo_compat;
@@ -123,6 +130,10 @@ pub use updates::record_install_size;
 #[cfg(windows)]
 pub mod native;
 #[cfg(windows)]
+mod window_bounds;
+#[cfg(windows)]
+mod crop_front_buffer;
+#[cfg(windows)]
 pub mod wechat;
 #[cfg(windows)]
 pub mod tray;
@@ -134,3 +145,8 @@ mod ui_tests;
 mod preview_raster;
 
 pub mod frame_watch;
+#[cfg(windows)]
+pub mod winsqlite;
+pub mod crypto_win;
+pub mod notice_sound;
+pub mod notice_general;

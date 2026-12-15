@@ -19,7 +19,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    const SELECTABLE: [Self; 5] = [Self::Skin, Self::Icon, Self::Pet, Self::PetBody, Self::Lyrics];
+    pub(super) const SELECTABLE: [Self; 5] = [Self::Skin, Self::Icon, Self::Pet, Self::PetBody, Self::Lyrics];
 
     pub(super) fn of(manifest: &Manifest) -> Option<Self> {
         if manifest.runtime != "assets" {
@@ -106,6 +106,7 @@ impl Pack {
 pub(crate) struct SkinPack {
     pub(crate) base: Skin,
     pub(crate) palette: Palette,
+    pub(crate) opaque_paper: bool,
 }
 
 #[derive(Deserialize)]
@@ -139,18 +140,18 @@ struct SkinColors {
 impl SkinPack {
     fn decode(source: &str) -> Result<Self> {
         let entry: SkinEntry = serde_json::from_str(source)?;
-        let (base, mut palette) = match entry.base {
-            SkinBase::Classic => (Skin::Classic, CLASSIC),
-            SkinBase::Cream => (Skin::Cream, CREAM),
-            SkinBase::GlassLight => (Skin::GlassLight, GLASS_LIGHT),
-            SkinBase::GlassDark => (Skin::GlassDark, GLASS_DARK),
-            SkinBase::Fluid => (Skin::Fluid, CLASSIC),
+        let (base, mut palette, opaque_paper) = match entry.base {
+            SkinBase::Classic => (Skin::Fluid, CLASSIC, true),
+            SkinBase::Cream => (Skin::Cream, CREAM, true),
+            SkinBase::GlassLight => (Skin::GlassLight, GLASS_LIGHT, false),
+            SkinBase::GlassDark => (Skin::GlassDark, GLASS_DARK, false),
+            SkinBase::Fluid => (Skin::Fluid, CLASSIC, false),
         };
         let SkinColors { paper, ink, accent } = entry.colors;
         if paper.is_none() && ink.is_none() && accent.is_none() {
             return Err(fail("皮肤包至少需要一个颜色令牌"));
         }
-        if !matches!(base, Skin::Classic | Skin::Cream) && (paper.is_some() || ink.is_some()) {
+        if !opaque_paper && (paper.is_some() || ink.is_some()) {
             return Err(fail("毛玻璃和悬浮云皮肤只开放 accent 配色"));
         }
         if let Some(paper) = paper {
@@ -162,7 +163,7 @@ impl SkinPack {
         if let Some(accent) = accent {
             palette.accent = Some(rgb(&accent)?);
         }
-        Ok(Self { base, palette })
+        Ok(Self { base, palette, opaque_paper })
     }
 }
 
@@ -354,16 +355,20 @@ pub(super) struct Selection {
 }
 
 impl Selection {
-    const FILE: &str = "active-appearance.json";
+    pub(super) const FILE: &str = "active-appearance.json";
+    pub(super) const LEGACY_IMPORT_FILE: &str = "appearance-assets.json";
 
-    pub(super) fn read(dir: &std::path::Path) -> Self {
-        bounded(&dir.join(Self::FILE), 512)
+    pub(super) fn read_from_file(path: &std::path::Path) -> Option<Self> {
+        bounded(path, 512)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
     }
 
-    fn get(&mut self, kind: Kind) -> Option<&mut Option<String>> {
+    pub(super) fn read(dir: &std::path::Path) -> Self {
+        Self::read_from_file(&dir.join(Self::FILE)).unwrap_or_default()
+    }
+
+    pub(super) fn get(&mut self, kind: Kind) -> Option<&mut Option<String>> {
         match kind {
             Kind::Skin => Some(&mut self.skin),
             Kind::Icon => Some(&mut self.icon),
@@ -376,6 +381,20 @@ impl Selection {
 }
 
 impl LocalPlugins {
+    #[cfg(all(windows, feature = "sdk-material"))]
+    pub fn startup_has_selected_skin(dir: &std::path::Path) -> bool {
+        let Some(id) = Selection::read(dir).skin.filter(|id| super::valid_id(id)) else {
+            return false;
+        };
+        bounded(&dir.join(format!("local-{id}.json")), 2 * 1024 * 1024)
+            .ok()
+            .and_then(|text| serde_json::from_str::<super::Record>(&text).ok())
+            .is_some_and(|record| {
+                record.enabled && record.valid(&id) && record.package.as_ref()
+                    .is_some_and(|package| Kind::of(&package.manifest) == Some(Kind::Skin))
+            })
+    }
+
     pub(super) fn retain_available_appearance(&mut self) {
         for kind in Kind::SELECTABLE {
             if self.appearance_id(kind).is_none() {
@@ -401,7 +420,7 @@ impl LocalPlugins {
         Ok(())
     }
 
-    fn save_appearance(&mut self, selection: Selection) -> Result<()> {
+    pub(super) fn save_appearance(&mut self, selection: Selection) -> Result<()> {
         crate::model::atomic_write(
             &self.dir.join(Selection::FILE),
             &serde_json::to_vec(&selection)?,

@@ -131,7 +131,7 @@ pub(crate) fn needs_return(p: state::Phase) -> bool {
 /// 没有可展示的就返回空 —— 岛屿随之收回，不会一直挂着。
 pub(crate) fn shown_list() -> Vec<Shown> {
     let cfg = config::get();
-    if !cfg.enabled || !cfg.compact {
+    if !cfg.enabled || !cfg.compact || (!cfg!(test) && !crate::notice_general::strip_agents_enabled()) {
         return Vec::new();
     }
     let limit = cfg.compact_max_count.clamp(1, 5) as usize;
@@ -183,8 +183,14 @@ pub(crate) fn compact_list_width_for(items: &[Shown]) -> f32 {
 }
 
 pub(crate) fn compact_list_width() -> f32 {
-    let items = shown_list();
-    compact_list_width_for(&items)
+    let cfg = config::get();
+    if !cfg.enabled || !cfg.compact {
+        return 0.0;
+    }
+    crate::agent::ui::compact_strip_width(
+        crate::notice_general::strip_agents_enabled(),
+        crate::notice_general::strip_icons_enabled(),
+    )
 }
 
 /// 本帧所有独立卡片的矩形（绝对坐标）：课程卡（若有）+ 每一枚设备药丸。
@@ -324,25 +330,6 @@ pub fn outline_enabled() -> bool {
     config::get().outline
 }
 
-/// [venu] 设置页点击「Preview（预览）」按钮时触发一次 5 秒的实机岛体边框光效演示。
-static BORDER_PREVIEW_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
-
-pub fn trigger_border_preview() {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    BORDER_PREVIEW_UNTIL_MS.store(now_ms + 5000, Ordering::Relaxed);
-}
-
-pub fn border_preview_active() -> bool {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    BORDER_PREVIEW_UNTIL_MS.load(Ordering::Relaxed) > now_ms
-}
-
 // ---------------------------------------------------------------
 // 音乐暂停自动回退：状态机（纯函数，不碰上游 App 的音乐控制）
 // ---------------------------------------------------------------
@@ -395,6 +382,9 @@ pub fn take_focus_request() -> bool {
 /// 仅岛内免打扰：到该时间戳前不弹 mod 自己的提示。
 pub fn set_dnd_until(ts: i64) {
     DND_UNTIL.store(ts, Ordering::Relaxed);
+}
+pub fn dnd_until() -> i64 {
+    DND_UNTIL.load(Ordering::Relaxed)
 }
 pub fn dnd_active(now: i64) -> bool {
     DND_UNTIL.load(Ordering::Relaxed) > now

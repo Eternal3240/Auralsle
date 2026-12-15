@@ -52,9 +52,11 @@ pub fn graphics(cc:&eframe::CreationContext<'_>) {
         let info=state.adapter.get_info();format!("渲染器：{}\n图形后端：{:?}\n设备类型：{:?}\n",info.name,info.backend,info.device_type)
     }else{return;};
     let directory=auralsle::model::config_dir().join("diagnostics");
-    if std::fs::create_dir_all(&directory).is_ok(){let _=std::fs::write(directory.join("last-graphics.log"),details);}
+    if std::fs::create_dir_all(&directory).is_ok(){let _=std::fs::write(directory.join("last-graphics.log"),&details);}
+    let _ = GRAPHICS.set(details);
 }
 
+static GRAPHICS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 pub fn diagnostics_dir() -> PathBuf { auralsle::model::config_dir().join("diagnostics") }
@@ -97,6 +99,24 @@ pub fn relaunch_after_failure(reason: &str) -> bool {
     let _ = std::fs::create_dir_all(diagnostics_dir());
     let _ = std::fs::write(&path, lines.join("\n") + "\n");
     spawn_replacement()
+}
+
+/// 兼容渲染为换显卡或换后端主动重启：记进自动重启记录，诊断里能看到原因。
+pub fn note_renderer_restart(reason: &str) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let uptime = STARTED.get().map(|at| at.elapsed().as_secs()).unwrap_or(0);
+    let reason: String = reason.chars().filter(|c| !c.is_control()).take(160).collect();
+    auralsle::resources::append_log(&diagnostics_dir(), "auto-restart", &format!("{now} 运行 {uptime} 秒后{reason}，已自动重启"));
+}
+
+/// 换屏后为换用显卡而重启，10 分钟内最多一次：新显卡用不了时不会反复重启。
+pub fn display_adapter_restart_allowed() -> bool {
+    let path = diagnostics_dir().join("display-adapter-restart.txt");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let last = std::fs::read_to_string(&path).ok().and_then(|text| text.trim().parse::<u64>().ok());
+    if last.is_some_and(|last| now.saturating_sub(last) < 600) { return false; }
+    let _ = std::fs::create_dir_all(diagnostics_dir());
+    std::fs::write(path, now.to_string()).is_ok()
 }
 
 /// 自动重启的新进程：等上一个岛仔退出（最多 15 秒）再继续，避免单实例检查把自己挡住。
@@ -174,6 +194,46 @@ mod native_crash {
     }
 }
 
+const WGPU_RESOURCE_CREATION_FAILED: &str = "Creation of a resource failed for a reason other than running out of memory.";
+
+fn present_cause<'a>(location: &str, message: &'a str) -> Option<&'a str> {
+    let file = location.rsplit(['/', '\\']).next()?;
+    if !file.starts_with("wgpu_core.rs:") || !message.starts_with("Error in Surface::present:") {
+        return None;
+    }
+    Some(message.split_once("Caused by:\n").and_then(|(_, causes)| causes.lines().next()).unwrap_or("").trim())
+}
+
+fn wgpu_out_of_memory(location: &str, message: &str) -> bool {
+    if let Some(cause) = present_cause(location, message) {
+        return cause == "Not enough memory left.";
+    }
+    location.contains("wgpu") && message.lines().any(|line| {
+        line.trim() != WGPU_RESOURCE_CREATION_FAILED
+            && (line.contains("OutOfMemory") || line.contains("out of memory") || line.contains("Not enough memory"))
+    })
+}
+
+fn panic_details(location: &str, message: &str, graphics: &str, backtrace: impl std::fmt::Display) -> String {
+    let mut details = format!("代码位置：{location}\n");
+    if let Some(cause) = present_cause(location, message) {
+        // 仅写固定类别，原始错误可能含有应用内容或纹理标签。
+        let reason = match cause {
+            "Parent device is lost" => "图形设备丢失",
+            "Not enough memory left." => "图形内存不足",
+            "Surface is invalid" => "呈现表面无效",
+            "Surface is not configured for presentation" => "呈现表面尚未配置",
+            "Surface image is already acquired" => "呈现图像已获取",
+            "Texture has been destroyed" => "呈现纹理已销毁",
+            WGPU_RESOURCE_CREATION_FAILED => "图形资源创建失败",
+            cause if cause.starts_with("Device with '") && cause.ends_with("' label is invalid.") => "图形设备已失效",
+            _ => "未识别的呈现错误",
+        };
+        details.push_str(&format!("图形操作：Surface::present\n错误类别：{reason}\n{graphics}"));
+    }
+    format!("{details}调用栈：\n{backtrace}")
+}
+
 pub fn install() {
     let _ = STARTED.set(std::time::Instant::now());
     auralsle::frame_watch::install();
@@ -184,7 +244,16 @@ pub fn install() {
         let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
         let location = info.location().map(|p| format!("{}:{}:{}", p.file(), p.line(), p.column()))
             .unwrap_or_else(|| "未知".into());
-        let details = format!("线程：{thread}\n代码位置：{location}\n调用栈：\n{}", std::backtrace::Backtrace::force_capture());
+        let message = info.payload().downcast_ref::<String>().map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied()).unwrap_or_default();
+        let graphics = GRAPHICS.get().map(String::as_str).unwrap_or_default();
+        let mut details = format!(
+            "线程：{thread}\n{}",
+            panic_details(&location, message, graphics, std::backtrace::Backtrace::force_capture()),
+        );
+        if wgpu_out_of_memory(&location, message) {
+            details.push_str("\n判断：图形内存耗尽。\n");
+        }
         let _ = write_report(&diagnostics_dir(), "灵屿 AuraIsle 发生异常。", &details);
         // release 使用 panic = "abort"，任何线程 panic 都会终止整个进程；非主动退出时统一尝试自动重启。
         if !auralsle::resources::is_root_exit_allowed() && relaunch_after_failure(&format!("程序异常（{thread}）")) {
@@ -203,6 +272,47 @@ mod tests {
 
     fn directory(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("auralsle-diagnostics-{}-{name}", std::process::id()))
+    }
+
+    #[test]
+    fn only_actual_wgpu_memory_exhaustion_triggers_backend_fallback() {
+        let source = "wgpu_core.rs:3494:38";
+        let error = |cause: &str| format!("Error in Surface::present: Validation Error\n\nCaused by:\n  {cause}\n");
+        assert!(!wgpu_out_of_memory(source, &error("Creation of a resource failed for a reason other than running out of memory.")));
+        assert!(wgpu_out_of_memory(source, &error("Not enough memory left.")));
+        assert!(!wgpu_out_of_memory(source, &error("Parent device is lost")));
+        assert!(!wgpu_out_of_memory(source, &error("Device with 'out of memory' label is invalid.")));
+        assert!(wgpu_out_of_memory(source, "Error in Device::poll: OutOfMemory"));
+        assert!(!wgpu_out_of_memory("src/main.rs:1:1", "OutOfMemory"));
+    }
+
+    #[test]
+    fn present_failure_records_only_the_error_category_and_actual_graphics_device() {
+        let location = r"cargo\registry\src\wgpu-24.0.5\src\backend\wgpu_core.rs:3494:38";
+        let graphics = "渲染器：Test GPU\n图形后端：Vulkan\n";
+        for (cause, expected) in [
+            ("Parent device is lost", "图形设备丢失"),
+            ("Not enough memory left.", "图形内存不足"),
+            ("Surface is not configured for presentation", "呈现表面尚未配置"),
+            ("Device with 'unknown sensitive value' label is invalid.", "图形设备已失效"),
+            ("Surface is invalid", "呈现表面无效"),
+            ("Surface image is already acquired", "呈现图像已获取"),
+            ("Creation of a resource failed for a reason other than running out of memory.", "图形资源创建失败"),
+            ("Texture has been destroyed", "呈现纹理已销毁"),
+            ("unknown sensitive value", "未识别的呈现错误"),
+        ] {
+            let message = format!("Error in Surface::present: Validation Error\n\nCaused by:\n  {cause}\n");
+            let details = panic_details(location, &message, graphics, "stack");
+            assert!(details.contains(expected) && details.contains(graphics), "{details}");
+            assert!(!details.contains("unknown sensitive value"));
+        }
+        for (source, message) in [
+            (location, "Error in Device::poll: unknown sensitive value"),
+            ("src/main.rs:1:1", "Error in Surface::present: unknown sensitive value"),
+        ] {
+            assert_eq!(panic_details(source, message, graphics, "stack"),
+                format!("代码位置：{source}\n调用栈：\nstack"));
+        }
     }
 
     #[test]

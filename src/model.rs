@@ -122,6 +122,23 @@ fn read_kv(path: &Path) -> Vec<(String, String)> {
     out
 }
 
+enum KvMsg {
+    Write(PathBuf, Vec<u8>),
+    Flush(std::sync::mpsc::SyncSender<()>),
+}
+
+static KV_TX: std::sync::OnceLock<std::sync::mpsc::Sender<KvMsg>> = std::sync::OnceLock::new();
+
+/// 等待后台异步 KV 写入线程将已排队的写入全部落盘。
+pub fn flush_kv() {
+    if let Some(tx) = KV_TX.get() {
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
+        if tx.send(KvMsg::Flush(done_tx)).is_ok() {
+            let _ = done_rx.recv();
+        }
+    }
+}
+
 fn write_kv(path: &Path, pairs: &[(String, String)]) -> std::io::Result<()> {
     let body: String = pairs
         .iter()
@@ -134,34 +151,52 @@ fn write_kv(path: &Path, pairs: &[(String, String)]) -> std::io::Result<()> {
         return atomic_write(path, body.as_bytes());
     }
     // 运行时异步合并写入磁盘，避免在 120Hz UI 线程中因 FlushFileBuffers / ReplaceFileW 产生 20~60ms 掉帧卡顿
-    static KV_TX: std::sync::OnceLock<std::sync::mpsc::Sender<(std::path::PathBuf, Vec<u8>)>> = std::sync::OnceLock::new();
     let tx = KV_TX.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<(std::path::PathBuf, Vec<u8>)>();
+        let (tx, rx) = std::sync::mpsc::channel::<KvMsg>();
         let _ = std::thread::Builder::new()
             .name("auralsle-kv-writer".into())
             .spawn(move || {
-                while let Ok((mut target_path, mut data)) = rx.recv() {
-                    while let Ok((np, nd)) = rx.try_recv() {
-                        if np == target_path {
-                            data = nd;
-                        } else {
+                while let Ok(msg) = rx.recv() {
+                    match msg {
+                        KvMsg::Flush(done) => {
+                            let _ = done.send(());
+                        }
+                        KvMsg::Write(mut target_path, mut data) => {
+                            let mut pending_flush = None;
+                            while let Ok(next) = rx.try_recv() {
+                                match next {
+                                    KvMsg::Write(np, nd) => {
+                                        if np == target_path {
+                                            data = nd;
+                                        } else {
+                                            if let Some(p) = target_path.parent() {
+                                                let _ = fs::create_dir_all(p);
+                                            }
+                                            let _ = atomic_write(&target_path, &data);
+                                            target_path = np;
+                                            data = nd;
+                                        }
+                                    }
+                                    KvMsg::Flush(done) => {
+                                        pending_flush = Some(done);
+                                        break;
+                                    }
+                                }
+                            }
                             if let Some(p) = target_path.parent() {
                                 let _ = fs::create_dir_all(p);
                             }
                             let _ = atomic_write(&target_path, &data);
-                            target_path = np;
-                            data = nd;
+                            if let Some(done) = pending_flush {
+                                let _ = done.send(());
+                            }
                         }
                     }
-                    if let Some(p) = target_path.parent() {
-                        let _ = fs::create_dir_all(p);
-                    }
-                    let _ = atomic_write(&target_path, &data);
                 }
             });
         tx
     });
-    let _ = tx.send((path.to_path_buf(), body.into_bytes()));
+    let _ = tx.send(KvMsg::Write(path.to_path_buf(), body.into_bytes()));
     Ok(())
 }
 
@@ -224,70 +259,57 @@ pub(crate) fn replace_file(tmp:&Path,path:&Path)->std::io::Result<()> {
 }
 
 /// 岛体配色皮肤（与形状独立，可任意组合）。
-/// - 经典：纯黑；奶油：暖白底深棕字、橙色强调（参考 Oyen）；
-/// - 毛玻璃·浅 / 毛玻璃·深：系统实时模糊 + 浅色或深色玻璃。
+/// - 悬浮云（默认）：半透明流体背景 + 专辑/桌面取色；
+/// - 毛玻璃 / 液态玻璃：系统实时模糊或高透折射玻璃。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Skin {
-    #[default]
-    Classic,
     Cream,
     GlassLight,
     GlassDark,
+    #[default]
     Fluid,
     /// [ai-status-mod] 液态玻璃：Apple 液态玻璃（liquid-glass-react）——折射高光 + RGB 色散 + 霜化。
     LiquidGlass,
-    /// DotIsle 5.2.x 曜光玻璃：柔和透光晶体折射边缘 + 专辑氛围染色（原生玻璃渲染）。
-    Lumen,
-    /// DotIsle 5.2.x 亚克力：Fluent 多层半透磨砂质感与细腻柔光高光。
-    Acrylic,
 }
 
 impl Skin {
-    pub const ALL: [Skin; 8] = [Skin::Classic, Skin::Cream, Skin::GlassLight, Skin::GlassDark, Skin::Fluid, Skin::LiquidGlass, Skin::Lumen, Skin::Acrylic];
-    /// 供设置界面显示的 6 套正式皮肤（经典、毛玻璃、悬浮云、液态玻璃、曜光玻璃、亚克力）。
-    pub const UI_SKINS: [Skin; 6] = [Skin::Classic, Skin::GlassDark, Skin::Fluid, Skin::LiquidGlass, Skin::Lumen, Skin::Acrylic];
+    pub const ALL: [Skin; 5] = [Skin::Cream, Skin::GlassLight, Skin::GlassDark, Skin::Fluid, Skin::LiquidGlass];
+    /// 供设置界面显示的 3 套正式皮肤（毛玻璃、悬浮云、液态玻璃）。
+    pub const UI_SKINS: [Skin; 3] = [Skin::GlassDark, Skin::Fluid, Skin::LiquidGlass];
     pub fn key(self) -> &'static str {
-        match self { Self::Classic => "classic", Self::Fluid => "fluid", Self::Cream => "cream", Self::GlassLight => "glass_light", Self::GlassDark => "glass", Self::LiquidGlass => "liquid_glass", Self::Lumen => "lumen", Self::Acrylic => "acrylic" }
+        match self { Self::Fluid => "fluid", Self::Cream => "cream", Self::GlassLight => "glass_light", Self::GlassDark => "glass", Self::LiquidGlass => "liquid_glass" }
     }
     pub fn parse(value: &str) -> Self {
         match value {
             "fluid" => Self::Fluid,
-            "cream" => if cfg!(test) { Self::Cream } else { Self::Classic },
-            "glass_light" => Self::GlassLight,
+            "cream" => if cfg!(test) { Self::Cream } else { Self::Fluid },
+            "glass_light" => if cfg!(test) { Self::GlassLight } else { Self::Fluid },
             "glass" | "glass_dark" => Self::GlassDark,
             "liquid_glass" => Self::LiquidGlass,
-            "lumen" => Self::Lumen,
-            "acrylic" => Self::Acrylic,
-            _ => Self::Classic,
+            _ => Self::Fluid,
         }
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Classic => "经典",
             Self::Fluid => "悬浮云",
-            Self::Cream => "经典",
+            Self::Cream => "悬浮云",
             Self::GlassLight => if cfg!(test) { "毛玻璃·浅" } else { "毛玻璃" },
             Self::GlassDark => if cfg!(test) { "毛玻璃·深" } else { "毛玻璃" },
             Self::LiquidGlass => "液态玻璃",
-            Self::Lumen => "曜光玻璃",
-            Self::Acrylic => "亚克力",
         }
     }
     pub fn description(self) -> &'static str {
         match self {
-            Self::Classic => "纯黑岛体，贴着刘海，最省资源。",
             Self::Fluid => "半透明灰底随封面换色，光晕跟随鼠标。",
-            Self::Cream => "纯黑岛体，贴着刘海，最省资源。",
+            Self::Cream => "半透明灰底随封面换色，光晕跟随鼠标。",
             Self::GlassLight => "浅色磨砂，透出桌面，自动适配明暗。",
             Self::GlassDark => "深色磨砂，透出桌面，自动适配明暗。",
             Self::LiquidGlass => "轻九九九（@cayww）社区液态玻璃：真实桌面折射、色散、霜化与弹性控件玻璃。",
-            Self::Lumen => "曜光玻璃：柔和透光与微光高光边，融合悬浮云/毛玻璃封面取色。",
-            Self::Acrylic => "亚克力材质：Fluent 半透磨砂质感，统一悬浮云/毛玻璃取色。",
         }
     }
-    pub fn is_glass(self) -> bool { matches!(self, Self::GlassLight | Self::GlassDark | Self::LiquidGlass | Self::Lumen | Self::Acrylic) }
-    /// [ai-status-mod] 悬浮云与曜光/亚克力同样支持系统背景模糊。
-    pub fn supports_blur(self) -> bool { matches!(self, Self::GlassLight | Self::GlassDark | Self::Fluid | Self::LiquidGlass | Self::Lumen | Self::Acrylic) }
+    pub fn is_glass(self) -> bool { matches!(self, Self::GlassLight | Self::GlassDark | Self::LiquidGlass) }
+    /// [ai-status-mod] 悬浮云同样支持系统背景模糊。
+    pub fn supports_blur(self) -> bool { matches!(self, Self::GlassLight | Self::GlassDark | Self::Fluid | Self::LiquidGlass) }
     /// 除「液态玻璃」保持纯透折射底片外，其余所有主题均支持展开音乐岛随专辑封面或自定义取色。
     pub fn supports_album_bg_tint(self) -> bool { self != Self::LiquidGlass }
 }
@@ -421,6 +443,43 @@ impl From<bool> for AutostartState {
     }
 }
 
+/// 每台无线外设的个性化展示与读取偏好（参照 BrimDeck DeviceChoice）。
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct DevicePref {
+    pub id: String,
+    pub name: String,
+    pub custom_name: String,
+    pub kind: u8,
+    pub is_hid: bool,
+    pub theme_color: Option<[u8; 3]>,
+    pub charge_color: Option<[u8; 3]>,
+    pub warning_color: Option<[u8; 3]>,
+    pub critical_color: Option<[u8; 3]>,
+    pub collapsed: bool,
+    pub expanded: bool,
+    pub read_enabled: bool,
+}
+
+impl Default for DevicePref {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            custom_name: String::new(),
+            kind: 0,
+            is_hid: false,
+            theme_color: None,
+            charge_color: None,
+            warning_color: None,
+            critical_color: None,
+            collapsed: false,
+            expanded: true,
+            read_enabled: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub display_id: String,
@@ -471,6 +530,10 @@ pub struct Settings {
     pub bluetooth_resident_style: u8,
     pub bluetooth_resident_custom: bool,
     pub bluetooth_battery_notifications: bool,
+    pub device_warning_pct: u8,
+    pub device_low_pct: u8,
+    pub device_battery_estimates: bool,
+    pub device_prefs: Vec<DevicePref>,
     pub read_notifications:bool,
     pub wechat_notifications:bool,
     pub wecom_notifications:bool,
@@ -547,7 +610,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { display_id: String::new(), language: Default::default(), auto_update: false, skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, minimal: false, mouse_passthrough_key: Default::default(), browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true; 10], hidden_settings_pages: [false; 15], page_order: [0,1,2,3,4,5,6,7,8,9], plugin_page_order: Vec::new(), show_page_shortcuts: false, hide_page_arrows: false, show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: false, performance_bar: Default::default(), performance_metrics: 7, performance_temperature: false, performance_metric_order: Vec::new(), performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), system_hud: true, bluetooth_notifications: true, show_bluetooth: true, bluetooth_pinned: Vec::new(), bluetooth_resident_style: 0, bluetooth_resident_custom: false, bluetooth_battery_notifications: true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_only:false, unread_dot:false, notification_preview:false, alert_duration_secs: 5, island_open_mode: 0, notifications: true, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, island_lyric_style:true, expanded_lyric_style:true, lyric_delay_ms:-350, hide_fullscreen: true, fullscreen_game_guard: true, show_tray_shortcut: false, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
+        Self { display_id: String::new(), language: Default::default(), auto_update: false, skin: Skin::Fluid, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, minimal: false, mouse_passthrough_key: Default::default(), browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true; 10], hidden_settings_pages: [false; 15], page_order: [0,1,2,3,4,5,6,7,8,9], plugin_page_order: Vec::new(), show_page_shortcuts: false, hide_page_arrows: false, show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: false, performance_bar: Default::default(), performance_metrics: 7, performance_temperature: false, performance_metric_order: Vec::new(), performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), system_hud: true, bluetooth_notifications: true, show_bluetooth: true, bluetooth_pinned: Vec::new(), bluetooth_resident_style: 0, bluetooth_resident_custom: false, bluetooth_battery_notifications: true, device_warning_pct: 25, device_low_pct: 15, device_battery_estimates: false, device_prefs: Vec::new(), read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_only:false, unread_dot:false, notification_preview:false, alert_duration_secs: 5, island_open_mode: 0, notifications: true, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, island_lyric_style:true, expanded_lyric_style:true, lyric_delay_ms:-350, hide_fullscreen: true, fullscreen_game_guard: true, show_tray_shortcut: false, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
     }
 }
 
@@ -614,7 +677,7 @@ impl Settings {
                 "mouse_passthrough_key" => s.mouse_passthrough_key = MousePassthroughKey::parse(&v),
                 "browser_minimal" => s.browser_minimal = v == "1",
                 "avoid_browsers" => s.avoid_browsers = v != "0",
-                "avoid_apps" => s.avoid_apps = serde_json::from_str(&v).unwrap_or_default(),
+                "avoid_apps" => s.avoid_apps = crate::avoidance::merge_saved_apps(serde_json::from_str(&v).unwrap_or_default()),
                 "resident_order" => {
                     let mut order:Vec<usize>=v.split(',').filter_map(|n|n.parse().ok()).collect();
                     if order.len()==6 && !order.contains(&crate::bar_layout::WEATHER) {
@@ -701,6 +764,10 @@ impl Settings {
                 "bluetooth_resident_style" => s.bluetooth_resident_style = v.parse::<u8>().unwrap_or(0).min(1),
                 "bluetooth_resident_custom" => {resident_custom_seen=true;s.bluetooth_resident_custom = v == "1";}
                 "bluetooth_battery_notifications" => s.bluetooth_battery_notifications = v != "0",
+                "device_warning_pct" => s.device_warning_pct = v.parse::<u8>().unwrap_or(25).clamp(10, 60),
+                "device_low_pct" => s.device_low_pct = v.parse::<u8>().unwrap_or(15).clamp(5, 40),
+                "device_battery_estimates" => s.device_battery_estimates = v == "1",
+                "device_prefs" => s.device_prefs = serde_json::from_str::<Vec<DevicePref>>(&v).unwrap_or_default(),
                 "notifications" => s.notifications = v != "0",
                 "system_notify" => s.system_notify = v != "0",
                 "sound" => s.sound = v == "1",
@@ -747,8 +814,8 @@ impl Settings {
             }
         }
         if !s.visible_pages.contains(&true) { s.visible_pages[0]=true; }
-        if !cfg!(test) && matches!(s.skin, Skin::GlassLight) {
-            s.skin = Skin::GlassDark;
+        if !cfg!(test) && matches!(s.skin, Skin::Cream | Skin::GlassLight) {
+            s.skin = Skin::Fluid;
         }
         // 旧版只有一个指定城市：迁移进已保存列表，升级后下拉框里能直接看到它。
         if let Some(position)=s.weather_position.clone().filter(|p|p.label==s.weather_city) {
@@ -821,6 +888,10 @@ impl Settings {
                 ("bluetooth_resident_style".into(), self.bluetooth_resident_style.to_string()),
                 ("bluetooth_resident_custom".into(), (self.bluetooth_resident_custom as u8).to_string()),
                 ("bluetooth_battery_notifications".into(), (self.bluetooth_battery_notifications as u8).to_string()),
+                ("device_warning_pct".into(), self.device_warning_pct.clamp(10, 60).to_string()),
+                ("device_low_pct".into(), self.device_low_pct.clamp(5, 40).to_string()),
+                ("device_battery_estimates".into(), (self.device_battery_estimates as u8).to_string()),
+                ("device_prefs".into(), serde_json::to_string(&self.device_prefs).unwrap_or_else(|_| "[]".into())),
                 ("notifications".into(), (self.notifications as u8).to_string()),
                 ("system_notify".into(), (self.system_notify as u8).to_string()),
                 ("sound".into(), (self.sound as u8).to_string()),
@@ -1409,12 +1480,15 @@ mod tests {
         assert_eq!(island_size_value(113), 115);
         assert_eq!(island_size_value(112), 110);
         for skin in Skin::ALL { assert_eq!(Skin::parse(skin.key()), skin); }
-        assert_eq!(Skin::parse("unknown"), Skin::Classic);
+        assert_eq!(Skin::parse("unknown"), Skin::Fluid);
+        assert_eq!(Skin::parse("classic"), Skin::Fluid);
+        assert_eq!(Skin::parse("lumen"), Skin::Fluid);
+        assert_eq!(Skin::parse("acrylic"), Skin::Fluid);
         assert_eq!(Skin::parse("glass"), Skin::GlassDark, "旧版本保存的毛玻璃即深色毛玻璃");
         for shape in IslandShape::ALL { assert_eq!(IslandShape::parse(shape.key()), shape); }
         assert_eq!(Settings::default().island_shape, IslandShape::Notch);
         let mut s = Settings::default();
-        assert_eq!((s.skin, s.glass_blur, s.island_scale(), s.island_offset_ratio()), (Skin::Classic, true, 1.0, 0.0));
+        assert_eq!((s.skin, s.glass_blur, s.island_scale(), s.island_offset_ratio()), (Skin::Fluid, true, 1.0, 0.0));
         s.island_size = 125; s.island_offset = -250;
         assert_eq!((s.island_scale(), s.island_offset_ratio()), (1.25, -1.0));
     }
@@ -1516,6 +1590,20 @@ pub struct NotificationRecord {
     pub title: String,
     pub body: String,
     pub at: i64,
+    pub source_kind: String,
+    pub unread: bool,
+    pub toast_id: Option<u32>,
+    pub accent_rgb: Option<[u8; 3]>,
+}
+
+impl NotificationRecord {
+    pub fn is_agent(&self) -> bool {
+        self.source_kind == "agent" || self.app_id.starts_with("agent:")
+    }
+
+    pub fn is_app_source(&self) -> bool {
+        !self.is_agent()
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1524,7 +1612,20 @@ pub struct NotificationLog {
 }
 
 impl NotificationLog {
-    const CAP: usize = 200;
+    const CAP: usize = 500;
+    pub fn prune_retention(&mut self, retention: crate::notice_general::HistoryRetention, now_unix: i64) {
+        let before = self.items.len();
+        if let Some(max_age) = retention.max_age_secs() {
+            let cutoff = now_unix - max_age;
+            self.items.retain(|r| r.at >= cutoff);
+        }
+        if self.items.len() > Self::CAP {
+            self.items.truncate(Self::CAP);
+        }
+        if self.items.len() != before {
+            self.save();
+        }
+    }
     pub fn load() -> Self {
         let path = config_dir().join("notification-history.json");
         let Ok(raw) = fs::read(path) else { return Self::default() };
@@ -1536,12 +1637,31 @@ impl NotificationLog {
             .into_iter()
             .flatten()
             .filter_map(|a| {
+                let rgb = a.get("accent_rgb").and_then(|v| v.as_array()).and_then(|arr| {
+                    if arr.len() == 3 {
+                        Some([
+                            arr[0].as_u64()? as u8,
+                            arr[1].as_u64()? as u8,
+                            arr[2].as_u64()? as u8,
+                        ])
+                    } else {
+                        None
+                    }
+                });
                 Some(NotificationRecord {
                     app_id: a.get("app_id")?.as_str()?.to_owned(),
                     app_name: a.get("app_name")?.as_str()?.to_owned(),
                     title: a.get("title")?.as_str()?.to_owned(),
                     body: a.get("body")?.as_str()?.to_owned(),
                     at: a.get("at")?.as_i64()?,
+                    source_kind: a
+                        .get("source_kind")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_owned(),
+                    unread: a.get("unread").and_then(|v| v.as_bool()).unwrap_or(false),
+                    toast_id: a.get("toast_id").and_then(|v| v.as_u64()).map(|n| n as u32),
+                    accent_rgb: rgb,
                 })
             })
             .collect();
@@ -1555,6 +1675,8 @@ impl NotificationLog {
                 serde_json::json!({
                     "app_id": r.app_id, "app_name": r.app_name,
                     "title": r.title, "body": r.body, "at": r.at,
+                    "source_kind": r.source_kind, "unread": r.unread,
+                    "toast_id": r.toast_id, "accent_rgb": r.accent_rgb,
                 })
             })
             .collect();
@@ -1572,6 +1694,18 @@ impl NotificationLog {
             self.items.truncate(Self::CAP);
         }
         self.save();
+    }
+    pub fn mark_all_read(&mut self) {
+        let mut changed = false;
+        for r in &mut self.items {
+            if r.unread {
+                r.unread = false;
+                changed = true;
+            }
+        }
+        if changed {
+            self.save();
+        }
     }
     pub fn clear(&mut self) {
         self.items.clear();
@@ -1610,15 +1744,12 @@ mod skin_policy_tests {
         assert!(Skin::Fluid.supports_album_bg_tint());
         assert!(Skin::GlassDark.supports_album_bg_tint());
         assert!(Skin::GlassLight.supports_album_bg_tint());
-        assert!(Skin::Classic.supports_album_bg_tint());
         assert!(Skin::Cream.supports_album_bg_tint());
         assert!(!Skin::LiquidGlass.supports_album_bg_tint());
-        assert!(Skin::Lumen.supports_album_bg_tint());
-        assert!(Skin::Acrylic.supports_album_bg_tint());
-        assert!(Skin::Lumen.is_glass() && Skin::Acrylic.is_glass());
-        assert!(Skin::Lumen.supports_blur() && Skin::Acrylic.supports_blur());
-        assert_eq!(Skin::UI_SKINS.len(), 6);
-        assert_eq!(Skin::parse("lumen"), Skin::Lumen);
-        assert_eq!(Skin::parse("acrylic"), Skin::Acrylic);
+        assert_eq!(Skin::UI_SKINS, [Skin::GlassDark, Skin::Fluid, Skin::LiquidGlass]);
+        assert_eq!(Skin::default(), Skin::Fluid);
+        assert_eq!(Skin::parse("classic"), Skin::Fluid);
+        assert_eq!(Skin::parse("lumen"), Skin::Fluid);
+        assert_eq!(Skin::parse("acrylic"), Skin::Fluid);
     }
 }

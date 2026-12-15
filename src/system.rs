@@ -800,10 +800,50 @@ unsafe fn avoidance_for_window(foreground:HWND,island:RECT,pid:u32,settings:&cra
 pub enum Incoming {
     Revoked,
     Status(String),
-    Message(String, String, String, Option<crate::messenger::Target>),
+    Toast {
+        app: String,
+        id: String,
+        title: String,
+        body: String,
+        target: Option<crate::messenger::Target>,
+        toast_id: Option<u32>,
+    },
 }
 #[path="toast_source.rs"]
-mod toast_source;
+pub(crate) mod toast_source;
+
+#[cfg(windows)]
+pub fn open_notification_app(app_id: &str) -> bool {
+    use windows::{
+        core::{w, PCWSTR},
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    };
+    let clean = app_id.trim();
+    if clean.is_empty()
+        || clean.starts_with("oppo-mirror:")
+        || clean.starts_with("agent:")
+        || clean.starts_with("auralsle.")
+    {
+        return false;
+    }
+    let target = if clean.contains('\\') || clean.to_ascii_lowercase().ends_with(".exe") {
+        clean.to_owned()
+    } else {
+        format!("shell:AppsFolder\\{clean}")
+    };
+    let wide: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
+    let res = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(wide.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    res.0 as isize > 32
+}
 
 fn notification_identity(n:&UserNotification,number:u32,created:i64,known:Option<crate::messenger::Messenger>)->(String,String){
     use crate::messenger::Messenger;
@@ -870,17 +910,49 @@ fn capture_app_logo(n: &UserNotification, app_id: &str) {
         }
     }
 }
-fn notification_body(n: &UserNotification) -> Result<String> {
-    let binding = n
-        .Notification()?
-        .Visual()?
-        .GetBinding(&HSTRING::from("ToastGeneric"))?;
-    let texts = binding.GetTextElements()?;
-    let mut parts = vec![];
-    for i in 0..texts.Size()?.min(8) {
-        parts.push(texts.GetAt(i)?.Text()?.to_string().chars().take(300).collect::<String>());
+fn notification_texts(n: &UserNotification, number: u32, created: i64) -> Result<(String, String)> {
+    let winrt_parts = (|| -> Result<Vec<String>> {
+        let binding = n
+            .Notification()?
+            .Visual()?
+            .GetBinding(&HSTRING::from("ToastGeneric"))?;
+        let texts = binding.GetTextElements()?;
+        let mut parts = vec![];
+        for i in 0..texts.Size()?.min(8) {
+            parts.push(
+                texts
+                    .GetAt(i)?
+                    .Text()?
+                    .to_string()
+                    .chars()
+                    .take(300)
+                    .collect::<String>(),
+            );
+        }
+        Ok(parts)
+    })();
+    match winrt_parts {
+        Ok(parts) => {
+            let (title, body) = toast_source::split_title_body_lines(&parts);
+            if !title.is_empty() || !body.is_empty() {
+                return Ok((title, body));
+            }
+            if let Some(meta) = toast_source::payload_meta(number, created) {
+                if !meta.title.is_empty() || !meta.body.is_empty() {
+                    return Ok((meta.title, meta.body));
+                }
+            }
+            Ok((String::new(), String::new()))
+        }
+        Err(err) => {
+            if let Some(meta) = toast_source::payload_meta(number, created) {
+                if !meta.title.is_empty() || !meta.body.is_empty() {
+                    return Ok((meta.title, meta.body));
+                }
+            }
+            Err(err)
+        }
     }
-    Ok(parts.join(" · "))
 }
 /// 停止信号独立于消息队列，断开后结束等待，不再读取通知。
 pub struct Notifications {
@@ -1111,10 +1183,22 @@ fn connect_inner(ctx:eframe::egui::Context,filter:crate::messenger::Notification
                     let client=crate::messenger::Messenger::from_notification_id(&id);
                     let mcfg = crate::auralsle_ai_status::config::get();
                     // 先读取通知正文（或启动后新增/已有基准的通知），确保即使桌面端 OPPO 互联未注册 AppUserModelId（被识别为 "Windows 通知"），也能从正文特征精准识别！
-                    let raw_body = if baseline.previous.is_some() || created > baseline.started || client.is_some() {
-                        notification_body(&n)
+                    let (raw_body, raw_pair) = if baseline.previous.is_some() || created > baseline.started || client.is_some() {
+                        match notification_texts(&n, number, created) {
+                            Ok((title, body)) => {
+                                let combined = if body.is_empty() {
+                                    title.clone()
+                                } else if title.is_empty() {
+                                    body.clone()
+                                } else {
+                                    format!("{title}\n{body}")
+                                };
+                                (Ok(combined), Some((title, body)))
+                            }
+                            Err(e) => (Err(e), None),
+                        }
                     } else {
-                        Ok(String::new())
+                        (Ok(String::new()), None)
                     };
                     let body_preview = raw_body.as_deref().unwrap_or("");
                     let is_wx = app.contains("微信")
@@ -1122,12 +1206,21 @@ fn connect_inner(ctx:eframe::egui::Context,filter:crate::messenger::Notification
                         || app.eq_ignore_ascii_case("weixin")
                         || id.to_ascii_lowercase().contains("wechat")
                         || id.to_ascii_lowercase().contains("weixin");
-                    let is_oppo = !mcfg.oppo_notify_mirror_enabled
+                    let is_qq = !cfg!(test)
+                        && mcfg.pc_qq_notifications
+                        && crate::messenger::is_pc_qq_toast(&app, &id, body_preview);
+                    let client = client.or_else(|| is_qq.then_some(crate::messenger::Messenger::Qq));
+                    let oppo_installed = crate::oppo_bridge::is_installed();
+                    let is_oppo = oppo_installed
+                        && mcfg.mod_oppo_connect_enabled
+                        && !mcfg.oppo_notify_mirror_enabled
                         && crate::extras::is_oppo_connect_toast(&app, &id, body_preview);
                     // 当「手机通知镜像」已启用时，OPPO 互联手机通知由 `oppo_notify` 走 `ovmsocketlog.log` 专道接入，
                     // 不再从 Windows Toast listener 重复拦截。
-                    let enhanced_wx_oppo = is_wx || is_oppo;
-                    if mcfg.oppo_notify_mirror_enabled
+                    let enhanced_wx_oppo = is_wx || is_qq || is_oppo;
+                    if oppo_installed
+                        && mcfg.mod_oppo_connect_enabled
+                        && mcfg.oppo_notify_mirror_enabled
                         && crate::extras::is_oppo_connect_toast(&app, &id, body_preview)
                     {
                         current.insert(number, ToastVersion::new(created, client, None));
@@ -1149,14 +1242,35 @@ fn connect_inner(ctx:eframe::egui::Context,filter:crate::messenger::Notification
                                 if target.is_none(){crate::messenger::windows::trace(format!("通知 {id}·创建 {created} 未能绑定 {} 账号",client.name()));}
                                 target
                             });
-                        if !body.trim().is_empty(){messages.push((created,app,id,body,target));}
+                        if !body.trim().is_empty(){
+                            let (toast_title, toast_body) = match raw_pair {
+                                Some((t, b)) if !t.is_empty() || !b.is_empty() => (t, b),
+                                _ => {
+                                    if let Some((t, b)) = body.split_once('\n') {
+                                        (t.trim().to_owned(), b.trim().to_owned())
+                                    } else {
+                                        (String::new(), body)
+                                    }
+                                }
+                            };
+                            messages.push((created, app, id, toast_title, toast_body, target, number));
+                        }
                     }
                 }
                 baseline.finish(current,complete);
                 accounts.retain(|client,id,created|baseline.previous.as_ref().and_then(|items|items.get(&id)).is_some_and(|item|item.created==created && item.client==Some(client)));
                 messages.sort_by_key(|item|item.0);
-                for (_,app,id,body,target) in messages {
-                    if !send(Incoming::Message(app,id,body,target)){return Ok(());}
+                for (_, app, id, title, body, target, number) in messages {
+                    if !send(Incoming::Toast {
+                        app,
+                        id,
+                        title,
+                        body,
+                        target,
+                        toast_id: Some(number),
+                    }) {
+                        return Ok(());
+                    }
                 }
                 let status=match filter{crate::messenger::NotificationFilter::Only(client)=>format!("仅监听 {} · {channels}",client.name()),crate::messenger::NotificationFilter::All=>format!("正在监听 Windows 通知 · 当前可见 {count} 条\n{channels}")};
                 if status!=last_status {
@@ -1481,7 +1595,7 @@ pub(crate) fn avoidance_windows()->std::result::Result<Vec<crate::avoidance::Can
     Ok(items)
 }
 
-fn executable_description(path:&str)->Option<String> {
+pub(crate) fn executable_description(path:&str)->Option<String> {
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW,GetFileVersionInfoW,VerQueryValueW};
     let path:Vec<u16>=path.encode_utf16().chain(Some(0)).collect();
@@ -1746,4 +1860,20 @@ mod avoidance_tests {
         let notepad=std::path::Path::new(r"C:\Windows\System32\notepad.exe");
         if notepad.exists(){assert!(executable_description(notepad.to_str().unwrap()).is_some());}
     }
+}
+
+/// 调用系统默认浏览器打开链接。
+pub(crate) fn open_url(url: &str) -> bool {
+    std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn()
+        .is_ok()
+}
+
+/// 用资源管理器打开本地目录或选中文件。
+pub(crate) fn open_path(path: impl AsRef<std::path::Path>) -> bool {
+    std::process::Command::new("explorer.exe")
+        .arg(path.as_ref())
+        .spawn()
+        .is_ok()
 }

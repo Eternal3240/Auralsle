@@ -116,7 +116,7 @@ fn messenger_brand_icon_gallery(){
     let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let dest=std::path::PathBuf::from(std::env::var_os("AURALSLE_OFFICE_PREVIEW").expect("需指定预览目录"));
     std::fs::create_dir_all(&dest).unwrap();
-    for skin in [crate::model::Skin::Classic,crate::model::Skin::GlassLight,crate::model::Skin::GlassDark]{
+    for skin in [crate::model::Skin::Fluid,crate::model::Skin::GlassLight,crate::model::Skin::GlassDark]{
         let mut h=H::new();enable(&mut h.app);h.app.settings.pet=false;h.app.settings.skin=skin;
         h.app.receive_messenger_reminder(Unread{source:Messenger::DingTalk,pid:100,window:11});
         h.app.receive_notification_from("QQ".into(),"QQ".into(),"新消息".into(),Some(Unread{source:Messenger::Qq,pid:200,window:22}));

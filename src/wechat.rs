@@ -777,13 +777,15 @@ unsafe extern "system" fn subclass(hwnd: HWND, message: u32, wp: WPARAM, lp: LPA
                 if ours {
                     client_trace(state.source,format!("{} 目标 {}·进程 {}·{} 前台 {}·客户端主窗口进程 {foreground:?}",match wp.0{FLASH=>"闪动",4=>"激活",_=>"激活(rude)"},describe(target),window_pid(target),state.source.name(),describe(GetForegroundWindow())));
                 }
-                let office_flash=ours && wp.0==FLASH && state.source!=crate::messenger::Messenger::Wechat;
+                let office_flash=ours && wp.0==FLASH && crate::messenger::Messenger::OFFICE.contains(&state.source);
                 let office=if office_flash{crate::messenger::desktop::flash_account(state.source,target,&state.paths)}else{None};
                 if ours && (!office_flash || office.is_some()){
                     let source_pid=window_pid(target);
                     let assigned=office.flatten();
                     let pid=if office_flash{assigned.map_or(0,|target|target.unread.pid)}
-                        else if state.source==crate::messenger::Messenger::Wechat{account_pid(source_pid,&state.paths)}else{source_pid};
+                        else if state.source==crate::messenger::Messenger::Wechat{account_pid(source_pid,&state.paths)}
+                        else if state.source==crate::messenger::Messenger::Qq{crate::messenger::qq::flash_account_pid(source_pid,&state.paths)}
+                        else{source_pid};
                     if foreground==Some(pid){
                         if state.pending.iter().any(|entry|entry.pid==pid){client_trace(state.source,format!("  → 账号 {pid} 在前台，清掉待取提醒"));}
                         // 正在看这个账号：它的提醒作废，其它账号不受影响。
@@ -887,6 +889,368 @@ impl Drop for Listener {
         let _=RemoveWindowSubclass(self.hwnd,Some(subclass),SUBCLASS_ID);
         let _=DestroyWindow(self.hwnd);
     }}
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WeChatUiaRow {
+    pub chat: String,
+    pub unread: u32,
+    pub summary: String,
+    pub time: String,
+    pub muted: bool,
+    pub mentions_me: bool,
+    pub folder: bool,
+}
+
+fn is_wechat_time_line(s: &str) -> bool {
+    let t = s.trim();
+    if t.is_empty() {
+        return false;
+    }
+    if t.starts_with("昨天")
+        || t.starts_with("前天")
+        || t.starts_with("星期")
+        || t.eq_ignore_ascii_case("yesterday")
+        || t.to_ascii_lowercase().starts_with("monday")
+        || t.to_ascii_lowercase().starts_with("tuesday")
+        || t.to_ascii_lowercase().starts_with("wednesday")
+        || t.to_ascii_lowercase().starts_with("thursday")
+        || t.to_ascii_lowercase().starts_with("friday")
+        || t.to_ascii_lowercase().starts_with("saturday")
+        || t.to_ascii_lowercase().starts_with("sunday")
+    {
+        return true;
+    }
+    let bytes = t.as_bytes();
+    if bytes.len() >= 4 && bytes.len() <= 16 && t.contains(':') {
+        let mut parts = t.split(':');
+        if let (Some(h), Some(rest)) = (parts.next(), parts.next()) {
+            let m = rest.split_whitespace().next().unwrap_or(rest);
+            if h.chars().all(|c| c.is_ascii_digit())
+                && (1..=2).contains(&h.len())
+                && m.len() == 2
+                && m.chars().all(|c| c.is_ascii_digit())
+            {
+                return true;
+            }
+        }
+    }
+    t.contains('/') && t.chars().all(|c| c.is_ascii_digit() || matches!(c, '/' | ':' | ' '))
+}
+
+/// 解析 BrimDeck `WeChatRows.Parse` 同款微信 4.x 会话列表 UIA 行格式。
+pub(crate) fn parse_wechat_uia_row(id: &str, name: &str) -> Option<WeChatUiaRow> {
+    let from_id = id.strip_prefix("session_item_")?.trim();
+    if name.trim().is_empty() {
+        return None;
+    }
+    let mut lines: Vec<String> = name.replace('\r', "").split('\n').map(|l| l.trim().to_owned()).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let chat = if !from_id.is_empty() {
+        from_id.to_owned()
+    } else {
+        lines[0].clone()
+    };
+    if chat.is_empty() {
+        return None;
+    }
+    lines.remove(0);
+
+    let is_mute_mark = |l: &str| {
+        matches!(l, "消息免打扰")
+            || l.eq_ignore_ascii_case("Mute Notifications")
+            || l.eq_ignore_ascii_case("Muted")
+    };
+    let is_pin_mark = |l: &str| {
+        matches!(l, "已置顶" | "置顶")
+            || l.eq_ignore_ascii_case("Sticky on Top")
+            || l.eq_ignore_ascii_case("Pinned")
+    };
+
+    let mut muted = false;
+    lines.retain(|l| {
+        if is_mute_mark(l) {
+            muted = true;
+            false
+        } else {
+            !is_pin_mark(l)
+        }
+    });
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    let time = if lines.last().is_some_and(|l| is_wechat_time_line(l)) {
+        lines.pop().unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    let joined = lines
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut rest = joined.as_str();
+
+    fn take_mention(s: &str) -> (&'static str, &str) {
+        for mark in ["[有人@我]", "[Mentioned you]", "[You were mentioned]"] {
+            if let Some(prefix) = s.get(..mark.len()) {
+                if prefix.eq_ignore_ascii_case(mark) {
+                    return (mark, s[mark.len()..].trim_start());
+                }
+            }
+        }
+        ("", s)
+    }
+    let (mut mention, after_m) = take_mention(rest);
+    rest = after_m;
+
+    let mut unread = 0u32;
+    if let Some(after_br) = rest.strip_prefix('[') {
+        if let Some(end_idx) = after_br.find(']') {
+            let tag = &after_br[..end_idx];
+            if let Some(num_part) = tag.strip_suffix('条') {
+                let digits = num_part.trim_end_matches('+');
+                if let Ok(n) = digits.parse::<u32>() {
+                    unread = n.min(99);
+                    rest = after_br[end_idx + 1..].trim_start();
+                }
+            }
+        }
+    }
+    if mention.is_empty() {
+        let (m2, after_m2) = take_mention(rest);
+        mention = m2;
+        rest = after_m2;
+    }
+
+    let summary = if mention.is_empty() {
+        rest.trim().to_owned()
+    } else {
+        format!("{mention} {rest}").trim().to_owned()
+    };
+
+    let folder = matches!(
+        chat.as_str(),
+        "公众号" | "服务号" | "订阅号" | "订阅号消息" | "折叠的聊天" | "折叠置顶聊天"
+    ) || chat.eq_ignore_ascii_case("Official Accounts")
+        || chat.eq_ignore_ascii_case("Service Accounts")
+        || chat.eq_ignore_ascii_case("Subscriptions")
+        || chat.eq_ignore_ascii_case("Folded Chats");
+
+    Some(WeChatUiaRow {
+        chat,
+        unread,
+        summary,
+        time,
+        muted,
+        mentions_me: !mention.is_empty(),
+        folder,
+    })
+}
+
+pub(crate) fn pick_best_unread_wechat_row(
+    rows: &[WeChatUiaRow],
+    seen: &mut std::collections::HashMap<String, (u32, String)>,
+) -> Option<(String, String)> {
+    let mut best_grown: Option<&WeChatUiaRow> = None;
+    let mut best_any: Option<&WeChatUiaRow> = None;
+    let mut next_seen = std::collections::HashMap::with_capacity(rows.len());
+
+    for row in rows {
+        if row.folder || row.chat.is_empty() {
+            continue;
+        }
+        next_seen.insert(row.chat.clone(), (row.unread, row.summary.clone()));
+        if row.unread == 0 || (row.muted && !row.mentions_me) {
+            continue;
+        }
+        if row.summary.trim().is_empty() {
+            continue;
+        }
+        if best_any.is_none() {
+            best_any = Some(row);
+        }
+        let changed = match seen.get(&row.chat) {
+            Some((prev_u, prev_s)) => row.unread > *prev_u || row.summary != *prev_s,
+            None => true,
+        };
+        if changed && best_grown.is_none() {
+            best_grown = Some(row);
+        }
+    }
+    *seen = next_seen;
+
+    let chosen = best_grown.or(best_any)?;
+    let preview = if chosen.summary.starts_with(&chosen.chat) {
+        chosen.summary.clone()
+    } else {
+        format!("{}: {}", chosen.chat, chosen.summary)
+    };
+    Some((chosen.chat.clone(), preview))
+}
+
+/// 非侵入式通过 Windows 标准 UI Automation 读取正在运行的桌面微信会话列表最新未读消息（不读写微信进程内存）。
+pub fn read_wechat_uia_latest_message(pid: u32, window: isize) -> Option<(String, String)> {
+    use std::sync::Mutex;
+    use windows::{
+        core::{Interface, VARIANT},
+        Win32::{
+            Foundation::BOOL,
+            System::Com::*,
+            UI::Accessibility::*,
+        },
+    };
+    static SEEN: std::sync::OnceLock<Mutex<std::collections::HashMap<String, (u32, String)>>> =
+        std::sync::OnceLock::new();
+
+    unsafe {
+        let com_ok = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let ui: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).ok()?;
+        if let Ok(timed) = ui.cast::<IUIAutomation2>() {
+            let _ = timed.SetConnectionTimeout(400);
+            let _ = timed.SetTransactionTimeout(400);
+        }
+
+        let paths = installed_paths();
+        let mut target_hwnds: Vec<HWND> = Vec::new();
+        if window != 0 && IsWindow(HWND(window as *mut _)).as_bool() {
+            target_hwnds.push(HWND(window as *mut _));
+        }
+        if pid != 0 {
+            if let Some(w) = visible_main_window_of(pid, crate::app::Messenger::Wechat, &paths) {
+                if !target_hwnds.contains(&w) {
+                    target_hwnds.push(w);
+                }
+            }
+            if let Some(w) = account_main_window(pid, crate::app::Messenger::Wechat, &paths) {
+                if !target_hwnds.contains(&w) {
+                    target_hwnds.push(w);
+                }
+            }
+        }
+        if target_hwnds.is_empty() {
+            // 扫描本机全部微信主窗口
+            struct Collect {
+                paths: Vec<String>,
+                out: Vec<HWND>,
+            }
+            unsafe extern "system" fn cb(h: HWND, l: LPARAM) -> BOOL {
+                let st = &mut *(l.0 as *mut Collect);
+                if !IsWindow(h).as_bool() || GetWindow(h, GW_OWNER).is_ok() {
+                    return true.into();
+                }
+                let cls = class_name(h);
+                let style = GetWindowLongW(h, GWL_STYLE) as u32;
+                let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+                let mut tbuf = [0u16; 128];
+                let tlen = GetWindowTextW(h, &mut tbuf);
+                let title = if tlen > 0 {
+                    String::from_utf16_lossy(&tbuf[..tlen as usize])
+                } else {
+                    String::new()
+                };
+                let is_wechat_title = matches!(title.as_str(), "微信" | "Weixin" | "WeChat");
+                let qt_or_mmui = (cls.starts_with("Qt") && !cls.contains("Tray") && is_wechat_title)
+                    || cls.contains("mmui::MainWindow");
+                if (wechat_main_frame(&cls, style, ex) || qt_or_mmui) && matches(h, &st.paths) {
+                    let mut wp = WINDOWPLACEMENT {
+                        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                        ..Default::default()
+                    };
+                    let normal_ok = GetWindowPlacement(h, &mut wp).is_ok()
+                        && (wp.rcNormalPosition.right - wp.rcNormalPosition.left >= 300)
+                        && (wp.rcNormalPosition.bottom - wp.rcNormalPosition.top >= 200);
+                    let r = window_rect(h);
+                    let cur_ok = r.right - r.left >= 300 && r.bottom - r.top >= 200;
+                    if normal_ok || cur_ok {
+                        st.out.push(h);
+                    }
+                }
+                true.into()
+            }
+            let mut st = Collect {
+                paths,
+                out: Vec::new(),
+            };
+            let _ = EnumWindows(Some(cb), LPARAM(&mut st as *mut Collect as isize));
+            target_hwnds = st.out;
+        }
+
+        let mut parsed_rows: Vec<WeChatUiaRow> = Vec::new();
+        let list_cond = ui
+            .CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from("session_list"))
+            .ok();
+        let list_type_cond = ui
+            .CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_ListControlTypeId.0 as i32),
+            )
+            .ok();
+        let true_cond = ui.CreateTrueCondition().ok();
+
+        for hwnd in target_hwnds {
+            let Ok(root) = ui.ElementFromHandle(hwnd) else { continue };
+            let list_el = list_cond
+                .as_ref()
+                .and_then(|c| root.FindFirst(TreeScope_Descendants, c).ok());
+            if let (Some(list), Some(tc)) = (list_el, true_cond.as_ref()) {
+                if let Ok(children) = list.FindAll(TreeScope_Children, tc) {
+                    let count = children.Length().unwrap_or(0).clamp(0, 64);
+                    for i in 0..count {
+                        if let Ok(item) = children.GetElement(i) {
+                            let auto_id = item.CurrentAutomationId().map(|s| s.to_string()).unwrap_or_default();
+                            let name = item.CurrentName().map(|s| s.to_string()).unwrap_or_default();
+                            if let Some(row) = parse_wechat_uia_row(&auto_id, &name) {
+                                parsed_rows.push(row);
+                            }
+                        }
+                    }
+                }
+            }
+            if parsed_rows.is_empty() {
+                if let (Some(lc), Some(tc)) = (list_type_cond.as_ref(), true_cond.as_ref()) {
+                    if let Ok(lists) = root.FindAll(TreeScope_Descendants, lc) {
+                        let lcnt = lists.Length().unwrap_or(0).clamp(0, 8);
+                        for li in 0..lcnt {
+                            let Ok(list) = lists.GetElement(li) else { continue };
+                            let Ok(children) = list.FindAll(TreeScope_Children, tc) else { continue };
+                            let count = children.Length().unwrap_or(0).clamp(0, 48);
+                            for i in 0..count {
+                                if let Ok(item) = children.GetElement(i) {
+                                    let auto_id = item.CurrentAutomationId().map(|s| s.to_string()).unwrap_or_default();
+                                    let name = item.CurrentName().map(|s| s.to_string()).unwrap_or_default();
+                                    if let Some(row) = parse_wechat_uia_row(&auto_id, &name) {
+                                        parsed_rows.push(row);
+                                    }
+                                }
+                            }
+                            if !parsed_rows.is_empty() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if !parsed_rows.is_empty() {
+                break;
+            }
+        }
+
+        if com_ok.is_ok() {
+            CoUninitialize();
+        }
+        if parsed_rows.is_empty() {
+            return None;
+        }
+        let mut seen = SEEN
+            .get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+            .lock()
+            .ok()?;
+        pick_best_unread_wechat_row(&parsed_rows, &mut seen)
+    }
 }
 
 #[cfg(test)]
@@ -1492,5 +1856,40 @@ mod tests {
     fn paths_match_full_install_location(){
         assert_eq!(normalized(r"\\?\D:\Apps\Weixin.exe"),normalized("d:/apps/weixin.exe"));
         assert_ne!(normalized(r"D:\Apps\Weixin.exe"),normalized(r"D:\Other\Weixin.exe"));
+    }
+
+    #[test]
+    fn parse_wechat_uia_row_handles_unread_mentions_mute_and_folders() {
+        let row = parse_wechat_uia_row(
+            "session_item_研发群",
+            "研发群\n[3条] [有人@我] 小林: 晚上一起看构建日志\n22:18\n已置顶\n",
+        )
+        .expect("should parse group unread row");
+        assert_eq!(row.chat, "研发群");
+        assert_eq!(row.unread, 3);
+        assert!(row.mentions_me);
+        assert!(!row.folder);
+        assert_eq!(row.time, "22:18");
+        assert_eq!(row.summary, "[有人@我] 小林: 晚上一起看构建日志");
+
+        let folder = parse_wechat_uia_row(
+            "session_item_订阅号消息",
+            "订阅号消息\n[5条] 某公众号推送\n21:00\n",
+        )
+        .unwrap();
+        assert!(folder.folder);
+
+        let muted = parse_wechat_uia_row(
+            "session_item_摸鱼群",
+            "摸鱼群\n[12条] 哈哈\n22:19\n消息免打扰\n",
+        )
+        .unwrap();
+        assert!(muted.muted);
+
+        let mut seen = std::collections::HashMap::new();
+        let picked = pick_best_unread_wechat_row(&[folder, muted, row.clone()], &mut seen)
+            .expect("should pick unmuted non-folder unread chat");
+        assert_eq!(picked.0, "研发群");
+        assert_eq!(picked.1, "研发群: [有人@我] 小林: 晚上一起看构建日志");
     }
 }

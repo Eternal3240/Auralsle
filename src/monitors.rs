@@ -1864,13 +1864,17 @@ fn write_vcp_win(slot: usize, code: u8, value: u16) {
 // ---------------------------------------------------------------
 
 pub fn draw_settings(ui: &mut eframe::egui::Ui) {
-    use crate::extras::{settings_card, settings_hint, settings_label};
+    use crate::extras::{settings_card, settings_label_with_help, settings_status};
 
-    settings_label(ui, "显示器亮度");
+    settings_label_with_help(
+        ui,
+        "显示器亮度",
+        "通过 DDC/CI 直接控制屏幕亮度；内置笔记本屏通常不支持，外接屏需在 OSD 里打开 DDC/CI。",
+    );
     let list = snapshot();
     settings_card(ui, |ui| {
         if list.is_empty() {
-            settings_hint(ui, note().unwrap_or_else(|| "正在检测显示器…".to_owned()).as_str());
+            settings_status(ui, note().unwrap_or_else(|| "正在检测显示器…".to_owned()).as_str(), false);
             if ui.small_button("重新检测").clicked() {
                 request_refresh();
             }
@@ -1903,6 +1907,5 @@ pub fn draw_settings(ui: &mut eframe::egui::Ui) {
             });
             ui.add_space(2.0);
         }
-        settings_hint(ui, "通过 DDC/CI 直接控制屏幕亮度；内置笔记本屏通常不支持，外接屏需在 OSD 里打开 DDC/CI。");
     });
 }

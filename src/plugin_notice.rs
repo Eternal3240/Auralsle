@@ -532,6 +532,45 @@ impl Bridge {
         self.dir.join(format!("{id}.json"))
     }
 
+    pub(crate) fn discover_daozai_sources(&self) -> Result<Vec<Source>, String> {
+        let Some(source_dir) = daozai_plugin_notices_dir() else {
+            return Ok(Vec::new());
+        };
+        if source_dir == self.dir {
+            return Ok(Vec::new());
+        }
+        discover_daozai_sources_from(&source_dir)
+    }
+
+    pub(crate) fn import_daozai_sources(&mut self) -> Result<Vec<Source>, String> {
+        let Some(source_dir) = daozai_plugin_notices_dir() else {
+            return Ok(Vec::new());
+        };
+        self.import_daozai_sources_from(&source_dir)
+    }
+
+    pub(crate) fn import_daozai_sources_from(
+        &mut self,
+        source_dir: &Path,
+    ) -> Result<Vec<Source>, String> {
+        if source_dir == self.dir || !source_dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let candidates = discover_daozai_sources_from(source_dir)?;
+        let mut imported = Vec::new();
+        for source in candidates {
+            if self.sources.iter().any(|existing| existing.id == source.id) {
+                continue;
+            }
+            if self.sources.len() >= MAX_SOURCES {
+                break;
+            }
+            self.authorize(&source.id, &source.name)?;
+            imported.push(source);
+        }
+        Ok(imported)
+    }
+
     pub(crate) fn authorize(&mut self, id: &str, name: &str) -> Result<(), String> {
         let id = id.trim();
         let name = name.trim();
@@ -741,6 +780,39 @@ impl Drop for Bridge {
     }
 }
 
+pub(crate) fn daozai_plugin_notices_dir() -> Option<PathBuf> {
+    if let Some(root) = std::env::var_os("DAOZAI_DATA_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(root).join("plugin-notices"));
+    }
+    std::env::var_os("APPDATA")
+        .filter(|v| !v.is_empty())
+        .map(|appdata| PathBuf::from(appdata).join("Daozai").join("plugin-notices"))
+}
+
+pub(crate) fn discover_daozai_sources_from(source_dir: &Path) -> Result<Vec<Source>, String> {
+    if !source_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let sources = match fs::read(source_dir.join("sources.json")) {
+        Ok(bytes) => serde_json::from_slice::<Vec<Source>>(&bytes)
+            .map_err(|_| "岛仔插件通知来源配置无法读取".to_owned())?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("岛仔插件通知来源配置无法读取：{error}")),
+    };
+    let mut valid = Vec::new();
+    for source in sources {
+        if valid_source(&source.id, &source.name)
+            && !valid.iter().any(|other: &Source| other.id == source.id)
+        {
+            valid.push(source);
+            if valid.len() >= MAX_SOURCES {
+                break;
+            }
+        }
+    }
+    Ok(valid)
+}
+
 fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
     crate::model::atomic_write(path, &bytes)
@@ -832,7 +904,7 @@ impl Listener {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         thread::Builder::new()
-            .name("daozai-plugin-notice".into())
+            .name("auralsle-plugin-notice".into())
             .spawn(move || {
                 while let Ok((stream, _)) = listener.accept() {
                     if stopping.load(Ordering::Relaxed) {
@@ -1364,5 +1436,58 @@ mod tests {
         let bridge = Bridge::start(&dir.0, egui::Context::default()).unwrap();
         assert!(bridge.sources().is_empty());
         assert!(bridge.listener.is_none());
+    }
+
+    #[test]
+    fn import_daozai_sources_mints_fresh_auralsle_tokens_without_touching_daozai() {
+        let daozai_dir = TestDir::new();
+        let auralsle_dir = TestDir::new();
+        let daozai_notices = daozai_dir.0.join("plugin-notices");
+        fs::create_dir_all(&daozai_notices).unwrap();
+        let daozai_sources = json!([
+            {"id": "codex", "name": "Codex"},
+            {"id": "dsh", "name": "DeepSeek Harness"}
+        ]);
+        fs::write(
+            daozai_notices.join("sources.json"),
+            serde_json::to_vec(&daozai_sources).unwrap(),
+        )
+        .unwrap();
+        let legacy_cred = json!({
+            "version": 1,
+            "host": "127.0.0.1",
+            "port": 59999,
+            "source": "codex",
+            "token": "old-daozai-token-should-not-be-reused"
+        });
+        fs::write(
+            daozai_notices.join("codex.json"),
+            serde_json::to_vec(&legacy_cred).unwrap(),
+        )
+        .unwrap();
+
+        let discovered = discover_daozai_sources_from(&daozai_notices).unwrap();
+        assert_eq!(discovered.len(), 2);
+
+        let mut bridge = Bridge::start(&auralsle_dir.0, egui::Context::default()).unwrap();
+        let imported = bridge.import_daozai_sources_from(&daozai_notices).unwrap();
+        assert_eq!(imported.len(), 2);
+        assert_eq!(bridge.sources().len(), 2);
+
+        let auralsle_cred = descriptor(&bridge, "codex");
+        assert_ne!(auralsle_cred["token"], legacy_cred["token"]);
+        assert_eq!(exchange(&auralsle_cred, json!({"method": "status"}))["ok"], true);
+        assert_eq!(
+            exchange(
+                &auralsle_cred,
+                json!({"method": "status", "token": legacy_cred["token"]})
+            )["error"],
+            "unauthorized"
+        );
+
+        // Daozai directory remains untouched
+        let daozai_cred_after: Value =
+            serde_json::from_slice(&fs::read(daozai_notices.join("codex.json")).unwrap()).unwrap();
+        assert_eq!(daozai_cred_after, legacy_cred);
     }
 }

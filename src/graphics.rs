@@ -302,6 +302,100 @@ fn small_memory_blocks(
 }
 
 /// 兼容图形后端：指定 Direct3D 12 或 Vulkan，并保留 4x MSAA 与小块显存分配策略。
+/// 选择兼容渲染用的显卡时考虑的条件。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct AdapterFit {
+    /// 岛所在的屏幕接在这块显卡上。
+    owns_island_display: bool,
+    /// 这块显卡至少驱动一块屏幕（独显直连时核显一块都不驱动）。
+    drives_display: bool,
+    integrated: bool,
+    discrete: bool,
+}
+
+/// 先选驱动岛所在屏幕的显卡，其次选驱动任意屏幕的显卡，最后按功耗偏好。条件相同时保持系统枚举顺序。
+fn pick_adapter(fits: &[AdapterFit], prefer_high: bool) -> Option<usize> {
+    let power = |fit: &AdapterFit| if prefer_high { fit.discrete } else { fit.integrated };
+    (0..fits.len()).max_by_key(|&index| {
+        let fit = &fits[index];
+        (fit.owns_island_display, fit.drives_display, power(fit), std::cmp::Reverse(index))
+    })
+}
+
+#[cfg(windows)]
+fn select_display_adapter(
+    adapters: &[eframe::wgpu::Adapter],
+    surface: Option<&eframe::wgpu::Surface<'_>>,
+    prefer_high: bool,
+) -> Result<eframe::wgpu::Adapter, String> {
+    let usable: Vec<&eframe::wgpu::Adapter> = adapters
+        .iter()
+        .filter(|adapter| surface.is_none_or(|surface| adapter.is_surface_supported(surface)))
+        .collect();
+    let island = island_monitor();
+    let fits: Vec<AdapterFit> = usable
+        .iter()
+        .map(|adapter| {
+            let kind = adapter.get_info().device_type;
+            let monitors = adapter_monitors(adapter);
+            AdapterFit {
+                owns_island_display: island.is_some_and(|island| monitors.contains(&island)),
+                drives_display: !monitors.is_empty(),
+                integrated: kind == eframe::wgpu::DeviceType::IntegratedGpu,
+                discrete: kind == eframe::wgpu::DeviceType::DiscreteGpu,
+            }
+        })
+        .collect();
+    let index = pick_adapter(&fits, prefer_high)
+        .ok_or_else(|| "没有能显示到灵屿 AuraIsle 窗口的 DX12 显卡".to_string())?;
+    Ok(usable[index].clone())
+}
+
+/// 设置里选定的岛体屏幕（未选时为主屏）的 HMONITOR。
+#[cfg(windows)]
+pub fn island_monitor() -> Option<isize> {
+    use windows::Win32::{
+        Foundation::POINT,
+        Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY},
+    };
+    let displays = crate::display_layout::connected();
+    let display = crate::display_layout::selected(&displays, &crate::model::Settings::load().display_id)?;
+    let b = display.bounds;
+    let center = POINT {
+        x: b.left + (b.right - b.left) / 2,
+        y: b.top + (b.bottom - b.top) / 2,
+    };
+    let monitor = unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTOPRIMARY) };
+    (!monitor.is_invalid()).then_some(monitor.0 as isize)
+}
+
+/// 这块 DX12 显卡当前驱动的屏幕。
+#[cfg(windows)]
+pub fn adapter_monitors(adapter: &eframe::wgpu::Adapter) -> Vec<isize> {
+    let Some(raw) = (unsafe {
+        adapter.as_hal::<eframe::wgpu::hal::api::Dx12, _, _>(|hal| {
+            hal.map(|adapter| adapter.raw_dxgi_adapter().clone())
+        })
+    }) else {
+        return Vec::new();
+    };
+    (0..)
+        .map_while(|index| unsafe { raw.EnumOutputs(index) }.ok())
+        .filter_map(|output| unsafe { output.GetDesc() }.ok())
+        .filter(|desc| desc.AttachedToDesktop.as_bool())
+        .map(|desc| desc.Monitor.0 as isize)
+        .collect()
+}
+
+/// 排障用：`AURALSLE_GPU=high` 在双显卡电脑上改用独立显卡，其余情况沿用低功耗显卡。
+fn power_preference(value: Option<&str>) -> eframe::wgpu::PowerPreference {
+    if value.is_some_and(|value| value.trim().eq_ignore_ascii_case("high")) {
+        eframe::wgpu::PowerPreference::HighPerformance
+    } else {
+        eframe::wgpu::PowerPreference::LowPower
+    }
+}
+
 fn compatible_with(
     mut options: eframe::NativeOptions,
     backends: eframe::wgpu::Backends,
@@ -313,6 +407,15 @@ fn compatible_with(
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
         setup.instance_descriptor.backends = backends;
         setup.power_preference = power;
+        // DX12 在一块显卡上渲染、再交给另一块显卡驱动的屏幕显示时，部分驱动（AMD 核显 + 独显直连，#351）
+        // 每次呈现都会泄漏几百 KB 进程内存。优先用驱动岛所在屏幕的显卡，避开跨显卡呈现。
+        #[cfg(windows)]
+        if backends == eframe::wgpu::Backends::DX12 {
+            let prefer_high = setup.power_preference == eframe::wgpu::PowerPreference::HighPerformance;
+            setup.native_adapter_selector = Some(std::sync::Arc::new(move |adapters, surface| {
+                select_display_adapter(adapters, surface, prefer_high)
+            }));
+        }
         let base = setup.device_descriptor.clone();
         setup.device_descriptor =
             std::sync::Arc::new(move |adapter| small_memory_blocks(base(adapter)));
@@ -321,13 +424,27 @@ fn compatible_with(
 }
 
 fn compatible(options: eframe::NativeOptions, backends: eframe::wgpu::Backends) -> eframe::NativeOptions {
-    compatible_with(options, backends, eframe::wgpu::PowerPreference::LowPower)
+    compatible_with(
+        options,
+        backends,
+        power_preference(std::env::var("AURALSLE_GPU").ok().as_deref()),
+    )
 }
 
 /// 兼容渲染优先用 Direct3D 12（Windows 原生、睡眠唤醒与换屏处理最稳）；
 /// Direct3D 12 失败后不再自动尝试 Vulkan，避免虚拟显卡环境 vulkan-1.dll 进程级崩溃。
 fn launch_compatible(options:eframe::NativeOptions,launch:&mut impl FnMut(eframe::NativeOptions)->eframe::Result<()>)->eframe::Result<()> {
-    launch(compatible(options,eframe::wgpu::Backends::DX12))
+    let first = launch(compatible(options.clone(), eframe::wgpu::Backends::DX12));
+    #[cfg(all(windows, feature = "sdk-material"))]
+    let first = match first {
+        Err(eframe::Error::Wgpu(eframe::egui_wgpu::WgpuError::DirectComposition(_))) if options.wgpu_options.direct_composition => {
+            let mut fallback = options;
+            fallback.wgpu_options.direct_composition = false;
+            launch(compatible(fallback, eframe::wgpu::Backends::DX12))
+        }
+        result => result,
+    };
+    first
 }
 
 fn launch_vulkan_preferred(
@@ -682,6 +799,7 @@ mod tests {
 
     #[test]
     fn default_renderer_uses_transparent_glow_until_wgpu_is_requested() {
+        let _g = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         std::env::remove_var("AURALSLE_RENDERER");
         let mut options = eframe::NativeOptions::default();
         configure_native(&mut options);
@@ -696,5 +814,61 @@ mod tests {
         configure_native(&mut options);
         assert_eq!(options.renderer, eframe::Renderer::Wgpu);
         std::env::remove_var("AURALSLE_RENDERER");
+    }
+
+    #[test]
+    fn dx12_adapter_selection_prefers_island_display_then_active_display_then_power() {
+        let integrated_no_display = AdapterFit { integrated: true, ..Default::default() };
+        let discrete_other_display = AdapterFit { drives_display: true, discrete: true, ..Default::default() };
+        let integrated_island = AdapterFit { owns_island_display: true, drives_display: true, integrated: true, ..Default::default() };
+        let discrete_island = AdapterFit { owns_island_display: true, drives_display: true, discrete: true, ..Default::default() };
+
+        assert_eq!(pick_adapter(&[integrated_no_display, discrete_other_display], false), Some(1));
+        assert_eq!(pick_adapter(&[discrete_other_display, integrated_island], true), Some(1));
+        assert_eq!(pick_adapter(&[discrete_island, integrated_island], false), Some(1));
+        assert_eq!(pick_adapter(&[discrete_island, integrated_island], true), Some(0));
+        assert_eq!(pick_adapter(&[], false), None);
+        assert_eq!(power_preference(None), eframe::wgpu::PowerPreference::LowPower);
+        assert_eq!(power_preference(Some("high")), eframe::wgpu::PowerPreference::HighPerformance);
+    }
+
+    #[test]
+    fn compatible_rendering_uses_small_gpu_memory_blocks() {
+        let base = eframe::wgpu::DeviceDescriptor {
+            label: Some("egui wgpu device"),
+            required_limits: eframe::wgpu::Limits {
+                max_texture_dimension_2d: 8192,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let descriptor = small_memory_blocks(base);
+        assert!(matches!(descriptor.memory_hints, eframe::wgpu::MemoryHints::MemoryUsage));
+        assert_eq!(descriptor.required_limits.max_texture_dimension_2d, 8192);
+        assert_eq!(descriptor.required_limits.max_non_sampler_bindings, MAX_BINDINGS);
+    }
+
+    #[test]
+    fn compatible_rendering_does_not_auto_retry_vulkan_after_dx12_failure() {
+        let mut backends = Vec::new();
+        let result = launch_compatible(eframe::NativeOptions::default(), &mut |options| {
+            let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = options.wgpu_options.wgpu_setup else {
+                panic!("应创建兼容图形设备");
+            };
+            backends.push(setup.instance_descriptor.backends);
+            Err(eframe::Error::Wgpu(eframe::egui_wgpu::WgpuError::NoSuitableAdapterFound("测试".into())))
+        });
+        assert!(result.is_err());
+        assert_eq!(backends, [eframe::wgpu::Backends::DX12]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dx12_compatible_sets_native_adapter_selector() {
+        let opts = compatible(eframe::NativeOptions::default(), eframe::wgpu::Backends::DX12);
+        let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = opts.wgpu_options.wgpu_setup else {
+            panic!("应创建兼容图形设备");
+        };
+        assert!(setup.native_adapter_selector.is_some());
     }
 }

@@ -27,6 +27,9 @@ struct Shell {
     _resource_monitor:Option<auralsle::resources::Monitor>,
     resource_at:PollClock,
     guard_notified:bool,
+    /// 兼容渲染（DX12）的显卡检查：岛换到别的显卡驱动的屏幕时重启灵屿。
+    #[cfg(windows)]
+    renderer_watch: RendererWatch,
     media_enabled: smtc::Poller,
     /// 刚点过播放控制或音量时，短时间内按最快频率采样，让按钮状态及时回显。
     media_fast_until: Option<Instant>,
@@ -71,6 +74,8 @@ struct Shell {
     #[cfg(windows)]
     native: Option<auralsle::native::Window>,
     #[cfg(windows)]
+    drop_helper: Option<auralsle::drop_helper::DropHelperClient>,
+    #[cfg(windows)]
     tray: Option<auralsle::tray::Tray>,
     #[cfg(windows)]
     autostart: (auralsle::model::AutostartState, PollClock),
@@ -80,7 +85,6 @@ struct Shell {
     bt: Vec<auralsle::bt::Device>,
     bt_ready: bool,
     #[cfg(windows)]
-    receiver_rx: Option<auralsle::bt::Service>,
     receivers: Vec<auralsle::bt::Device>,
     volume_quiet: PollClock,
     /// v0.5.5：邮件收信服务（工作线程），以及上次同步给它的账号/开关快照。
@@ -178,8 +182,26 @@ impl Shell {
         }
     }
 
+    /// 先拉起新进程（它会等本进程退出），再像托盘「退出」一样摘图标后结束。拉起失败时返回 false。
+    fn restart_app(&mut self) -> bool {
+        let args: &[&str] = if profiling_island() { &["--sdk-profile-island"] } else { &[] };
+        auralsle::resources::allow_root_exit();
+        if !diagnostics::spawn_replacement_with_args(args) { return false; }
+        self.app.save_window_before_exit();
+        #[cfg(windows)] if let Some(tray) = &self.tray { tray.exit_process(); }
+        std::process::exit(0);
+    }
+
     #[cfg(windows)]
     fn reconcile_material(&mut self, ctx: &egui::Context) {
+        if material_falling_back() {
+            #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+            if self.app.material_spec().is_some() {
+                let _ = self.app.deactivate_material();
+            }
+            self.material_failed = true;
+            return;
+        }
         #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
         if self.material_debug {
             if let Some(mat) = &mut self.material {
@@ -237,7 +259,8 @@ impl Shell {
                     let env_forced_gl = std::env::var("AURALSLE_RENDERER").is_ok_and(|v| {
                         matches!(v.trim().to_ascii_lowercase().as_str(), "glow" | "opengl" | "gl")
                     });
-                    if gpu_mode != 2 && !env_forced_gl && !auralsle::material::falling_back() {
+                    if gpu_mode != 2 && !env_forced_gl && !material_falling_back() {
+                        auralsle::resources::allow_root_exit();
                         if diagnostics::spawn_replacement() {
                             self.app.save_window_before_exit();
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -390,12 +413,15 @@ impl Shell {
             .as_ref()
             .is_some_and(|w| w.adapter.get_info().backend == eframe::wgpu::Backend::Dx12);
         diagnostics::startup("加载本地配置");
+        let oppo_installed = auralsle::oppo_bridge::sync_config_for_install_state();
         let boot_mcfg = auralsle::auralsle_ai_status::config::get();
         auralsle::monitors::set_module_enabled(boot_mcfg.mod_display_brightness_enabled);
         auralsle::monitors::start();
         let mut app = App::new(&cc.egui_ctx, Options::default());
         app.render_compat_running=running_compat;
-        let boot_suppress = app.settings.notifications
+        let boot_suppress = oppo_installed
+            && app.settings.notifications
+            && boot_mcfg.mod_oppo_connect_enabled
             && boot_mcfg.oppo_notify_mirror_enabled
             && boot_mcfg.oppo_suppress_native;
         auralsle::oppo_notify::restore_crash_leftover_if_needed(boot_suppress);
@@ -418,6 +444,8 @@ impl Shell {
         let media_enabled=smtc::spawn_poller(media.clone(),cc.egui_ctx.clone());
         media_enabled.store(boot_mcfg.mod_music_enabled && app.settings.visible_pages[0],std::sync::atomic::Ordering::Relaxed);
         #[cfg(windows)]
+        let drop_helper = auralsle::drop_helper::DropHelperClient::start_if_needed(cc.egui_ctx.clone());
+        #[cfg(windows)]
         let tray = app.start_tray(auralsle::tray::State {
             pet: app.settings.pet,
             minimal: app.settings.minimal,
@@ -426,7 +454,7 @@ impl Shell {
         #[cfg(windows)]
         app.start_plugin_notices(&cc.egui_ctx);
         #[cfg(windows)]
-        let incoming=if app.settings.read_notifications || app.settings.wechat_notifications || (!boot_mcfg.oppo_notify_mirror_enabled && boot_mcfg.oppo_wechat_dedup) {match auralsle::system::connect_with_settings(cc.egui_ctx.clone(),&app.settings){Ok(rx)=>Some(rx),Err(e)=>{app.listener_status=format!("Windows 无法读取通知：{}",e.code());None}}}else{None};
+        let incoming=if app.settings.read_notifications || app.settings.wechat_notifications || (!cfg!(test) && boot_mcfg.pc_qq_notifications) || (oppo_installed && boot_mcfg.mod_oppo_connect_enabled && !boot_mcfg.oppo_notify_mirror_enabled && boot_mcfg.oppo_wechat_dedup) {match auralsle::system::connect_with_settings(cc.egui_ctx.clone(),&app.settings){Ok(rx)=>Some(rx),Err(e)=>{app.listener_status=format!("Windows 无法读取通知：{}",e.code());None}}}else{None};
         // 音频、网络与输入法查询由后台完成，避免首帧等待系统服务。
         diagnostics::startup("创建后台采样与窗口");
         let initial_input=None;
@@ -444,7 +472,15 @@ impl Shell {
             window
         };
         #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
-        let material_debug = auralsle::material::debug_requested();
+        let material_debug = auralsle::material::debug_requested() && !material_falling_back();
+        #[cfg(windows)]
+        let falling_back = material_falling_back();
+        #[cfg(windows)]
+        if falling_back {
+            #[cfg(feature = "sdk-js")]
+            let _ = app.deactivate_material();
+            app.say("材质加载失败，已恢复普通绘制");
+        }
         #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
         let material = if material_debug {
             cc.wgpu_render_state.as_ref().and_then(|rs| {
@@ -479,6 +515,8 @@ impl Shell {
             _resource_monitor:auralsle::resources::Monitor::start(auralsle::model::config_dir().join("diagnostics")),
             resource_at:PollClock::default(),
             guard_notified:false,
+            #[cfg(windows)]
+            renderer_watch: RendererWatch::new(),
             media_enabled,
             media_fast_until: None,
             placed: false,
@@ -507,6 +545,8 @@ impl Shell {
             #[cfg(windows)]
             native,
             #[cfg(windows)]
+            drop_helper,
+            #[cfg(windows)]
             tray,
             #[cfg(windows)]
             autostart: Default::default(),
@@ -515,7 +555,6 @@ impl Shell {
             bt: Vec::new(),
             bt_ready: false,
             #[cfg(windows)]
-            receiver_rx: None,
             receivers: Vec::new(),
             #[cfg(windows)]
             material,
@@ -526,7 +565,7 @@ impl Shell {
             #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
             material_source: None,
             #[cfg(windows)]
-            material_failed: false,
+            material_failed: falling_back,
             #[cfg(windows)]
             wgpu_rs: cc.wgpu_render_state.clone(),
             #[cfg(windows)]
@@ -712,9 +751,16 @@ impl Shell {
 }
 
 impl eframe::App for Shell {
-    fn raw_input_hook(&mut self,_ctx:&egui::Context,input:&mut egui::RawInput) {
+    fn raw_input_hook(&mut self,ctx:&egui::Context,input:&mut egui::RawInput) {
         if input.viewport_id!=egui::ViewportId::ROOT {return;}
         input.predicted_dt=self.interaction_interval.as_secs_f32();
+        #[cfg(windows)]
+        if let Some(helper) = &self.drop_helper {
+            let ppp = ctx.pixels_per_point();
+            let origin = ctx.input(|i| i.viewport().outer_rect).map(|r| r.min).unwrap_or(Pos2::new(self.win_x, 0.0));
+            let origin = self.native.as_ref().and_then(|w| w.logical_origin(ppp)).unwrap_or(origin);
+            helper.inject_raw_input(input, ppp, (origin.x, origin.y));
+        }
         self.app.filter_todo_input(input);
     }
 
@@ -724,6 +770,7 @@ impl eframe::App for Shell {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_start = Instant::now();
+        auralsle::resources::FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if ctx.input(|i| i.viewport().close_requested()) && !auralsle::resources::is_root_exit_allowed() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
@@ -742,6 +789,13 @@ impl eframe::App for Shell {
             self.resource_at=PollClock::now();
         }
         let guarded=auralsle::resources::GUARD.tripped();
+        #[cfg(windows)]
+        if let Some(state) = _frame.wgpu_render_state() {
+            if let Some(reason) = self.renderer_watch.check(state) {
+                diagnostics::note_renderer_restart(&reason);
+                self.restart_app();
+            }
+        }
         if guarded && !self.guard_notified {
             // 资源保护熔断：停止音乐会话轮询（含封面、网易云日志）与歌词查询，保住用户电脑，重启后恢复。
             self.guard_notified=true;self.app.opts.fetch_lyrics=false;
@@ -755,10 +809,11 @@ impl eframe::App for Shell {
         #[cfg(windows)] eframe::set_root_viewport_scale(self.app.settings.island_scale());
         #[cfg(windows)]
         {
-            // 全局严格遵守 120Hz (8.2ms) 物理帧率上限，杜绝设置页开启时无节制 600+ FPS 空转塞满 WGL/DWM 翻转队列！
+            // 设置窗口聚焦/开启时绝不在共享主 UI 线程阻塞 sleep，保证宏截图快捷键与鼠标事件零延迟派发。
+            let settings_active = self.app.settings_open;
             let min_frame_dt = Duration::from_micros(8_200);
             let elapsed = self.frame_at.elapsed();
-            if elapsed < min_frame_dt {
+            if !settings_active && elapsed < min_frame_dt {
                 let rem = min_frame_dt - elapsed;
                 if rem > Duration::from_millis(2) {
                     std::thread::sleep(rem - Duration::from_millis(1));
@@ -802,7 +857,7 @@ impl eframe::App for Shell {
             let display=auralsle::display_layout::selected(&self.app.displays,&self.app.settings.display_id);
             let bounds=display.map(|d|d.dock_bounds(self.app.settings.dock,self.app.settings.avoids_top_bar()));
             self.placed_bounds=bounds;
-            if bounds.is_some_and(|b|self.native.as_ref().is_some_and(|w|w.place_on_display(self.placement_scale,b,offset,self.app.settings.dock,shift))) {
+            if bounds.is_some_and(|b|self.native.as_mut().is_some_and(|w|w.place_on_display(self.placement_scale,b,offset,self.app.settings.dock,shift))) {
                 if !self.placed {diagnostics::startup("目标屏幕物理坐标定位完成，已请求显示");}
                 self.placed=true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -894,18 +949,11 @@ impl eframe::App for Shell {
                     || mcfg_bt.device_page_visible)
             {
                 if self.bt_rx.is_none() { self.bt_rx = Some(auralsle::bt::spawn()); }
-                if self.receiver_rx.is_none() {
-                    let wake_ctx = ctx.clone();
-                    self.receiver_rx = Some(auralsle::bt::spawn_receivers(
-                        self.app.wireless_compat_store(),
-                        move || wake_ctx.request_repaint(),
-                    ));
-                }
+
             } else {
                 self.bt_rx = None;
                 self.bt.clear();
                 self.bt_ready = false;
-                self.receiver_rx = None;
                 self.receivers.clear();
             }
             if let Some(service) = &self.bt_rx {
@@ -921,22 +969,31 @@ impl eframe::App for Shell {
                     self.bt_ready = true;
                 }
             }
-            if let Some(service) = &self.receiver_rx {
-                while let Ok(found) = service.rx.try_recv() {
-                    self.receivers = found;
-                }
-            }
             let previous_pending=self.app.pending_messengers.clone();
             for event in self.messengers.poll_taskbar(ctx,&self.app.settings){match event{
                 TaskbarEvent::Status(client,status)=>self.app.set_messenger_status(client,status),
                 TaskbarEvent::Message(unread,target)=>{
-                    if let Some(unread)=self.messengers.register_taskbar(unread,target){self.app.receive_messenger_reminder(unread);}
+                    if let Some(unread)=self.messengers.register_taskbar(unread,target){
+                        if unread.source == auralsle::messenger::Messenger::Qq && !cfg!(test) {
+                            self.app.receive_qq_taskbar_reminder_from(unread.pid, unread.window);
+                        } else {
+                            self.app.receive_messenger_reminder(unread);
+                        }
+                    }
                 }
             }}
+            let oppo_installed = auralsle::oppo_bridge::sync_config_for_install_state();
             let mirror_cfg = auralsle::auralsle_ai_status::config::get();
+            if !cfg!(test)
+                && oppo_installed
+                && mirror_cfg.mod_oppo_connect_enabled
+                && mirror_cfg.oppo_auto_adapt
+            {
+                auralsle::oppo_compat::tick_auto_adapt(ctx);
+            }
             let mirror_want = (
-                mirror_cfg.mod_oppo_connect_enabled && mirror_cfg.oppo_notify_mirror_enabled,
-                mirror_cfg.mod_oppo_connect_enabled && mirror_cfg.oppo_notify_mirror_enabled && mirror_cfg.oppo_suppress_native,
+                oppo_installed && mirror_cfg.mod_oppo_connect_enabled && mirror_cfg.oppo_notify_mirror_enabled,
+                oppo_installed && mirror_cfg.mod_oppo_connect_enabled && mirror_cfg.oppo_notify_mirror_enabled && mirror_cfg.oppo_suppress_native,
             );
             auralsle::oppo_notify::set_suppress_active(
                 mirror_want.0 && mirror_want.1 && self.app.settings.notifications,
@@ -979,7 +1036,7 @@ impl eframe::App for Shell {
                     }
                 }
             }
-            if (self.app.settings.read_notifications || self.app.settings.wechat_notifications || (!mirror_cfg.oppo_notify_mirror_enabled && mirror_cfg.oppo_wechat_dedup)) && self.app.settings.notifications && self.incoming.is_none() {
+            if (self.app.settings.read_notifications || self.app.settings.wechat_notifications || (!cfg!(test) && mirror_cfg.pc_qq_notifications) || (oppo_installed && mirror_cfg.mod_oppo_connect_enabled && !mirror_cfg.oppo_notify_mirror_enabled && mirror_cfg.oppo_wechat_dedup)) && self.app.settings.notifications && self.incoming.is_none() {
                 if let Ok(rx) = auralsle::system::connect_with_settings(ctx.clone(), &self.app.settings) {
                     self.incoming = Some(rx);
                 }
@@ -989,10 +1046,17 @@ impl eframe::App for Shell {
                 while let Ok(event)=rx.try_recv(){match event {
                     auralsle::system::Incoming::Revoked=>{self.app.settings.read_notifications=false;self.app.settings.save();},
                     auralsle::system::Incoming::Status(s)=>self.app.listener_status=s,
-                    auralsle::system::Incoming::Message(a,id,b,target)=>{
+                    auralsle::system::Incoming::Toast { app, id, title, body, target, toast_id } => {
                         // [修复需求 9]：当电脑未登录微信而由 OPPO 互传转发微信通知（或进程刚退）时，绝不因 Exited 丢弃通知！
                         let valid_target = target.filter(|t| self.messengers.track(*t).is_ok());
-                        self.app.receive_notification_from(a,id,b,valid_target.map(|t|t.unread));
+                        self.app.receive_notification_from_with_meta(
+                            app,
+                            id,
+                            title,
+                            body,
+                            toast_id,
+                            valid_target.map(|t| t.unread),
+                        );
                     }
                 }}
             }
@@ -1107,7 +1171,7 @@ impl eframe::App for Shell {
         }
         #[cfg(feature="record")] let quota_demo=std::env::var("AURALSLE_QUOTA_DEMO").is_ok();
         #[cfg(not(feature="record"))] let quota_demo=false;
-        if !quota_demo {
+        if !quota_demo && cfg!(test) {
             let (active,config)=(self.app.quota_active(),self.app.quota_config());
             if !self.quota_sig.as_ref().is_some_and(|known|quota_sig_matches(known,active,config)) || self.quota_at.ready(Duration::from_secs(180)){
                 let sig=quota_sig(active,config);
@@ -1158,7 +1222,7 @@ impl eframe::App for Shell {
                 self.oled_shift=shift;
                 let display=auralsle::display_layout::selected(&self.app.displays,&self.app.settings.display_id);
                 let bounds=display.map(|d|d.dock_bounds(self.app.settings.dock,self.app.settings.avoids_top_bar()));
-                if bounds.is_some_and(|b|self.native.as_ref().is_some_and(|w|w.place_on_display(ctx.pixels_per_point(),b,self.app.placement_offset(),self.app.settings.dock,shift))) {
+                if bounds.is_some_and(|b|self.native.as_mut().is_some_and(|w|w.place_on_display(ctx.pixels_per_point(),b,self.app.placement_offset(),self.app.settings.dock,shift))) {
                     self.placed_bounds=bounds;
                     self.placement_key.4=shift;
                 }
@@ -1169,6 +1233,9 @@ impl eframe::App for Shell {
         auralsle::frame_watch::mark_stage("main:native_update");
         #[cfg(windows)]
         if let Some(native) = &mut self.native {
+            if ctx.output(|out| out.num_completed_passes == 0) {
+                native.begin_crop_frame(_frame.root_gl_front_ready);
+            }
             // 兼容渲染：读回的画面交给分层窗口，边缘保留抗锯齿。画面变化（或有其他输入）时才请求下一次读回，
             // 读回完成本身触发的那一帧若画面没变就停下，静止时不会一直空转。
             if native.wants_frames() {
@@ -1224,8 +1291,36 @@ impl eframe::App for Shell {
             }
             let glass = if !shown || self.material.is_some() { None } else { out.glass.as_deref() };
             let ppp = ctx.pixels_per_point();
-            if let Some(wait) = native.update(region, hit, if shown{out.notice_hit.map(r)}else{None},if shown{out.file_drop_zone.map(r)}else{None}, glass, ppp, out.editing, shown && out.expanded) {
+            // 系统模糊要铺满整块轮廓，开着时不收紧窗口外框。
+            let tight = (shown
+                && native.supports_compact_bounds()
+                && !native.wants_blur(glass.is_some())
+                && !self.app.settings.minimal)
+                .then(|| {
+                    let painted = ctx.paint_bounds();
+                    if painted.is_positive() {
+                        painted
+                            .expand(2.0 / ppp)
+                            .union(out.hit)
+                            .union(out.notice_hit.unwrap_or(egui::Rect::NOTHING))
+                            .intersect(out.region)
+                    } else {
+                        out.region
+                    }
+                });
+            native.request_crop(tight, out.animating || revealing);
+            let (wait, _window_timings) = native.update(region, hit, if shown{out.notice_hit.map(r)}else{None},if shown{out.file_drop_zone.map(r)}else{None}, glass, ppp, out.editing, shown && out.expanded);
+            if let Some(wait) = wait {
                 ctx.request_repaint_after(wait);
+            }
+            _frame.root_window_offset = native.paint_offset();
+            if let Some(helper) = &mut self.drop_helper {
+                let wants = shown && (native.wants_drop_helper() || helper.is_dragging());
+                let zone_screen = shown
+                    .then_some(out.file_drop_zone)
+                    .flatten()
+                    .and_then(|z| native.logical_rect_to_screen(z.left(), z.top(), z.width(), z.height(), ppp));
+                helper.sync_overlay(zone_screen, wants);
             }
             let pill_hover = (shown && !out.expanded
                 && self.app.settings.island_shape == auralsle::model::IslandShape::Pill)
@@ -1349,13 +1444,9 @@ impl eframe::App for Shell {
                     }
                 }
                 Cmd::RestartApp=>{
-                    // 先拉起新进程（它会等本进程退出），再像托盘「退出」一样摘图标后结束。
-                    auralsle::resources::allow_root_exit();
-                    if diagnostics::spawn_replacement(){
-                        self.app.save_window_before_exit();
-                        #[cfg(windows)] if let Some(tray)=&self.tray {tray.exit_process();}
-                        std::process::exit(0);
-                    }else{self.app.say("无法重新启动灵屿 AuraIsle，请从托盘退出后手动打开");}
+                    if !self.restart_app() {
+                        self.app.say("无法重新启动灵屿 AuraIsle，请从托盘退出后手动打开");
+                    }
                 }
                 Cmd::Open(p) => {if let Err(e)=open_path(&p){self.app.say(e);}},
                 Cmd::OpenUrl(url)=>{
@@ -1389,7 +1480,10 @@ impl eframe::App for Shell {
                     #[cfg(windows)] match auralsle::system::pick_files_for("选择 AI 账号的登录 JSON 文件",false){Ok(files)=>if let Some(path)=files.into_iter().next(){self.app.quota_set_source(path);},Err(_)=>self.app.say("无法选择登录文件")}
                 },
                 Cmd::QuotaRefresh=>{
-                    if self.quota_at.ready(Duration::from_secs(15)) {
+                    if !cfg!(test) {
+                        self.app.trigger_quota_refresh();
+                        self.quota_at=PollClock::now();
+                    } else if self.quota_at.ready(Duration::from_secs(15)) {
                         let (active,config)=(self.app.quota_active(),self.app.quota_config());let accounts:Vec<_>=config.accounts.iter().filter(|a|active && a.enabled).cloned().collect();
                         if self.quota.refresh(accounts.clone()){self.app.quota_pending(&accounts);self.quota_at=PollClock::now();}
                     }else{self.app.say("请稍后再刷新");}
@@ -1441,6 +1535,54 @@ impl eframe::App for Shell {
                 #[cfg(windows)]
                 Cmd::OpenPluginNotice { source, id, session } => {
                     self.app.request_plugin_notice_open(&source, &id, &session);
+                },
+                Cmd::OpenNotificationApp { app_id, app_name } => {
+                    if app_id.starts_with("agent:") {
+                        self.app.show_page(8);
+                    } else if let Some(m) = auralsle::app::Messenger::from_notification_id(&app_id)
+                        .or_else(|| {
+                            if app_name.contains("微信") {
+                                Some(auralsle::app::Messenger::Wechat)
+                            } else if app_name.eq_ignore_ascii_case("qq") || app_name.contains("QQ") {
+                                Some(auralsle::app::Messenger::Qq)
+                            } else if app_name.contains("飞书") {
+                                Some(auralsle::app::Messenger::Feishu)
+                            } else {
+                                None
+                            }
+                        })
+                    {
+                        #[cfg(windows)]
+                        {
+                            let mut launched = false;
+                            if self.tray_opening.is_none() {
+                                if let Some(u) = self
+                                    .app
+                                    .pending_messengers
+                                    .iter()
+                                    .find(|u| u.source == m)
+                                    .copied()
+                                {
+                                    if let Ok(rx) = self.messengers.request(u, &self.app.settings).start(ctx.clone()) {
+                                        self.tray_opening = Some((u, rx));
+                                        launched = true;
+                                    }
+                                }
+                            }
+                            if !launched && !auralsle::system::open_notification_app(&app_id) {
+                                self.app.say("无法打开该应用；它可能不支持从通知启动。");
+                            }
+                        }
+                    } else {
+                        #[cfg(windows)]
+                        if !auralsle::system::open_notification_app(&app_id) {
+                            self.app.say("无法打开该应用；它可能不支持从通知启动。");
+                        }
+                    }
+                },
+                Cmd::SyncWindowsNotifications => {
+                    #[cfg(windows)]
+                    self.app.sync_windows_notifications();
                 },
                 Cmd::Focus => {
                     #[cfg(windows)]
@@ -1535,6 +1677,7 @@ impl eframe::App for Shell {
         if let (Some(mat), Some(gl)) = (&mut self.material, gl) {
             mat.destroy_gl(gl);
         }
+        self.app.on_normal_exit();
         auralsle::oppo_notify::restore_on_normal_exit();
     }
 }
@@ -1867,8 +2010,20 @@ fn apply_autostart_launch_policy() {
 }
 
 fn main() -> std::process::ExitCode {
-    #[cfg(any(feature="sdk-js",feature="sdk-wasm"))]
+    #[cfg(windows)]
+    if let Some(code) = auralsle::drop_helper::try_run_cli(std::env::args()) {
+        return code;
+    }
+    #[cfg(all(windows, feature = "sdk-js"))]
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--codex-task-hook") {
+        auralsle::sdk_spike::codex_tasks::run_hook();
+        return std::process::ExitCode::SUCCESS;
+    }
+    #[cfg(feature="sdk-js")]
     if let Some(code) = auralsle::sdk_spike::command() { return code; }
+    if let Some(code) = auralsle::oppo_compat::maybe_run_elevated_worker() {
+        return code;
+    }
     diagnostics::install();
     if auralsle::diagnostics_tool::requested(std::env::args()) {
         return match auralsle::diagnostics_tool::run(&auralsle::model::config_dir()) {
@@ -1935,6 +2090,117 @@ impl Drop for WinTimerResolutionGuard {
     }
 }
 
+#[cfg(windows)]
+fn material_falling_back() -> bool {
+    auralsle::material::falling_back()
+        || std::env::args_os().any(|arg| arg == "--sdk-material-fallback")
+}
+
+fn profiling_island() -> bool {
+    cfg!(feature = "sdk-js")
+        && std::env::var_os("AURALSLE_DATA_DIR").is_some()
+        && std::env::args().any(|a| a == "--sdk-profile-island")
+}
+
+#[cfg(all(windows, feature = "sdk-material"))]
+fn replace_material_window(fallback: bool) -> bool {
+    let args: &[&str] = match (fallback, profiling_island()) {
+        (true, true) => &["--sdk-material-fallback", "--sdk-profile-island"],
+        (true, false) => &["--sdk-material-fallback"],
+        (false, true) => &["--sdk-profile-island"],
+        (false, false) => &[],
+    };
+    auralsle::resources::allow_root_exit();
+    diagnostics::spawn_replacement_with_args(args)
+}
+
+/// 兼容渲染（DX12）运行中的检查，见 `graphics::select_display_adapter`。
+#[cfg(windows)]
+#[derive(Default)]
+struct RendererWatch {
+    checked: PollClock,
+    startup_monitor: Option<isize>,
+    mismatch: Option<(isize, u8)>,
+    done: bool,
+}
+
+#[cfg(windows)]
+impl RendererWatch {
+    fn new() -> Self {
+        Self {
+            startup_monitor: auralsle::graphics::island_monitor(),
+            ..Self::default()
+        }
+    }
+
+    fn monitor_mismatch(&mut self, island: isize, owns_display: bool, other_adapter: bool) -> bool {
+        if owns_display {
+            self.startup_monitor = None;
+        }
+        // 启动时已尝试过该屏幕对应的显卡。如果仍在原屏，保留能工作的渲染器。
+        if owns_display || !other_adapter || self.startup_monitor == Some(island) {
+            self.mismatch = None;
+            return false;
+        }
+        let count = self
+            .mismatch
+            .filter(|(monitor, _)| *monitor == island)
+            .map_or(1, |(_, count)| count.saturating_add(1));
+        self.mismatch = Some((island, count));
+        count >= 2
+    }
+
+    /// 返回需要重启的原因。每个进程最多触发一次。
+    fn check(&mut self, state: &eframe::egui_wgpu::RenderState) -> Option<String> {
+        if self.done || state.adapter.get_info().backend != eframe::wgpu::Backend::Dx12 {
+            return None;
+        }
+        if !self.checked.ready(Duration::from_secs(5)) {
+            return None;
+        }
+        self.checked = PollClock::now();
+        let Some(island) = auralsle::graphics::island_monitor() else {
+            self.mismatch = None;
+            return None;
+        };
+        let owns_display = auralsle::graphics::adapter_monitors(&state.adapter).contains(&island);
+        let other_adapter = !owns_display
+            && state
+                .available_adapters
+                .iter()
+                .any(|adapter| auralsle::graphics::adapter_monitors(adapter).contains(&island));
+        // 连续两次（约 10 秒）都不一致才重启，避免拖动或插拔屏幕的过程中反复切换。
+        if !self.monitor_mismatch(island, owns_display, other_adapter)
+            || !diagnostics::display_adapter_restart_allowed()
+        {
+            return None;
+        }
+        self.done = true;
+        Some(format!(
+            "岛所在的屏幕改由另一块显卡驱动（当前 {}），重启以换用该显卡",
+            state.adapter.get_info().name
+        ))
+    }
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn renderer_watch_retries_only_for_a_stable_display_change() {
+    let mut watch = RendererWatch {
+        startup_monitor: Some(1),
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        assert!(!watch.monitor_mismatch(1, false, true));
+    }
+    assert!(!watch.monitor_mismatch(2, false, true));
+    assert!(!watch.monitor_mismatch(3, false, true));
+    assert!(watch.monitor_mismatch(3, false, true));
+    assert!(!watch.monitor_mismatch(1, true, false));
+    assert!(!watch.monitor_mismatch(1, false, true));
+    assert!(watch.monitor_mismatch(1, false, true));
+}
+
 fn run() -> eframe::Result<()> {
     #[cfg(windows)]
     let _timer_guard = WinTimerResolutionGuard::acquire();
@@ -1964,5 +2230,22 @@ fn run() -> eframe::Result<()> {
         .with_always_on_top()
         .with_visible(false);
     let opts = eframe::NativeOptions { viewport, vsync: !cfg!(windows), ..Default::default() };
-    graphics::run(opts,|opts|eframe::run_native("灵屿 AuraIsle", opts, Box::new(|cc| Ok(Box::new(Shell::new(cc))))))
+    graphics::run(opts, |opts| {
+        let result = eframe::run_native("灵屿 AuraIsle", opts, Box::new(|cc| Ok(Box::new(Shell::new(cc)))));
+        #[cfg(all(windows, feature = "sdk-material"))]
+        if auralsle::material::report_run_failure(&result) {
+            #[cfg(feature = "sdk-js")]
+            if !auralsle::material::debug_requested() {
+                use auralsle::sdk_spike::LocalPlugins;
+                let mut plugins = LocalPlugins::open(auralsle::model::config_dir().join("local-plugins"));
+                if let Err(error) = plugins.activate_material(None, false) {
+                    auralsle::material::Runtime::report_failure(&format!("无法保存材质停用状态：{error}"));
+                }
+            }
+            if replace_material_window(true) {
+                return Ok(());
+            }
+        }
+        result
+    })
 }

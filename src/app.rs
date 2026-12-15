@@ -399,6 +399,8 @@ pub enum Cmd {
     RestartApp,
     #[cfg(windows)]
     OpenPluginNotice { source: String, id: String, session: String },
+    OpenNotificationApp { app_id: String, app_name: String },
+    SyncWindowsNotifications,
 }
 
 /// 毛玻璃皮肤下原生窗口区域的组成部分（相对 `win` 左上角，逻辑点）。
@@ -1115,9 +1117,11 @@ pub struct App {
     pub(crate) orb_hovered: bool,
     pub(crate) hover_since: Option<f64>,
     leave_since: Option<f64>,
+    last_leave_page: Option<usize>,
+    last_leave_collapse_at: f64,
     /// 前台切换导致的强制收起：光标离开前不再自动展开。
     pub hover_lock: bool,
-    hold_open: bool,
+    pub(crate) hold_open: bool,
     pub(crate) hold_slot: f32,
     pub(crate) reveal: f32,
     position_drag: Option<PositionDrag>,
@@ -1136,8 +1140,6 @@ pub struct App {
     /// 光标停在日期时间拖动区的起始时间：停留越久把手提示越明显，划过不打扰。
     grip_hover_since: Option<f64>,
 
-    #[cfg(windows)]
-    pub(crate) wireless_enhancement: crate::bt::halo_component::Component,
     #[cfg(feature="sdk-js")]
     pub(crate) plugins: crate::sdk_spike::local::LocalPlugins,
     #[cfg(feature="sdk-js")]
@@ -1182,7 +1184,10 @@ pub struct App {
     page_dir: f32,
     page_t0: f64,
     slide: Spring,
-    dots: [Spring; 15],  // [ai-status-mod] AI 工作页 + 插件页 + 独立天气页 + 独立翻译页 + 独立剪贴板页 + 独立设备岛页 + 亮度控制页
+    lifecycle_boot_ms: Option<f32>,
+    lifecycle_poweroff_ms: Option<f32>,
+    lifecycle_poweroff_start: (f32, f32),
+    dots: [Spring; BUILTIN_PAGE_COUNT],  // [ai-status-mod] 内置功能页（0..15）指示圆点弹簧
     wheel_delta: f32,
     wheel_at: f64,
     wheel_page_at: f64,
@@ -1295,6 +1300,8 @@ pub struct App {
     pub displays:Vec<crate::display_layout::Display>,
     browser_at_top:bool,
     browser_minimal_active:bool,
+    browser_minimal_raw: bool,
+    pub(crate) browser_minimal_dismissed: bool,
     /// 毛玻璃着色量（平滑过渡，避免背景变化时闪烁）；0 表示尚未初始化。
     glass_tint:f32,
     pub(crate) fluid:crate::fluid::Fluid,
@@ -1313,7 +1320,7 @@ pub struct App {
     pub(crate) oppo_active_keys: std::collections::HashMap<String, std::collections::HashSet<String>>,
     pub(crate) open_msg_detail: Option<MsgDetail>,
     pub(crate) top_tab_drawer_open: bool,
-    panel_keep_ranges: Vec<(usize, usize)>,
+    pub(crate) panel_keep_ranges: Vec<(usize, usize)>,
     pub(crate) inline_input_focused: bool,
     pub(crate) bottom_tab_scroll: f32,
     pub(crate) bottom_tab_target: f32,
@@ -1325,11 +1332,21 @@ pub struct App {
     pub(crate) notification_apps:model::NotificationApps,
     /// [ai-status-mod] 通知历史：按软件分类记录收到的系统通知。
     pub(crate) notification_log:model::NotificationLog,
+    pub(crate) notice_general: crate::notice_general::NoticeGeneralRuntime,
+    pub(crate) notice_tab_sub: u8,
+    pub(crate) notice_filter: u8,
+    pub(crate) notice_unread_only: bool,
+    pub(crate) notice_selected_idx: Option<usize>,
+    pub(crate) notice_split_ratio: f32,
+    pub(crate) notice_menu_open: bool,
+    pub(crate) notice_last_sync_at: f64,
     pub(crate) subpage:Option<usize>,
     pub(crate) task_dialog:Option<crate::extras::TaskDraft>,
     pub listener_status: String,
     pub(crate) notification_bell_until: f64,
     pub(crate) notification_bell_at: f64,
+    pub(crate) last_pc_qq_toast_at: f64,
+    pub(crate) last_pc_qq_flash_at: f64,
     orb_entry_at: f64,
     orb_was_visible: bool,
     orb_x: Spring,
@@ -1383,6 +1400,8 @@ pub struct App {
     pub(crate) wireless_devices: Vec<crate::bt::Device>,
     pub(crate) wireless_offset: usize,
     pub(crate) wireless_focus: Option<String>,
+    /// 合并电池页当前子标签：0 = 笔记本电池，1 = 无线设备。
+    pub(crate) battery_island_tab: u8,
     pub(crate) wireless_enter_at: Option<f64>,
     pub(crate) wireless_fx: HashMap<String, crate::bluetooth_ui::WirelessFx>,
     pub(crate) wireless_alerted: HashMap<(String, &'static str), f64>,
@@ -1424,9 +1443,13 @@ pub struct App {
     pub fullscreen_avoid_dismissed: bool,
     opened_by_click_at: f64,
     pending_single_click_expand: Option<PendingClickExpand>,
+    last_capsule_click: Option<(f64, Pos2)>,
+    dbl_suppress_until: f64,
     pub(crate) pending_sysmon_subtab: Option<usize>,
     #[cfg(test)]
     pub(crate) temp_avoid_test_enabled: bool,
+    #[cfg(test)]
+    pub(crate) runtime_mail_ui_test: bool,
     pub(crate) hidden_display_mode_test: Option<u8>,
 }
 
@@ -1493,9 +1516,15 @@ impl App {
         let weather_source=crate::weather_source_ui::State::load();
         let mut weather=crate::weather::State::load(&settings.weather_city,settings.weather_position.as_ref());
         if weather_source.displayed==crate::weather_source_ui::Provider::Qweather {weather.snapshot=weather_source.runtime.snapshot();}
+        let ng_runtime = crate::notice_general::NoticeGeneralRuntime::load(settings.alert_duration_secs);
+        if !cfg!(test) {
+            crate::agent::center::center().start_server_if_needed();
+        }
+        let mut init_notification_log = model::NotificationLog::load();
+        if !cfg!(test) {
+            init_notification_log.prune_retention(ng_runtime.cfg.history_retention, chrono::Utc::now().timestamp());
+        }
         Self {
-            #[cfg(windows)]
-            wireless_enhancement: crate::bt::halo_component::Component::load(model::config_dir().join("wireless-battery")),
             #[cfg(feature="sdk-js")]
             plugins,
             #[cfg(feature="sdk-js")]
@@ -1549,6 +1578,8 @@ impl App {
             orb_hovered: false,
             hover_since: None,
             leave_since: None,
+            last_leave_page: None,
+            last_leave_collapse_at: -10.0,
             hover_lock: false,
             hold_open: false,
             hold_slot: 0.0,
@@ -1570,6 +1601,9 @@ impl App {
             page_dir: 1.0,
             page_t0: -10.0,
             slide: Spring::new(0.0, 260.0, 0.92),
+            lifecycle_boot_ms: if cfg!(test) { None } else { Some(0.0) },
+            lifecycle_poweroff_ms: None,
+            lifecycle_poweroff_start: (BAR_W, BAR_H),
             dots: std::array::from_fn(|i| Spring::new(if i == initial_page { 16.0 } else { 4.0 }, 380.0, 0.86)),
             wheel_delta: 0.0,
             wheel_at: -1.0,
@@ -1654,9 +1688,9 @@ impl App {
             music_paused_since: None,
             media: NowPlaying::default(),
             music_artwork: None,
-            forced_open_until:0.0, mouse_passthrough_enabled: false, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, settings_focus_requested:false, settings_tab:std::env::var("AURALSLE_SETTINGS_TAB").ok().and_then(|v|v.parse::<usize>().ok()).unwrap_or(0), settings_category:0, messenger_statuses:Default::default(), oppo_messengers:Default::default(), oppo_messenger_icons:Default::default(), oppo_messenger_counts:Default::default(), pending_oppo_orbs:Default::default(), oppo_active_keys:Default::default(), open_msg_detail:None, top_tab_drawer_open:false, panel_keep_ranges:Vec::new(), inline_input_focused:false, bottom_tab_scroll:0.0, bottom_tab_target:0.0, bottom_tab_vis:0.0, bottom_tab_wheel_accum:0.0, bottom_tab_last_page:None, bottom_tab_jelly: Default::default(), pill_inside_at: -10.0, notification_apps:model::NotificationApps::load(), notification_log:model::NotificationLog::load(), subpage:None, task_dialog:None,
+            forced_open_until:0.0, mouse_passthrough_enabled: false, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, browser_minimal_raw: false, browser_minimal_dismissed: false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, settings_focus_requested:false, settings_tab:std::env::var("AURALSLE_SETTINGS_TAB").ok().and_then(|v|v.parse::<usize>().ok()).unwrap_or(0), settings_category:0, messenger_statuses:Default::default(), oppo_messengers:Default::default(), oppo_messenger_icons:Default::default(), oppo_messenger_counts:Default::default(), pending_oppo_orbs:Default::default(), oppo_active_keys:Default::default(), open_msg_detail:None, top_tab_drawer_open:false, panel_keep_ranges:Vec::new(), inline_input_focused:false, bottom_tab_scroll:0.0, bottom_tab_target:0.0, bottom_tab_vis:0.0, bottom_tab_wheel_accum:0.0, bottom_tab_last_page:None, bottom_tab_jelly: Default::default(), pill_inside_at: -10.0, notification_apps:model::NotificationApps::load(), notification_log:init_notification_log, notice_general: ng_runtime, notice_tab_sub: 0, notice_filter: 0, notice_unread_only: false, notice_selected_idx: Some(0), notice_split_ratio: 0.46, notice_menu_open: false, notice_last_sync_at: -60.0, subpage:None, task_dialog:None,
             listener_status: "尚未连接".into(),
-            notification_bell_until: 0.0, notification_bell_at: -10.0, orb_entry_at: -10.0, orb_was_visible: false, orb_x: Spring::new(0.0, 420.0, 0.88), orb_y: Spring::new(0.0, 420.0, 0.88), orb_w: Spring::new(0.0, 420.0, 0.88), orb_h: Spring::new(0.0, 420.0, 0.88), notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
+            notification_bell_until: 0.0, notification_bell_at: -10.0, last_pc_qq_toast_at: -100.0, last_pc_qq_flash_at: -100.0, orb_entry_at: -10.0, orb_was_visible: false, orb_x: Spring::new(0.0, 420.0, 0.88), orb_y: Spring::new(0.0, 420.0, 0.88), orb_w: Spring::new(0.0, 420.0, 0.88), orb_h: Spring::new(0.0, 420.0, 0.88), notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
             todo_first: 0, todo_scroll_max: 0, todo_choosing: false, pet: Default::default(), last_drink: None,
             toast: None, toast_below: false,
             last_input: 0.0, system_idle: None,
@@ -1682,6 +1716,7 @@ impl App {
             wireless_devices: Vec::new(),
             wireless_offset: 0,
             wireless_focus: None,
+            battery_island_tab: 0,
             wireless_enter_at: None,
             wireless_fx: HashMap::new(),
             wireless_alerted: HashMap::new(),
@@ -1733,9 +1768,13 @@ impl App {
             fullscreen_avoid_dismissed: false,
             opened_by_click_at: -10.0,
             pending_single_click_expand: None,
+            last_capsule_click: None,
+            dbl_suppress_until: -10.0,
             pending_sysmon_subtab: None,
             #[cfg(test)]
             temp_avoid_test_enabled: false,
+            #[cfg(test)]
+            runtime_mail_ui_test: false,
             hidden_display_mode_test: None,
         }
     }
@@ -1756,7 +1795,7 @@ impl App {
     }
 
     fn oppo_module_enabled(&self) -> bool {
-        if cfg!(test) {
+        if cfg!(test) || !crate::oppo_bridge::is_installed() {
             return false;
         }
         let cfg = crate::auralsle_ai_status::config::get();
@@ -2533,13 +2572,6 @@ impl App {
 
     /// 无线设备兼容包存储（USB 接收器扩展识别表）。
     #[cfg(windows)]
-    pub fn wireless_compat_store(&self) -> crate::bt::compat::Store {
-        #[cfg(feature = "sdk-js")]
-        let store = self.plugins.wireless_store();
-        #[cfg(not(feature = "sdk-js"))]
-        let store = crate::bt::compat::Store::default();
-        store.with_component(self.wireless_enhancement.clone())
-    }
 
     #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
     pub fn material_spec(&self) -> Option<crate::sdk_spike::local::MaterialSpec<'_>> {
@@ -2553,7 +2585,10 @@ impl App {
 
     /// v0.5.4：把系统音量与蓝牙/无线设备状态同步进界面；只在连接/断开时提示一次。
     fn sync_device(&mut self, env: &Env) {
-        if !(self.open && self.page == BLUETOOTH_PAGE) {
+        if !(self.open
+            && (self.page == BLUETOOTH_PAGE
+                || (self.page == BATTERY_PAGE && self.battery_island_tab == 1)))
+        {
             self.wireless_enter_at = None;
         }
         let mut merged = env.bt.clone();
@@ -2776,6 +2811,42 @@ impl App {
     }
 
     #[cfg(feature="sdk-js")]
+    pub fn plugins(&self) -> &crate::sdk_spike::LocalPlugins {
+        &self.plugins
+    }
+
+    #[cfg(feature="sdk-js")]
+    pub fn plugins_mut(&mut self) -> &mut crate::sdk_spike::LocalPlugins {
+        &mut self.plugins
+    }
+
+    #[cfg(feature="sdk-js")]
+    pub fn sync_plugin_status_pages(&mut self) {
+        self.sync_status_pages();
+    }
+
+    #[cfg(feature="sdk-js")]
+    pub fn status_page_list(&self) -> &[(String, String)] {
+        &self.status_pages
+    }
+
+    #[cfg(feature="sdk-js")]
+    pub fn plugin_status_page_index(&self, id: &str) -> Option<usize> {
+        self.status_pages
+            .iter()
+            .position(|(source, _)| source == id)
+            .map(|index| BUILTIN_PAGE_COUNT + index)
+    }
+
+    pub fn top_drawer_panel_bg(&self) -> Color32 {
+        self.top_drawer_style().panel_bg
+    }
+
+    pub fn top_drawer_text_active(&self) -> Color32 {
+        self.top_drawer_style().text_active
+    }
+
+    #[cfg(feature="sdk-js")]
     pub(crate) fn show_status_page(&mut self, id: &str) {
         if self.plugins.is_pinned_component(id) {
             self.open_plugin_settings(id);
@@ -2899,6 +2970,9 @@ impl App {
             if page >= BUILTIN_PAGE_COUNT {
                 return page - BUILTIN_PAGE_COUNT < self.status_page_count();
             }
+            if page == WEATHER_PAGE || page == BLUETOOTH_PAGE || page == BATTERY_PAGE {
+                return true;
+            }
             return page < 10 && self.settings.visible_pages[page];
         }
         let cfg = crate::auralsle_ai_status::config::get();
@@ -2920,9 +2994,9 @@ impl App {
             10 => cfg.mod_weather_enabled && cfg.weather_page_visible,
             11 => cfg.mod_translate_enabled && cfg.translate_page_visible,
             12 => cfg.mod_clipboard_enabled && self.settings.clipboard_history && cfg.clipboard_page_visible,
-            13 => cfg.mod_bt_devices_enabled && (cfg.show_bt_battery_on_island || self.settings.show_bluetooth) && cfg.device_page_visible && (cfg.device_display_mode == 1 || cfg.device_display_mode == 2) && (!cfg.device_auto_hide_when_empty || self.has_connected_wireless_devices()),
+            13 => !cfg.merge_battery_and_wireless && cfg.mod_bt_devices_enabled && (cfg.show_bt_battery_on_island || self.settings.show_bluetooth) && cfg.device_page_visible && (cfg.device_display_mode == 1 || cfg.device_display_mode == 2) && (!cfg.device_auto_hide_when_empty || self.has_connected_wireless_devices()),
             14 => cfg.mod_display_brightness_enabled && cfg.brightness_page_visible,
-            BATTERY_PAGE => cfg.notebook_battery_enabled && cfg.notebook_battery_page_visible,
+            BATTERY_PAGE => (cfg.notebook_battery_enabled && cfg.notebook_battery_page_visible) || (cfg.merge_battery_and_wireless && cfg.mod_bt_devices_enabled && (cfg.show_bt_battery_on_island || self.settings.show_bluetooth) && cfg.device_page_visible),
             _ => page >= BUILTIN_PAGE_COUNT && page - BUILTIN_PAGE_COUNT < self.status_page_count(),
         }
     }
@@ -2969,6 +3043,10 @@ impl App {
     }
 
     pub fn show_page(&mut self, mut page: usize) {
+        if !cfg!(test) && page == BLUETOOTH_PAGE && crate::auralsle_ai_status::config::get().merge_battery_and_wireless {
+            self.battery_island_tab = 1;
+            page = BATTERY_PAGE;
+        }
         if !cfg!(test) {
             let mcfg = crate::auralsle_ai_status::config::get();
             if page == 8 && mcfg.ai_island_scheme == 2 {
@@ -3045,7 +3123,12 @@ impl App {
         }
         self.notice=None;
         self.go(page,1.0);
+        let was_open = self.open;
         self.open=true;
+        if !was_open {
+            self.bottom_tab_last_page = None;
+            self.bottom_tab_wheel_accum = 0.0;
+        }
         self.hover_lock=false;
         self.minimal_stage1=false;
         self.hover_open_area=None;
@@ -3295,7 +3378,13 @@ impl App {
         }
     }
     /// 额度查询是否应运行：AI 额度模块开启且打开了「开启 AI 额度」。
-    pub fn quota_active(&self)->bool {self.module_on(QUOTA_PAGE) && self.quota.config.enabled}
+    pub fn quota_active(&self)->bool {
+        self.module_on(QUOTA_PAGE) && if cfg!(test) { self.quota.config.enabled } else { self.quota.brim.enabled() }
+    }
+
+    pub fn trigger_quota_refresh(&mut self) {
+        self.quota.brim.trigger_refresh();
+    }
 
     pub fn clear_mail_cache(&mut self) {
         self.mail.recent.clear();
@@ -3320,11 +3409,15 @@ impl App {
         }
         #[cfg(feature="sdk-js")]
         if !visible {
-            match page {
-                TODO_PAGE => self.plugins.pause_owner("tasks"),
-                CALENDAR_PAGE => self.plugins.pause_owner("calendar"),
-                QUOTA_PAGE => self.plugins.pause_owner("quota"),
-                _ => {}
+            let owner = match page {
+                TODO_PAGE => Some("tasks"),
+                CALENDAR_PAGE => Some("calendar"),
+                QUOTA_PAGE => Some("quota"),
+                _ => None,
+            };
+            if let Some(owner) = owner {
+                self.plugins.pause_owner(owner);
+                self.sync_status_pages();
             }
         }
         // 关掉专注模块时一并停止正在进行的计时，避免页面不可见却到点弹提醒。
@@ -3453,7 +3546,7 @@ impl App {
 
     pub fn foreground_changed(&mut self) {
         if self.todo_ime_frame {return;}
-        if !cfg!(test) && self.open && self.page == 11 && crate::auralsle_ai_status::config::get().translate_pin_island {
+        if !cfg!(test) && self.open && self.page == 11 && crate::translation::is_island_pinned() {
             return;
         }
         self.hover_lock = !self.hold_open;
@@ -3475,15 +3568,7 @@ impl App {
 
     fn turn_to_page(&mut self, page: usize, dir: f32, clear_prompts: bool) {
         crate::frame_watch::record_user_event("GOTO", &format!("page={} dir={}", page, dir));
-        let page_ok = if cfg!(test) {
-            if page >= BUILTIN_PAGE_COUNT || page == BATTERY_PAGE {
-                page == BATTERY_PAGE || self.is_page_currently_visible(page)
-            } else {
-                page < 10 && self.settings.visible_pages[page]
-            }
-        } else {
-            self.is_page_currently_visible(page)
-        };
+        let page_ok = self.is_page_currently_visible(page);
         if page == self.page || !page_ok { return; }
         #[cfg(feature="sdk-js")]
         if clear_prompts { self.plugins.clear_island_prompts(); }
@@ -3500,7 +3585,7 @@ impl App {
         if self.page == 5 && page != 5 {
             self.open_msg_detail = None;
         }
-        if !cfg!(test) && page == 11 && crate::auralsle_ai_status::config::get().translate_auto_clipboard {
+        if !cfg!(test) && page == 11 {
             let cached_clip = self
                 .clipboard
                 .lock()
@@ -3509,7 +3594,7 @@ impl App {
                 .map(|it| it.text.trim().to_owned())
                 .filter(|s| !s.is_empty());
             if let Some(clip) = cached_clip {
-                crate::auralsle_ai_status::plugins::trigger_translate_async(clip, 0);
+                crate::translation::on_island_open_with_clipboard(clip);
             }
         }
         self.music_volume_open=false;
@@ -3841,6 +3926,9 @@ impl App {
     pub fn is_temp_avoiding(&self)->bool {
         self.temp_avoid_active || (self.fullscreen_avoid_active && !self.fullscreen_avoid_dismissed)
     }
+    pub(crate) fn is_auto_mini_active(&self) -> bool {
+        self.browser_minimal_active || self.is_temp_avoiding()
+    }
     pub(crate) fn temp_avoid_show_time_enabled(&self)->bool {
         if cfg!(test) { true } else { crate::auralsle_ai_status::config::get().temp_avoid_show_time }
     }
@@ -3878,15 +3966,31 @@ impl App {
             self.hidden_display_mode_test == Some(2) && self.effective_minimal() && !self.side()
         }
     }
+
+    pub(crate) fn minimal_pill_show_time(&self) -> bool {
+        if self.is_temp_avoiding() {
+            return self.temp_avoid_show_time_enabled();
+        }
+        #[cfg(not(test))]
+        {
+            crate::auralsle_ai_status::config::get().minimal_time_pill
+        }
+        #[cfg(test)]
+        {
+            self.hidden_display_mode_test == Some(2)
+        }
+    }
     /// 极简药丸与大胶囊状态下是否启用「右侧等高未读消息/久坐饮水悬浮球」并随展开平滑过渡。
     pub(crate) fn minimal_pill_msg_badge_active(&self)->bool {
+        let show_msg = self.notice_general.cfg.strip_icons;
         !cfg!(test)
             && !self.side()
             && !self.is_temp_avoiding()
             && crate::auralsle_ai_status::config::get().minimal_pill_msg_badge
-            && (!self.pending_messengers.is_empty()
-                || !self.pending_oppo_orbs.is_empty()
-                || self.t < self.notification_bell_until
+            && ((show_msg
+                && (!self.pending_messengers.is_empty()
+                    || !self.pending_oppo_orbs.is_empty()
+                    || self.t < self.notification_bell_until))
                 || !self.health_badges().is_empty())
             && self.calendar.draft.is_none()
             && self.task_dialog.is_none()
@@ -3894,9 +3998,11 @@ impl App {
 
     /// 外置悬浮球的独立条目：(消息悬浮球数, 待处理健康提醒列表, 是否使用通知铃声兜底消息球)。
     fn floating_orb_items(&self) -> (usize, Vec<crate::extras::HealthReminder>, bool) {
-        let n = self.pending_messengers.len() + self.pending_oppo_orbs.len();
+        let show_msg = self.notice_general.cfg.strip_icons;
+        let n = if show_msg { self.pending_messengers.len() + self.pending_oppo_orbs.len() } else { 0 };
         let health = self.health_badges();
         let fallback_bell = !cfg!(test)
+            && show_msg
             && n == 0
             && self.minimal_pill_msg_badge_active()
             && (self.t < self.notification_bell_until || health.is_empty());
@@ -3926,19 +4032,11 @@ impl App {
         }
         vec![r]
     }
-    /// 当前是否处于 Glance 自适应音乐控件岛模式（`page == 0 && music_ui_style == 5`，需求 7）。
-    pub(crate) fn glance_music_island_active(&self)->bool {
-        !cfg!(test)
-            && self.page == 0
-            && self.subpage.is_none()
-            && crate::auralsle_ai_status::config::get().music_ui_style == 5
-    }
-    /// 当前是否处于 Auralsle 灵屿音乐岛模式（`page == 0 && music_ui_style == 6`）。
+    /// 当前是否处于 Auralsle 灵屿音乐岛模式（唯一保留的音乐岛 UI）。
     pub(crate) fn auralsle_music_island_active(&self)->bool {
         !cfg!(test)
             && self.page == 0
             && self.subpage.is_none()
-            && crate::auralsle_ai_status::config::get().music_ui_style == 6
     }
     fn temp_avoid_debounce_active(&self) -> bool {
         #[cfg(test)]
@@ -3963,11 +4061,11 @@ impl App {
         let is_target_visible = |app: &Self, p: usize| -> bool {
             (cfg!(test) && p == BATTERY_PAGE) || app.is_page_currently_visible(p)
         };
-        if let Some(tp) = pending.target_page.filter(|&p| is_target_visible(self, p)) {
-            self.page_from = tp;
-            self.page = tp;
-            self.dots_target();
-        } else if !cfg!(test) && pending.prefer_clipboard && self.is_page_currently_visible(12) {
+        let recent_leave_page = self
+            .last_leave_page
+            .take()
+            .filter(|&p| (self.t - self.last_leave_collapse_at) <= 8.0 && is_target_visible(self, p));
+        if !cfg!(test) && pending.prefer_clipboard && self.is_page_currently_visible(12) {
             self.page_from = 12;
             self.page = 12;
             if pending.from_lyric_capsule {
@@ -3976,8 +4074,18 @@ impl App {
             self.copy_hot_until = -10.0;
             crate::clipboard::clear_recent_external_copy();
             self.dots_target();
+        } else if let Some(lp) = recent_leave_page {
+            // 鼠标误离岛体自动收起后短时间内再次点击胶囊：优先回到离开前的页面，不被常驻组件热区或歌词胶囊抢跳
+            self.page_from = lp;
+            self.page = lp;
+            self.dots_target();
+        } else if let Some(tp) = pending.target_page.filter(|&p| is_target_visible(self, p)) {
+            self.page_from = tp;
+            self.page = tp;
+            self.dots_target();
         } else if !cfg!(test)
             && (pending.from_lyric_capsule || self.island_lyrics_active())
+            && !self.is_page_currently_visible(self.page)
             && self.is_page_currently_visible(0)
         {
             self.page_from = 0;
@@ -3991,6 +4099,8 @@ impl App {
                 self.dots_target();
             }
             self.open = true;
+            self.bottom_tab_last_page = None;
+            self.bottom_tab_wheel_accum = 0.0;
             self.opened_by_click_at = self.t;
             self.forced_open_until = 0.0;
             self.hover_open_area = None;
@@ -4080,13 +4190,20 @@ impl App {
         }
         None
     }
-    /// 展开态目标宽度：常规页面为 `PW (419.0)`；当处于 Glance 音乐控件模式时不写死长度，按音乐控件形态与歌名/歌词长度动态自适应！
-    pub(crate) fn expanded_width(&self)->f32 {
-        if self.glance_music_island_active() {
-            self.glance_music_target_dims().0
-        } else {
-            PW
+    pub(crate) fn runtime_mail_island_active(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.page == MAIL_PAGE && self.runtime_mail_ui_test
         }
+        #[cfg(not(test))]
+        {
+            self.page == MAIL_PAGE
+        }
+    }
+
+    /// 展开态目标宽度：所有页面统一为 `PW (419.0)`。
+    pub(crate) fn expanded_width(&self)->f32 {
+        PW
     }
     pub(crate) fn minimal_pill_dims(&self)->(f32, f32) {
         let user_w = crate::auralsle_ai_status::config::get().minimal_pill_width.clamp(48, 120) as f32;
@@ -4132,7 +4249,7 @@ impl App {
             return LYRIC_BAR_W;
         }
         let cfg = crate::auralsle_ai_status::config::get();
-        self.compute_lyric_slot_width(cfg.lyric_island_width as f32, cfg.auralsle_auto_compact_width, cfg.music_ui_style)
+        self.compute_lyric_slot_width(cfg.lyric_island_width as f32, cfg.auralsle_auto_compact_width, 6)
     }
     fn lyric_ai_space(&self) -> f32 {
         if !cfg!(test)
@@ -4289,6 +4406,7 @@ impl App {
     #[cfg(feature="sdk-js")]
     fn plugin_page_has_native_dots(&self) -> bool {
         (cfg!(test) || !crate::auralsle_ai_status::config::get().bottom_tabs_active())
+            && !self.page_shortcuts_enabled()
             && self.navigation_pages().nth(1).is_some()
     }
 
@@ -4336,11 +4454,6 @@ impl App {
             }
             return h + shortcuts_pad;
         }
-        if self.glance_music_island_active() {
-            let h_scale = (crate::auralsle_ai_status::config::get().expanded_h_scale.clamp(80, 135) as f32) / 100.0;
-            let extra = if bottom_tabs_on { 16.0 } else { shortcuts_pad };
-            return ((self.glance_music_target_dims().1 + extra) * h_scale).clamp(if bottom_tabs_on { 108.0 } else { 92.0 }, 276.0);
-        }
         if self.auralsle_music_island_active() {
             let cfg = crate::auralsle_ai_status::config::get();
             let h_scale = (cfg.expanded_h_scale.clamp(80, 135) as f32) / 100.0;
@@ -4348,7 +4461,7 @@ impl App {
             let base = crate::auralsle_music::target_card_height(&cfg, self.auralsle_music_mix) + 14.0 + extra;
             return (base * h_scale).clamp(if bottom_tabs_on { 226.0 } else { 210.0 }, 342.0);
         }
-        let base_h = if cfg!(test) {
+        let base_h = if cfg!(test) && !self.runtime_mail_island_active() {
             if self.page == 5 && self.mail.open_uid.is_some() {
                 236.0
             } else if self.page == WEATHER_PAGE {
@@ -4373,6 +4486,8 @@ impl App {
             crate::performance_ui::PAGE_H
         } else if self.page == BLUETOOTH_PAGE {
             194.0
+        } else if self.page == BATTERY_PAGE && !cfg!(test) && crate::auralsle_ai_status::config::get().merge_battery_and_wireless {
+            if self.battery_island_tab == 1 { 222.0 } else { 298.0 }
         } else if self.page == BATTERY_PAGE
             || self.page == 3
             || self.page == 4
@@ -4391,7 +4506,7 @@ impl App {
         } else {
             174.0
         };
-        if !cfg!(test) {
+        if !cfg!(test) || self.runtime_mail_island_active() {
             let cfg_h = crate::auralsle_ai_status::config::get();
             let h_scale = (cfg_h.expanded_h_scale.clamp(80, 135) as f32) / 100.0;
             if self.page == PERFORMANCE_PAGE {
@@ -4453,6 +4568,7 @@ impl App {
         #[cfg(feature="sdk-js")]
         {
             self.pet.expressions.set_sheets(self.plugins.appearance_pet());
+            self.pet.set_body(self.plugins.appearance_pet_body());
             self.plugins.sync_canvas_fonts(&ctx);
         }
         let dt = match self.last_t {
@@ -4476,6 +4592,122 @@ impl App {
         self.current_hour=env.hour();
         self.system_idle=env.idle_seconds;
         self.dt = dt;
+        // [BrimDeck 岛体启动/退出生命周期动画]
+        if !cfg!(test) {
+            if crate::dot_motion::power_off_requested() && self.lifecycle_poweroff_ms.is_none() {
+                self.lifecycle_boot_ms = None;
+                self.open = false;
+                self.notice = None;
+                self.lifecycle_poweroff_start = (self.w.pos.max(crate::dot_motion::DOT_SIZE), self.h.pos.max(crate::dot_motion::DOT_SIZE));
+                self.lifecycle_poweroff_ms = Some(0.0);
+            }
+            if let Some(t_ms) = self.lifecycle_poweroff_ms {
+                let step_ms = if dt > 0.0001 { (dt * 1000.0).min(48.0) } else { 16.0 };
+                let next_ms = t_ms + step_ms;
+                self.lifecycle_poweroff_ms = Some(next_ms);
+                let (bw, bh) = self.base_size();
+                let cx = win.center().x;
+                let pill = self.settings.island_shape == model::IslandShape::Pill;
+                let top = win.top() + if pill { PILL_GAP } else { 0.0 };
+                let floor_y = (top + bh.max(crate::dot_motion::DOT_SIZE)).max(win.top() + crate::dot_motion::HEADROOM + crate::dot_motion::DOT_SIZE);
+                let painter = ui.painter_at(ui.max_rect().expand(24.0));
+                let (fill, rim) = self.lifecycle_theme_colors();
+                if next_ms < crate::dot_motion::POWEROFF_SHRINK_MS {
+                    let u = crate::dot_motion::settle_curve(next_ms / crate::dot_motion::POWEROFF_SHRINK_MS);
+                    let (sw, sh) = self.lifecycle_poweroff_start;
+                    let cw = lerp(sw, crate::dot_motion::DOT_SIZE, u);
+                    let ch = lerp(sh, crate::dot_motion::DOT_SIZE, u);
+                    let cy_top = lerp(top, floor_y - crate::dot_motion::DOT_SIZE, u);
+                    let rect = Rect::from_min_size(Pos2::new(cx - cw * 0.5, cy_top), Vec2::new(cw, ch));
+                    let r = (cw.min(ch) * 0.5).max(8.0);
+                    painter.rect_filled(rect, r, fill);
+                    painter.rect_stroke(rect, r, egui::Stroke::new(0.8, rim), egui::StrokeKind::Inside);
+                } else if next_ms < crate::dot_motion::POWEROFF_TOUCHDOWN_MS {
+                    let pose = crate::dot_motion::power_off_pose(next_ms - crate::dot_motion::POWEROFF_SHRINK_MS);
+                    crate::dot_motion::paint_dot(&painter, cx, floor_y, pose, fill, rim);
+                } else if next_ms < crate::dot_motion::POWEROFF_TOTAL_MS {
+                    let u = (next_ms - crate::dot_motion::POWEROFF_TOUCHDOWN_MS) / (crate::dot_motion::POWEROFF_TOTAL_MS - crate::dot_motion::POWEROFF_TOUCHDOWN_MS);
+                    crate::dot_motion::paint_water_merge(&painter, cx, floor_y, u, fill);
+                } else {
+                    crate::dot_motion::mark_power_off_done();
+                }
+                let _ = bw;
+                ctx.request_repaint();
+                return FrameOut {
+                    region: Rect::from_min_size(Pos2::ZERO, win.size()),
+                    glass: None,
+                    hit: Rect::NOTHING,
+                    notice_hit: None,
+                    top_bar_notice: None,
+                    file_drop_zone: None,
+                    page_scroll_area: None,
+                    watch_outside_hover: false,
+                    expanded: false,
+                    editing: false,
+                    animating: true,
+                    plugin_action_changed: false,
+                    repaint_after: std::time::Duration::from_millis(8),
+                    cmds: Vec::new(),
+                    #[cfg(windows)]
+                    material_layer: None,
+                };
+            }
+            if let Some(t_ms) = self.lifecycle_boot_ms {
+                if !self.open && !env.fullscreen_hidden && !env.screen_locked {
+                    let step_ms = if dt > 0.0001 { (dt * 1000.0).min(48.0) } else { 16.0 };
+                    let next_ms = t_ms + step_ms;
+                    if next_ms < crate::dot_motion::BOOT_TOTAL_MS {
+                        self.lifecycle_boot_ms = Some(next_ms);
+                        let (bw, bh) = self.base_size();
+                        let cx = win.center().x;
+                        let pill = self.settings.island_shape == model::IslandShape::Pill;
+                        let top = win.top() + if pill { PILL_GAP } else { 0.0 };
+                        let floor_y = (top + bh.max(crate::dot_motion::DOT_SIZE)).max(win.top() + crate::dot_motion::HEADROOM + crate::dot_motion::DOT_SIZE);
+                        let painter = ui.painter_at(ui.max_rect().expand(24.0));
+                        let (fill, rim) = self.lifecycle_theme_colors();
+                        if next_ms < crate::dot_motion::BOOT_DOT_MS {
+                            let pose = crate::dot_motion::boot_pose(next_ms);
+                            crate::dot_motion::paint_dot(&painter, cx, floor_y, pose, fill, rim);
+                        } else {
+                            let u = (next_ms - crate::dot_motion::BOOT_DOT_MS) / crate::dot_motion::BOOT_SWELL_MS;
+                            let k = crate::dot_motion::swell_curve(u);
+                            let cw = lerp(crate::dot_motion::DOT_SIZE, bw, k).max(crate::dot_motion::DOT_SIZE);
+                            let ch = lerp(crate::dot_motion::DOT_SIZE, bh, k).max(crate::dot_motion::DOT_SIZE);
+                            let cy_top = lerp(floor_y - crate::dot_motion::DOT_SIZE, top, k.clamp(0.0, 1.0));
+                            let rect = Rect::from_min_size(Pos2::new(cx - cw * 0.5, cy_top), Vec2::new(cw, ch));
+                            let r = (cw.min(ch) * 0.5).min(lerp(crate::dot_motion::DOT_SIZE * 0.5, if pill { ch * 0.5 } else { 12.5 }, k.clamp(0.0, 1.0)));
+                            painter.rect_filled(rect, r, fill);
+                            painter.rect_stroke(rect, r, egui::Stroke::new(0.8, rim), egui::StrokeKind::Inside);
+                        }
+                        self.w.snap(bw);
+                        self.h.snap(bh);
+                        ctx.request_repaint();
+                        return FrameOut {
+                            region: Rect::from_min_size(Pos2::ZERO, win.size()),
+                            glass: None,
+                            hit: Rect::NOTHING,
+                            notice_hit: None,
+                            top_bar_notice: None,
+                            file_drop_zone: None,
+                            page_scroll_area: None,
+                            watch_outside_hover: false,
+                            expanded: false,
+                            editing: false,
+                            animating: true,
+                            plugin_action_changed: false,
+                            repaint_after: std::time::Duration::from_millis(8),
+                            cmds: Vec::new(),
+                            #[cfg(windows)]
+                            material_layer: None,
+                        };
+                    } else {
+                        self.lifecycle_boot_ms = None;
+                    }
+                } else {
+                    self.lifecycle_boot_ms = None;
+                }
+            }
+        }
         // [防卡死核心保护 · 修复图三 `image_b9ef03.png`]：
         // 当用户在展开岛（如音乐岛）按住鼠标右滑移出窗口命中区时，Win32 WM_NCHITTEST 切为 HTTRANSPARENT 会导致松开鼠标的 WM_LBUTTONUP 丢失，
         // 使 egui 的 pointer.primary_down() 永久卡在 true、position_drag 无法释放（收起卡死在图三纯灰半截状态）。
@@ -4545,16 +4777,20 @@ impl App {
                 Default::default()
             };
         }
-        let browser_minimal=self.settings.browser_minimal && self.browser_at_top;
-        if browser_minimal && !self.browser_minimal_active && !self.hold_open {
-            self.open=false;
+        let browser_minimal_raw = self.settings.browser_minimal && self.browser_at_top;
+        if browser_minimal_raw && !self.browser_minimal_raw && !self.hold_open {
+            self.browser_minimal_dismissed = false;
+            self.open = false;
             self.hover_lock = !self.hold_open;
-            self.hover_since=None;
-            self.leave_since=None;
-            self.hover_open_area=None;
-            self.forced_open_until=0.0;
+            self.hover_since = None;
+            self.leave_since = None;
+            self.hover_open_area = None;
+            self.forced_open_until = 0.0;
+        } else if !browser_minimal_raw {
+            self.browser_minimal_dismissed = false;
         }
-        self.browser_minimal_active=browser_minimal;
+        self.browser_minimal_raw = browser_minimal_raw;
+        self.browser_minimal_active = browser_minimal_raw && !self.browser_minimal_dismissed;
         if !self.started {
             self.started = true;
             self.last_input = env.t;
@@ -4587,6 +4823,20 @@ impl App {
         }
         self.sync_device(env);
         self.update_mail_code_alerts(env);
+        if !cfg!(test) {
+            let now_unix = chrono::Utc::now().timestamp();
+            crate::agent::center::center().tick(
+                self.t,
+                now_unix,
+                self.notice_general.cfg.history_retention,
+            );
+            self.drain_agent_notices(now_unix, env.screen_locked);
+            if let Some(suppressed) = self.notice_general.tick(self.t, now_unix, env.screen_locked) {
+                if self.settings.notifications {
+                    self.push_quiet_summary_alert(suppressed);
+                }
+            }
+        }
         self.tick_alerts();
         #[cfg(windows)]
         self.tick_plugin_notices(&ctx, env);
@@ -4619,8 +4869,7 @@ impl App {
                 self.auralsle_music_mix_target,
                 self.t - self.auralsle_music_mix_started,
             );
-            let glow_active = mcfg.music_ui_style == 6
-                && mcfg.auralsle_music_glow
+            let glow_active = mcfg.auralsle_music_glow
                 && self.settings.skin != model::Skin::LiquidGlass
                 && self.media.playing
                 && self.media.is_music()
@@ -4924,7 +5173,10 @@ impl App {
             self.update_long_to_short_latch(cx, top, win, env.cursor, bottom, pill);
         }
         let p_prev = self.progress();
-        let hit = if side {self.side_hit_rect(win,p_prev)} else {orient(self.hit_rect(cx, top, p_prev))};
+        let hit = self.collapsed_runtime_hit(
+            win,
+            if side {self.side_hit_rect(win,p_prev)} else {orient(self.hit_rect(cx, top, p_prev))},
+        );
         let page_before=self.page;
         let previous_menu=self.shelf_menu_rect.take();
         let prev_panel = self.island_rect(win, self.w.pos, self.h.pos);
@@ -4990,6 +5242,9 @@ impl App {
                 crate::clipboard::clear_recent_external_copy();
                 if !self.open {
                     self.open = true;
+                    self.last_leave_page = None;
+                    self.bottom_tab_last_page = None;
+                    self.bottom_tab_wheel_accum = 0.0;
                     self.opened_by_click_at = self.t;
                     self.hover_lock = false;
                     self.minimal_stage1 = false;
@@ -5005,7 +5260,10 @@ impl App {
                 }
             }
         }
-        if (!inside && !opening_area_hovered) || ctx.input(|i| i.pointer.any_pressed() || i.pointer.any_click()) {
+        if (!inside && !opening_area_hovered)
+            || (self.t > self.dbl_suppress_until
+                && ctx.input(|i| i.pointer.any_pressed() || i.pointer.any_click()))
+        {
             self.hover_lock = false;
         }
         self.page_scroll_area=self.page_scroll_area.filter(|area|self.open && !self.hover_lock
@@ -5047,7 +5305,7 @@ impl App {
                 self.navigate_page(right);
             } else if scroll!=0.0 {
                 let cursor=env.cursor.unwrap()-self.content_origin(win).to_vec2();
-                let y_off = if cfg!(test) || self.glance_music_island_active() { 0.0 } else { 22.0 };
+                let y_off = if cfg!(test) { 0.0 } else { 22.0 };
                 let mail_reading=self.page==5 && self.mail.open_uid.is_some();
                 let mail_list=self.page==5 && ((!cfg!(test) && crate::auralsle_ai_status::config::get().msg_island_filter < 10 && cursor.y >= 32.0 && cursor.y <= (self.h.pos - 14.0).max(236.0)) || (!self.mail.accounts.is_empty() && self.mail.open_uid.is_none() && self.mail_list_bounds().translate(Vec2::new(0.0, y_off)).contains(cursor)));
                 let performance_list = self.page == PERFORMANCE_PAGE && crate::performance_ui::list_area().contains(cursor);
@@ -5148,7 +5406,7 @@ impl App {
                 }
             }
         } else {self.wheel_delta=0.0; self.swipe_start_x=None;}
-        let translate_pinned = !cfg!(test) && self.open && self.page == 11 && crate::auralsle_ai_status::config::get().translate_pin_island;
+        let translate_pinned = !cfg!(test) && self.open && self.page == 11 && crate::translation::is_island_pinned();
         // 仅当课程岛 / 设备药丸本帧真实渲染出来时，才把其真实区域（含与主岛间的窄桥）计入「鼠标在岛上」；
         // 绝不在没有课程卡时凭空保留左侧 244×240 幽灵热区导致鼠标左移出岛体后无法自动收起。
         let actual_course_rect = if self.open && !self.side() {
@@ -5205,62 +5463,116 @@ impl App {
         let temp_avoid_cfg_on = self.temp_avoid_active || self.temp_avoid_test_enabled;
         #[cfg(not(test))]
         let temp_avoid_cfg_on = crate::auralsle_ai_status::config::get().temp_avoid_enabled;
-        let temp_avoid_dbl = temp_avoid_cfg_on
-            && !self.drag_hot
+        let click_pt = ctx
+            .input(|i| i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()))
+            .or(env.cursor);
+        let auto_mini_now = self.is_auto_mini_active();
+        let can_restore_dismissed_avoid = self.browser_minimal_dismissed || self.fullscreen_avoid_dismissed;
+        let dbl_enabled = temp_avoid_cfg_on || auto_mini_now || can_restore_dismissed_avoid;
+        let allow_dbl_region = !self.drag_hot
             && !notice_banner_active
-            && !on_notice
+            && (!on_notice || auto_mini_now)
             && !self.is_editing()
-            && !ctx.wants_keyboard_input()
+            && !ctx.wants_keyboard_input();
+        let raw_primary_clicked = ctx.input(|i| i.pointer.primary_clicked());
+        let trailing_dbl_release = raw_primary_clicked && self.t <= self.dbl_suppress_until;
+        if trailing_dbl_release {
+            self.dbl_suppress_until = -10.0;
+        }
+        let primary_clicked = raw_primary_clicked && !trailing_dbl_release;
+        let temp_avoid_dbl = dbl_enabled
+            && allow_dbl_region
             && ctx.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
         let dbl_in_header = env.cursor.is_some_and(|c| {
             let r = self.island_rect(win, self.w.pos, self.h.pos);
             c.x >= r.left() && c.x <= r.right() && c.y >= r.top() - 4.0 && c.y <= r.top() + 36.0
         });
-        let primary_clicked = ctx.input(|i| i.pointer.primary_clicked());
-        let second_click_in_window = temp_avoid_cfg_on
-            && !self.open
+        let second_click_in_window = dbl_enabled
             && inside_all
-            && !self.drag_hot
-            && !notice_banner_active
-            && !on_notice
-            && !self.is_editing()
-            && !ctx.wants_keyboard_input()
+            && allow_dbl_region
             && primary_clicked
-            && self
-                .pending_single_click_expand
-                .is_some_and(|p| (self.t - p.at) <= DOUBLE_CLICK_EXPAND_DELAY + 0.10);
-        let dbl_hit = second_click_in_window
-            || (temp_avoid_dbl
-                && ((!self.open && inside_all)
-                    || (self.open && (self.t - self.opened_by_click_at <= 0.65 || dbl_in_header))));
+            && ((!self.open
+                && (self
+                    .pending_single_click_expand
+                    .is_some_and(|p| (self.t - p.at) <= DOUBLE_CLICK_EXPAND_DELAY + 0.16)
+                    || (auto_mini_now
+                        && self.last_capsule_click.zip(click_pt).is_some_and(|((pt, pp), cp)| {
+                            (self.t - pt) <= 0.50 && (cp - pp).length_sq() <= 400.0
+                        }))))
+                || (self.open
+                    && (self.t - self.opened_by_click_at <= 0.65 || dbl_in_header)
+                    && self.last_capsule_click.zip(click_pt).is_some_and(|((pt, pp), cp)| {
+                        (self.t - pt) <= 0.50 && (cp - pp).length_sq() <= 400.0
+                    })));
+        let egui_dbl_hit = temp_avoid_dbl
+            && ((!self.open && inside_all)
+                || (self.open && (self.t - self.opened_by_click_at <= 0.65 || dbl_in_header)));
+        let dbl_hit = second_click_in_window || egui_dbl_hit;
+        if egui_dbl_hit {
+            self.dbl_suppress_until = self.t + 0.25;
+        }
         if dbl_hit {
             self.pending_single_click_expand = None;
-            if self.fullscreen_avoid_active && !self.temp_avoid_active {
-                self.fullscreen_avoid_dismissed = !self.fullscreen_avoid_dismissed;
+            self.last_capsule_click = None;
+            if !cfg!(test) && self.settings.minimal && !auto_mini_now && !self.open {
+                let target_page = click_pt.and_then(|pt| self.collapsed_click_target_page(pt, cx));
+                self.commit_collapsed_click_expand(PendingClickExpand {
+                    at: self.t,
+                    target_page,
+                    prefer_clipboard: self.clip_copy_override,
+                    from_lyric_capsule: false,
+                });
             } else {
-                self.temp_avoid_active = !self.temp_avoid_active;
-                self.fullscreen_avoid_dismissed = false;
+                if auto_mini_now {
+                    if self.browser_minimal_active {
+                        self.browser_minimal_dismissed = true;
+                        self.browser_minimal_active = false;
+                    }
+                    if self.fullscreen_avoid_active && !self.fullscreen_avoid_dismissed {
+                        self.fullscreen_avoid_dismissed = true;
+                    }
+                    self.temp_avoid_active = false;
+                } else if self.browser_minimal_raw && self.browser_minimal_dismissed {
+                    self.browser_minimal_dismissed = false;
+                    self.browser_minimal_active = true;
+                    self.fullscreen_avoid_dismissed = false;
+                } else if self.fullscreen_avoid_active && self.fullscreen_avoid_dismissed {
+                    self.fullscreen_avoid_dismissed = false;
+                } else {
+                    self.temp_avoid_active = !self.temp_avoid_active;
+                    self.fullscreen_avoid_dismissed = false;
+                }
+                self.open = false;
+                self.hover_open_area = None;
+                self.minimal_stage1 = false;
+                self.hover_lock = true;
+                self.hover_since = None;
+                self.leave_since = None;
+                self.forced_open_until = 0.0;
+                self.page_switch_grace_until = 0.0;
+                self.long_to_short_latched = false;
+                self.latched_long_h = 0.0;
+                let (bw, bh) = self.base_size();
+                self.w.tune(CLOSE.0, CLOSE.1);
+                self.h.tune(CLOSE.0, CLOSE.1);
+                self.w.target = bw;
+                self.h.target = bh;
             }
-            self.open = false;
-            self.hover_open_area = None;
-            self.minimal_stage1 = false;
-            self.hover_lock = true;
-            self.hover_since = None;
-            self.leave_since = None;
-            self.forced_open_until = 0.0;
-            self.page_switch_grace_until = 0.0;
-            self.long_to_short_latched = false;
-            self.latched_long_h = 0.0;
-            let (bw, bh) = self.base_size();
-            self.w.tune(CLOSE.0, CLOSE.1);
-            self.h.tune(CLOSE.0, CLOSE.1);
-            self.w.target = bw;
-            self.h.target = bh;
+        } else if primary_clicked && !self.open && inside_all && allow_dbl_region {
+            if let Some(cp) = click_pt {
+                self.last_capsule_click = Some((self.t, cp));
+            }
         }
-        if self.open || self.is_temp_avoiding() || self.drag_hot || notice_banner_active || on_notice || !temp_avoid_cfg_on {
+        let defer_delay = if self.browser_minimal_active {
+            0.36
+        } else {
+            DOUBLE_CLICK_EXPAND_DELAY
+        };
+        let defer_single_expand = temp_avoid_cfg_on || self.browser_minimal_active || can_restore_dismissed_avoid;
+        if self.open || self.is_temp_avoiding() || self.drag_hot || notice_banner_active || on_notice || !defer_single_expand {
             self.pending_single_click_expand = None;
         } else if let Some(pending) = self.pending_single_click_expand {
-            if !dbl_hit && self.t - pending.at >= DOUBLE_CLICK_EXPAND_DELAY {
+            if !dbl_hit && self.t - pending.at >= defer_delay {
                 self.pending_single_click_expand = None;
                 self.commit_collapsed_click_expand(pending);
             } else {
@@ -5270,7 +5582,7 @@ impl App {
         // [需求 7 / 修复] 复制期内即使正在播放音乐并显示歌词胶囊，点击打开也优先进入剪贴板（Page 12），否则打开音乐岛 (Page 0)
         // 修复：无论是否处于悬停放大过渡、悬停锁定或极简小药丸，用户显式点击主岛时都应直接响应并展开，不再只放大一下却不展开；
         // 但当通知横幅/紧凑通知或消息悬浮球处于激活且光标命中其交互区域时，不得拦截「查看 / 关闭」等按钮点击。
-        // [需求 5] 若开启「双击临时避让」，首次单击暂缓 0.22s，确认非双击后再展开，消除双击第一下误触展开动画闪烁。
+        // [需求 5] 若开启「双击临时避让」或处于自动 Mini 胶囊，首次单击暂缓 0.22s，确认非双击后再展开，消除双击第一下误触展开导致无法双击恢复。
         if !cfg!(test) && self.island_lyrics_active() && !self.open && inside && !dbl_hit && !notice_banner_active && !on_notice && !self.is_temp_avoiding() && primary_clicked {
             let copy_win_ms = (crate::auralsle_ai_status::config::get().copy_auto_open_secs.clamp(1, 60) as i64) * 1000;
             let recent_copy = self.clip_copy_override
@@ -5295,7 +5607,7 @@ impl App {
                 prefer_clipboard: recent_copy,
                 from_lyric_capsule: true,
             };
-            if temp_avoid_cfg_on {
+            if defer_single_expand {
                 self.pending_single_click_expand = Some(pending);
                 self.hover_since = None;
                 ctx.request_repaint_after(std::time::Duration::from_millis(20));
@@ -5319,7 +5631,7 @@ impl App {
                 prefer_clipboard: !cfg!(test) && self.clip_copy_override,
                 from_lyric_capsule: false,
             };
-            if temp_avoid_cfg_on {
+            if defer_single_expand {
                 self.pending_single_click_expand = Some(pending);
                 self.hover_since = None;
                 ctx.request_repaint_after(std::time::Duration::from_millis(20));
@@ -5451,6 +5763,8 @@ impl App {
         }
         if !self.open {
             self.top_tab_drawer_open = false;
+            self.bottom_tab_last_page = None;
+            self.bottom_tab_wheel_accum = 0.0;
         }
         self.update_pet(env, cx);
 
@@ -5632,7 +5946,7 @@ impl App {
             )
         };
 
-        if matches!(self.settings.skin, model::Skin::Fluid | model::Skin::LiquidGlass | model::Skin::Lumen | model::Skin::Acrylic) {
+        if matches!(self.settings.skin, model::Skin::Fluid | model::Skin::LiquidGlass) {
             self.fluid_origin=body.min;
             let dcfg_fluid = (!cfg!(test)).then(crate::auralsle_ai_status::config::get);
             let custom_or_sys_tint = dcfg_fluid.as_ref().is_some_and(|c| {
@@ -5689,7 +6003,9 @@ impl App {
         }
 
         #[cfg(windows)]
-        let use_material = self.settings.skin == model::Skin::LiquidGlass && env.material_active;
+        let use_material = self.settings.skin == model::Skin::LiquidGlass
+            && env.material_active
+            && !self.has_brim_acrylic_surface();
         #[cfg(windows)]
         let material_ready = use_material && self.material_appearance.ready;
         #[cfg(not(windows))]
@@ -5771,6 +6087,11 @@ impl App {
         if auralsle_glow_strength > 0.01 && !minimal_pill {
             crate::auralsle_music::paint_outer_glow(&painter, body, radius, auralsle_glow_col, auralsle_glow_strength);
         }
+        if !cfg!(test) {
+            let dark_surf = !matches!(self.settings.skin, model::Skin::Cream | model::Skin::GlassLight);
+            let is_notch = !pill && dock == model::Dock::Top && !minimal_pill;
+            self.notice_general.paint_outer_glow(&painter, body, radius, self.t, dark_surf, minimal_pill, is_notch);
+        }
         if !material_ready {
             self.paint_body(&painter, body, flare, flare_h, radius, feather);
         }
@@ -5816,6 +6137,39 @@ impl App {
             painter.line_segment([center-along*length,center+along*length],egui::Stroke::new(2.5,Color32::from_white_alpha((210.0*strength) as u8)));
         }
         let center_guide=self.paint_center_rim(&painter, body, panel, flare, flare_h, radius, env.screen);
+        if !cfg!(test) {
+            let dark_surf = !matches!(self.settings.skin, model::Skin::Cream | model::Skin::GlassLight);
+            let is_notch = !pill && dock == model::Dock::Top && !minimal_pill;
+            let raw_fill = self.glass_fill();
+            let brim_acrylic = self.has_brim_acrylic_surface();
+            let surface_fill = if brim_acrylic {
+                self.glass_fill()
+            } else if material_ready && raw_fill.a() < 185 {
+                if dark_surf {
+                    Color32::from_rgba_unmultiplied(raw_fill.r().max(52), raw_fill.g().max(54), raw_fill.b().max(60), 215)
+                } else {
+                    Color32::from_rgba_unmultiplied(240, 243, 248, 220)
+                }
+            } else {
+                raw_fill
+            };
+            let surface_rim = if brim_acrylic {
+                Color32::from_white_alpha(28)
+            } else {
+                self.glass_rim()
+            };
+            self.notice_general.paint_liquid_overlay(
+                &painter,
+                body,
+                radius,
+                self.t,
+                dark_surf,
+                minimal_pill,
+                is_notch,
+                surface_fill,
+                surface_rim,
+            );
+        }
         let content_from=crate::skin_paint::shape_count(&ctx,layer);
 
         // 内容只随形体「揭开」：不缩放，按面板裁剪，到 55% 才开始淡入
@@ -5979,7 +6333,11 @@ impl App {
                 let interactive=!(opacity<0.85||!banner);
                 let overlay=if interactive{overlay}else{overlay.ghost()};
                 if interactive && a.title=="系统音量" {top_bar_notice=Some(clip);}
-                self.draw_notice(&overlay,panel,&a,&mut cmds);
+                let content_panel = Rect::from_min_size(
+                    panel.min + Vec2::new(ps, 0.0),
+                    Vec2::new((panel.width() - ps).max(60.0), panel.height()),
+                );
+                self.draw_notice(&overlay, content_panel, &a, &mut cmds);
             }
         }else if banner {
             if let Some(a)=self.notice.clone(){
@@ -5991,7 +6349,11 @@ impl App {
                 };
                 let clip=panel.intersect(ui.max_rect());
                 top_bar_notice=Some(clip);
-                self.draw_notice(&Card::new(ui,panel.min+Vec2::new(ps,0.0),clip),panel,&a,&mut cmds);
+                let content_panel = Rect::from_min_size(
+                    panel.min + Vec2::new(ps, 0.0),
+                    Vec2::new((panel.width() - ps).max(60.0), panel.height()),
+                );
+                self.draw_notice(&Card::new(ui,panel.min+Vec2::new(ps,0.0),clip), content_panel, &a, &mut cmds);
                 if let Some(from) = otp_from {
                     keep_colors.push((from, crate::skin_paint::shape_count(&ctx, layer)));
                 }
@@ -6275,6 +6637,9 @@ impl App {
         if auralsle_glow_strength > 0.01 && !minimal_pill {
             region = region.union(body.expand(12.0));
         }
+        if !cfg!(test) && self.notice_general.has_active_animation(self.t) {
+            region = region.union(body.expand(18.0));
+        }
         if self.drag_lift.pos.abs()>0.005 || self.drag_stretch.pos.abs()>0.001 {region=region.union(panel.expand2(Vec2::new(18.0,22.0)));}
         if let Some((cur_r, box_alpha, _, _, _)) = morph_tc_state {
             if box_alpha > 0.015 {
@@ -6334,7 +6699,7 @@ impl App {
         }
         #[cfg(windows)]
         if !cfg!(test)
-            && (self.glassy() || (self.settings.skin == model::Skin::LiquidGlass && self.material_appearance.ready))
+            && (self.glassy() || (self.settings.skin == model::Skin::LiquidGlass && self.material_appearance.ready && !self.has_brim_acrylic_surface()))
         {
             crate::skin_paint::add_liquid_glass_text_shadow(
                 &ctx,
@@ -6607,6 +6972,7 @@ impl App {
                     || !self.orb_w.settled(0.6)
                     || !self.orb_h.settled(0.6)))
             || self.notice.as_ref().is_some_and(|a|a.source!=crate::extras::AlertSource::Internal&&self.t-a.at<0.95)
+            || (!cfg!(test) && self.notice_general.has_active_animation(self.t))
             || (!cfg!(test) && (self.auralsle_music_mix - self.auralsle_music_mix_target).abs() > 0.002)
             || (!cfg!(test)
                 && ((self.bottom_tab_vis - self.bottom_tab_target).abs() > 0.002
@@ -6619,7 +6985,8 @@ impl App {
             crate::auralsle_ai_status::ui::paint_click_sparks(&painter, self.t);
         }
         let spark_anim = !cfg!(test) && crate::auralsle_ai_status::ui::has_active_click_sparks(self.t);
-        let border_anim=crate::auralsle_ai_status::ui::border_effect_active(pc,self.t,false).is_some() || spark_anim || auralsle_glow_strength > 0.01;
+        let notice_fx_anim = !cfg!(test) && self.notice_general.has_active_animation(self.t);
+        let border_anim=spark_anim || auralsle_glow_strength > 0.01 || notice_fx_anim;
         let allow_album_flow = !cfg!(test)
             && self.settings.skin.supports_album_bg_tint()
             && (crate::auralsle_ai_status::config::get().fluid_cover_tint
@@ -6631,7 +6998,7 @@ impl App {
                 || (!minimal_pill
                     && (self.notice.is_none() || self.compact_notices())
                     && self.media.is_music()));
-        let ambient=border_anim || matches!(self.settings.skin,model::Skin::Fluid|model::Skin::LiquidGlass|model::Skin::Lumen|model::Skin::Acrylic) && self.fluid.animating() || self.pomo.running && (self.open && self.page==1 || !self.open && !minimal_pill && self.notice.is_none() && bar::animations_enabled())
+        let ambient=border_anim || matches!(self.settings.skin,model::Skin::Fluid|model::Skin::LiquidGlass) && self.fluid.animating() || self.pomo.running && (self.open && self.page==1 || !self.open && !minimal_pill && self.notice.is_none() && bar::animations_enabled())
             || (allow_album_flow && self.open && !self.media.title.trim().is_empty())
             || music_bars_visible
             || self.notice.as_ref().is_some_and(|notice|notice.meeting.is_some())
@@ -6657,7 +7024,8 @@ impl App {
         let fps_120 = crate::auralsle_ai_status::config::get().fps_120;
         let fps_trans: f64 = if fps_120 { 1.0 / 120.0 } else { 1.0 / 60.0 };
         let high_fps_ui = !cfg!(test)
-            && ((self.settings_open && matches!(self.settings_tab, 12 | 13 | 17))
+            && (notice_fx_anim
+                || (self.settings_open && matches!(self.settings_tab, 12 | 13 | 17))
                 || (pet_visible && crate::auralsle_ai_status::aora_face::is_ai_mascot_active())
                 || (allow_album_flow
                     && self.open
@@ -6686,6 +7054,11 @@ impl App {
         };
         let repaint_after = if notice_wait_s.is_finite() {
             repaint_after.min(std::time::Duration::from_secs_f64(notice_wait_s))
+        } else {
+            repaint_after
+        };
+        let repaint_after = if !cfg!(test) && (self.notice.is_some() || self.hud_notice.is_some()) {
+            repaint_after.min(std::time::Duration::from_millis(20))
         } else {
             repaint_after
         };
@@ -6730,18 +7103,7 @@ impl App {
         FrameOut {
             region: rel(floating_toast.into_iter().chain(self.shelf_menu_rect.map(|r|r.union(r + ctx.style().visuals.popup_shadow.margin()).expand(1.0 / ctx.pixels_per_point()))).fold(region,Rect::union).intersect(ui.max_rect())),
             glass: glass_region,
-            hit: rel({
-                // [修复 · 胶囊底部点击热区] WM_NCHITTEST 只认这个矩形：收起态 hit 高度是
-                // base_size().1 + 4，而真实画出来的胶囊与投影带比它高，胶囊底缘就成了一条
-                // 既点不到岛、也穿不到桌面的死区。这里把「当前帧真实绘制出来的岛体」并进命中区，
-                // 水平停靠再多给 8px（侧停靠 12px）覆盖投影带。
-                let painted = if side {
-                    self.island_rect(win, self.w.pos, self.h.pos).expand2(Vec2::new(6.0, 12.0)).intersect(win)
-                } else {
-                    self.island_rect(win, self.w.pos, self.h.pos).expand2(Vec2::new(6.0, 8.0)).intersect(win)
-                };
-                next_hit.union(painted)
-            }),
+            hit: rel(self.collapsed_runtime_hit(win, next_hit)),
             page_scroll_area: self.page_scroll_area.map(rel),
             watch_outside_hover: opening_area_hovered && !inside,
             notice_hit:notice_shape
@@ -6837,6 +7199,18 @@ impl App {
         self.island_rect(win, self.w.pos, self.h.pos).intersect(win)
     }
 
+    fn collapsed_runtime_hit(&self, win: Rect, rect: Rect) -> Rect {
+        if cfg!(test) || self.open || self.effective_minimal() {
+            return rect;
+        }
+        // [修复 · 胶囊底部点击热区] WM_NCHITTEST 只认这个矩形：收起态 hit 高度是
+        // base_size().1，而真实画出来的胶囊与投影带比它高，胶囊底缘就成了一条
+        // 既点不到岛、也穿不到桌面的死区。这里把「当前帧真实绘制出来的岛体」并进命中区，
+        // 水平停靠再多给 8px（侧停靠 12px）覆盖投影带，并同步给 `inside` 避免死区。
+        let pad = if self.side() { Vec2::new(6.0, 12.0) } else { Vec2::new(6.0, 8.0) };
+        rect.union(self.island_rect(win, self.w.pos, self.h.pos).expand2(pad).intersect(win))
+    }
+
     fn hit_rect(&self, cx: f32, top: f32, p: f32) -> Rect {
         let r=self.hit_rect_base(cx,top,p);
         // 胶囊离屏幕顶边有一段空隙：把光标推到屏幕最顶端也要能唤出岛。
@@ -6851,7 +7225,7 @@ impl App {
         } else if self.effective_minimal() && !self.minimal_stage1 && !self.open {
             let (width, height) = self.base_size();
             if self.minimal_time_pill_mode() {
-                let (hw, hh) = (self.w.pos.max(width) + 2.0, self.h.pos.max(height));
+                let (hw, hh) = (self.w.pos.max(width) + 8.0, (self.h.pos.max(height)).max(24.0) + 4.0);
                 Rect::from_min_size(Pos2::new(cx - hw / 2.0, top), Vec2::new(hw, hh))
             } else {
                 let width = self.w.pos.max(width);
@@ -6862,7 +7236,7 @@ impl App {
                 Rect::from_min_size(Pos2::new(cx - width / 2.0, top), Vec2::new(width, height))
             }
         } else if p > 0.04 || self.open {
-            let hit_w = if cfg!(test) {
+            let hit_w = if cfg!(test) && !self.runtime_mail_island_active() {
                 PW + 8.0
             } else {
                 PW.max(self.expanded_width()).max(self.w.pos) + 12.0
@@ -6894,11 +7268,16 @@ impl App {
     fn messenger_stack_appear(&self)->f32 {1.0-smoothstep(0.04,0.30,self.progress())}
     /// 收起态给未读图标预留的宽度（图标 + 与左侧控件的间距）。
     fn compact_badge_count(&self)->usize {
-        let sources_len = self.unread_sources().len();
-        let oppo_slots = 2usize.saturating_sub(sources_len.min(2)).min(self.pending_oppo_orbs.len());
+        let show_msg_icons = cfg!(test) || self.notice_general.cfg.strip_icons;
+        let sources_len = if show_msg_icons { self.unread_sources().len() } else { 0 };
+        let oppo_slots = if show_msg_icons {
+            2usize.saturating_sub(sources_len.min(2)).min(self.pending_oppo_orbs.len())
+        } else {
+            0
+        };
         let n = sources_len + oppo_slots + self.health_badges().len();
         #[cfg(windows)]
-        let n = n + self.plugin_notice_ui.collapsed_count();
+        let n = n + if show_msg_icons { self.plugin_notice_ui.collapsed_count() } else { 0 };
         n
     }
     fn compact_tail_width(&self)->f32 {
@@ -7135,7 +7514,244 @@ impl App {
         if cfg!(test) {
             4.5
         } else {
-            self.settings.alert_duration_secs.clamp(3, 30) as f64
+            (self.notice_general.cfg.flash.seconds.max(0.5) as f64).clamp(0.5, 30.0)
+        }
+    }
+
+    pub fn on_normal_exit(&mut self) {
+        crate::agent::center::center().stop_server();
+        crate::notice_sound::player().stop_loop();
+        if self.notice_general.cfg.history_retention == crate::notice_general::HistoryRetention::ClearOnExit {
+            self.notification_log.clear();
+        }
+    }
+
+    pub(crate) fn drain_agent_notices(&mut self, now_unix: i64, screen_locked: bool) {
+        let events = crate::agent::center::center().drain_outbound();
+        for ev in events {
+            let key = ev.replace_key.as_str();
+            if ev.stop {
+                self.alerts.retain(|a| a.dedupe_key.as_deref() != Some(key));
+                if self.notice.as_ref().is_some_and(|a| a.dedupe_key.as_deref() == Some(key)) {
+                    self.notice = None;
+                    self.notification_bell_until = 0.0;
+                    self.notice_general.on_alert_ended();
+                }
+                if self.hud_notice.as_ref().is_some_and(|a| a.dedupe_key.as_deref() == Some(key)) {
+                    self.hud_notice = None;
+                }
+                continue;
+            }
+
+            let level = match ev.look.show {
+                crate::agent::styles::AgentShow::None => continue,
+                crate::agent::styles::AgentShow::Text => crate::notice_general::NoticeLevel::Plain,
+                crate::agent::styles::AgentShow::Flash => crate::notice_general::NoticeLevel::Flash,
+                crate::agent::styles::AgentShow::Stay => crate::notice_general::NoticeLevel::Stay,
+            };
+            let is_sample = ev.replace_key.contains(":sample-");
+            if !is_sample
+                && (!self.settings.notifications
+                    || self.notice_general.quiet_reason(now_unix, screen_locked).is_some())
+            {
+                self.notice_general.quiet_suppressed_count =
+                    self.notice_general.quiet_suppressed_count.saturating_add(1);
+                continue;
+            }
+
+            let dur = if ev.look.own {
+                match level {
+                    crate::notice_general::NoticeLevel::Stay => {
+                        ev.look.stay_seconds.max(10) as f64
+                    }
+                    crate::notice_general::NoticeLevel::Flash => {
+                        ev.look.look.seconds.max(0.5) as f64
+                    }
+                    crate::notice_general::NoticeLevel::Plain => self.preview_duration(),
+                }
+            } else {
+                match level {
+                    crate::notice_general::NoticeLevel::Stay => {
+                        self.notice_general.cfg.stay_seconds.max(10) as f64
+                    }
+                    crate::notice_general::NoticeLevel::Flash => {
+                        self.notice_general.cfg.flash.seconds.max(0.5) as f64
+                    }
+                    crate::notice_general::NoticeLevel::Plain => self.preview_duration(),
+                }
+            };
+
+            let title = if ev.title.is_empty() {
+                ev.app_name.clone()
+            } else {
+                ev.title.clone()
+            };
+            let body = if !ev.code.is_empty() {
+                ev.code.clone()
+            } else if !ev.body.is_empty() {
+                ev.body.clone()
+            } else {
+                ev.context.clone()
+            };
+
+            let agent_dedupe_key = if ev.replace_key.starts_with("agent:") {
+                ev.replace_key.clone()
+            } else {
+                format!("agent:{}:{}", ev.harness, ev.replace_key)
+            };
+            self.alerts.retain(|a| {
+                a.dedupe_key.as_deref() != Some(key)
+                    && a.dedupe_key.as_deref() != Some(agent_dedupe_key.as_str())
+            });
+            let a = crate::extras::Alert {
+                source: crate::extras::AlertSource::Internal,
+                title,
+                body,
+                full_body: None,
+                page: 8,
+                at: self.t,
+                duration: dur,
+                bluetooth: None,
+                meeting: None,
+                unread: None,
+                oppo_badge: false,
+                verification_code: None,
+                verification_copied: false,
+                expanded_detail: false,
+                detail_copied: false,
+                revealed_in_capsule: false,
+                icon_png: None,
+                dedupe_key: Some(agent_dedupe_key),
+            };
+            let hc = crate::agent::ui::harness_color(&ev.harness);
+            let app_rgb = Some([hc.r(), hc.g(), hc.b()]);
+            if !is_sample {
+                let rec_title = a.title.clone();
+                let rec_body = a.body.clone();
+                self.notification_log.push(crate::model::NotificationRecord {
+                    app_id: format!("agent:{}", ev.harness),
+                    app_name: ev.app_name.clone(),
+                    title: rec_title,
+                    body: rec_body,
+                    at: now_unix,
+                    source_kind: "agent".to_owned(),
+                    unread: true,
+                    toast_id: None,
+                    accent_rgb: app_rgb,
+                });
+            }
+            if !is_sample {
+                self.history.push_front(a.clone());
+            }
+            self.notice = Some(a);
+            self.notification_bell_at = self.t;
+            self.notification_bell_until = self.t + dur;
+            if level == crate::notice_general::NoticeLevel::Plain {
+                self.notice_general.on_alert_ended();
+            } else if ev.look.own {
+                self.notice_general.on_alert_started_with_style(
+                    self.t,
+                    level,
+                    &ev.look.look,
+                    dur,
+                    app_rgb,
+                    true,
+                );
+            } else {
+                self.notice_general
+                    .on_alert_started(self.t, level, app_rgb, true);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn sync_windows_notifications(&mut self) {
+        self.notice_last_sync_at = self.t;
+        const FILETIME_UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
+        let now_unix = chrono::Utc::now().timestamp();
+        let rows = crate::system::toast_source::recent_toasts(40);
+        if rows.is_empty() {
+            return;
+        }
+        let mut added = 0usize;
+        for meta in rows {
+            if meta.title.trim().is_empty() && meta.body.trim().is_empty() {
+                continue;
+            }
+            if self
+                .notification_log
+                .items
+                .iter()
+                .any(|r| r.toast_id == Some(meta.id))
+            {
+                continue;
+            }
+            let unix_ts = if meta.arrival_time > FILETIME_UNIX_EPOCH_TICKS {
+                (meta.arrival_time - FILETIME_UNIX_EPOCH_TICKS) / 10_000_000
+            } else {
+                now_unix
+            };
+            let duplicate_recent = self.notification_log.items.iter().any(|r| {
+                (r.at - unix_ts).abs() <= 30
+                    && (r.title == meta.title || meta.title.is_empty())
+                    && r.app_id.eq_ignore_ascii_case(&meta.primary_id)
+            });
+            if duplicate_recent {
+                continue;
+            }
+            let app_id = if meta.primary_id.trim().is_empty() {
+                "Windows.Notification".to_owned()
+            } else {
+                meta.primary_id.clone()
+            };
+            let app_name = self
+                .notification_apps
+                .items
+                .iter()
+                .find(|(id, _, _)| id.eq_ignore_ascii_case(&app_id))
+                .map(|(_, name, _)| name.clone())
+                .unwrap_or_else(|| {
+                    let low = app_id.to_ascii_lowercase();
+                    if low.contains("weixin") || low.contains("wechat") {
+                        "微信".to_owned()
+                    } else if low.contains("qq") {
+                        "QQ".to_owned()
+                    } else if low.contains("feishu") || low.contains("lark") {
+                        "飞书".to_owned()
+                    } else if low.contains("dingtalk") {
+                        "钉钉".to_owned()
+                    } else if let Some(short) = app_id
+                        .rsplit(['\\', '!', '.'])
+                        .find(|s| !s.is_empty() && !s.eq_ignore_ascii_case("exe"))
+                    {
+                        short.chars().take(28).collect()
+                    } else {
+                        "Windows 通知".to_owned()
+                    }
+                });
+            let accent_rgb = crate::icons::dominant_rgb_for(&app_id, &app_name);
+            let title = if meta.title.trim().is_empty() {
+                app_name.clone()
+            } else {
+                meta.title
+            };
+            self.notification_log.items.push(crate::model::NotificationRecord {
+                app_id,
+                app_name,
+                title,
+                body: meta.body,
+                at: unix_ts,
+                source_kind: "app".to_owned(),
+                unread: false,
+                toast_id: Some(meta.id),
+                accent_rgb,
+            });
+            added += 1;
+        }
+        if added > 0 {
+            self.notification_log.items.sort_by(|a, b| b.at.cmp(&a.at));
+            self.notification_log.items.truncate(500);
+            self.notification_log.save();
         }
     }
 
@@ -7471,20 +8087,77 @@ impl App {
 
                 if fallback_bell {
                     let (orb_left, cx, cy) = orb_slot(0);
-                    let src = if self.notification_log.items.iter().any(crate::pages::is_strict_qq_chat_record)
-                        && !self.notification_log.items.iter().any(|r| r.app_name.contains("微信") || r.app_id.contains("wechat"))
-                    {
-                        Messenger::Qq
+                    let active_agent: Option<(String, String)> = self
+                        .notice
+                        .as_ref()
+                        .filter(|a| a.source == crate::extras::AlertSource::Internal && a.page == 8)
+                        .and_then(|a| {
+                            let h = a
+                                .dedupe_key
+                                .as_deref()
+                                .and_then(|k| k.strip_prefix("agent:").or(Some(k)))
+                                .and_then(|r| r.split(':').next())
+                                .filter(|s| !s.is_empty())
+                                .map(|s| s.to_owned())
+                                .or_else(|| {
+                                    let hay = format!("{} {}", a.title, a.body).to_ascii_lowercase();
+                                    if hay.contains("豆包") || hay.contains("doubao") { Some("doubao".into()) }
+                                    else if hay.contains("claude") { Some("claude".into()) }
+                                    else if hay.contains("codex") { Some("codex".into()) }
+                                    else if hay.contains("antigravity") { Some("antigravity".into()) }
+                                    else if hay.contains("cursor") { Some("cursor".into()) }
+                                    else if hay.contains("deepseek") || hay.contains("dsh") { Some("dsh".into()) }
+                                    else if hay.contains("workbuddy") { Some("workbuddy".into()) }
+                                    else if hay.contains("trae") { Some("trae".into()) }
+                                    else if hay.contains("qoder") { Some("qoder".into()) }
+                                    else if hay.contains("gemini") { Some("gemini".into()) }
+                                    else { None }
+                                })?;
+                            Some((h, a.body.clone()))
+                        })
+                        .or_else(|| {
+                            self.notification_log
+                                .items
+                                .iter()
+                                .rev()
+                                .find(|r| r.unread)
+                                .or_else(|| self.notification_log.items.last())
+                                .filter(|r| r.source_kind == "agent" || r.app_id.starts_with("agent:"))
+                                .and_then(|r| {
+                                    let h = r.app_id.strip_prefix("agent:").unwrap_or(&r.app_id);
+                                    (!h.is_empty()).then(|| (h.to_owned(), r.app_name.clone()))
+                                })
+                        });
+                    let is_agent_orb = active_agent.is_some();
+                    let is_oppo = if let Some((ref harness, ref tool_name)) = active_agent {
+                        crate::agent::ui::draw_tool_badge(
+                            &inner,
+                            harness,
+                            tool_name,
+                            None,
+                            cx,
+                            cy,
+                            orb.icon_side,
+                            self.t,
+                            false,
+                        );
+                        false
                     } else {
-                        Messenger::Wechat
+                        let src = if self.notification_log.items.iter().any(crate::pages::is_strict_qq_chat_record)
+                            && !self.notification_log.items.iter().any(|r| r.app_name.contains("微信") || r.app_id.contains("wechat"))
+                        {
+                            Messenger::Qq
+                        } else {
+                            Messenger::Wechat
+                        };
+                        let scale = orb.icon_side / 20.0;
+                        crate::extras::messenger_icon(&inner.scaled(cx, cy, scale), cx, cy, src);
+                        self.has_oppo_messenger(src)
                     };
-                    let scale = orb.icon_side / 20.0;
-                    crate::extras::messenger_icon(&inner.scaled(cx, cy, scale), cx, cy, src);
                     if self.settings.unread_dot {
                         let dot_r = (d * 0.085).clamp(2.0, 3.0);
                         inner.circle(cx + d * 0.23, cy - d * 0.22, dot_r, Color32::from_rgb(255, 72, 72));
                     }
-                    let is_oppo = self.has_oppo_messenger(src);
                     let hist_cnt = self.notification_log.items.len();
                     let show_digit = hist_cnt > 0 && crate::auralsle_ai_status::config::get().show_unread_badge_count;
                     if is_oppo {
@@ -7514,7 +8187,12 @@ impl App {
                         orb_btn
                     };
                     if orb_btn.clicked() {
-                        self.show_page(5);
+                        if is_agent_orb {
+                            let target = if !cfg!(test) && crate::auralsle_ai_status::config::get().ai_island_scheme == 2 { 6 } else { 8 };
+                            self.show_page(target);
+                        } else {
+                            self.show_page(5);
+                        }
                     }
                 } else {
                     let show_digit_cfg = crate::auralsle_ai_status::config::get().show_unread_badge_count;
@@ -7863,14 +8541,19 @@ impl App {
 
     /// 收起时的未读入口：每个来源一个图标加小红点（同一来源多个账号合成一个）。只有一条时点它直接跳转，多条时展开面板挑选。
     fn draw_unread_stack(&mut self,c:&Card,horizontal:bool,cmds:&mut Vec<Cmd>){
-        let sources=self.unread_sources();
-        let oppo_slots = 2usize.saturating_sub(sources.len().min(2)).min(self.pending_oppo_orbs.len());
+        let show_msg_icons = cfg!(test) || self.notice_general.cfg.strip_icons;
+        let sources = if show_msg_icons { self.unread_sources() } else { Vec::new() };
+        let oppo_slots = if show_msg_icons {
+            2usize.saturating_sub(sources.len().min(2)).min(self.pending_oppo_orbs.len())
+        } else {
+            0
+        };
         let msg_icons = sources.len() + oppo_slots;
         let health=self.health_badges();
-        let count=self.pending_messengers.len();
-        let oppo_total = self.pending_oppo_orbs.len();
+        let count = if show_msg_icons { self.pending_messengers.len() } else { 0 };
+        let oppo_total = if show_msg_icons { self.pending_oppo_orbs.len() } else { 0 };
         #[cfg(windows)]
-        let plugin_notices = self.plugin_notice_ui.collapsed_count();
+        let plugin_notices = if show_msg_icons { self.plugin_notice_ui.collapsed_count() } else { 0 };
         #[cfg(not(windows))]
         let plugin_notices = 0;
         let icons=msg_icons+health.len()+plugin_notices;
@@ -7987,7 +8670,9 @@ impl App {
             if button.clicked(){self.confirm_health_reminder(kind);}
         }
         #[cfg(windows)]
-        self.draw_plugin_notice_stack(c, horizontal, msg_icons + health_len, if horizontal { crate::auralsle_ai_status::COMPACT_UNREAD_STEP } else { step }, length, cmds);
+        if show_msg_icons {
+            self.draw_plugin_notice_stack(c, horizontal, msg_icons + health_len, if horizontal { crate::auralsle_ai_status::COMPACT_UNREAD_STEP } else { step }, length, cmds);
+        }
     }
     /// 展开面板，让旁边的未读胶囊露出来。
     pub(crate) fn reveal_unread(&mut self){
@@ -8060,6 +8745,27 @@ impl App {
         self.settings.skin
     }
 
+    pub(crate) fn lifecycle_theme_colors(&self) -> (Color32, Color32) {
+        let mut fill = self.island_overlay_fill();
+        if fill.a() < 180 {
+            fill = Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), 215);
+        }
+        let rim = {
+            let r = self.glass_rim();
+            if r.a() > 0 {
+                r
+            } else {
+                let lum = 0.299 * (fill.r() as f32) + 0.587 * (fill.g() as f32) + 0.114 * (fill.b() as f32);
+                if lum > 140.0 {
+                    Color32::from_black_alpha(32)
+                } else {
+                    Color32::from_white_alpha(38)
+                }
+            }
+        };
+        (fill, rim)
+    }
+
     pub(crate) fn island_overlay_fill(&self) -> Color32 {
         #[cfg(windows)]
         if self.glassy() {
@@ -8087,7 +8793,7 @@ impl App {
         }
         #[cfg(feature="sdk-js")]
         if let Some(skin) = self.plugins.active_skin() {
-            crate::skin_paint::set_fluid(skin.base == model::Skin::Fluid);
+            crate::skin_paint::set_fluid(skin.base == model::Skin::Fluid && !skin.opaque_paper);
             return Some(skin.palette);
         }
         crate::skin_paint::set_fluid(self.settings.skin == model::Skin::Fluid);
@@ -8106,17 +8812,7 @@ impl App {
                 }
                 Some(crate::skin_paint::LIQUID_GLASS)
             }
-            model::Skin::Lumen=>Some(crate::skin_paint::LUMEN),
-            model::Skin::Acrylic=>Some(crate::skin_paint::ACRYLIC),
-            model::Skin::Fluid=>Some(crate::skin_paint::FLUID),
-            model::Skin::Classic=>{
-                if !cfg!(test) {
-                    if let Some(wp) = crate::auralsle_ai_status::plugins::active_win_palette() {
-                        return Some(wp);
-                    }
-                }
-                None
-            }
+            model::Skin::Fluid => Some(crate::skin_paint::FLUID),
         }
     }
 
@@ -8126,6 +8822,9 @@ impl App {
             model::Skin::GlassDark=>{let (r,g,b)=glass::GROUND_DARK;Color32::from_rgba_unmultiplied(r,g,b,215)}
             model::Skin::GlassLight=>{let [r,g,b]=glass::LIGHT_GROUND.map(|v|(v*255.0).round() as u8);Color32::from_rgba_unmultiplied(r,g,b,225)}
             model::Skin::LiquidGlass=>{
+                if self.has_brim_acrylic_surface() {
+                    return Color32::from_rgba_unmultiplied(18, 20, 24, 218);
+                }
                 let [br, bg, bb] = self.backdrop_rgb;
                 Color32::from_rgba_unmultiplied(
                     (br * 185.0 + 28.0).clamp(32.0, 220.0) as u8,
@@ -8133,22 +8832,6 @@ impl App {
                     (bb * 190.0 + 34.0).clamp(36.0, 228.0) as u8,
                     148,
                 )
-            }
-            model::Skin::Lumen => {
-                let (r, g, b) = glass::GROUND_DARK;
-                Color32::from_rgba_unmultiplied(r, g, b, 208)
-            }
-            model::Skin::Acrylic => {
-                let (r, g, b) = glass::GROUND_DARK;
-                Color32::from_rgba_unmultiplied(r, g, b, 224)
-            }
-            model::Skin::Classic=>{
-                if !cfg!(test) {
-                    if let Some(wf) = crate::auralsle_ai_status::plugins::active_win_fill(225) {
-                        return wf;
-                    }
-                }
-                self.glass_fill()
             }
             _=>self.glass_fill(),
         }
@@ -8180,9 +8863,15 @@ impl App {
         devs
     }
 
+    pub(crate) fn has_brim_acrylic_surface(&self) -> bool {
+        !cfg!(test)
+            && self.settings.skin == model::Skin::LiquidGlass
+            && self.notice_general.has_active_animation(self.t)
+    }
+
     pub(crate) fn glass_fill(&self)->Color32 {
         #[cfg(feature="sdk-js")]
-        if let Some(skin) = self.plugins.active_skin().filter(|skin| matches!(skin.base, model::Skin::Classic | model::Skin::Cream)) {
+        if let Some(skin) = self.plugins.active_skin().filter(|skin| skin.opaque_paper) {
             let [r, g, b] = skin.palette.paper;
             return Color32::from_rgb(r, g, b);
         }
@@ -8200,16 +8889,11 @@ impl App {
                 Color32::from_rgba_unmultiplied(r,g,b,gl_a)
             }
             model::Skin::Cream=>{let [r,g,b]=crate::skin_paint::CREAM.paper;Color32::from_rgb(r,g,b)}
-            model::Skin::Classic=>{
-                if !cfg!(test) {
-                    if let Some(wf) = crate::auralsle_ai_status::plugins::active_win_fill(alpha.max(210)) {
-                        return wf;
-                    }
-                }
-                Color32::BLACK
-            }
             model::Skin::Fluid=>self.fluid.compose(0.5,0.5,1.0,1.0,0.0),
             model::Skin::LiquidGlass=>{
+                if self.has_brim_acrylic_surface() {
+                    return Color32::from_rgba_unmultiplied(18, 20, 24, 218);
+                }
                 let [br, bg, bb] = self.backdrop_rgb;
                 let lg_alpha = ((self.glass_tint.clamp(0.14, 0.62) * 0.34) * 255.0).round() as u8;
                 Color32::from_rgba_unmultiplied(
@@ -8219,28 +8903,19 @@ impl App {
                     lg_alpha,
                 )
             }
-            model::Skin::Lumen => {
-                let (r, g, b) = glass::GROUND_DARK;
-                let dark_base = Color32::from_rgba_unmultiplied(r, g, b, alpha);
-                let fluid_col = self.fluid.compose(0.5, 0.5, 1.0, 1.0, 0.0);
-                paint::mix(dark_base, fluid_col, 0.55)
-            }
-            model::Skin::Acrylic => {
-                let (r, g, b) = glass::GROUND_DARK;
-                let ac_alpha = (self.glass_tint.clamp(0.45, 0.90) * 235.0).round() as u8;
-                let dark_base = Color32::from_rgba_unmultiplied(r, g, b, ac_alpha);
-                let fluid_col = self.fluid.compose(0.5, 0.5, 1.0, 1.0, 0.0);
-                paint::mix(dark_base, fluid_col, 0.32)
-            }
         }
     }
 
-    /// 毛玻璃边缘高光：曜光玻璃与亚克力取消白边，与悬浮云/毛玻璃保持一致。
+    /// 毛玻璃边缘高光：未开启自定义描边时保持透明。
     pub(crate) fn glass_rim(&self)->Color32 {
-        match self.settings.skin {
-            model::Skin::LiquidGlass => return Color32::from_white_alpha(96),
-            model::Skin::Lumen | model::Skin::Acrylic => return Color32::TRANSPARENT,
-            _ => {}
+        if self.settings.skin == model::Skin::LiquidGlass {
+            return if !cfg!(test) && self.notice_general.has_liquid_motion(self.t) {
+                Color32::TRANSPARENT
+            } else if self.has_brim_acrylic_surface() {
+                Color32::from_white_alpha(28)
+            } else {
+                Color32::from_white_alpha(96)
+            };
         }
         if !crate::auralsle_ai_status::outline_enabled() {return Color32::TRANSPARENT;}  // [ai-status-mod] 默认关闭 = 取消描边
         let strength=if self.settings.skin==model::Skin::GlassLight {0.55} else {glass::rim_alpha()*0.7};
@@ -8666,20 +9341,6 @@ impl App {
                     shape::fill_pill(painter, rect, r0, paint::alpha(Color32::WHITE, g * fade), feather);
                 }
             }
-            if draw_rim {
-                if let Some((effect, ef_fade)) = crate::auralsle_ai_status::ui::border_effect_active(card_expand, self.t, false) {
-                    let pts = Self::rounded_rect_contour(rect.shrink(0.5), (r0 - 0.5).max(0.5));
-                    crate::auralsle_ai_status::ui::paint_contour_border_effect(
-                        painter,
-                        &pts,
-                        None,
-                        0.0,
-                        effect,
-                        self.t as f32,
-                        fade * ef_fade,
-                    );
-                }
-            }
             return;
         }
 
@@ -8740,45 +9401,6 @@ impl App {
                 }
             }
         }
-
-        if draw_rim {
-            if let Some((effect, ef_fade)) = crate::auralsle_ai_status::ui::border_effect_active(card_expand, self.t, false) {
-                let pts = Self::rounded_rect_contour(rect.shrink(0.5), (r0 - 0.5).max(0.5));
-                crate::auralsle_ai_status::ui::paint_contour_border_effect(
-                    painter,
-                    &pts,
-                    None,
-                    0.0,
-                    effect,
-                    self.t as f32,
-                    fade * ef_fade,
-                );
-            }
-        }
-    }
-
-    /// 触发主岛轮廓的 Venu 流光边框（若已启用）。
-    fn paint_island_border_effect(&self, painter:&egui::Painter, rect:Rect, flare:f32, flare_h:f32, radius:f32) {
-        let expand = self.progress().clamp(0.0, 1.0);
-        let Some((effect, ef_fade)) = crate::auralsle_ai_status::ui::border_effect_active(expand, self.t, false) else {
-            return;
-        };
-        let r0 = radius.min(rect.height().min(rect.width()) * 0.5);
-        if self.settings.island_shape == model::IslandShape::Pill {
-            let pts = Self::rounded_rect_contour(rect.shrink(0.5), (r0 - 0.5).max(0.5));
-            crate::auralsle_ai_status::ui::paint_contour_border_effect(painter, &pts, None, 0.0, effect, self.t as f32, ef_fade);
-        } else {
-            let dock = self.dock();
-            let (map, frame) = shape::EdgeMap::of(rect, dock);
-            let rows = shape::sections(frame.shrink(0.4), flare, flare_h, (r0 - 0.4).max(0.5));
-            let pts: Vec<Pos2> = rows
-                .iter()
-                .map(|&(y, _, r)| map.apply(Pos2::new(r, y)))
-                .chain(rows.iter().rev().map(|&(y, l, _)| map.apply(Pos2::new(l, y))))
-                .collect();
-            let top_y = (dock == model::Dock::Top).then_some(frame.top());
-            crate::auralsle_ai_status::ui::paint_contour_border_effect(painter, &pts, top_y, flare_h, effect, self.t as f32, ef_fade);
-        }
     }
 
     /// 绘制岛体（或通知胶囊）的本体：经典皮肤为纯黑；毛玻璃为着色底 + 顶部柔光 + 边缘高光；
@@ -8815,8 +9437,9 @@ impl App {
 
     fn paint_body(&self,painter:&egui::Painter,rect:Rect,flare:f32,flare_h:f32,radius:f32,feather:f32){
         let skin=self.settings.skin;
-        let hide_expanded_white_rim = !cfg!(test) && (self.open || self.progress() > 0.05);
-        if skin==model::Skin::Fluid || skin==model::Skin::LiquidGlass {
+        let hide_expanded_white_rim = !cfg!(test)
+            && (self.open || self.progress() > 0.05 || self.notice_general.has_liquid_motion(self.t));
+        if skin==model::Skin::Fluid || (skin==model::Skin::LiquidGlass && !self.has_brim_acrylic_surface()) {
             let pill=self.settings.island_shape==model::IslandShape::Pill;
             let (map,frame)=shape::EdgeMap::of(rect,if pill {model::Dock::Top}else{self.dock()});
             let rows = if pill {
@@ -8889,7 +9512,6 @@ impl App {
             if skin==model::Skin::LiquidGlass && !hide_expanded_white_rim {
                 self.liquid_glass_edge(painter,rect,flare,flare_h,radius);
             }
-            self.paint_island_border_effect(painter,rect,flare,flare_h,radius);
             return;
         }
         if self.settings.island_shape==model::IslandShape::Pill {
@@ -8917,7 +9539,6 @@ impl App {
                     painter.add(egui::Shape::line(shape::pill_outline(edge, r_edge), egui::Stroke::new(1.0_f32, rim)));
                 }
             }
-            self.paint_island_border_effect(painter,rect,flare,flare_h,radius);
             return;
         }
         let dock=self.dock();
@@ -8939,7 +9560,6 @@ impl App {
                     painter.add(egui::Shape::line(shape::outline_docked(edge,dock,flare,flare_h,(radius-0.5).max(0.0)),egui::Stroke::new(1.0_f32,rim)));
                 }
             }
-            self.paint_island_border_effect(painter,rect,flare,flare_h,radius);
             return;
         }
         shape::fill(painter,rect,flare,flare_h,radius,self.glass_fill(),feather);
@@ -8955,7 +9575,6 @@ impl App {
                 painter.add(egui::Shape::line(shape::outline(edge,flare,flare_h,(radius-0.5).max(0.0)),egui::Stroke::new(1.0_f32,rim)));
             }
         }
-        self.paint_island_border_effect(painter,rect,flare,flare_h,radius);
     }
 
     /// 拿起时沿岛体轮廓的一圈柔光：外圈宽而淡，内圈细而亮。
@@ -9243,8 +9862,21 @@ impl App {
                 // DotIsle Mini 形态：悬停不触发空岛一阶展开，保持纯点击 Spring 恢复
                 self.minimal_stage1 = false;
             } else {
-                let hover_opens = cfg!(test) || self.settings.island_open_mode == 1;
-                let intent=if self.effective_minimal() {MINIMAL_HOVER_INTENT}else{HOVER_INTENT};
+                let hover_suppressed_by_notice = !cfg!(test)
+                    && self.notice_general.cfg.hover_stays
+                    && (self.notice.is_some()
+                        || !self.pending_messengers.is_empty()
+                        || !self.pending_oppo_orbs.is_empty());
+                let hover_opens = (cfg!(test) || self.settings.island_open_mode == 1) && !hover_suppressed_by_notice;
+                let base_intent = if self.effective_minimal() {MINIMAL_HOVER_INTENT}else{HOVER_INTENT};
+                let intent = if cfg!(test) {
+                    base_intent
+                } else {
+                    crate::agent::ui::banner_hover_delay(
+                        base_intent,
+                        self.notice.as_ref().and_then(|n| n.dedupe_key.as_deref()),
+                    )
+                };
                 if !self.open && (self.drag_hot || t < self.forced_open_until || (hover_opens && t - since >= intent)) {
                     if !cfg!(test) && self.clip_copy_override && !self.drag_hot {
                         self.page_from = 12;
@@ -9254,12 +9886,17 @@ impl App {
                         crate::clipboard::clear_recent_external_copy();
                         self.dots_target();
                     } else if !cfg!(test) && self.island_lyrics_active() && !self.drag_hot && !self.copy_opened_session {
-                        self.settings.visible_pages[0] = true;
-                        self.page_from = 0;
-                        self.page = 0;
+                        // 仅当当前页不可见时才回退到音乐页，避免鼠标误离收起后重新展开丢失上次浏览页
+                        if !self.is_page_currently_visible(self.page) {
+                            self.settings.visible_pages[0] = true;
+                            self.page_from = 0;
+                            self.page = 0;
+                        }
                         self.dots_target();
                     }
                     self.open = true;
+                    self.bottom_tab_last_page = None;
+                    self.bottom_tab_wheel_accum = 0.0;
                     let target_w = self.expanded_width();
                     self.w.tune(OPEN_W.0, OPEN_W.1);
                     self.h.tune(OPEN_H.0, OPEN_H.1);
@@ -9300,6 +9937,10 @@ impl App {
             if self.open || self.minimal_stage1 {
                 let since = *self.leave_since.get_or_insert(t);
                 if t - since >= LEAVE_DELAY {
+                    if self.open {
+                        self.last_leave_page = Some(self.page);
+                        self.last_leave_collapse_at = t;
+                    }
                     self.open = false;
                     self.minimal_stage1 = false;
                     self.music_volume_open=false;
@@ -9466,7 +10107,7 @@ impl App {
             } else {
                 // 歌词胶囊平滑横向滚动 + 换行上浮渐显 + 逐字卡拉OK点亮 + 灵屿胶囊尺寸/译文/动态配色
                 let dcfg = crate::auralsle_ai_status::config::get();
-                let is_auralsle = dcfg.music_ui_style == 6;
+                let is_auralsle = true;
                 let (raw_line, line_prog, is_lyric, idx_opt) = if let Some((idx, line_str)) = self.island_lyric() {
                     let p_val = if let Some(lyrics) = &self.ly.lyrics {
                         if lyrics.synced && idx < lyrics.lines.len() {
@@ -9575,13 +10216,18 @@ impl App {
                     self.copy_opened_session = true;
                     self.copy_hot_until = -10.0;
                     crate::clipboard::clear_recent_external_copy();
-                } else {
+                } else if !self.is_page_currently_visible(self.page) {
                     self.settings.visible_pages[0] = true;
                     self.page_from = 0;
                     self.page = 0;
                 }
                 self.dots_target();
+                let was_open = self.open;
                 self.open = true;
+                if !was_open {
+                    self.bottom_tab_last_page = None;
+                    self.bottom_tab_wheel_accum = 0.0;
+                }
                 self.opened_by_click_at = self.t;
                 self.forced_open_until = 0.0;
                 self.hover_open_area = None;
@@ -9597,7 +10243,7 @@ impl App {
             }
         }
         if lyric_alpha>=0.997 {return;}
-        let glance_music_hide = if self.glance_music_island_active() || self.auralsle_music_island_active() {
+        let glance_music_hide = if self.auralsle_music_island_active() {
             1.0 - smoothstep(0.15, 0.55, p)
         } else {
             1.0
@@ -9680,22 +10326,30 @@ impl App {
                 let min_alpha = 1.0 - smoothstep(0.08, 0.48, stage1_t);
                 if min_alpha > 0.004 {
                     let mc = base.faded(min_alpha);
-                    let cw = paint::clock_width(&mc, &clock, 11.0);
                     let cur_h = self.h.pos.clamp(18.0, BAR_H);
-                    let base_y = cur_h * 0.5 + 4.2;
                     let lamp_y = cur_h * 0.5;
-                    if !ai_list.is_empty() {
-                        const LAMP_CLOCK_GAP: f32 = 10.5;
-                        const LAMP_STEP: f32 = 13.5;
-                        const LAMP_TAIL_PAD: f32 = 6.0;
-                        let lamps_w = LAMP_CLOCK_GAP + (ai_list.len().saturating_sub(1) as f32) * LAMP_STEP + LAMP_TAIL_PAD;
-                        let clk_x = local_cx - (cw + lamps_w) * 0.5;
-                        paint::clock(&mc, clk_x, base_y, &clock, 11.0);
-                        for (idx, s) in ai_list.iter().enumerate() {
-                            draw_ai_lamp(&mc, clk_x + cw + LAMP_CLOCK_GAP + (idx as f32) * LAMP_STEP, lamp_y, s.agent.phase, self.t);
+                    if self.minimal_pill_show_time() {
+                        let cw = paint::clock_width(&mc, &clock, 11.0);
+                        let base_y = cur_h * 0.5 + 4.2;
+                        if !ai_list.is_empty() {
+                            const LAMP_CLOCK_GAP: f32 = 10.5;
+                            const LAMP_STEP: f32 = 13.5;
+                            const LAMP_TAIL_PAD: f32 = 6.0;
+                            let lamps_w = LAMP_CLOCK_GAP + (ai_list.len().saturating_sub(1) as f32) * LAMP_STEP + LAMP_TAIL_PAD;
+                            let clk_x = local_cx - (cw + lamps_w) * 0.5;
+                            paint::clock(&mc, clk_x, base_y, &clock, 11.0);
+                            for (idx, s) in ai_list.iter().enumerate() {
+                                draw_ai_lamp(&mc, clk_x + cw + LAMP_CLOCK_GAP + (idx as f32) * LAMP_STEP, lamp_y, s.agent.phase, self.t);
+                            }
+                        } else {
+                            paint::clock(&mc, local_cx - cw * 0.5, base_y, &clock, 11.0);
                         }
-                    } else {
-                        paint::clock(&mc, local_cx - cw * 0.5, base_y, &clock, 11.0);
+                    } else if !ai_list.is_empty() {
+                        let n = ai_list.len();
+                        for (idx, s) in ai_list.iter().enumerate() {
+                            let lx = local_cx + (idx as f32 - (n as f32 - 1.0) * 0.5) * 13.5;
+                            draw_ai_lamp(&mc, lx, lamp_y, s.agent.phase, self.t);
+                        }
                     }
                 }
                 if stage1_t <= 0.18 {
@@ -9864,7 +10518,8 @@ impl App {
                     if let Some(x) = layout.x[slot] {
                         let width = layout.widths[slot];
                         let px = local_cx + x;
-                        if c.live && c.rect(px - width / 2.0, 4.0, width, 22.0).intersect(c.painter.clip_rect()).is_positive() {
+                        let height = display.content_height(false);
+                        if c.live && c.rect(px - width / 2.0, (BAR_H - height) / 2.0, width, height).intersect(c.painter.clip_rect()).is_positive() {
                             self.visible_plugin_pins.push(index);
                         }
                         if let Some(rect) = display.entry_rect(&c, px, 15.0, width, false) {
@@ -9932,7 +10587,7 @@ impl App {
         let visible = available && self.pet_a > 0.7 && self.progress() < 0.1;
         self.pet.advance(self.dt, visible);
         let state = self.pet_state();
-        let gaze = env.cursor.map(|p| [((p.x-cx)/28.0).clamp(-3.0,3.0), ((p.y-15.0)/40.0).clamp(-1.0,1.5)])
+        let gaze = env.cursor.map(|p| [((p.x-cx)/52.0).clamp(-3.2,3.2), ((p.y-18.0)/55.0).clamp(-1.4,2.0)])
             .unwrap_or([(self.t as f32 * 0.35).sin()*0.8, 0.0]);
         self.pet.step(state, self.t, self.dt, gaze, visible);
     }
@@ -9941,7 +10596,7 @@ impl App {
     // 面板主体：页标题 + 页面（带切页过渡）+ 翻页箭头 + 页码豆
     // ---------------------------------------------------------------
     fn shows_hold_open(&self) -> bool {
-        self.hold_open || matches!(self.page, SHELF_PAGE | 12) && self.calendar.draft.is_none() && self.task_dialog.is_none()
+        self.hold_open || matches!(self.page, SHELF_PAGE | MAIL_PAGE | 12) && self.calendar.draft.is_none() && self.task_dialog.is_none()
     }
 
     pub(crate) fn right_header_shift(&self) -> f32 {
@@ -9979,11 +10634,7 @@ impl App {
         // 声波先让出位置，再显示图钉；收回时按相反顺序。
         let alpha = smoothstep(if self.media.is_music() { 0.65 } else { 0.0 }, 1.0, self.hold_slot);
         if alpha <= 0.001 { return; }
-        let pin_cx = if !cfg!(test) && self.glance_music_island_active() {
-            (PW + self.w.pos.clamp(380.0, 480.0)) * 0.5 - 52.0
-        } else {
-            367.0
-        };
+        let pin_cx = 367.0;
         let Some(button) = c.edge_control(pin_cx - 13.0, 5.0, 25.0, 26.0) else { return; };
         let visible = self.shows_hold_open();
         let button = button.faded(alpha);
@@ -10007,12 +10658,7 @@ impl App {
 
     fn panel_body(&mut self, c: &Card, env: &Env, cmds: &mut Vec<Cmd>) {
         if !self.auralsle_music_island_active() {
-            let base_gx = if !cfg!(test) && self.glance_music_island_active() {
-                let cur_w = self.w.pos.clamp(380.0, 480.0);
-                (PW + cur_w) * 0.5 - 25.0
-            } else {
-                394.0
-            };
+            let base_gx = 394.0;
             #[cfg(windows)]
             self.draw_tray_shortcut(c, base_gx);
             let settings=c.hit(base_gx - 14.0,4.0,28.0,28.0,"page-settings"); let settings=if cfg!(test){settings.on_hover_text(format!("打开{}设置窗口",self.navigation_page_name(self.page)))}else{settings};
@@ -10188,8 +10834,7 @@ impl App {
                 };
                 let keep_music_from = !cfg!(test)
                     && self.page_from == 0
-                    && self.subpage.is_none()
-                    && crate::auralsle_ai_status::config::get().music_ui_style == 6;
+                    && self.subpage.is_none();
                 let music_from = keep_music_from
                     .then(|| crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id()));
                 self.render_page(self.page_from, &oc_xform, c, env, &mut Vec::new());
@@ -10251,8 +10896,7 @@ impl App {
             }
             let keep_music_body = !cfg!(test)
                 && self.page == 0
-                && self.subpage.is_none()
-                && crate::auralsle_ai_status::config::get().music_ui_style == 6;
+                && self.subpage.is_none();
             let music_from = keep_music_body
                 .then(|| crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id()));
             self.render_page(self.page, &nc, c, env, cmds);
@@ -10275,8 +10919,7 @@ impl App {
             };
             let keep_music_body = !cfg!(test)
                 && self.page == 0
-                && self.subpage.is_none()
-                && crate::auralsle_ai_status::config::get().music_ui_style == 6;
+                && self.subpage.is_none();
             let music_from = keep_music_body
                 .then(|| crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id()));
             self.render_page(self.page, &page_card, c, env, cmds);
@@ -10296,7 +10939,9 @@ impl App {
             let vc = if cfg!(test) { c.clone() } else { c.shifted(0.0, 14.0) };
             self.draw_music_volume(&vc, cmds);
         }
-        if !cfg!(test) && crate::auralsle_ai_status::config::get().expanded_top_drawer {
+        if (!cfg!(test) || self.runtime_mail_island_active())
+            && crate::auralsle_ai_status::config::get().expanded_top_drawer
+        {
             self.draw_top_tab_drawer_and_trigger(c, active_title_bounds);
         }
     }
@@ -10449,7 +11094,7 @@ impl App {
         let base = 25.0;
         let col = self.page_accent_color(page);
         let (a, b) = match page {
-            0 => if cfg!(test) || crate::auralsle_ai_status::config::get().music_ui_style == 6 { return None } else { ("音乐", "播放") },
+            0 => return None,
             CALENDAR_PAGE => if cfg!(test) { return None } else { ("日程", "安排") },
             1 => ("番茄", "专注"),
             // 运行时健康页标题统一在顶栏左上绘制，喝水/久坐切换条下移至次栏
@@ -10457,12 +11102,8 @@ impl App {
             // 运行时置物架与剪贴板已拆分为两个独立页面：第 3 页画「置物架」，第 12 页画「剪贴板」
             3 => if cfg!(test) { return None } else { ("置物", "架") },
             4 => ("待办", "清单"),
-            5 => if !cfg!(test) {
-                match crate::auralsle_ai_status::config::get().msg_island_filter % 3 {
-                    0 => ("消息", "邮箱"),
-                    1 => ("消息", "微信"),
-                    _ => ("消息", "QQ"),
-                }
+            5 => if !cfg!(test) || self.runtime_mail_island_active() {
+                ("通", "知")
             } else {
                 ("邮箱", "")
             },
@@ -10473,24 +11114,24 @@ impl App {
             10 => if cfg!(test) { ("当地", "天气") } else { ("实时", "天气") },
             11 => ("快捷", "翻译"),
             12 => ("剪贴", "板"),
-            13 if self.wireless_focus.is_some() && self.wireless_devices.len() > 1 => return None,
             13 => ("无线", "设备"),
             14 => ("屏幕", "亮度"),
-            BATTERY_PAGE => ("笔记本", "电池"),
+            BATTERY_PAGE => if !cfg!(test) && crate::auralsle_ai_status::config::get().merge_battery_and_wireless && self.battery_island_tab == 1 {
+                ("无线", "设备")
+            } else {
+                ("笔记本", "电池")
+            },
             _ => ("灵屿", "设置"),
         };
-        // [需求 1]：将所有展开岛左上角文字与下方显示内容左边缘严格对齐（x = 38.0 / 40.0，修复图一 `image_c62a3c.jpg`）
+        // [需求 1]：将所有展开岛左上角文字与下方显示内容左边缘严格对齐（x = 38.0 / 40.0，含通知岛与剪贴板一致）
         let title_x = if cfg!(test) {
             15.0
-        } else if page == 0 && self.glance_music_island_active() {
-            let cur_w = self.w.pos.clamp(380.0, 480.0);
-            (PW - cur_w) * 0.5 + 36.0
         } else if page == 9 {
             // 系统性能页下方三张硬件卡与进程卡左缘位于 37.0
             37.0
         } else if page == 10 {
             34.0
-        } else if matches!(page, 8 | 12 | 13 | 14) {
+        } else if matches!(page, 5 | 8 | 12 | 13 | 14) {
             38.0
         } else {
             40.0
@@ -10530,7 +11171,12 @@ impl App {
                 model::Dock::Bottom => c.to_local(c.painter.clip_rect().center_bottom()).y - (PH - 68.0),
                 _ => 68.0,
             };
-            let (left_cx, right_cx, arrow_y) = (21.0, 398.0, arrow_y);
+            let cur_w = PW;
+            let (left_cx, right_cx, arrow_y) = (
+                (PW - cur_w) * 0.5 + 21.0,
+                (PW + cur_w) * 0.5 - 21.0,
+                arrow_y,
+            );
             let l_rect = c.rect(left_cx - 15.0, arrow_y - 17.0, 30.0, 34.0);
             let r_rect = c.rect(right_cx - 15.0, arrow_y - 17.0, 30.0, 34.0);
             let l = c.hit(left_cx - 15.0, arrow_y - 17.0, 30.0, 34.0, "nav-l").on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -10551,13 +11197,28 @@ impl App {
             let (ptr_clicked, ptr_pos) = c.ui.ctx().input(|i| {
                 (i.pointer.primary_clicked(), i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()))
             });
-            let l_hit = l.clicked() || (c.live && ptr_clicked && ptr_pos.is_some_and(|pt| l_rect.contains(pt)));
-            let r_hit = r.clicked() || (c.live && ptr_clicked && ptr_pos.is_some_and(|pt| r_rect.contains(pt)));
+            let volume_blocked = self.page == 0
+                && self.music_volume_open
+                && ptr_pos.is_some_and(|pt| {
+                    let placed = self.music_volume_bounds();
+                    c.rect(placed.min.x, placed.min.y, placed.width(), placed.height()).contains(pt)
+                });
+            let l_hit = l.clicked() || (!volume_blocked && c.live && ptr_clicked && ptr_pos.is_some_and(|pt| l_rect.contains(pt)));
+            let r_hit = r.clicked() || (!volume_blocked && c.live && ptr_clicked && ptr_pos.is_some_and(|pt| r_rect.contains(pt)));
+            if l.hovered() || r.hovered() {
+                // 鼠标停在边缘切页箭头时给予防误触宽限，避免轻微滑出岛体导致瞬间收起
+                self.leave_since = None;
+                self.forced_open_until = self.forced_open_until.max(self.t + 0.55);
+            }
             if l_hit {
                 self.swipe_start_x = None;
+                self.leave_since = None;
+                self.forced_open_until = self.forced_open_until.max(self.t + 0.85);
                 self.navigate_page(false);
             } else if r_hit {
                 self.swipe_start_x = None;
+                self.leave_since = None;
+                self.forced_open_until = self.forced_open_until.max(self.t + 0.85);
                 self.navigate_page(true);
             }
         }
@@ -10828,29 +11489,50 @@ impl App {
         out
     }
 
-    /// 展开岛底部循环轮播页签栏：取消每个控件底色，当前页指示框固定居中，其余标签随切换依次滚动并无限循环。
-    fn draw_bottom_tab_bar(&mut self, c: &Card, pages: &[usize]) {
+    pub(crate) fn sync_bottom_tab_target(&mut self, pages: &[usize]) -> Option<usize> {
         if pages.is_empty() {
-            return;
+            return None;
         }
         let len = pages.len();
-        let active_idx = pages.iter().position(|&p| p == self.page).unwrap_or(0);
-        if let Some(last_p) = self.bottom_tab_last_page {
-            if last_p != self.page {
-                if let Some(last_idx) = pages.iter().position(|&p| p == last_p) {
-                    let delta = Self::circular_slot_delta(last_idx, active_idx, len, self.page_dir);
-                    self.bottom_tab_target += delta;
-                } else {
-                    self.bottom_tab_target = active_idx as f32;
-                    self.bottom_tab_vis = active_idx as f32;
-                }
-                self.bottom_tab_last_page = Some(self.page);
+        let active_idx = match pages.iter().position(|&p| p == self.page) {
+            Some(i) => i,
+            None => {
+                self.page = pages[0];
+                self.page_from = pages[0];
+                self.dots_target();
+                0
             }
-        } else {
+        };
+        let cur_slot = self.bottom_tab_target.round() as isize;
+        let cur_idx = cur_slot.rem_euclid(len as isize) as usize;
+        if self.bottom_tab_last_page.is_none() {
             self.bottom_tab_target = active_idx as f32;
             self.bottom_tab_vis = active_idx as f32;
             self.bottom_tab_last_page = Some(self.page);
+        } else if self.bottom_tab_last_page == Some(self.page) {
+            if cur_idx != active_idx {
+                self.bottom_tab_target = active_idx as f32;
+                self.bottom_tab_vis = active_idx as f32;
+            }
+        } else {
+            if pages.get(cur_idx).copied() == self.bottom_tab_last_page {
+                let delta = Self::circular_slot_delta(cur_idx, active_idx, len, self.page_dir);
+                self.bottom_tab_target = cur_slot as f32 + delta;
+            } else {
+                self.bottom_tab_target = active_idx as f32;
+                self.bottom_tab_vis = active_idx as f32;
+            }
+            self.bottom_tab_last_page = Some(self.page);
         }
+        Some(active_idx)
+    }
+
+    /// 展开岛底部循环轮播页签栏：取消每个控件底色，当前页指示框固定居中，其余标签随切换依次滚动并无限循环。
+    fn draw_bottom_tab_bar(&mut self, c: &Card, pages: &[usize]) {
+        if self.sync_bottom_tab_target(pages).is_none() {
+            return;
+        }
+        let len = pages.len();
 
         let cur_w = self.w.pos.max(PW);
         let strip_w = (cur_w - 40.0).min(380.0).max(240.0);
@@ -11007,9 +11689,11 @@ impl App {
 
         if let Some((slot, target_page, rel)) = clicked {
             let dir = if rel >= 0.0 { 1.0 } else { -1.0 };
-            self.bottom_tab_target = slot as f32;
-            self.bottom_tab_last_page = Some(target_page);
             self.navigate_to_page_in(target_page, pages);
+            if self.page == target_page {
+                self.bottom_tab_target = slot as f32;
+            }
+            self.bottom_tab_last_page = Some(self.page);
             self.page_dir = dir;
         }
     }
@@ -11048,7 +11732,7 @@ impl App {
             let paper_col = Color32::from_rgb(pr, pg, pb);
             let ink_col = Color32::from_rgb(ir, ig, ib);
             let is_light = (0.299 * f32::from(pr) + 0.587 * f32::from(pg) + 0.114 * f32::from(pb)) >= 140.0;
-            if skin.base == model::Skin::Fluid {
+            if skin.base == model::Skin::Fluid && !skin.opaque_paper {
                 return TopDrawerStyle::dark(
                     Color32::from_rgba_unmultiplied(14, 16, 22, 32),
                     Color32::from_white_alpha(14),
@@ -11132,57 +11816,6 @@ impl App {
                 None,
                 Color32::from_black_alpha(16),
             ),
-            model::Skin::Lumen => {
-                let (r, g, b) = glass::GROUND_DARK;
-                TopDrawerStyle::dark(
-                    Color32::from_rgba_unmultiplied(r, g, b, 96),
-                    Color32::TRANSPARENT,
-                    None,
-                    Color32::from_black_alpha(24),
-                )
-            }
-            model::Skin::Acrylic => {
-                let (r, g, b) = glass::GROUND_DARK;
-                TopDrawerStyle::dark(
-                    Color32::from_rgba_unmultiplied(r, g, b, 118),
-                    Color32::TRANSPARENT,
-                    None,
-                    Color32::from_black_alpha(24),
-                )
-            }
-            model::Skin::Classic => {
-                let win_pal = (!cfg!(test))
-                    .then(crate::auralsle_ai_status::plugins::active_win_palette)
-                    .flatten();
-                if let Some(wp) = win_pal {
-                    let [pr, pg, pb] = wp.paper;
-                    let [ir, ig, ib] = wp.ink;
-                    let luma = 0.299 * f32::from(pr) + 0.587 * f32::from(pg) + 0.114 * f32::from(pb);
-                    let paper_col = Color32::from_rgb(pr, pg, pb);
-                    let ink_col = Color32::from_rgb(ir, ig, ib);
-                    if luma >= 140.0 {
-                        let mut s = TopDrawerStyle::light(
-                            Color32::from_rgba_unmultiplied(pr, pg, pb, 204),
-                            Color32::from_black_alpha(18),
-                            None,
-                            Color32::from_black_alpha(20),
-                        );
-                        s.text_idle = paint::mix(ink_col, paper_col, 0.28);
-                        s.text_hover = paint::mix(ink_col, paper_col, 0.10);
-                        s.text_active = ink_col;
-                        return s;
-                    }
-                }
-                let win_fill = (!cfg!(test))
-                    .then(|| crate::auralsle_ai_status::plugins::active_win_fill(204))
-                    .flatten();
-                TopDrawerStyle::dark(
-                    win_fill.unwrap_or(Color32::from_rgba_unmultiplied(18, 20, 26, 204)),
-                    Color32::from_white_alpha(16),
-                    None,
-                    Color32::from_black_alpha(64),
-                )
-            }
         }
     }
 
@@ -11450,9 +12083,9 @@ impl App {
             }
             return;
         }
-        let c_body = if cfg!(test) || matches!(page, 9 | 13 | BATTERY_PAGE) || (page == 0 && crate::auralsle_ai_status::config::get().music_ui_style == 6) {
+        let c_body = if cfg!(test) || matches!(page, 0 | 9 | 13 | BATTERY_PAGE) {
             c.clone()
-        } else if matches!(page, 0 | 1 | 2) {
+        } else if matches!(page, 1 | 2) {
             c.shifted(0.0, 14.0)
         } else {
             c.shifted(0.0, 22.0)
@@ -11498,15 +12131,60 @@ impl App {
                     }
                 }
             },
-            11 => crate::auralsle_ai_status::plugins::draw_translate_island_page(c),
+            11 => crate::translation::draw_island_page(c),
             12 => self.page_clipboard_standalone(c, env, cmds),
             13 => self.page_wireless(c, env),
             14 => self.page_brightness_island(c, env),
-            BATTERY_PAGE => crate::notebook_battery::draw_island_page(
-                c,
-                env,
-                &crate::auralsle_ai_status::config::get(),
-            ),
+            BATTERY_PAGE => {
+                let bcfg = crate::auralsle_ai_status::config::get();
+                if !cfg!(test) && bcfg.merge_battery_and_wireless {
+                    let sw_w = 176.0f32;
+                    let sw_h = 21.0f32;
+                    let sw_x = (PW - sw_w) * 0.5;
+                    let sw_y = 33.0f32;
+                    c.fill(sw_x, sw_y, sw_w, sw_h, 10.5, Color32::from_white_alpha(14));
+                    c.stroke(sw_x, sw_y, sw_w, sw_h, 10.5, 0.8, Color32::from_white_alpha(24));
+                    let dev_cnt = self.wireless_devices.iter().filter(|d| d.connected).count();
+                    let tab1_label = if dev_cnt > 0 {
+                        format!("无线设备 · {dev_cnt}")
+                    } else {
+                        "无线设备".to_owned()
+                    };
+                    let half = sw_w * 0.5;
+                    for (idx, lbl) in [(0u8, "笔记本电池".to_owned()), (1u8, tab1_label)] {
+                        let tx = sw_x + idx as f32 * half;
+                        let active = self.battery_island_tab == idx;
+                        let hit = c
+                            .hit(tx, sw_y, half, sw_h, ("battery-merge-tab", idx))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if active {
+                            c.fill(tx + 2.0, sw_y + 2.0, half - 4.0, sw_h - 4.0, 8.5, Color32::from_white_alpha(34));
+                            c.stroke(tx + 2.0, sw_y + 2.0, half - 4.0, sw_h - 4.0, 8.5, 0.7, Color32::from_white_alpha(48));
+                        } else if hit.hovered() {
+                            c.fill(tx + 2.0, sw_y + 2.0, half - 4.0, sw_h - 4.0, 8.5, Color32::from_white_alpha(16));
+                        }
+                        c.centered_text(
+                            tx + half * 0.5,
+                            sw_y + sw_h * 0.5,
+                            &lbl,
+                            9.6,
+                            if active { W::Semibold } else { W::Regular },
+                            if active { theme::WHITE } else { theme::DIM },
+                            H::Center,
+                        );
+                        if hit.clicked() {
+                            self.battery_island_tab = idx;
+                        }
+                    }
+                    if self.battery_island_tab == 1 {
+                        self.page_wireless(&c.shifted(0.0, 22.0), env);
+                    } else {
+                        crate::notebook_battery::draw_island_page(&c.shifted(0.0, 22.0), env, &bcfg);
+                    }
+                } else {
+                    crate::notebook_battery::draw_island_page(c, env, &bcfg);
+                }
+            }
             CALENDAR_PAGE => self.page_calendar(c,env),
             _ => self.page_settings(c),
         }
@@ -12053,20 +12731,11 @@ impl App {
                 Some(self.glass_rim()),
                 theme::WHITE,
             ),
-            model::Skin::Lumen | model::Skin::Acrylic => {
-                let (r, g, b) = glass::GROUND_DARK;
-                (
-                    Color32::from_rgba_unmultiplied(r, g, b, 214),
-                    None,
-                    theme::WHITE,
-                )
-            }
             model::Skin::GlassDark | model::Skin::Fluid => (
                 Color32::from_rgba_unmultiplied(34, 37, 46, 214),
                 Some(self.glass_rim()),
                 theme::WHITE,
             ),
-            model::Skin::Classic => (Color32::from_rgb(44, 44, 48), None, theme::WHITE),
         };
         tc.fill(toast_x, y, w, 22.0, 11.0, toast_bg);
         if let Some(rim) = toast_rim {
@@ -12330,9 +12999,9 @@ impl App {
             self.music_volume_ui=m.volume;
         }
         if m.playing {
-            let (_, pos, anchor_t, _) = &self.media_anchor;
+            let (_, pos, _, _) = &self.media_anchor;
             np.position = if let Some(sampled)=m.sampled_at {m.position+sampled.elapsed().as_secs_f64()}
-                else {*pos + (env.t - *anchor_t).max(0.0)};
+                else {*pos};
             if m.duration>0.0 {np.position=np.position.min(m.duration);}
         }
         // 网易云的 song_id 只来自本机日志，SMTC 那一路没有；None 与 Some 之间来回不是换歌，不能每次都清空歌词重查。
@@ -13078,10 +13747,6 @@ mod pill_orb_geometry_tests {
         let gl_style = app.top_drawer_style();
         assert_ne!(gl_style.text_active, lg_style.text_active);
 
-        app.settings.skin = Skin::Classic;
-        let cl_style = app.top_drawer_style();
-        assert!(cl_style.panel_bg.a() >= 200);
-
         app.open = true;
         app.top_tab_drawer_open = true;
         app.open_t.pos = 1.0;
@@ -13100,6 +13765,79 @@ mod pill_orb_geometry_tests {
         }
         assert!(!app.open, "鼠标离开岛体后展开状态应自动缩回");
         assert!(!app.top_tab_drawer_open, "主岛自动缩回后顶栏抽屉标志应同步重置");
+    }
+
+    #[cfg(feature = "sdk-js")]
+    #[test]
+    fn classic_skin_pack_honors_opaque_paper_in_top_drawer_style() {
+        use super::{App, Options};
+        use crate::model::Skin;
+        let ctx = eframe::egui::Context::default();
+        let mut app = App::new(&ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
+        app.settings.skin = Skin::Fluid;
+
+        let temp_dir = std::env::temp_dir().join(format!("auralsle-classic-skin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let pack_dir = temp_dir.join("pack");
+        let store_dir = temp_dir.join("store");
+        std::fs::create_dir_all(&pack_dir).unwrap();
+        std::fs::create_dir_all(&store_dir).unwrap();
+        let example_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("spike/examples/celadon-skin");
+        std::fs::copy(example_dir.join("cover.png"), pack_dir.join("cover.png")).unwrap();
+        std::fs::write(
+            pack_dir.join("plugin.json"),
+            r#"{
+  "id": "test.classic-paper",
+  "name": "浅纸经典",
+  "author": "测试",
+  "version": "1.0.0",
+  "api": 1,
+  "runtime": "assets",
+  "entry": "theme.json",
+  "cover": "cover.png",
+  "owner": "appearance",
+  "capabilities": ["appearance.skin"],
+  "dataVersion": 1,
+  "permissions": {},
+  "settings": []
+}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            pack_dir.join("theme.json"),
+            r##"{
+  "base": "classic",
+  "colors": {
+    "paper": "#F7F3EB",
+    "ink": "#201E1A",
+    "accent": "#4A78B8"
+  }
+}"##,
+        )
+        .unwrap();
+        let mut plugins = crate::sdk_spike::LocalPlugins::open(store_dir);
+        plugins.install(&pack_dir.join("plugin.json")).unwrap();
+        plugins.enable("test.classic-paper", true).unwrap();
+        plugins.select_skin_asset(Some("test.classic-paper")).unwrap();
+        app.plugins = plugins;
+
+        let active = app.plugins.active_skin().expect("active classic skin");
+        assert_eq!(active.base, Skin::Fluid);
+        assert!(active.opaque_paper);
+
+        let style = app.top_drawer_style();
+        assert!(
+            style.panel_bg.r() > 200 && style.panel_bg.g() > 200 && style.panel_bg.a() >= 180,
+            "SkinBase::Classic opaque_paper light skin must use light drawer bg, got {:?}",
+            style.panel_bg
+        );
+        assert!(
+            style.text_active.r() < 100 && style.text_active.g() < 100,
+            "SkinBase::Classic opaque_paper light skin must use dark ink, got {:?}",
+            style.text_active
+        );
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
     #[test]

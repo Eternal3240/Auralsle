@@ -3,7 +3,10 @@ use crate::auralsle_ai_status::config::Config;
 use crate::paint::{self, alpha, Card, H};
 use crate::theme::W;
 use eframe::egui::{self, Color32, Stroke};
+use chrono::TimeZone;
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 pub(crate) const ACCENT: Color32 = Color32::from_rgb(0x8f, 0xd9, 0xa8);
@@ -745,7 +748,7 @@ fn estimate_minutes(snap: &BatterySnapshot, rate_mw: Option<i32>) -> Option<u32>
     None
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BatteryHistoryPoint {
     pub ts_ms: u64,
     pub unix_ms: i64,
@@ -755,11 +758,20 @@ pub struct BatteryHistoryPoint {
     pub power_mw: Option<i32>,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct BatteryHistoryFile {
+    #[serde(default)]
+    cleared_at_unix_ms: i64,
+    #[serde(default)]
+    points: Vec<BatteryHistoryPoint>,
+}
+
 #[derive(Clone, Debug)]
 pub struct BatteryHistory {
     pub points: Vec<BatteryHistoryPoint>,
     pub interval_ms: u64,
     pub session_start_ms: Option<u64>,
+    pub cleared_at_unix_ms: i64,
 }
 
 impl Default for BatteryHistory {
@@ -768,8 +780,74 @@ impl Default for BatteryHistory {
             points: Vec::new(),
             interval_ms: BASE_HISTORY_INTERVAL_MS,
             session_start_ms: None,
+            cleared_at_unix_ms: 0,
         }
     }
+}
+
+fn history_file_path(config_dir: &Path) -> PathBuf {
+    config_dir.join("battery-history.json")
+}
+
+/// 解析 `diagnostics/battery.log` / `battery.previous.log` 历史行，恢复最近 24 小时电量采样点。
+pub fn parse_battery_log_lines(
+    raw: &str,
+    cutoff_unix_ms: i64,
+    now_unix_ms: i64,
+) -> Vec<BatteryHistoryPoint> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.len() < 20 {
+            continue;
+        }
+        let Some((ts_str, rest)) = line.as_bytes().get(..19).and_then(|_| {
+            line.is_char_boundary(19).then(|| (&line[..19], &line[19..]))
+        }) else {
+            continue;
+        };
+        let Ok(naive) = chrono::NaiveDateTime::parse_from_str(ts_str, "%Y-%m-%d %H:%M:%S") else {
+            continue;
+        };
+        let Some(unix_ms) = chrono::Local
+            .from_local_datetime(&naive)
+            .earliest()
+            .or_else(|| chrono::Local.from_local_datetime(&naive).latest())
+            .map(|dt| dt.timestamp_millis())
+        else {
+            continue;
+        };
+        if unix_ms < cutoff_unix_ms || unix_ms > now_unix_ms.saturating_add(60_000) {
+            continue;
+        }
+        let Some(pct) = rest
+            .split("pct=Some(")
+            .nth(1)
+            .and_then(|s| s.split(')').next())
+            .and_then(|s| s.parse::<u8>().ok())
+        else {
+            continue;
+        };
+        if rest.contains("status=NotPresent") {
+            continue;
+        }
+        let charging = rest.contains("status=Charging");
+        let plugged_in = charging || rest.contains("status=Idle") || rest.contains("supply=电源直供");
+        let power_mw = rest
+            .split("final_mw=Some(")
+            .nth(1)
+            .and_then(|s| s.split(')').next())
+            .and_then(|s| s.parse::<i32>().ok());
+        out.push(BatteryHistoryPoint {
+            ts_ms: unix_ms.max(0) as u64,
+            unix_ms,
+            percentage: pct.min(100),
+            charging,
+            plugged_in,
+            power_mw,
+        });
+    }
+    out
 }
 
 impl BatteryHistory {
@@ -777,6 +855,72 @@ impl BatteryHistory {
         self.points.clear();
         self.interval_ms = BASE_HISTORY_INTERVAL_MS;
         self.session_start_ms = None;
+    }
+
+    pub fn load_from_disk_and_logs(config_dir: &Path, now_unix_ms: i64) -> Self {
+        let mut hist = Self::default();
+        let file_path = history_file_path(config_dir);
+        let file_data = std::fs::read_to_string(&file_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<BatteryHistoryFile>(&raw).ok());
+        let mut merged = Vec::new();
+        if let Some(data) = file_data {
+            hist.cleared_at_unix_ms = data.cleared_at_unix_ms;
+            merged.extend(data.points);
+        }
+        let window_ms = (BATTERY_HISTORY_HOURS as i64) * 3_600_000;
+        let cutoff = (now_unix_ms - window_ms).max(hist.cleared_at_unix_ms);
+
+        let diag_dir = config_dir.join("diagnostics");
+        for name in ["battery.previous.log", "battery.log"] {
+            if let Ok(raw) = std::fs::read_to_string(diag_dir.join(name)) {
+                merged.extend(parse_battery_log_lines(&raw, cutoff, now_unix_ms));
+            }
+        }
+
+        merged.retain(|p| p.unix_ms >= cutoff && p.unix_ms <= now_unix_ms.saturating_add(60_000));
+        merged.sort_by_key(|p| p.unix_ms);
+
+        let mut deduped: Vec<BatteryHistoryPoint> = Vec::with_capacity(merged.len());
+        for pt in merged {
+            if let Some(last) = deduped.last_mut() {
+                let state_same = last.charging == pt.charging
+                    && last.plugged_in == pt.plugged_in
+                    && last.percentage == pt.percentage;
+                if state_same && pt.unix_ms.saturating_sub(last.unix_ms) < 45_000 {
+                    // 优先保留带更精细功率或更新的记录
+                    if last.power_mw.is_none() && pt.power_mw.is_some() {
+                        *last = pt;
+                    }
+                    continue;
+                }
+            }
+            deduped.push(pt);
+        }
+
+        while deduped.len() > MAX_HISTORY_POINTS {
+            hist.interval_ms = hist.interval_ms.saturating_mul(2);
+            let last_idx = deduped.len().saturating_sub(1);
+            let mut thinned = Vec::with_capacity(deduped.len() / 2 + 2);
+            for (idx, pt) in deduped.iter().copied().enumerate() {
+                if idx == 0 || idx == last_idx || idx % 2 == 0 {
+                    thinned.push(pt);
+                }
+            }
+            deduped = thinned;
+        }
+        hist.points = deduped;
+        hist
+    }
+
+    pub fn save_to_disk(&self, config_dir: &Path) {
+        let payload = BatteryHistoryFile {
+            cleared_at_unix_ms: self.cleared_at_unix_ms,
+            points: self.points.clone(),
+        };
+        if let Ok(json) = serde_json::to_string(&payload) {
+            let _ = crate::model::atomic_write(&history_file_path(config_dir), json.as_bytes());
+        }
     }
 
     pub fn push(&mut self, ts_ms: u64, unix_ms: i64, snap: &BatterySnapshot, rate_mw: Option<i32>) {
@@ -792,7 +936,14 @@ impl BatteryHistory {
             self.session_start_ms = Some(ts_ms);
         }
         let window_ms = BATTERY_HISTORY_HOURS * 3_600_000;
-        if let Some(&first_ts) = self.points.first().map(|p| &p.ts_ms) {
+        let use_unix = unix_ms > 86_400_000
+            && self.points.last().is_none_or(|p| p.unix_ms > 86_400_000);
+        if use_unix {
+            let cutoff = (unix_ms - window_ms as i64).max(self.cleared_at_unix_ms);
+            if self.points.first().is_some_and(|p| p.unix_ms < cutoff) {
+                self.points.retain(|p| p.unix_ms >= cutoff);
+            }
+        } else if let Some(&first_ts) = self.points.first().map(|p| &p.ts_ms) {
             if ts_ms.saturating_sub(first_ts) > window_ms {
                 let cutoff = ts_ms.saturating_sub(window_ms);
                 self.points.retain(|p| p.ts_ms >= cutoff);
@@ -803,7 +954,12 @@ impl BatteryHistory {
             .last()
             .is_some_and(|p| p.charging != charging || p.plugged_in != plugged_in || p.percentage != pct);
         if let Some(last) = self.points.last() {
-            if !state_changed && ts_ms.saturating_sub(last.ts_ms) < self.interval_ms {
+            let elapsed = if use_unix {
+                unix_ms.saturating_sub(last.unix_ms).max(0) as u64
+            } else {
+                ts_ms.saturating_sub(last.ts_ms)
+            };
+            if !state_changed && elapsed < self.interval_ms {
                 return;
             }
         }
@@ -844,6 +1000,28 @@ impl BatteryHistory {
         let right = self.points[idx];
         let mid = left.ts_ms + (right.ts_ms.saturating_sub(left.ts_ms)) / 2;
         if target_ts_ms <= mid {
+            Some(left)
+        } else {
+            Some(right)
+        }
+    }
+
+    pub fn nearest_sample_unix(&self, target_unix_ms: i64) -> Option<BatteryHistoryPoint> {
+        let len = self.points.len();
+        if len == 0 {
+            return None;
+        }
+        let idx = self.points.partition_point(|p| p.unix_ms < target_unix_ms);
+        if idx == 0 {
+            return Some(self.points[0]);
+        }
+        if idx >= len {
+            return Some(self.points[len - 1]);
+        }
+        let left = self.points[idx - 1];
+        let right = self.points[idx];
+        let mid = left.unix_ms + (right.unix_ms.saturating_sub(left.unix_ms)) / 2;
+        if target_unix_ms <= mid {
             Some(left)
         } else {
             Some(right)
@@ -952,6 +1130,10 @@ struct Runtime {
     last_log_sig: Option<(BatteryStatus, BatteryCellType, u8, bool, bool, bool, bool, bool, bool)>,
     #[cfg(not(test))]
     last_log_ms: u64,
+    #[cfg(not(test))]
+    last_history_save_ms: u64,
+    #[cfg(not(test))]
+    last_saved_history_len: usize,
     state: BatteryState,
 }
 
@@ -962,6 +1144,13 @@ static POLLER_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 
 fn runtime() -> &'static Mutex<Runtime> {
     RUNTIME.get_or_init(|| {
+        #[cfg(not(test))]
+        let history = BatteryHistory::load_from_disk_and_logs(
+            &crate::model::config_dir(),
+            chrono::Local::now().timestamp_millis(),
+        );
+        #[cfg(test)]
+        let history = BatteryHistory::default();
         Mutex::new(Runtime {
             start: std::time::Instant::now(),
             samples: BatteryEnergySamples::default(),
@@ -973,7 +1162,14 @@ fn runtime() -> &'static Mutex<Runtime> {
             last_log_sig: None,
             #[cfg(not(test))]
             last_log_ms: 0,
-            state: BatteryState::default(),
+            #[cfg(not(test))]
+            last_history_save_ms: 0,
+            #[cfg(not(test))]
+            last_saved_history_len: history.points.len(),
+            state: BatteryState {
+                history,
+                ..BatteryState::default()
+            },
         })
     })
 }
@@ -1109,6 +1305,18 @@ impl Runtime {
         if cfg.notebook_battery_history_enabled {
             let unix_ms = chrono::Local::now().timestamp_millis();
             self.state.history.push(now_ms, unix_ms, &snap, estimate.rate_mw);
+            #[cfg(not(test))]
+            {
+                let len = self.state.history.points.len();
+                let save_due = self.last_history_save_ms == 0
+                    || now_ms.saturating_sub(self.last_history_save_ms) >= 60_000
+                    || len < self.last_saved_history_len;
+                if save_due && len > 0 {
+                    self.state.history.save_to_disk(&crate::model::config_dir());
+                    self.last_history_save_ms = now_ms;
+                    self.last_saved_history_len = len;
+                }
+            }
         }
         let _ = should_hide_readout(
             &snap,
@@ -1252,6 +1460,12 @@ pub fn tick_and_snapshot_interval(cfg: &Config, poll_interval_ms: u64) -> Batter
 pub fn clear_history() {
     if let Ok(mut rt) = runtime().lock() {
         rt.state.history.clear();
+        rt.state.history.cleared_at_unix_ms = chrono::Local::now().timestamp_millis();
+        #[cfg(not(test))]
+        {
+            rt.state.history.save_to_disk(&crate::model::config_dir());
+            rt.last_saved_history_len = 0;
+        }
     }
 }
 
@@ -1653,7 +1867,15 @@ pub fn draw_island_page(c: &Card, env: &crate::app::Env, cfg: &Config) {
     }
 
     let pts = &st.history.points;
-    if pts.is_empty() {
+    let window_ms: i64 = (BATTERY_HISTORY_HOURS as i64) * 3_600_000;
+    let now_unix = chrono::Local::now().timestamp_millis();
+    let t_end = now_unix.max(pts.last().map(|p| p.unix_ms).unwrap_or(now_unix));
+    let t_start = t_end - window_ms;
+    let visible: Vec<&BatteryHistoryPoint> = pts
+        .iter()
+        .filter(|p| p.unix_ms >= t_start && p.unix_ms <= t_end)
+        .collect();
+    if visible.is_empty() {
         c.text(CX_MID, 214.0, "正在记录电量变化…", 8.8, W::Regular, muted, H::Center);
         return;
     }
@@ -1670,82 +1892,110 @@ pub fn draw_island_page(c: &Card, env: &crate::app::Env, cfg: &Config) {
         c.text(gx - 5.0, yy + 2.5, lbl, 6.8, W::Regular, Color32::from_gray(138), H::Right);
     }
 
-    let t_min = pts.first().map(|p| p.ts_ms).unwrap_or(0);
-    let t_max = pts.last().map(|p| p.ts_ms).unwrap_or(t_min + 1).max(t_min + 1);
-    let t_span = (t_max - t_min) as f32;
-    let screen_pts: Vec<(f32, f32)> = pts
-        .iter()
-        .map(|pt| {
-            let u = if pts.len() == 1 {
-                0.5
-            } else {
-                ((pt.ts_ms.saturating_sub(t_min)) as f32 / t_span).clamp(0.0, 1.0)
-            };
-            let y = gy + gh * (1.0 - (pt.percentage as f32 / 100.0).clamp(0.0, 1.0));
-            (gx + u * gw, y)
-        })
-        .collect();
+    let x_for_unix = |unix_ms: i64| -> f32 {
+        let u = ((unix_ms - t_start) as f64 / window_ms as f64).clamp(0.0, 1.0) as f32;
+        gx + u * gw
+    };
+    let y_for_pct = |pct: u8| -> f32 {
+        gy + gh * (1.0 - (pct as f32 / 100.0).clamp(0.0, 1.0))
+    };
 
-    if screen_pts.len() >= 2 {
-        let base_y = gy + gh;
-        for pair in screen_pts.windows(2) {
-            let (x0, y0) = pair[0];
-            let (x1, y1) = pair[1];
-            if x1 > x0 + 0.1 {
-                c.poly(&[(x0, y0), (x1, y1), (x1, base_y), (x0, base_y)], alpha(ACCENT, 0.14));
+    const MAX_CONTIGUOUS_GAP_MS: i64 = 30 * 60_000;
+    let mut segments: Vec<Vec<(f32, f32)>> = Vec::new();
+    let mut prev_unix: Option<i64> = None;
+    for pt in &visible {
+        if prev_unix.is_some_and(|pu| pt.unix_ms.saturating_sub(pu) > MAX_CONTIGUOUS_GAP_MS) {
+            if !segments.last().is_some_and(Vec::is_empty) {
+                segments.push(Vec::new());
             }
         }
-        c.path(&screen_pts, 2.0, ACCENT);
-        if let Some(&(lx, ly)) = screen_pts.last() {
-            c.circle(lx, ly, 4.8, alpha(ACCENT, 0.25));
-            c.circle(lx, ly, 3.0, ACCENT);
+        if segments.is_empty() {
+            segments.push(Vec::new());
         }
-    } else if let Some(&(sx, sy)) = screen_pts.first() {
-        c.fill(gx, sy - 0.6, gw, 1.2, 0.0, alpha(ACCENT, 0.42));
-        c.circle(sx, sy, 4.8, alpha(ACCENT, 0.25));
-        c.circle(sx, sy, 3.0, ACCENT);
+        segments.last_mut().unwrap().push((x_for_unix(pt.unix_ms), y_for_pct(pt.percentage)));
+        prev_unix = Some(pt.unix_ms);
     }
 
-    // X 轴时间标签
+    let base_y = gy + gh;
+    for seg in &segments {
+        if seg.len() >= 2 {
+            // 抽稀过密采样点并拼合为单块连续多边形，彻底消除相邻梯形抗锯齿拼接产生的竖向线条感
+            let mut smooth: Vec<(f32, f32)> = Vec::with_capacity(seg.len());
+            for &(px, py) in seg {
+                if let Some(&(lx, ly)) = smooth.last() {
+                    if (px - lx).abs() < 1.8 && (py - ly).abs() < 0.8 {
+                        continue;
+                    }
+                }
+                smooth.push((px, py));
+            }
+            if let Some(&last_pt) = seg.last() {
+                if smooth.last().copied() != Some(last_pt) {
+                    smooth.push(last_pt);
+                }
+            }
+            if smooth.len() >= 2 {
+                let mut area: Vec<(f32, f32)> = Vec::with_capacity(smooth.len() + 2);
+                area.extend_from_slice(&smooth);
+                area.push((smooth.last().unwrap().0, base_y));
+                area.push((smooth.first().unwrap().0, base_y));
+                c.poly(&area, alpha(ACCENT, 0.13));
+                c.path(&smooth, 1.9, ACCENT);
+            }
+        } else if let Some(&(sx, sy)) = seg.first() {
+            c.circle(sx, sy, 2.2, ACCENT);
+        }
+    }
+    if let Some(&(lx, ly)) = segments.last().and_then(|seg| seg.last()) {
+        c.circle(lx, ly, 4.8, alpha(ACCENT, 0.25));
+        c.circle(lx, ly, 3.0, ACCENT);
+    }
+
+    // X 轴固定 24 小时时间刻度
     let fmt_hhmm = |unix_ms: i64| -> String {
         chrono::DateTime::from_timestamp_millis(unix_ms)
             .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
             .unwrap_or_else(|| "--:--".to_owned())
     };
-    if let Some(first_pt) = pts.first() {
-        c.text(gx, 247.5, &fmt_hhmm(first_pt.unix_ms), 6.9, W::Regular, Color32::from_gray(140), H::Left);
-    }
-    if pts.len() >= 3 {
-        let mid_pt = pts[pts.len() / 2];
-        c.text(gx + gw * 0.5, 247.5, &fmt_hhmm(mid_pt.unix_ms), 6.9, W::Regular, Color32::from_gray(140), H::Center);
-    }
+    c.text(gx, 247.5, &fmt_hhmm(t_start), 6.9, W::Regular, Color32::from_gray(140), H::Left);
+    c.text(gx + gw * 0.5, 247.5, &fmt_hhmm(t_end - 12 * 3_600_000), 6.9, W::Regular, Color32::from_gray(140), H::Center);
     c.text(gx + gw, 247.5, "现在", 6.9, W::Regular, Color32::from_gray(140), H::Right);
 
+    let today_date = chrono::Local::now().date_naive();
     let mut hovered_text: Option<String> = None;
     if c.live {
         if let Some(local_ptr) = c.ui.ctx().input(|i| i.pointer.hover_pos()).map(|p| p - c.origin) {
             if local_ptr.x >= gx && local_ptr.x <= gx + gw && local_ptr.y >= gy - 4.0 && local_ptr.y <= gy + gh + 8.0 {
                 let u = ((local_ptr.x - gx) / gw).clamp(0.0, 1.0);
-                let target_ms = t_min + (t_span * u) as u64;
-                if let Some(sample) = st.history.nearest_sample(target_ms) {
-                    let hx = if pts.len() == 1 {
-                        gx + gw * 0.5
-                    } else {
-                        gx + ((sample.ts_ms.saturating_sub(t_min)) as f32 / t_span).clamp(0.0, 1.0) * gw
-                    };
-                    let hy = gy + gh * (1.0 - (sample.percentage as f32 / 100.0).clamp(0.0, 1.0));
-                    c.fill(hx - 0.5, gy, 1.0, gh, 0.0, Color32::from_white_alpha(95));
-                    c.circle(hx, hy, 3.4, Color32::WHITE);
-                    let t_label = fmt_hhmm(sample.unix_ms);
-                    let state_lbl = if sample.charging { "充电" } else { "放电" };
-                    let pw_part = sample
-                        .power_mw
-                        .map(|mw| {
-                            let w = mw as f32 / 1000.0;
-                            if mw > 0 { format!(" · +{w:.1}W") } else { format!(" · {w:.1}W") }
-                        })
-                        .unwrap_or_default();
-                    hovered_text = Some(format!("{t_label} · {}% · {state_lbl}{pw_part}", sample.percentage));
+                let target_unix = t_start + (window_ms as f64 * u as f64) as i64;
+                if let Some(sample) = st.history.nearest_sample_unix(target_unix) {
+                    if sample.unix_ms >= t_start && sample.unix_ms <= t_end {
+                        let hx = x_for_unix(sample.unix_ms);
+                        if (hx - local_ptr.x).abs() <= 18.0 {
+                            let hy = y_for_pct(sample.percentage);
+                            c.fill(hx - 0.5, gy, 1.0, gh, 0.0, Color32::from_white_alpha(95));
+                            c.circle(hx, hy, 3.4, Color32::WHITE);
+                            let t_label = chrono::DateTime::from_timestamp_millis(sample.unix_ms)
+                                .map(|dt| {
+                                    let local = dt.with_timezone(&chrono::Local);
+                                    if local.date_naive() == today_date {
+                                        local.format("%H:%M").to_string()
+                                    } else {
+                                        local.format("%m-%d %H:%M").to_string()
+                                    }
+                                })
+                                .unwrap_or_else(|| "--:--".to_owned());
+                            let state_lbl = if sample.charging { "充电" } else { "放电" };
+                            let pw_part = sample
+                                .power_mw
+                                .map(|mw| {
+                                    let w = mw as f32 / 1000.0;
+                                    if mw > 0 { format!(" · +{w:.1}W") } else { format!(" · {w:.1}W") }
+                                })
+                                .unwrap_or_default();
+                            hovered_text = Some(format!("{t_label} · {}% · {state_lbl}{pw_part}", sample.percentage));
+                        }
+                    }
                 }
             }
         }
@@ -1753,13 +2003,7 @@ pub fn draw_island_page(c: &Card, env: &crate::app::Env, cfg: &Config) {
     if let Some(ht) = hovered_text {
         c.text(371.0, 174.5, &ht, 7.8, W::Semibold, ACCENT, H::Right);
     } else {
-        let span_mins = ((t_max - t_min) / 60_000).max(1);
-        let span_lbl = if span_mins >= 60 {
-            format!("近 {} 小时 · {} 点", span_mins / 60, pts.len())
-        } else {
-            format!("近 {} 分钟 · {} 点", span_mins, pts.len())
-        };
-        c.text(371.0, 174.5, &span_lbl, 7.5, W::Regular, muted, H::Right);
+        c.text(371.0, 174.5, &format!("24 小时 · {} 点", visible.len()), 7.5, W::Regular, muted, H::Right);
     }
 }
 
@@ -3311,5 +3555,62 @@ mod tests {
             trickle_hold: false,
         };
         assert_eq!(ac_input_power_mw(&dis, &est_dis), None);
+    }
+
+    #[test]
+    fn battery_history_parses_logs_merges_persisted_and_respects_clear_watermark() {
+        let now_dt = chrono::NaiveDate::from_ymd_opt(2026, 12, 14)
+            .unwrap()
+            .and_hms_opt(11, 30, 0)
+            .unwrap();
+        let now_ms = chrono::Local
+            .from_local_datetime(&now_dt)
+            .earliest()
+            .unwrap()
+            .timestamp_millis();
+        let cutoff = now_ms - 24 * 3_600_000;
+
+        let raw = "\
+2026-12-13 10:00:00 status=Discharging cell=DualCellSeries4S pct=Some(90)% final_mw=Some(-18000) eta=Some(100)m
+2026-12-13 18:00:00 status=Discharging cell=DualCellSeries4S pct=Some(60)% final_mw=Some(-22000) eta=Some(80)m
+2026-12-14 08:30:00 status=Idle cell=DualCellSeries4S supply=电源直供 pct=Some(80)% final_mw=None eta=Nonem
+2026-12-14 11:00:00 status=Charging cell=DualCellSeries4S pct=Some(52)% final_mw=Some(54000) eta=Some(40)m
+";
+        let parsed = parse_battery_log_lines(raw, cutoff, now_ms);
+        assert_eq!(parsed.len(), 3, "older than 24h point should be filtered out");
+        assert_eq!(parsed[0].percentage, 60);
+        assert!(!parsed[0].charging);
+        assert_eq!(parsed[0].power_mw, Some(-22000));
+        assert!(parsed[1].plugged_in && !parsed[1].charging);
+        assert!(parsed[2].charging && parsed[2].plugged_in);
+        assert_eq!(parsed[2].power_mw, Some(54000));
+
+        let dir = std::env::temp_dir().join(format!("auralsle-bathist-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let diag = dir.join("diagnostics");
+        std::fs::create_dir_all(&diag).unwrap();
+        std::fs::write(diag.join("battery.log"), raw).unwrap();
+
+        let loaded = BatteryHistory::load_from_disk_and_logs(&dir, now_ms);
+        assert_eq!(loaded.points.len(), 3);
+        assert_eq!(
+            loaded.nearest_sample_unix(parsed[1].unix_ms + 10_000).map(|p| p.percentage),
+            Some(80)
+        );
+
+        // Save with cleared_at_unix_ms between 08:30 and 11:00 -> only 11:00 remains on reload.
+        let wm = (parsed[1].unix_ms + parsed[2].unix_ms) / 2;
+        let cleared_hist = BatteryHistory {
+            points: Vec::new(),
+            interval_ms: BASE_HISTORY_INTERVAL_MS,
+            session_start_ms: None,
+            cleared_at_unix_ms: wm,
+        };
+        cleared_hist.save_to_disk(&dir);
+        let reloaded = BatteryHistory::load_from_disk_and_logs(&dir, now_ms);
+        assert_eq!(reloaded.points.len(), 1);
+        assert_eq!(reloaded.points[0].percentage, 52);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

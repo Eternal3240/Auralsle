@@ -913,126 +913,6 @@ impl LocalPlugins {
         true
     }
 
-    #[cfg(windows)]
-    pub(crate) fn wireless_settings(
-        &mut self,
-        ui: &mut egui::Ui,
-        enhancement: &crate::bt::halo_component::Component,
-        wireless_on: bool,
-    ) {
-        let Some(record) = self
-            .records
-            .get(WIRELESS_PLUGIN_ID)
-            .filter(|record| record.from_market)
-        else {
-            return;
-        };
-        let Some(package) = record.package.as_ref() else {
-            return;
-        };
-        let enabled = record.enabled;
-        let version = format!("{} v{}", package.manifest.name, package.manifest.version);
-        let error_id = ui.id().with("wireless-compat-enable-error");
-        let mut toggle = false;
-        let mut enhancement_toggle = false;
-        let mut enhancement_update = false;
-        let component = enhancement.status();
-        if component.busy {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-        }
-        let enhancement_title = match component.verified_install {
-            Some(Some([major, minor, patch])) => crate::tr!(
-                "电量增强 · v{}.{}.{}", "Battery reporting · v{}.{}.{}"; major, minor, patch
-            ),
-            Some(None) => crate::tr!("电量增强 · 版本未知", "Battery reporting · Version unknown").to_owned(),
-            None if component.busy => crate::tr!("电量增强 · 正在准备", "Battery reporting · Preparing").to_owned(),
-            None => crate::tr!("电量增强 · 未安装", "Battery reporting · Not installed").to_owned(),
-        };
-        let can_start = enabled && wireless_on;
-
-        crate::extras::settings_label(ui, crate::tr!("设备兼容", "Device compatibility"));
-        settings_card(ui, |ui| {
-            toggle = plugin_setting_switch_row(
-                ui, WIRELESS_PLUGIN_ID, crate::tr!("启用兼容包", "Enable compatibility pack"), &version, enabled, true,
-            );
-            ui.add_enabled_ui(can_start, |ui| {
-                enhancement_toggle = plugin_setting_switch_row(
-                    ui, "wireless-battery-component", &enhancement_title,
-                    crate::tr!("自动读取已连接的 AirPods 和兼容接收器电量", "Automatically read battery levels for connected AirPods and compatible receivers"),
-                    can_start && component.enabled, true,
-                );
-            });
-            if can_start && component.enabled {
-                if let Some(error) = &component.error {
-                    settings_hint(ui, error);
-                }
-                if component.busy {
-                    settings_hint(ui, crate::tr!("正在准备 HaloBattery 采集组件…", "Preparing the HaloBattery component…"));
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        enhancement_update = ui.small_button(
-                            if component.installed { crate::tr!("检查组件更新", "Check for component updates") } else { crate::tr!("重试", "Retry") }
-                        ).clicked();
-                        if let Some(message) = component.update_message {
-                            settings_hint(ui, message);
-                        }
-                    });
-                }
-            }
-            if package.manifest.settings_info.is_some() {
-                settings_info::show(ui, package);
-            } else {
-                settings_info::folding_section(ui, crate::tr!("兼容接收器", "Compatible receivers"), true, |ui| {
-                    let Ok(table) = package.wireless_table() else {
-                        settings_hint(ui, crate::tr!("无法读取兼容接收器名单", "Unable to read the receiver list"));
-                        return;
-                    };
-                    let receivers = table.receivers();
-                    settings_hint(
-                        ui,
-                        &crate::tr!("此包补充识别 {} 个 2.4G USB 接收器，可按 USB ID 核对。", "This pack adds support for {} 2.4 GHz USB receivers. Check by USB ID."; receivers.len()),
-                    );
-                    settings_info::draw_rows(ui, true, receivers.map(|((vid, pid), name)| {
-                        (name, format!("{vid:04X}:{pid:04X}"))
-                    }));
-                });
-            }
-            ui.hyperlink_to(crate::tr!("反馈设备适配", "Request device support"), WIRELESS_FEEDBACK_URL);
-            if let Some(error) = ui.data(|data| data.get_temp::<Option<String>>(error_id).flatten()) {
-                settings_hint(ui, &error);
-            }
-        });
-        if toggle {
-            let error = self
-                .enable(WIRELESS_PLUGIN_ID, !enabled)
-                .err()
-                .map(|error| error.to_string());
-            if error.is_none() {
-                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
-            }
-            ui.data_mut(|data| data.insert_temp(error_id, error));
-            ui.ctx().request_repaint();
-        }
-        if enhancement_toggle || enhancement_update {
-            let ctx = ui.ctx().clone();
-            let viewport = ctx.viewport_id();
-            let wake = move || {
-                ctx.request_repaint_of(viewport);
-                ctx.request_repaint_of(egui::ViewportId::ROOT);
-            };
-            if enhancement_toggle {
-                let error = enhancement.set_enabled(!component.enabled, true, wake).err();
-                ui.data_mut(|data| data.insert_temp(error_id, error));
-                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
-            } else if component.installed {
-                enhancement.check_update(wake);
-            } else {
-                enhancement.retry(wake);
-            }
-            ui.ctx().request_repaint();
-        }
-    }
-
     pub fn card(&mut self, c: &Card) -> bool {
         let mut cards = self.cards.iter();
         let count = cards.clone().count();
@@ -1286,6 +1166,8 @@ impl LocalPlugins {
             }
             page
         };
+        #[cfg(windows)]
+        self.market_file_update_dialog(ui);
         if !self.notice.is_empty() {
             settings_hint(ui, &self.notice);
             ui.add_space(4.0);
@@ -1317,14 +1199,29 @@ impl LocalPlugins {
             return None;
         }
         if ids.is_empty() && self.invalid.is_empty() {
+            let pending_daozai = self
+                .discover_daozai_plugins()
+                .map_or(0, |d| d.plugin_ids.len());
             settings_card(ui, |ui| {
                 ui.strong(crate::tr!("还没有安装插件", "No plugins installed"));
                 settings_hint(ui, crate::tr!("装好后可以在这里管理。", "Installed plugins appear here."));
-                #[cfg(windows)]
-                if ui.add(market_button(ui, crate::tr!("去插件集市", "Browse plugins"))).clicked() {
-                    let view = MarketView::Online;
-                    ui.data_mut(|data| data.insert_temp(page_id, PluginPage::Market(view)));
-                }
+                ui.horizontal(|ui| {
+                    #[cfg(windows)]
+                    if ui.add(market_button(ui, crate::tr!("去插件集市", "Browse plugins"))).clicked() {
+                        let view = MarketView::Online;
+                        ui.data_mut(|data| data.insert_temp(page_id, PluginPage::Market(view)));
+                    }
+                    if pending_daozai > 0
+                        && ui
+                            .button(crate::tr!(
+                                "从岛仔导入 ({pending_daozai})",
+                                "Import from Daozai ({pending_daozai})";
+                            ))
+                            .clicked()
+                    {
+                        self.run_daozai_import(ui);
+                    }
+                });
             });
         }
         // 按插件清单写明的设置归属分组，顺序与设置侧栏一致；不认识的归属单独成组，不并进别的组。
@@ -1409,6 +1306,25 @@ impl LocalPlugins {
                         .size(11.5)
                         .color(muted_color(ui)),
                 );
+                let pending_daozai = self.discover_daozai_plugins().map_or(0, |d| {
+                    d.plugin_ids
+                        .iter()
+                        .filter(|id| !self.records.contains_key(*id))
+                        .count()
+                });
+                if pending_daozai > 0 {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button(crate::tr!(
+                                "从岛仔导入 ({pending_daozai})",
+                                "Import from Daozai ({pending_daozai})";
+                            ))
+                            .clicked()
+                        {
+                            self.run_daozai_import(ui);
+                        }
+                    });
+                }
             });
             if self.developer_dialog(ui) {
                 ui.data_mut(|data| data.insert_temp(page_id, PluginPage::Market(MarketView::Local)));
@@ -2049,6 +1965,37 @@ impl LocalPlugins {
         }
     }
 
+    #[cfg(windows)]
+    fn market_file_update_dialog(&mut self, ui: &egui::Ui) {
+        use crate::extras::{settings_modal_frame, settings_modal_title};
+        let Some((name, version)) = self.market_file_update() else { return };
+        let ctx = ui.ctx();
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::new("plugin-market-file-update"))
+            .frame(settings_modal_frame(ctx))
+            .backdrop_color(Color32::from_black_alpha(110))
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                settings_apply_style(ui);
+                cancel = settings_modal_title(ui, &crate::tr!("更新「{name}」到 {version}", "Update {name} to {version}";));
+                settings_hint(ui, crate::tr!(
+                    "新版新增了读取所选文件的功能。更新会保留原有设置和数据，不会给插件授权读取任何文件。之后可在插件设置里单独选择文件。",
+                    "This version adds the ability to read a selected file. Updating keeps existing settings and data and does not grant access to any file. You can choose a file separately in the plugin settings."
+                ));
+                ui.add_space(6.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let accept = ui.button(crate::tr!("确认更新", "Update")).clicked();
+                    cancel |= ui.button(crate::tr!("取消", "Cancel")).clicked();
+                    accept
+                }).inner
+            });
+        if cancel || modal.should_close() || modal.inner {
+            self.resolve_market_file_update(modal.inner && !cancel);
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+            ctx.request_repaint();
+        }
+    }
+
     /// 开发者工具弹窗。导入测试集市目录成功后返回真，界面切到本地测试集市。
     #[cfg(windows)]
     fn developer_dialog(&mut self, ui: &mut egui::Ui) -> bool {
@@ -2468,6 +2415,22 @@ impl LocalPlugins {
             else if jumped { Some(SettingsNavigation::OpenStatus(id.to_owned())) }
             else { None }
         }).inner
+    }
+
+    fn run_daozai_import(&mut self, ui: &mut egui::Ui) {
+        self.notice = match self.import_daozai_plugins() {
+            Ok(report) => {
+                forget_covers(ui);
+                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                let count = report.imported_plugins.len();
+                if count > 0 {
+                    crate::tr!("已从岛仔导入 {count} 个插件", "Imported {count} plugins from Daozai";)
+                } else {
+                    crate::tr!("没有需要导入的新插件", "No new plugins to import").to_owned()
+                }
+            }
+            Err(error) => error.to_string(),
+        };
     }
 
     /// 插件设置显示在所属设置页，标题旁带「插件」小标。从「已安装」点路径过来时，

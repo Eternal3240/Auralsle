@@ -310,6 +310,7 @@ unsafe fn visible_relaunched_target(original:Target,paths:&[String])->Option<Tar
 #[cfg(test)]
 mod tests{
     use super::*;
+    use super::super::windows::tests::{TestWindow, WINDOW_TEST_LOCK, wait_no_client_windows};
     use windows::{core::w,Win32::{Foundation::{LRESULT,WPARAM},System::{LibraryLoader::GetModuleHandleW,Threading::GetCurrentProcess}}};
     fn target(client:Messenger,pid:u32,window:isize)->Target{Target{unread:Unread{source:client,pid,window},started:1}}
     #[test]
@@ -353,29 +354,32 @@ mod tests{
     }
     #[test]
     fn feishu_rebuilt_during_relaunch_waits_for_the_same_accounts_visible_main_window(){unsafe{
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        wait_no_client_windows(&[Messenger::Feishu,Messenger::Qq]);
         unsafe extern "system" fn proc(h:HWND,m:u32,w:WPARAM,l:LPARAM)->LRESULT{DefWindowProcW(h,m,w,l)}
         let instance=GetModuleHandleW(None).unwrap().into();
         let class=w!("Chrome_WidgetWin_1");
         RegisterClassW(&WNDCLASSW{lpfnWndProc:Some(proc),hInstance:instance,lpszClassName:class,..Default::default()});
-        let create=|title|CreateWindowExW(WINDOW_EX_STYLE(0),class,title,WS_OVERLAPPEDWINDOW,-10000,-10000,500,500,None,None,instance,None).unwrap();
+        let create=|title|TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0),class,title,WS_OVERLAPPEDWINDOW,-10000,-10000,500,500,None,None,instance,None).unwrap());
         let hidden=create(w!("飞书"));
-        let original=Target{unread:Unread{source:Messenger::Feishu,pid:std::process::id(),window:hidden.0 as isize},
+        let original=Target{unread:Unread{source:Messenger::Feishu,pid:std::process::id(),window:hidden.hwnd().0 as isize},
             started:process_started(GetCurrentProcess()).unwrap()};
         let paths=[normalized(&std::env::current_exe().unwrap().to_string_lossy())];
         assert_eq!(visible_relaunched_target(original,&paths),None);
-        DestroyWindow(hidden).unwrap();
+        drop(hidden);
         assert_eq!(visible_relaunched_target(original,&paths),None,"新主窗口尚未创建时应继续等待");
         let helper=create(w!("独立会话"));
-        let _=ShowWindow(helper,SW_SHOWNOACTIVATE);
+        let _=ShowWindow(helper.hwnd(),SW_SHOWNOACTIVATE);
         let unrelated=visible_relaunched_target(original,&paths);
-        DestroyWindow(helper).unwrap();
+        drop(helper);
         assert_eq!(unrelated,None,"同进程的独立窗口不能接管这次唤起");
         let replacement=create(w!("飞书"));
         assert_eq!(visible_relaunched_target(original,&paths),None,"新窗口隐藏时应继续等待");
-        let _=ShowWindow(replacement,SW_SHOWNOACTIVATE);
+        let _=ShowWindow(replacement.hwnd(),SW_SHOWNOACTIVATE);
         let shown=visible_relaunched_target(original,&paths);
-        DestroyWindow(replacement).unwrap();
-        assert_eq!(shown,Some(Target{unread:Unread{window:replacement.0 as isize,..original.unread},..original}));
+        let replacement_hwnd=replacement.hwnd().0 as isize;
+        drop(replacement);
+        assert_eq!(shown,Some(Target{unread:Unread{window:replacement_hwnd,..original.unread},..original}));
     }}
     /// 本机实测：先把飞书关到托盘，再运行 `cargo test live_feishu -- --ignored`，走岛仔点提醒时的同一条唤起路径。
     #[test]
@@ -422,132 +426,135 @@ mod tests{
     }
     #[test]
     fn synthetic_native_windows_keep_original_handles_and_reject_ambiguity(){unsafe{
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        wait_no_client_windows(&[Messenger::WeCom,Messenger::Feishu,Messenger::DingTalk,Messenger::Qq]);
         unsafe extern "system" fn proc(h:HWND,m:u32,w:WPARAM,l:LPARAM)->LRESULT{DefWindowProcW(h,m,w,l)}
         let instance=GetModuleHandleW(None).unwrap().into();let pid=std::process::id();
         let paths=[normalized(&std::env::current_exe().unwrap().to_string_lossy())];
         let started=process_started(GetCurrentProcess()).unwrap();
         for (client,class) in [(Messenger::WeCom,w!("WeWorkWindow")),(Messenger::Feishu,w!("Chrome_WidgetWin_1")),(Messenger::DingTalk,w!("Qt51511QWindowIcon")),(Messenger::DingTalk,w!("StandardFrame_DingTalk"))]{
             RegisterClassW(&WNDCLASSW{lpfnWndProc:Some(proc),hInstance:instance,lpszClassName:class,..Default::default()});
-            let create=||CreateWindowExW(WINDOW_EX_STYLE(0),class,w!("Auralsle synthetic client"),WS_OVERLAPPEDWINDOW,-10000,-10000,400,500,None,None,instance,None).unwrap();
-            let first=create();let original=Target{unread:Unread{source:client,pid,window:first.0 as isize},started};
+            let create=||TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0),class,w!("Auralsle synthetic client"),WS_OVERLAPPEDWINDOW,-10000,-10000,400,500,None,None,instance,None).unwrap());
+            let first=create();let original=Target{unread:Unread{source:client,pid,window:first.hwnd().0 as isize},started};
             assert!(ready_with_paths(original,&paths),"唯一原窗口必须可识别");
-            assert_eq!(flash_target(client,first,&paths),Some(original.unread));
-            let helper=CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!(""),WS_POPUP,-10000,-10000,400,500,None,None,instance,None).unwrap();
-            let ambiguous=flash_target(client,helper,&paths);DestroyWindow(helper).unwrap();
+            assert_eq!(flash_target(client,first.hwnd(),&paths),Some(original.unread));
+            let helper=TestWindow(CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!(""),WS_POPUP,-10000,-10000,400,500,None,None,instance,None).unwrap());
+            let ambiguous=flash_target(client,helper.hwnd(),&paths);drop(helper);
             assert_eq!(ambiguous,Some(Unread::of(client)),"同进程但没有窗口归属关系的辅助窗口不能借用仅剩的主窗口");
-            let owned=CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!(""),WS_POPUP,-10000,-10000,400,500,first,None,instance,None).unwrap();
-            let bound=flash_target(client,owned,&paths);DestroyWindow(owned).unwrap();
+            let owned=TestWindow(CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!(""),WS_POPUP,-10000,-10000,400,500,first.hwnd(),None,instance,None).unwrap());
+            let bound=flash_target(client,owned.hwnd(),&paths);drop(owned);
             assert_eq!(bound,Some(original.unread),"窗口明确属于原主窗口时可以识别");
             let second=create();
             assert!(!ready_with_paths(original,&paths),"同进程新增主窗口后不得继续按进程猜账号");
-            assert_eq!(flash_target(client,first,&paths),Some(Unread::of(client)));
-            DestroyWindow(first).unwrap();
+            assert_eq!(flash_target(client,first.hwnd(),&paths),Some(Unread::of(client)));
+            drop(first);
             assert!(!ready_with_paths(original,&paths),"不能换成仍存活的其他窗口");
-            if client==Messenger::Feishu || client==Messenger::DingTalk && class_name(second)!=DINGTALK_FRAME {
+            if client==Messenger::Feishu || client==Messenger::DingTalk && class_name(second.hwnd())!=DINGTALK_FRAME {
                 assert_eq!(rebuild_target(original,&paths),None,"没有主窗口特征的独立窗口不能作为重建窗口");
             }
             assert_eq!(open(original,&paths,true),Err(OpenError::Unavailable));
-            assert!(!IsWindowVisible(second).as_bool(),"不能打开其他窗口");
-            DestroyWindow(second).unwrap();
+            assert!(!IsWindowVisible(second.hwnd()).as_bool(),"不能打开其他窗口");
+            drop(second);
         }
         // 不足主窗口尺寸的 StandardFrame 不应挡住同进程真正的 Qt 主窗口。
-        let small=CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("StandardFrame_DingTalk"),w!(""),WINDOW_STYLE(0x060f0000),-10000,-10000,220,220,None,None,instance,None).unwrap();
-        let qt=CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!(""),WINDOW_STYLE(0x860f0000),-10000,-10000,1200,800,None,None,instance,None).unwrap();
-        let original=Target{unread:Unread{source:Messenger::DingTalk,pid,window:qt.0 as isize},started};
-        let _=ShowWindow(small,SW_SHOWMINNOACTIVE);
-        assert!(IsIconic(small).as_bool());
-        assert!(!main_window(small,Messenger::DingTalk));
-        assert_eq!(flash_target(Messenger::DingTalk,qt,&paths),Some(original.unread));
+        let small=TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("StandardFrame_DingTalk"),w!(""),WINDOW_STYLE(0x060f0000),-10000,-10000,220,220,None,None,instance,None).unwrap());
+        let qt=TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!(""),WINDOW_STYLE(0x860f0000),-10000,-10000,1200,800,None,None,instance,None).unwrap());
+        let original=Target{unread:Unread{source:Messenger::DingTalk,pid,window:qt.hwnd().0 as isize},started};
+        let _=ShowWindow(small.hwnd(),SW_SHOWMINNOACTIVE);
+        assert!(IsIconic(small.hwnd()).as_bool());
+        assert!(!main_window(small.hwnd(),Messenger::DingTalk));
+        assert_eq!(flash_target(Messenger::DingTalk,qt.hwnd(),&paths),Some(original.unread));
         assert!(ready_with_paths(original,&paths));
-        let new_main=CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!(""),WINDOW_STYLE(0x860f0000),-10000,-10000,1200,800,None,None,instance,None).unwrap();
+        let new_main=TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!(""),WINDOW_STYLE(0x860f0000),-10000,-10000,1200,800,None,None,instance,None).unwrap());
         assert_eq!(rebuild_target(original,&paths),None,"原窗口存活时不能重绑");
-        DestroyWindow(qt).unwrap();
-        let rebuilt=Target{unread:Unread{window:new_main.0 as isize,..original.unread},..original};
+        drop(qt);
+        let rebuilt=Target{unread:Unread{window:new_main.hwnd().0 as isize,..original.unread},..original};
         assert_eq!(rebuild_target(original,&paths),Some(rebuilt),"原窗口销毁后允许同一进程中唯一可信的新主窗口");
         assert_eq!(rebuild_target(Target{started:started.wrapping_add(1),..original},&paths),None,"禁止重绑到复用 PID 的新进程");
-        DestroyWindow(small).unwrap();DestroyWindow(new_main).unwrap();
+        drop(small);drop(new_main);
         // 用户诊断包里钉钉 9.0.5 的窗口组合：一个 StandardFrame_DingTalk 主窗口和三个隐藏的 Qt 对话框。
         // 主窗口最小化到任务栏和隐藏到托盘时，都必须对应到原进程。
         for (state,frame_style) in [("最小化",0x260f0000u32),("隐藏到托盘",0x060f0000)]{
-            let frame=CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("StandardFrame_DingTalk"),w!("Auralsle synthetic client"),WINDOW_STYLE(frame_style),-10000,-10000,1200,800,None,None,instance,None).unwrap();
-            let dialogs=[0;3].map(|_|CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!(""),WINDOW_STYLE(0x86cf0000),-10000,-10000,655,517,None,None,instance,None).unwrap());
-            let original=Target{unread:Unread{source:Messenger::DingTalk,pid,window:frame.0 as isize},started};
-            assert!(dialogs.iter().all(|dialog|!main_window(*dialog,Messenger::DingTalk)),"{state}：隐藏的 Qt 对话框不能算主窗口");
+            let frame=TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("StandardFrame_DingTalk"),w!("Auralsle synthetic client"),WINDOW_STYLE(frame_style),-10000,-10000,1200,800,None,None,instance,None).unwrap());
+            let dialogs=[0;3].map(|_|TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!(""),WINDOW_STYLE(0x86cf0000),-10000,-10000,655,517,None,None,instance,None).unwrap()));
+            let original=Target{unread:Unread{source:Messenger::DingTalk,pid,window:frame.hwnd().0 as isize},started};
+            assert!(dialogs.iter().all(|dialog|!main_window(dialog.hwnd(),Messenger::DingTalk)),"{state}：隐藏的 Qt 对话框不能算主窗口");
             assert!(ready_with_paths(original,&paths),"{state}：主窗口必须可识别");
-            assert_eq!(flash_target(Messenger::DingTalk,frame,&paths),Some(original.unread),"{state}：闪动必须对应到原进程");
-            DestroyWindow(frame).unwrap();
-            assert!(dialogs.iter().all(|dialog|main_window(*dialog,Messenger::DingTalk)),"没有新版主窗口时仍按旧版 Qt 主窗口识别");
-            assert_eq!(flash_target(Messenger::DingTalk,dialogs[0],&paths),Some(Unread::of(Messenger::DingTalk)),"旧版多个 Qt 主窗口仍不能猜账号");
-            for dialog in dialogs{DestroyWindow(dialog).unwrap();}
+            assert_eq!(flash_target(Messenger::DingTalk,frame.hwnd(),&paths),Some(original.unread),"{state}：闪动必须对应到原进程");
+            drop(frame);
+            assert!(dialogs.iter().all(|dialog|main_window(dialog.hwnd(),Messenger::DingTalk)),"没有新版主窗口时仍按旧版 Qt 主窗口识别");
+            assert_eq!(flash_target(Messenger::DingTalk,dialogs[0].hwnd(),&paths),Some(Unread::of(Messenger::DingTalk)),"旧版多个 Qt 主窗口仍不能猜账号");
+            drop(dialogs);
         }
         // 钉钉 9.x 的无标题栏 Qt 主窗口与同进程普通 Qt 窗口可同时最小化。
-        let auxiliary=CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!(""),WINDOW_STYLE(0x06c70000),-10000,-10000,655,517,None,None,instance,None).unwrap();
-        let _=ShowWindow(auxiliary,SW_SHOWMINNOACTIVE);
-        assert!(IsWindowVisible(auxiliary).as_bool() && IsIconic(auxiliary).as_bool());
-        assert!(window_sized(auxiliary),"辅助窗口的恢复尺寸达到主窗口下限");
+        let auxiliary=TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!(""),WINDOW_STYLE(0x06c70000),-10000,-10000,655,517,None,None,instance,None).unwrap());
+        let _=ShowWindow(auxiliary.hwnd(),SW_SHOWMINNOACTIVE);
+        assert!(IsWindowVisible(auxiliary.hwnd()).as_bool() && IsIconic(auxiliary.hwnd()).as_bool());
+        assert!(window_sized(auxiliary.hwnd()),"辅助窗口的恢复尺寸达到主窗口下限");
         for (state,main_style) in [("显示",0x960f0000u32),("最小化",0xb60f0000),("关到托盘",0x860f0000)]{
-            let main=CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!("Auralsle synthetic client"),WINDOW_STYLE(main_style),-10000,-10000,1200,800,None,None,instance,None).unwrap();
-            let dialogs=[0;3].map(|_|CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!(""),WINDOW_STYLE(0x86cf0000),-10000,-10000,655,517,None,None,instance,None).unwrap());
-            let original=Target{unread:Unread{source:Messenger::DingTalk,pid,window:main.0 as isize},started};
-            assert_eq!(flash_target(Messenger::DingTalk,main,&paths),Some(original.unread),"{state}：闪动必须对应到原主窗口");
+            let main=TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!("Auralsle synthetic client"),WINDOW_STYLE(main_style),-10000,-10000,1200,800,None,None,instance,None).unwrap());
+            let dialogs=[0;3].map(|_|TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!(""),WINDOW_STYLE(0x86cf0000),-10000,-10000,655,517,None,None,instance,None).unwrap()));
+            let original=Target{unread:Unread{source:Messenger::DingTalk,pid,window:main.hwnd().0 as isize},started};
+            assert_eq!(flash_target(Messenger::DingTalk,main.hwnd(),&paths),Some(original.unread),"{state}：闪动必须对应到原主窗口");
             assert!(ready_with_paths(original,&paths),"{state}：点击时仍能确认原主窗口");
-            assert_eq!(flash_target(Messenger::DingTalk,dialogs[0],&paths),Some(Unread::of(Messenger::DingTalk)),"{state}：无归属关系的对话框不能代替主窗口");
-            assert_eq!(flash_target(Messenger::DingTalk,auxiliary,&paths),Some(Unread::of(Messenger::DingTalk)),"{state}：最小化的辅助窗口不能代替主窗口");
+            assert_eq!(flash_target(Messenger::DingTalk,dialogs[0].hwnd(),&paths),Some(Unread::of(Messenger::DingTalk)),"{state}：无归属关系的对话框不能代替主窗口");
+            assert_eq!(flash_target(Messenger::DingTalk,auxiliary.hwnd(),&paths),Some(Unread::of(Messenger::DingTalk)),"{state}：最小化的辅助窗口不能代替主窗口");
             let log=describe_process_windows(Messenger::DingTalk,pid);
             assert!(log.contains("Qt51511QWindowIcon") && log.contains("655×517") && !log.contains("Auralsle"),"{state}：诊断只记类名和尺寸，不记标题：{log}");
-            DestroyWindow(main).unwrap();for dialog in dialogs{DestroyWindow(dialog).unwrap();}
+            drop(main);drop(dialogs);
         }
-        let old=Target{unread:Unread{source:Messenger::DingTalk,pid,window:auxiliary.0 as isize},started};
-        assert_eq!(flash_target(Messenger::DingTalk,auxiliary,&paths),Some(old.unread),"只有普通 Qt 主窗口的旧版仍可识别");
+        let old=Target{unread:Unread{source:Messenger::DingTalk,pid,window:auxiliary.hwnd().0 as isize},started};
+        assert_eq!(flash_target(Messenger::DingTalk,auxiliary.hwnd(),&paths),Some(old.unread),"只有普通 Qt 主窗口的旧版仍可识别");
         assert!(ready_with_paths(old,&paths));
-        DestroyWindow(auxiliary).unwrap();
+        drop(auxiliary);
         // 两个同类的 Qt 主窗口不能凭闪动猜账号，包括一个无标题栏主窗口隐藏的情况。
         for styles in [[0x16cf0000;2],[0x860f0000;2],[0x960f0000,0x860f0000]]{
-            let pair=styles.map(|style|CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!(""),WINDOW_STYLE(style),-10000,-10000,1200,800,None,None,instance,None).unwrap());
-            assert_eq!(flash_target(Messenger::DingTalk,pair[0],&paths),Some(Unread::of(Messenger::DingTalk)));
-            for window in pair{DestroyWindow(window).unwrap();}
+            let pair=styles.map(|style|TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0x100),w!("Qt51511QWindowIcon"),w!(""),WINDOW_STYLE(style),-10000,-10000,1200,800,None,None,instance,None).unwrap()));
+            assert_eq!(flash_target(Messenger::DingTalk,pair[0].hwnd(),&paths),Some(Unread::of(Messenger::DingTalk)));
+            drop(pair);
         }
         // 本机飞书 8.6 实测：主窗口标题「飞书」，「在独立窗口打开」的会话窗口与它同进程、同类名、同样式，标题是会话名。
         // 主窗口正常显示和关到托盘（隐藏）两种状态都要能对应到原进程，独立窗口闪动归到主窗口。
         for (state,main_style) in [("显示",0x16cf0000u32),("关到托盘",0x06cf0000)]{
-            let frame=|title,style|CreateWindowExW(WINDOW_EX_STYLE(0x00200100),w!("Chrome_WidgetWin_1"),title,WINDOW_STYLE(style),-10000,-10000,1200,800,None,None,instance,None).unwrap();
+            let frame=|title,style|TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0x00200100),w!("Chrome_WidgetWin_1"),title,WINDOW_STYLE(style),-10000,-10000,1200,800,None,None,instance,None).unwrap());
             let main=frame(w!("飞书"),main_style);let chat=frame(w!("少爷"),0x16cf0000);
-            let original=Target{unread:Unread{source:Messenger::Feishu,pid,window:main.0 as isize},started};
-            assert!(!main_window(chat,Messenger::Feishu),"{state}：独立会话窗口不能算第二个主窗口");
+            let original=Target{unread:Unread{source:Messenger::Feishu,pid,window:main.hwnd().0 as isize},started};
+            assert!(!main_window(chat.hwnd(),Messenger::Feishu),"{state}：独立会话窗口不能算第二个主窗口");
             assert!(ready_with_paths(original,&paths),"{state}：有独立会话窗口时主窗口仍可识别");
-            assert_eq!(flash_target(Messenger::Feishu,main,&paths),Some(original.unread),"{state}：主窗口闪动对应原进程");
-            assert_eq!(flash_target(Messenger::Feishu,chat,&paths),Some(original.unread),"{state}：独立会话窗口闪动归到同进程主窗口");
+            assert_eq!(flash_target(Messenger::Feishu,main.hwnd(),&paths),Some(original.unread),"{state}：主窗口闪动对应原进程");
+            assert_eq!(flash_target(Messenger::Feishu,chat.hwnd(),&paths),Some(original.unread),"{state}：独立会话窗口闪动归到同进程主窗口");
             let lookalike=frame(w!("Feishu"),0x16cf0000);
-            assert_eq!(flash_target(Messenger::Feishu,chat,&paths),Some(Unread::of(Messenger::Feishu)),"{state}：两个窗口都像主窗口时不猜");
-            DestroyWindow(lookalike).unwrap();DestroyWindow(main).unwrap();
-            assert!(main_window(chat,Messenger::Feishu),"{state}：找不到主窗口时沿用原规则");
-            DestroyWindow(chat).unwrap();
+            assert_eq!(flash_target(Messenger::Feishu,chat.hwnd(),&paths),Some(Unread::of(Messenger::Feishu)),"{state}：两个窗口都像主窗口时不猜");
+            drop(lookalike);drop(main);
+            assert!(main_window(chat.hwnd(),Messenger::Feishu),"{state}：找不到主窗口时沿用原规则");
+            drop(chat);
         }
         // 同名小窗与主窗口最小化后的系统矩形相似，应以恢复尺寸区分。
-        let create=|title,width,height|CreateWindowExW(WINDOW_EX_STYLE(0),w!("Chrome_WidgetWin_1"),title,WS_OVERLAPPEDWINDOW,-10000,-10000,width,height,None,None,instance,None).unwrap();
+        let create=|title,width,height|TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0),w!("Chrome_WidgetWin_1"),title,WS_OVERLAPPEDWINDOW,-10000,-10000,width,height,None,None,instance,None).unwrap());
         let main=create(w!("飞书"),998,726);
         let small=create(w!("Feishu"),220,220);
         let chat=create(w!("独立会话"),400,500);
-        for window in [main,small]{
+        for window in [main.hwnd(),small.hwnd()]{
             let _=ShowWindow(window,SW_SHOWMINNOACTIVE);
             assert!(IsIconic(window).as_bool(),"测试窗口必须进入最小化状态");
         }
-        let original=Target{unread:Unread{source:Messenger::Feishu,pid,window:main.0 as isize},started};
-        assert!(!main_window(small,Messenger::Feishu),"真正的小窗最小化后仍应被排除");
+        let original=Target{unread:Unread{source:Messenger::Feishu,pid,window:main.hwnd().0 as isize},started};
+        assert!(!main_window(small.hwnd(),Messenger::Feishu),"真正的小窗最小化后仍应被排除");
         assert!(ready_with_paths(original,&paths),"正常的主窗口最小化后仍可识别");
-        assert_eq!(flash_target(Messenger::Feishu,main,&paths),Some(original.unread));
-        assert_eq!(flash_target(Messenger::Feishu,chat,&paths),Some(original.unread),"同名小窗不影响独立会话的归属");
-        assert_eq!(flash_target(Messenger::Feishu,small,&paths),Some(Unread::of(Messenger::Feishu)),"同名小窗闪动不应借用主窗口");
-        for window in [chat,small,main]{DestroyWindow(window).unwrap();}
+        assert_eq!(flash_target(Messenger::Feishu,main.hwnd(),&paths),Some(original.unread));
+        assert_eq!(flash_target(Messenger::Feishu,chat.hwnd(),&paths),Some(original.unread),"同名小窗不影响独立会话的归属");
+        assert_eq!(flash_target(Messenger::Feishu,small.hwnd(),&paths),Some(Unread::of(Messenger::Feishu)),"同名小窗闪动不应借用主窗口");
+        drop(chat);drop(small);drop(main);
     }}
     #[test]
     fn hidden_helpers_are_never_shown(){unsafe{
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
         let paths=[normalized(&std::env::current_exe().unwrap().to_string_lossy())];
-        let window=CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!(""),WS_POPUP,-10000,-10000,400,500,None,None,None,None).unwrap();
+        let window=TestWindow(CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!(""),WS_POPUP,-10000,-10000,400,500,None,None,None,None).unwrap());
         for source in Messenger::OFFICE{
-            assert_eq!(open(target(source,std::process::id(),window.0 as isize),&paths,true),Err(OpenError::Unavailable));
-            assert!(!IsWindowVisible(window).as_bool());
+            assert_eq!(open(target(source,std::process::id(),window.hwnd().0 as isize),&paths,true),Err(OpenError::Unavailable));
+            assert!(!IsWindowVisible(window.hwnd()).as_bool());
         }
-        DestroyWindow(window).unwrap();
+        drop(window);
     }}
 }

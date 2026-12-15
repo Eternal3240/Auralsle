@@ -273,10 +273,12 @@ pub struct Runtime {
     processes:HashMap<u32,Option<windows::core::Owned<windows::Win32::Foundation::HANDLE>>>,
     targets:HashMap<Unread,Target>,
     taskbar:Vec<TaskbarEntry>,
+    qq_taskbar:Option<TaskbarEntry>,
 }
 impl Default for Runtime {
     fn default()->Self{Self{processes:HashMap::new(),targets:HashMap::new(),taskbar:Messenger::ALL.into_iter()
-        .filter(|client|client.adapter().native.taskbar.is_some()).map(|client|TaskbarEntry{client,source:None,retry:None,status:String::new()}).collect()}}
+        .filter(|client|client.adapter().native.taskbar.is_some()).map(|client|TaskbarEntry{client,source:None,retry:None,status:String::new()}).collect(),
+        qq_taskbar:(!cfg!(test)).then(||TaskbarEntry{client:Messenger::Qq,source:None,retry:None,status:String::new()})}}
 }
 impl Runtime {
     pub fn foreground(&self,sources:&[Messenger])->Option<(Messenger,u32)>{
@@ -307,15 +309,24 @@ impl Runtime {
     }
     pub fn poll_taskbar(&mut self,ctx:&eframe::egui::Context,settings:&Settings)->Vec<TaskbarEvent>{
         let mut events=Vec::new();
-        for entry in &mut self.taskbar{
+        for entry in self.taskbar.iter_mut().chain(self.qq_taskbar.iter_mut()){
             if entry.source.as_ref().is_some_and(|source|!source.registered()){entry.source=None;}
-            let enabled=(entry.client.adapter().enabled)(settings);
+            let enabled=if entry.client==Messenger::Qq{
+                !cfg!(test) && crate::auralsle_ai_status::config::get().pc_qq_notifications
+            }else{
+                (entry.client.adapter().enabled)(settings)
+            };
             let status=if !enabled || !settings.notifications{
                 entry.source=None;entry.retry=None;
                 if enabled{"未在监听 · 提醒总开关已关闭".to_string()}else{String::new()}
             }else{
                 if entry.source.is_none() && entry.retry.is_none_or(|at|at.elapsed()>=Duration::from_secs(10)){
-                    match (entry.client.adapter().native.taskbar.unwrap())(ctx.clone()){
+                    let start_res=if entry.client==Messenger::Qq{
+                        super::qq::start_taskbar(ctx.clone())
+                    }else{
+                        (entry.client.adapter().native.taskbar.unwrap())(ctx.clone())
+                    };
+                    match start_res{
                         Ok(source)=>{entry.source=Some(source);entry.retry=None;}
                         Err(error)=>{entry.retry=Some(Instant::now());entry.status=format!("{error} · 10 秒后重试");events.push(TaskbarEvent::Status(entry.client,entry.status.clone()));}
                     }
@@ -335,7 +346,7 @@ impl Runtime {
     /// 前台已确认查看该账号时同步重置监听端，避免遗漏激活事件后吞掉下一条消息。
     pub fn viewed_client(&self,client:Messenger,pid:u32){
         if pid==0{return;}
-        for entry in &self.taskbar{if entry.client==client{if let Some(source)=&entry.source{source.forget(pid);}}}
+        for entry in self.taskbar.iter().chain(self.qq_taskbar.iter()){if entry.client==client{if let Some(source)=&entry.source{source.forget(pid);}}}
     }
     pub fn track(&mut self,target:Target)->Result<(),OpenError>{
         let process=check_process(target)?;
@@ -387,7 +398,7 @@ impl Runtime {
     }
     pub fn exited(&mut self,unreads:&[Unread])->Vec<Unread>{
         let exited=self.exited_with(unreads,client_processes);
-        for unread in &exited{for entry in &self.taskbar{if entry.client==unread.source{if let Some(source)=&entry.source{source.forget(unread.pid);}}}}
+        for unread in &exited{for entry in self.taskbar.iter().chain(self.qq_taskbar.iter()){if entry.client==unread.source{if let Some(source)=&entry.source{source.forget(unread.pid);}}}}
         exited
     }
     fn exited_with(&mut self,unreads:&[Unread],mut discover:impl FnMut(Messenger)->Option<Vec<u32>>)->Vec<Unread>{
@@ -497,8 +508,45 @@ pub(crate) fn open_unread_with_paths(unread:Unread,paths:&[String])->Result<(),O
 pub(crate) fn client_in_foreground(source:Messenger)->bool{unsafe{foreground_main_pid(source,&client_paths(source)).is_some()}}
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    pub(crate) static WINDOW_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(crate) struct TestWindow(pub(crate) HWND);
+    impl TestWindow {
+        pub(crate) fn hwnd(&self) -> HWND { self.0 }
+    }
+    impl Drop for TestWindow {
+        fn drop(&mut self) {
+            if !self.0.0.is_null() {
+                unsafe { let _ = DestroyWindow(self.0); }
+            }
+        }
+    }
+    pub(crate) fn wait_no_client_windows(clients: &[Messenger]) {
+        use windows::Win32::Foundation::BOOL;
+        struct Search<'a> { pid: u32, clients: &'a [Messenger], found: bool }
+        unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
+            let search = &mut *(data.0 as *mut Search);
+            if window_pid(hwnd) == search.pid && GetWindow(hwnd, GW_OWNER).is_err() {
+                let class = class_name(hwnd);
+                let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+                let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                if search.clients.iter().any(|&c| client_main_frame(c, &class, style, ex)) {
+                    search.found = true;
+                    return false.into();
+                }
+            }
+            true.into()
+        }
+        let pid = std::process::id();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            let mut search = Search { pid, clients, found: false };
+            unsafe { let _ = EnumWindows(Some(visit), LPARAM((&mut search as *mut Search) as isize)); }
+            if !search.found { return; }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
     #[test]
     fn client_publishers_are_checked_against_the_actual_executable_name(){
         assert!(publisher_allowed("WXWork.exe","Tencent"));
@@ -522,7 +570,7 @@ mod tests {
         let dropped=Rc::new(Cell::new(false));let taken=Rc::new(Cell::new(0));
         let mut runtime=Runtime{processes:HashMap::new(),targets:HashMap::new(),taskbar:vec![TaskbarEntry{
             client:Messenger::Wechat,source:Some(Box::new(Source{dropped:dropped.clone(),taken:taken.clone()})),retry:None,status:String::new(),
-        }]};
+        }],qq_taskbar:None};
         let mut settings=Settings::default();settings.notifications=true;settings.wechat_notifications=true;
         let ctx=eframe::egui::Context::default();let events=runtime.poll_taskbar(&ctx,&settings);
         let messages=events.into_iter().filter_map(|event|if let TaskbarEvent::Message(unread,_)=event{Some(unread)}else{None}).collect::<Vec<_>>();
@@ -584,6 +632,7 @@ mod tests {
 
     #[test]
     fn opening_clients_share_one_worker_slot_until_the_worker_finishes(){
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
         let (release,wait)=mpsc::channel();let (started,ready)=mpsc::channel();
         let lease=OPEN.acquire().unwrap();let worker=lease.spawn(move||{started.send(()).unwrap();let _=wait.recv();}).unwrap();
         ready.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -595,30 +644,33 @@ mod tests {
     }
     #[test]
     fn cached_targets_keep_client_namespaces_and_reject_mismatched_open_requests(){unsafe{
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
         use windows::Win32::System::Threading::GetCurrentProcess;
-        let window=CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!(""),WS_POPUP,-10000,-10000,10,10,None,None,None,None).unwrap();
-        let target=|source|Target{unread:Unread{source,pid:std::process::id(),window:window.0 as isize},started:process_started(GetCurrentProcess()).unwrap()};
+        let window=TestWindow(CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!(""),WS_POPUP,-10000,-10000,10,10,None,None,None,None).unwrap());
+        let target=|source|Target{unread:Unread{source,pid:std::process::id(),window:window.hwnd().0 as isize},started:process_started(GetCurrentProcess()).unwrap()};
         let (wx,qq)=(target(Messenger::Wechat),target(Messenger::Qq));let mut runtime=Runtime::default();
         runtime.track(wx).unwrap();runtime.track(qq).unwrap();
         assert_eq!(runtime.request(wx.unread,&Settings::default()).target,Some(wx));
         assert_eq!(runtime.request(qq.unread,&Settings::default()).target,Some(qq));
         let wrong=OpenRequest{unread:wx.unread,target:Some(qq),allow_tray:true,shortcut:None}.run_with_paths(&[]);
-        runtime.exited_with(&[wx.unread],|_|None);DestroyWindow(window).unwrap();
+        runtime.exited_with(&[wx.unread],|_|None);drop(window);
         assert_eq!(wrong,Err(OpenError::Unavailable));assert_eq!(runtime.targets.len(),1);assert!(runtime.targets.contains_key(&wx.unread));
     }}
     #[test]
     fn office_registration_keeps_the_verified_process_when_the_original_window_is_destroyed(){unsafe{
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        wait_no_client_windows(&[Messenger::DingTalk]);
         use windows::Win32::System::{LibraryLoader::GetModuleHandleW,Threading::GetCurrentProcess};
         unsafe extern "system" fn proc(h:HWND,m:u32,w:WPARAM,l:LPARAM)->LRESULT{DefWindowProcW(h,m,w,l)}
         let class=w!("QtAuralsleRebuildQWindowIcon");
         let instance=GetModuleHandleW(None).unwrap().into();
         RegisterClassW(&WNDCLASSW{lpfnWndProc:Some(proc),hInstance:instance,lpszClassName:class,..Default::default()});
-        let create=||CreateWindowExW(WINDOW_EX_STYLE(0x100),class,w!(""),WINDOW_STYLE(0x860f0000),-10000,-10000,800,600,None,None,instance,None).unwrap();
+        let create=||TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0x100),class,w!(""),WINDOW_STYLE(0x860f0000),-10000,-10000,800,600,None,None,instance,None).unwrap());
         let window=create();
-        let target=Target{unread:Unread{source:Messenger::DingTalk,pid:std::process::id(),window:window.0 as isize},started:process_started(GetCurrentProcess()).unwrap()};
-        DestroyWindow(window).unwrap();
+        let target=Target{unread:Unread{source:Messenger::DingTalk,pid:std::process::id(),window:window.hwnd().0 as isize},started:process_started(GetCurrentProcess()).unwrap()};
+        drop(window);
         let window=create();
-        let replacement=Target{unread:Unread{window:window.0 as isize,..target.unread},..target};
+        let replacement=Target{unread:Unread{window:window.hwnd().0 as isize,..target.unread},..target};
         let paths=[normalized(&std::env::current_exe().unwrap().to_string_lossy())];
         let mut runtime=Runtime::default();
         assert_eq!(runtime.register_taskbar(target.unread,None),Some(Unread::of(Messenger::DingTalk)),"缺少原闪动的代际证据时，不能把提醒显示为已确认账号");
@@ -628,15 +680,17 @@ mod tests {
         assert_eq!(resolve_open_target(target,&paths),Ok(replacement));
         let ambiguous=create();
         assert_eq!(resolve_open_target(target,&paths),Err(OpenError::Unavailable),"同进程多个候选不能猜替换窗口");
-        DestroyWindow(ambiguous).unwrap();
+        drop(ambiguous);
         assert_eq!(runtime.replace_opened(target.unread,Target{started:target.started+1,..replacement}),Err(OpenError::Unavailable));
         runtime.replace_opened(target.unread,replacement).unwrap();
         assert_eq!(runtime.targets.get(&target.unread),None);
         assert_eq!(runtime.targets.get(&replacement.unread),Some(&replacement));
-        DestroyWindow(window).unwrap();
+        drop(window);
     }}
     #[test]
     fn manual_foreground_accepts_only_the_original_office_accounts_rebuilt_main_window(){unsafe{
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        wait_no_client_windows(&Messenger::OFFICE);
         use windows::Win32::System::{LibraryLoader::GetModuleHandleW,Threading::GetCurrentProcess};
         unsafe extern "system" fn proc(h:HWND,m:u32,w:WPARAM,l:LPARAM)->LRESULT{DefWindowProcW(h,m,w,l)}
         let instance=GetModuleHandleW(None).unwrap().into();
@@ -650,37 +704,37 @@ mod tests {
         ]{
             RegisterClassW(&WNDCLASSW{lpfnWndProc:Some(proc),hInstance:instance,lpszClassName:class,..Default::default()});
             let create=||{
-                let window=CreateWindowExW(WINDOW_EX_STYLE(0),class,title,WS_OVERLAPPEDWINDOW,-10000,-10000,800,600,None,None,instance,None).unwrap();
-                let _=ShowWindow(window,SW_SHOWNOACTIVATE);
+                let window=TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0),class,title,WS_OVERLAPPEDWINDOW,-10000,-10000,800,600,None,None,instance,None).unwrap());
+                let _=ShowWindow(window.hwnd(),SW_SHOWNOACTIVATE);
                 window
             };
             let old=create();
-            let original=Target{unread:Unread{source:client,pid,window:old.0 as isize},started};
+            let original=Target{unread:Unread{source:client,pid,window:old.hwnd().0 as isize},started};
             let mut runtime=Runtime::default();
-            assert_eq!(runtime.foreground_at(old,client,&paths),None,"没有原账号登记时不得认领前台窗口");
+            assert_eq!(runtime.foreground_at(old.hwnd(),client,&paths),None,"没有原账号登记时不得认领前台窗口");
             assert_eq!(runtime.register_taskbar(original.unread,Some(original)),Some(original.unread));
-            assert_eq!(runtime.foreground_at(old,client,&paths),Some(pid));
+            assert_eq!(runtime.foreground_at(old.hwnd(),client,&paths),Some(pid));
             let rebuilt=create();
-            assert_eq!(runtime.foreground_at(rebuilt,client,&paths),None,"原窗口仍在时不得把另一个主窗当成重建");
-            DestroyWindow(old).unwrap();
+            assert_eq!(runtime.foreground_at(rebuilt.hwnd(),client,&paths),None,"原窗口仍在时不得把另一个主窗当成重建");
+            drop(old);
             let extra=create();
-            assert_eq!(runtime.foreground_at(rebuilt,client,&paths),None,"同进程多个合格候选时保留提醒");
-            DestroyWindow(extra).unwrap();
-            let popup=CreateWindowExW(WS_EX_TOOLWINDOW,class,title,WS_VISIBLE|WS_POPUP,-10000,-10000,800,600,None,None,instance,None).unwrap();
-            assert_eq!(runtime.foreground_at(popup,client,&paths),None,"同进程的辅助窗不能触发清理");
-            DestroyWindow(popup).unwrap();
-            let _=ShowWindow(rebuilt,SW_SHOWMINNOACTIVE);
-            assert_eq!(runtime.foreground_at(rebuilt,client,&paths),None,"新窗口仍最小化时保留提醒");
-            let _=ShowWindow(rebuilt,SW_SHOWNOACTIVATE);
-            assert_eq!(runtime.foreground_at(rebuilt,client,&paths),Some(pid),"原账号唯一的新主窗可确认查看");
+            assert_eq!(runtime.foreground_at(rebuilt.hwnd(),client,&paths),None,"同进程多个合格候选时保留提醒");
+            drop(extra);
+            let popup=TestWindow(CreateWindowExW(WS_EX_TOOLWINDOW,class,title,WS_VISIBLE|WS_POPUP,-10000,-10000,800,600,None,None,instance,None).unwrap());
+            assert_eq!(runtime.foreground_at(popup.hwnd(),client,&paths),None,"同进程的辅助窗不能触发清理");
+            drop(popup);
+            let _=ShowWindow(rebuilt.hwnd(),SW_SHOWMINNOACTIVE);
+            assert_eq!(runtime.foreground_at(rebuilt.hwnd(),client,&paths),None,"新窗口仍最小化时保留提醒");
+            let _=ShowWindow(rebuilt.hwnd(),SW_SHOWNOACTIVATE);
+            assert_eq!(runtime.foreground_at(rebuilt.hwnd(),client,&paths),Some(pid),"原账号唯一的新主窗可确认查看");
             assert_eq!(runtime.request(original.unread,&Settings::default()).target,Some(original),"确认查看不应改写已登记的原提醒");
             let other=Target{unread:Unread{pid:pid+1,..original.unread},..original};
             runtime.targets.remove(&original.unread);
             runtime.targets.insert(other.unread,other);
-            assert_eq!(runtime.foreground_at(rebuilt,client,&paths),None,"前台的新窗口不能清另一个账号");
+            assert_eq!(runtime.foreground_at(rebuilt.hwnd(),client,&paths),None,"前台的新窗口不能清另一个账号");
             runtime.targets.insert(original.unread,Target{started:started+1,..original});
-            assert_eq!(runtime.foreground_at(rebuilt,client,&paths),None,"相同 PID 的新进程不能清旧提醒");
-            DestroyWindow(rebuilt).unwrap();
+            assert_eq!(runtime.foreground_at(rebuilt.hwnd(),client,&paths),None,"相同 PID 的新进程不能清旧提醒");
+            drop(rebuilt);
         }
     }}
     fn open_qq_target(target:Target)->Result<(),String>{
@@ -745,20 +799,23 @@ mod tests {
     }
     #[test]
     fn qq_account_observation_tracks_the_original_native_window(){unsafe{
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        wait_no_client_windows(&[Messenger::Qq]);
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
         unsafe extern "system" fn proc(h:HWND,m:u32,w:WPARAM,l:LPARAM)->LRESULT{DefWindowProcW(h,m,w,l)}
         let instance=GetModuleHandleW(None).unwrap().into();
         RegisterClassW(&WNDCLASSW{lpfnWndProc:Some(proc),hInstance:instance,lpszClassName:w!("Chrome_WidgetWin_1"),..Default::default()});
-        let window=CreateWindowExW(WINDOW_EX_STYLE(0),w!("Chrome_WidgetWin_1"),w!(""),WS_OVERLAPPEDWINDOW,0,0,400,500,None,None,instance,None).unwrap();
+        let window=TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0),w!("Chrome_WidgetWin_1"),w!(""),WS_OVERLAPPEDWINDOW,0,0,400,500,None,None,instance,None).unwrap());
         let paths=[normalized(&std::env::current_exe().unwrap().to_string_lossy())];
         let found=crate::messenger::qq::accounts(&paths).unwrap();let mut monitor=Runtime::default();
         let target=found[0];let tracked=monitor.track(target).is_ok();
         let reused=monitor.track(Target{started:target.started+1,..target}).is_ok();
         let restarted=open_qq_target(Target{started:target.started+1,..target});
-        let scan_at=Instant::now();let icons=host_icons(&[(target.unread.pid,window)],target.unread.pid);
+        let scan_at=Instant::now();let icons=host_icons(&[(target.unread.pid,window.hwnd())],target.unread.pid);
         println!("未注册图标的完整托盘扫描耗时：{:?}",scan_at.elapsed());
-        DestroyWindow(window).unwrap();
-        assert_eq!(found.len(),1);assert_eq!(target.unread.window,window.0 as isize);assert!(tracked);
+        let hwnd_val=window.hwnd().0 as isize;
+        drop(window);
+        assert_eq!(found.len(),1);assert_eq!(target.unread.window,hwnd_val);assert!(tracked);
         assert!(!reused,"不同代进程不能沿用旧通知");assert!(!monitor.track(target).is_ok(),"原窗口销毁后不能改选其他窗口");
         assert_eq!(restarted,Err("QQ 账号已退出".into()));assert!(icons.is_empty());
         monitor.exited(&[]);assert!(monitor.targets.is_empty());
@@ -785,11 +842,12 @@ mod tests {
     }
     #[test]
     fn qq_unreads_never_show_hidden_helpers(){unsafe{
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
         use crate::app::{Messenger,Unread};
-        let window=CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!(""),WS_POPUP,0,0,10,10,None,None,None,None).unwrap();
+        let window=TestWindow(CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!(""),WS_POPUP,0,0,10,10,None,None,None,None).unwrap());
         let paths=[normalized(&std::env::current_exe().unwrap().to_string_lossy())];
-        let results=[0,std::process::id()].map(|pid|open_unread_with_paths(Unread{source:Messenger::Qq,pid,window:window.0 as isize},&paths));
-        let visible=IsWindowVisible(window).as_bool();DestroyWindow(window).unwrap();
+        let results=[0,std::process::id()].map(|pid|open_unread_with_paths(Unread{source:Messenger::Qq,pid,window:window.hwnd().0 as isize},&paths));
+        let visible=IsWindowVisible(window.hwnd()).as_bool();drop(window);
         assert!(!visible && results.iter().all(Result::is_err),"不能显示辅助窗口或改为唤起其他 QQ");
     }}
     #[test]
@@ -808,14 +866,16 @@ mod tests {
     }
     #[test]
     fn wake_attempts_record_the_target_route_and_result_without_titles(){unsafe{
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
         use crate::app::{Messenger,Unread};
-        let window=CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!("聊天对象的名字"),WS_POPUP,0,0,10,10,None,None,None,None).unwrap();
+        let window=TestWindow(CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!("聊天对象的名字"),WS_POPUP,0,0,10,10,None,None,None,None).unwrap());
         let paths=[normalized(&std::env::current_exe().unwrap().to_string_lossy())];
         let pid=std::process::id();
-        assert!(open_unread_with_paths(Unread{source:Messenger::Qq,pid,window:window.0 as isize},&paths).is_err());
+        assert!(open_unread_with_paths(Unread{source:Messenger::Qq,pid,window:window.hwnd().0 as isize},&paths).is_err());
         let line=LAST_WAKE.with(|last|last.borrow().clone());
-        DestroyWindow(window).unwrap();
-        assert!(line.starts_with(&format!("唤起 QQ 账号 {pid} · 提醒窗口 {:#x} Static 隐藏",window.0 as usize)),"记录目标账号与提醒窗口当时的状态：{line}");
+        let hwnd_val=window.hwnd().0 as usize;
+        drop(window);
+        assert!(line.starts_with(&format!("唤起 QQ 账号 {pid} · 提醒窗口 {:#x} Static 隐藏",hwnd_val)),"记录目标账号与提醒窗口当时的状态：{line}");
         assert!(line.contains("→ 客户端尚未就绪 →"),"记录停在哪一步：{line}");
         assert!(line.contains("结果:失败 Unavailable") && line.contains("用时"),"记录结果与耗时：{line}");
         assert!(!line.contains("聊天对象的名字"),"不能记录窗口标题");
@@ -869,12 +929,13 @@ mod tests {
     }
     #[test]
     fn messenger_reminders_survive_hidden_or_destroyed_windows(){unsafe{
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
         use crate::app::{Messenger,Unread};
         let mut monitor=Runtime::default();
         for source in Messenger::ALL{
-            let window=CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!(""),WS_POPUP,-10000,-10000,10,10,None,None,None,None).unwrap();
-            let unread=Unread{source,pid:std::process::id(),window:window.0 as isize};
-            let hidden=monitor.exited(&[unread]);DestroyWindow(window).unwrap();
+            let window=TestWindow(CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),w!(""),WS_POPUP,-10000,-10000,10,10,None,None,None,None).unwrap());
+            let unread=Unread{source,pid:std::process::id(),window:window.hwnd().0 as isize};
+            let hidden=monitor.exited(&[unread]);drop(window);
             assert!(hidden.is_empty(),"缩到托盘时应保留未读");
             assert!(monitor.exited(&[unread]).is_empty(),"窗口关闭、进程仍在时应保留未读");
         }

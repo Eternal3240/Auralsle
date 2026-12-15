@@ -14,10 +14,10 @@ pub(crate) const FOCUS: usize = 7;
 pub(crate) const BELL: usize = 8;
 pub(crate) const PET: usize = 9;
 /// 天气徽标的基础槽宽；温度文字更长时由 `widen` 补足。
-pub(crate) const WEATHER_WIDTH: f32 = 38.0;
+pub(crate) const WEATHER_WIDTH: f32 = 32.0;
 pub(crate) const PERFORMANCE: usize = 10;
 pub(crate) const BLUETOOTH: usize = 11;
-const WIDTHS: [f32; 12] = [44.0,20.0,27.0,27.0,27.0,WEATHER_WIDTH,14.0,crate::focus_bar::WIDTH,20.0,32.0,0.0,0.0];
+const WIDTHS: [f32; 12] = [44.0,22.0,27.0,27.0,27.0,WEATHER_WIDTH,14.0,crate::focus_bar::WIDTH,20.0,22.0,0.0,0.0];
 
 pub(crate) const DEFAULT_ORDER: [usize;8]=[BATTERY,PET,CLOCK,WEATHER,QUOTA,MUSIC,FOCUS,PERFORMANCE];
 pub(crate) fn valid_order(order:&[usize])->bool {
@@ -49,7 +49,7 @@ pub(crate) struct Layout {
 
 impl Layout {
     pub fn new(battery:bool,quotas:usize,music:bool,focus:bool,bell:bool,pet:bool,weather:bool)->Self {
-        fn place(cursor:&mut f32,width:f32)->f32 {let x=*cursor+width/2.0;*cursor+=width+12.0;x}
+        fn place(cursor:&mut f32,width:f32)->f32 {let x=*cursor+width/2.0;*cursor+=width+10.0;x}
         let mut widths=WIDTHS.to_vec(); widths.resize(WIDTHS.len()+quotas.saturating_sub(3),27.0);
         let mut x=vec![None;widths.len()];let mut cursor=16.0;
         let count=quotas;
@@ -73,7 +73,7 @@ impl Layout {
         for (slot,on) in [(MUSIC,music&&!bell),(FOCUS,focus),(BELL,bell)] {
             if on {x[slot]=Some(place(&mut cursor,WIDTHS[slot]));}
         }
-        let width=cursor-12.0+16.0;
+        let width=cursor-10.0+16.0;
         for value in x.iter_mut().flatten() {*value-=width/2.0;}
         Self {width:width.max(96.0),x,widths,right_tail:0.0,quotas}
     }
@@ -84,7 +84,7 @@ impl Layout {
         self.append_slot(BLUETOOTH,width);
     }
     fn append_slot(&mut self,slot:usize,width:f32){
-        let extra=width+12.0;for x in self.x.iter_mut().flatten(){*x-=extra/2.0;}
+        let extra=width+10.0;for x in self.x.iter_mut().flatten(){*x-=extra/2.0;}
         self.width+=extra;self.widths[slot]=width;self.x[slot]=Some(self.width/2.0-16.0-width/2.0);
     }
     #[cfg(feature = "sdk-js")]
@@ -124,7 +124,7 @@ impl Layout {
     pub fn widen_clock(&mut self, extra:f32) {self.widen(CLOCK,extra);}
     pub fn hide_clock(&mut self) {
         let Some(center)=self.x[CLOCK].take() else{return;};
-        let removed=self.widths[CLOCK]+12.0;
+        let removed=self.widths[CLOCK]+10.0;
         self.width=(self.width-removed).max(96.0);
         for x in self.x.iter_mut().flatten() {*x+=if *x<center {removed/2.0}else{-removed/2.0};}
     }
@@ -139,7 +139,7 @@ impl Layout {
             let right=slots.iter().filter_map(|&i|original[i].map(|x|x+self.widths[i]/2.0)).fold(f32::NEG_INFINITY,f32::max);
             if !left.is_finite(){continue;}
             for i in slots {if let Some(x)=original[i]{self.x[i]=Some(cursor+x-left);}}
-            cursor+=right-left+12.0;
+            cursor+=right-left+10.0;
         }
     }
     /// 圆环换边经过时钟时，暂时淡出时钟，避免移动中相互遮挡。
@@ -223,7 +223,7 @@ mod tests {
             let mut order=DEFAULT_ORDER.to_vec();if reverse {order.reverse();}
             let mut layout=Layout::new(true,count,true,true,false,true,true);
             layout.reorder(&order);layout.widen_clock(64.0);
-            let width=layout.width;let removed=layout.widths[CLOCK]+12.0;
+            let width=layout.width;let removed=layout.widths[CLOCK]+10.0;
             layout.hide_clock();assert!(layout.x[CLOCK].is_none());
             assert_eq!(layout.width,(width-removed).max(96.0));
             let mut boxes:Vec<_>=layout.x.iter().enumerate().filter_map(|(i,x)|x.map(|x|(x-layout.widths[i]/2.0,x+layout.widths[i]/2.0))).collect();

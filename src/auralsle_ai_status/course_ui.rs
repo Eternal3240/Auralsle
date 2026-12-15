@@ -266,41 +266,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
     let pin_id = egui::Id::new("shiguang_course_pin_island");
     let mut pin_on_screen: bool = ui.data(|d| d.get_temp::<bool>(pin_id)).unwrap_or(true);
 
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
-        for (idx, title) in [
-            "周课表总览",
-            "今日与明日",
-            "课程与作息",
-            "网格外观",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let skin = course_skin(ui);
-            let idle_txt = crate::settings_theme::color(
-                ui.ctx(),
-                Color32::from_gray(208),
-                Color32::from_rgb(52, 58, 70),
-            );
-            let selected = subtab == idx;
-            let btn = egui::Button::new(
-                egui::RichText::new(*title)
-                    .size(11.5)
-                    .strong()
-                    .color(if selected { Color32::WHITE } else { idle_txt }),
-            )
-            .fill(if selected { acc } else { skin.bg_ctrl })
-            .stroke(Stroke::new(1.0, if selected { acc } else { skin.border }))
-            .corner_radius(7.0);
-            if ui.add_sized([((avail_w - 18.0) / 4.0).clamp(84.0, 142.0), 28.0], btn).clicked() {
-                subtab = idx;
-                ui.data_mut(|d| d.insert_temp(tab_id, subtab));
-            }
-        }
-    });
 
-    ui.add_space(4.0);
 
     // [修复需求 8：取消编辑课程岛时课程岛常驻屏幕的功能]
     let _ = (pin_id, pin_on_screen);

@@ -170,6 +170,20 @@ pub fn set_mute(_source:&str,_muted:bool)->bool{false}
 #[cfg(test)]
 mod tests {
     use super::*;
+    static WORKER_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn wait_worker_idle() {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let (tx, rx) = mpsc::sync_channel(1);
+            if submit(Box::new(move || { let _ = tx.send(()); })) {
+                let _ = rx.recv_timeout(Duration::from_secs(5));
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn player_names_require_an_exact_executable_or_packaged_identity(){
         for (source,exe) in [
@@ -186,6 +200,8 @@ mod tests {
     }
     #[test]
     fn stuck_audio_driver_does_not_block_song_sampling(){
+        let _guard=WORKER_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        wait_worker_idle();
         let (release,wait)=mpsc::channel::<()>();let (entered,started)=mpsc::channel();
         assert!(submit(Box::new(move||{let _=entered.send(());let _=wait.recv_timeout(Duration::from_secs(10));})));
         started.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -193,23 +209,30 @@ mod tests {
         for i in 0..20 {assert_eq!(reader.poll(&format!("auralsle-stuck-{i}.exe")),None);}
         assert!(start.elapsed()<Duration::from_millis(200),"音量线程卡住时，采样线程不能跟着等待");
         drop(release);
+        wait_worker_idle();
     }
 
     #[test]
     fn expired_write_is_discarded_when_the_worker_resumes(){
+        let _guard=WORKER_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        wait_worker_idle();
         let (release,wait)=mpsc::channel::<()>();
         assert!(submit(Box::new(move||{let _=wait.recv_timeout(Duration::from_secs(10));})));
         let (ran,observed)=mpsc::channel();
         assert!(!run(move|_|{let _=ran.send(());true}));
         drop(release);
         assert_eq!(observed.recv_timeout(Duration::from_secs(3)),Err(mpsc::RecvTimeoutError::Disconnected));
+        wait_worker_idle();
     }
 
     #[test]
     fn unknown_player_cannot_change_system_volume(){
+        let _guard=WORKER_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        wait_worker_idle();
         assert_eq!(read("auralsle-missing-player.exe"),None);
         assert!(!set_volume("auralsle-missing-player.exe",100));
         assert!(!set_mute("",true));
+        wait_worker_idle();
     }
 
     #[test]
@@ -217,6 +240,8 @@ mod tests {
     #[ignore="需要本机音频输出设备；创建无声会话验证 Windows 混音器读写"]
     fn live_windows_sessions_change_together_without_changing_master_volume(){
         use windows::Win32::{Media::Audio::{IAudioClient,IMMDeviceEnumerator,ISimpleAudioVolume,MMDeviceEnumerator,AUDCLNT_SHAREMODE_SHARED,eRender,eConsole},System::Com::{CoCreateInstance,CoCreateGuid,CoInitializeEx,CoTaskMemFree,CLSCTX_ALL,COINIT_MULTITHREADED}};
+        let _guard=WORKER_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        wait_worker_idle();
         unsafe {
             let _=CoInitializeEx(None,COINIT_MULTITHREADED);
             let enumerator:IMMDeviceEnumerator=CoCreateInstance(&MMDeviceEnumerator,None,CLSCTX_ALL).unwrap();

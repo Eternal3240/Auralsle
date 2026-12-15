@@ -165,14 +165,8 @@ pub struct Config {
     pub aora_custom_outline_enabled: bool,
     /// [aora] 吉祥物外部轮廓自定义 RGB 颜色。
     pub aora_custom_outline_rgb: [u8; 3],
-    // ---- 灵动岛边框光效 ----
-    /// 边框光效样式：0 Off, 1 Rainbow border, 2 Glass reflection, 3 Colour sweep L->R,
     /// 4 Colour sweep R->L, 5 Colour sweep there and back, 6 Neon sign, 7 Aurora, 8 Fire。
-    pub border_effect: u8,
-    /// 生效范围（Plays on）：0 Always（始终）, 1 Pill only（仅收起态）, 2 Open panel only（仅展开态）。
-    pub border_plays_on: u8,
     /// 播放频率（Plays）：0 持续常亮, 1 每 15 秒, 2 每 30 秒, 3 每 60 秒。
-    pub border_interval: u8,
     pub liquid_glass_mode: u8,
     /// @cayww 液态玻璃折射强度（0..=120 px，默认 48）。
     pub lg_refract: f32,
@@ -188,8 +182,6 @@ pub struct Config {
     pub lg_edge_opacity: f32,
     /// @cayww 液态玻璃展开形变系数（0.0..=3.0，默认 1.0）。
     pub lg_morph: f32,
-    /// 音乐播放器样式切换：0 = 经典默认，1 = 灵动音律（封面流光 + 动态频谱 + 歌词同行）。
-    pub music_ui_style: u8,
     pub music_show_ai_status: bool,
     /// 收起态歌词岛左侧是否独立显示时间胶囊（默认 true）。
     pub lyric_island_time_capsule: bool,
@@ -322,6 +314,10 @@ pub struct Config {
     pub oppo_notify_mirror_enabled: bool,
     /// 通过系统应用通知开关关闭 `com.oplus.devicespace` 自身弹窗，避免与灵屿镜像重复弹出。
     pub oppo_suppress_native: bool,
+    /// OPPO 互联更新或未适配时，后台自动备份并重新适配微信/QQ 分身通知。
+    pub oppo_auto_adapt: bool,
+    /// 启用电脑端 QQ 新消息监听（即使未开启全局系统通知读取也正常接收电脑 QQ 通知）。
+    pub pc_qq_notifications: bool,
     /// AI 翻译服务商（参考 NEKOparapa/AiNiee）：0=DeepSeek, 1=OpenAI, 2=硅基流动 SiliconFlow, 3=Gemini, 4=Claude, 5=本地 Ollama, 6=自定义接口。
     pub translate_ai_provider: u8,
     /// AI 翻译接口地址（OpenAI 兼容 /v1/chat/completions）。
@@ -421,8 +417,6 @@ pub struct Config {
     pub clipboard_close_delay_secs: u32,
     /// 无线外设电量展示模式（需求 6b）：0 = 灵动岛侧翼设备胶囊（药丸），1 = BrimDeck 无线外设设备岛（鼠标/键盘/耳机/手柄集中显示 + 低电变色提醒）。
     pub device_display_mode: u8,
-    /// Glance 自适应音乐岛控件形态（需求 7）：0 = 紧凑歌词横条，1 = 三行歌词流光卡，2 = 旋转唱片与频谱舞台。
-    pub glance_music_form: u8,
     /// Glance 定制组件岛内部子形态（需求 4）：0 = 60s 曲线读数卡片，1 = 磨砂玻璃圆环矩阵，2 = 紧凑硬件监控横条。
     pub glance_widget_form: u8,
     /// 是否在展开态灵动岛启用独立「设备岛」页面（Page 13，纳入页面管理自由排序与开关）。
@@ -437,14 +431,10 @@ pub struct Config {
     pub aora_custom_ink_rgb: [u8; 3],
     /// 吉祥物自定义五官表情 Alpha 透明度。
     pub aora_custom_ink_alpha: u8,
-    /// 音乐岛「经典分栏」UI 是否启用专辑封面取色氛围与进度条染色（需求 13）
-    pub classic_music_cover_tint: bool,
     /// 自定义备份文件保存目录（留空则使用默认配置目录，需求 10）
     pub custom_backup_dir: String,
     /// 自定义恢复文件路径（.zip / .json，需求 10）
     pub custom_restore_file: String,
-    /// 圆形专辑封面（黑胶唱机 / Glance舞台）播放时是否旋转（需求 12）
-    pub music_round_art_rotate: bool,
     /// 是否已完成首次岛上歌词默认开启迁移（需求 1）
     pub island_lyrics_inited: bool,
     /// 插件卡片自定义主显示内容（留空显示实时采集数值，需求 11）
@@ -483,11 +473,18 @@ pub struct Config {
     pub mod_display_brightness_enabled: bool,
     pub mod_bt_devices_enabled: bool,
     pub mod_oppo_connect_enabled: bool,
+    pub oppo_auto_initialized: bool,
     /// 是否开启后台定时自动检查更新，以及检查周期（小时）。
     pub auto_check_updates: bool,
     pub update_check_interval_hours: u32,
     /// AI 灵动岛展示方案：1 = 方案 1（现有的分立 AI 额度 + AI 工作双页），2 = 方案 2（flyl1u/fly-island 合并视图：顶部同心双环额度 + 下方多会话列表）。
     pub ai_island_scheme: u8,
+    /// Scheme 2 合并视图左右分栏比例（左侧占比，0.30..=0.70）。
+    pub ai_split_ratio: f32,
+    /// Scheme 2 合并视图是否将 AI 额度放在右侧（false = 左额度/右状态，true = 左状态/右额度）。
+    pub ai_quota_on_right: bool,
+    /// Scheme 2 AI 额度区展示详细度：0 = 简略，1 = 详细。
+    pub ai_quota_detail_mode: u8,
     /// fly-island 会话检测源开关：Claude Code (`~/.claude/projects/**/*.jsonl`)
     pub fly_claude_sessions: bool,
     /// fly-island 会话检测源开关：OpenAI Codex (`~/.codex/sessions/**/*.jsonl`)
@@ -554,6 +551,8 @@ pub struct Config {
     // ---- 笔记本内置电池插件（fly-island PR #126）与隐藏形态（DotIsle 5.2.x） ----
     pub notebook_battery_enabled: bool,
     pub notebook_battery_page_visible: bool,
+    /// 是否将无线设备电量与笔记本电池合并到同一岛页（支持页内一键切换，关闭则恢复独立分页）。
+    pub merge_battery_and_wireless: bool,
     /// 收起态显示模式：0 = 百分比，1 = 剩余时间（H:MM）
     pub notebook_battery_display_mode: u8,
     /// 收起态外观样式：0 = 经典反色，1 = 半透明底，2 = 精简图标
@@ -613,9 +612,6 @@ impl Default for Config {
             aora_custom_fill_rgb: [241, 226, 193],
             aora_custom_outline_enabled: false,
             aora_custom_outline_rgb: [56, 189, 248],
-            border_effect: 0,
-            border_plays_on: 0,
-            border_interval: 0,
             liquid_glass_mode: 0,
             lg_refract: 48.0,
             lg_chroma: 8.0,
@@ -624,7 +620,6 @@ impl Default for Config {
             lg_edge_width: 1.5,
             lg_edge_opacity: 0.9,
             lg_morph: 1.0,
-            music_ui_style: 6,
             music_show_ai_status: false,
             lyric_island_time_capsule: true,
             hide_nav_arrows: false,
@@ -699,6 +694,8 @@ impl Default for Config {
             oppo_wechat_dedup: true,
             oppo_notify_mirror_enabled: true,
             oppo_suppress_native: true,
+            oppo_auto_adapt: true,
+            pc_qq_notifications: true,
             translate_ai_provider: 0,
             translate_ai_base_url: "https://api.deepseek.com/v1/chat/completions".to_owned(),
             translate_ai_api_key: String::new(),
@@ -723,7 +720,7 @@ impl Default for Config {
             face_fill_alpha: 255,
             face_stroke_alpha: 255,
             msg_island_filter: 0,
-            minimal_time_pill: true,
+            minimal_time_pill: false,
             temp_avoid_enabled: true,
             temp_avoid_fullscreen: false,
             temp_avoid_show_time: true,
@@ -755,7 +752,6 @@ impl Default for Config {
             clipboard_close_mode: 1,
             clipboard_close_delay_secs: 3,
             device_display_mode: 0,
-            glance_music_form: 2,
             glance_widget_form: 0,
             device_page_visible: true,
             device_auto_hide_when_empty: true,
@@ -763,10 +759,8 @@ impl Default for Config {
             aora_custom_ink_enabled: false,
             aora_custom_ink_rgb: [250, 250, 252],
             aora_custom_ink_alpha: 255,
-            classic_music_cover_tint: true,
             custom_backup_dir: String::new(),
             custom_restore_file: String::new(),
-            music_round_art_rotate: true,
             island_lyrics_inited: false,
             plugin_custom_values: vec![String::new(); 34],
             plugin_custom_subs: vec![String::new(); 34],
@@ -795,10 +789,14 @@ impl Default for Config {
             mod_translate_enabled: true,
             mod_display_brightness_enabled: true,
             mod_bt_devices_enabled: true,
-            mod_oppo_connect_enabled: true,
+            mod_oppo_connect_enabled: cfg!(test),
+            oppo_auto_initialized: false,
             auto_check_updates: true,
             update_check_interval_hours: 24,
             ai_island_scheme: 2,
+            ai_split_ratio: 0.46,
+            ai_quota_on_right: false,
+            ai_quota_detail_mode: 0,
             fly_claude_sessions: true,
             fly_codex_sessions: true,
             fly_dsh_sessions: true,
@@ -849,6 +847,7 @@ impl Default for Config {
             auralsle_otp_capsule: true,
             notebook_battery_enabled: true,
             notebook_battery_page_visible: true,
+            merge_battery_and_wireless: true,
             notebook_battery_display_mode: 0,
             notebook_battery_readout_style: 0,
             notebook_battery_hide_when_full: true,
@@ -1024,9 +1023,6 @@ impl Config {
             aora_custom_fill_rgb: rgb_or(field(&v, "aora_custom_fill_rgb"), d.aora_custom_fill_rgb),
             aora_custom_outline_enabled: bool_or(field(&v, "aora_custom_outline_enabled"), d.aora_custom_outline_enabled),
             aora_custom_outline_rgb: rgb_or(field(&v, "aora_custom_outline_rgb"), d.aora_custom_outline_rgb),
-            border_effect: i64_or(field(&v, "border_effect"), d.border_effect as i64).clamp(0, 8) as u8,
-            border_plays_on: i64_or(field(&v, "border_plays_on"), d.border_plays_on as i64).clamp(0, 2) as u8,
-            border_interval: i64_or(field(&v, "border_interval"), d.border_interval as i64).clamp(0, 3) as u8,
             liquid_glass_mode: i64_or(field(&v, "liquid_glass_mode"), d.liquid_glass_mode as i64).clamp(0, 1) as u8,
             lg_refract: f64_or(field(&v, "lg_refract"), d.lg_refract as f64).clamp(0.0, 120.0) as f32,
             lg_chroma: f64_or(field(&v, "lg_chroma"), d.lg_chroma as f64).clamp(0.0, 30.0) as f32,
@@ -1035,14 +1031,6 @@ impl Config {
             lg_edge_width: f64_or(field(&v, "lg_edge_width"), d.lg_edge_width as f64).clamp(0.0, 4.0) as f32,
             lg_edge_opacity: f64_or(field(&v, "lg_edge_opacity"), d.lg_edge_opacity as f64).clamp(0.0, 1.0) as f32,
             lg_morph: f64_or(field(&v, "lg_morph"), d.lg_morph as f64).clamp(0.0, 3.0) as f32,
-            music_ui_style: {
-                if i64_or(field(&v, "v"), 1) < 3 {
-                    6
-                } else {
-                    let raw_val = i64_or(field(&v, "music_ui_style"), d.music_ui_style as i64).clamp(0, 6) as u8;
-                    if matches!(raw_val, 1 | 2 | 3 | 4) { 6 } else { raw_val }
-                }
-            },
             music_auto_hide_when_idle: bool_or(field(&v, "music_auto_hide_when_idle"), d.music_auto_hide_when_idle),
             win_theme: i64_or(field(&v, "win_theme"), d.win_theme as i64).clamp(0, 18) as u8,
             custom_accent: str_or(field(&v, "custom_accent"), &d.custom_accent),
@@ -1137,6 +1125,8 @@ impl Config {
             oppo_wechat_dedup: bool_or(field(&v, "oppo_wechat_dedup"), d.oppo_wechat_dedup),
             oppo_notify_mirror_enabled: bool_or(field(&v, "oppo_notify_mirror_enabled"), d.oppo_notify_mirror_enabled),
             oppo_suppress_native: bool_or(field(&v, "oppo_suppress_native"), d.oppo_suppress_native),
+            oppo_auto_adapt: bool_or(field(&v, "oppo_auto_adapt"), d.oppo_auto_adapt),
+            pc_qq_notifications: bool_or(field(&v, "pc_qq_notifications"), d.pc_qq_notifications),
             translate_ai_provider: i64_or(field(&v, "translate_ai_provider"), d.translate_ai_provider as i64).clamp(0, 6) as u8,
             translate_ai_base_url: str_or(field(&v, "translate_ai_base_url"), &d.translate_ai_base_url),
             translate_ai_api_key: str_or(field(&v, "translate_ai_api_key"), &d.translate_ai_api_key),
@@ -1184,7 +1174,7 @@ impl Config {
             face_fill_alpha: i64_or(field(&v, "face_fill_alpha"), d.face_fill_alpha as i64).clamp(0, 255) as u8,
             face_stroke_alpha: i64_or(field(&v, "face_stroke_alpha"), d.face_stroke_alpha as i64).clamp(0, 255) as u8,
             msg_island_filter: i64_or(field(&v, "msg_island_filter"), d.msg_island_filter as i64).clamp(0, 10) as u8,
-            minimal_time_pill: true,
+            minimal_time_pill: bool_or(field(&v, "minimal_time_pill"), d.minimal_time_pill),
             temp_avoid_enabled: bool_or(field(&v, "temp_avoid_enabled"), d.temp_avoid_enabled),
             temp_avoid_fullscreen: bool_or(field(&v, "temp_avoid_fullscreen"), d.temp_avoid_fullscreen),
             temp_avoid_show_time: bool_or(field(&v, "temp_avoid_show_time"), d.temp_avoid_show_time),
@@ -1230,7 +1220,6 @@ impl Config {
             clipboard_close_mode: i64_or(field(&v, "clipboard_close_mode"), d.clipboard_close_mode as i64).clamp(0, 2) as u8,
             clipboard_close_delay_secs: i64_or(field(&v, "clipboard_close_delay_secs"), d.clipboard_close_delay_secs as i64).clamp(1, 15) as u32,
             device_display_mode: i64_or(field(&v, "device_display_mode"), d.device_display_mode as i64).clamp(0, 2) as u8,
-            glance_music_form: i64_or(field(&v, "glance_music_form"), d.glance_music_form as i64).clamp(0, 2) as u8,
             glance_widget_form: i64_or(field(&v, "glance_widget_form"), d.glance_widget_form as i64).clamp(0, 2) as u8,
             device_page_visible: bool_or(field(&v, "device_page_visible"), d.device_page_visible),
             device_auto_hide_when_empty: bool_or(
@@ -1286,16 +1275,8 @@ impl Config {
                 }
                 dedup
             },
-            classic_music_cover_tint: bool_or(
-                field(&v, "classic_music_cover_tint"),
-                d.classic_music_cover_tint,
-            ),
             custom_backup_dir: str_or(field(&v, "custom_backup_dir"), &d.custom_backup_dir),
             custom_restore_file: str_or(field(&v, "custom_restore_file"), &d.custom_restore_file),
-            music_round_art_rotate: bool_or(
-                field(&v, "music_round_art_rotate"),
-                d.music_round_art_rotate,
-            ),
             island_lyrics_inited: bool_or(
                 field(&v, "island_lyrics_inited"),
                 d.island_lyrics_inited,
@@ -1350,10 +1331,14 @@ impl Config {
             mod_translate_enabled: bool_or(field(&v, "mod_translate_enabled"), bool_or(field(&v, "mod_weather_translate_enabled"), true)),
             mod_display_brightness_enabled: bool_or(field(&v, "mod_display_brightness_enabled"), bool_or(field(&v, "mod_display_bt_enabled"), true)),
             mod_bt_devices_enabled: bool_or(field(&v, "mod_bt_devices_enabled"), bool_or(field(&v, "mod_display_bt_enabled"), true)),
-            mod_oppo_connect_enabled: bool_or(field(&v, "mod_oppo_connect_enabled"), true),
+            mod_oppo_connect_enabled: bool_or(field(&v, "mod_oppo_connect_enabled"), false),
+            oppo_auto_initialized: bool_or(field(&v, "oppo_auto_initialized"), false),
             auto_check_updates: bool_or(field(&v, "auto_check_updates"), d.auto_check_updates),
             update_check_interval_hours: i64_or(field(&v, "update_check_interval_hours"), d.update_check_interval_hours as i64).clamp(1, 720) as u32,
             ai_island_scheme: i64_or(field(&v, "ai_island_scheme"), d.ai_island_scheme as i64).clamp(1, 2) as u8,
+            ai_split_ratio: f64_or(field(&v, "ai_split_ratio"), d.ai_split_ratio as f64).clamp(0.30, 0.70) as f32,
+            ai_quota_on_right: bool_or(field(&v, "ai_quota_on_right"), d.ai_quota_on_right),
+            ai_quota_detail_mode: i64_or(field(&v, "ai_quota_detail_mode"), d.ai_quota_detail_mode as i64).clamp(0, 1) as u8,
             fly_claude_sessions: bool_or(field(&v, "fly_claude_sessions"), d.fly_claude_sessions),
             fly_codex_sessions: bool_or(field(&v, "fly_codex_sessions"), d.fly_codex_sessions),
             fly_dsh_sessions: bool_or(field(&v, "fly_dsh_sessions"), d.fly_dsh_sessions),
@@ -1404,6 +1389,7 @@ impl Config {
             auralsle_otp_capsule: bool_or(field(&v, "auralsle_otp_capsule"), d.auralsle_otp_capsule),
             notebook_battery_enabled: bool_or(field(&v, "notebook_battery_enabled"), d.notebook_battery_enabled),
             notebook_battery_page_visible: bool_or(field(&v, "notebook_battery_page_visible"), d.notebook_battery_page_visible),
+            merge_battery_and_wireless: bool_or(field(&v, "merge_battery_and_wireless"), d.merge_battery_and_wireless),
             notebook_battery_display_mode: i64_or(field(&v, "notebook_battery_display_mode"), d.notebook_battery_display_mode as i64).clamp(0, 1) as u8,
             notebook_battery_readout_style: i64_or(field(&v, "notebook_battery_readout_style"), d.notebook_battery_readout_style as i64).clamp(0, 2) as u8,
             notebook_battery_hide_when_full: bool_or(field(&v, "notebook_battery_hide_when_full"), d.notebook_battery_hide_when_full),
@@ -1490,7 +1476,7 @@ impl Config {
             head.insert("face_fill_alpha".to_owned(), json!(self.face_fill_alpha));
             head.insert("face_stroke_alpha".to_owned(), json!(self.face_stroke_alpha));
             head.insert("msg_island_filter".to_owned(), json!(self.msg_island_filter));
-            head.insert("minimal_time_pill".to_owned(), json!(true));
+            head.insert("minimal_time_pill".to_owned(), json!(self.minimal_time_pill));
             head.insert("temp_avoid_enabled".to_owned(), json!(self.temp_avoid_enabled));
             head.insert("temp_avoid_fullscreen".to_owned(), json!(self.temp_avoid_fullscreen));
             head.insert("temp_avoid_show_time".to_owned(), json!(self.temp_avoid_show_time));
@@ -1524,7 +1510,6 @@ impl Config {
             head.insert("clipboard_close_mode".to_owned(), json!(self.clipboard_close_mode));
             head.insert("clipboard_close_delay_secs".to_owned(), json!(self.clipboard_close_delay_secs));
             head.insert("device_display_mode".to_owned(), json!(self.device_display_mode));
-            head.insert("glance_music_form".to_owned(), json!(self.glance_music_form));
             head.insert("glance_widget_form".to_owned(), json!(self.glance_widget_form));
             head.insert("device_page_visible".to_owned(), json!(self.device_page_visible));
             head.insert(
@@ -1564,10 +1549,8 @@ impl Config {
                 json!(self.aora_custom_ink_alpha),
             );
             head.insert("full_page_order".to_owned(), json!(self.full_page_order));
-            head.insert("classic_music_cover_tint".to_owned(), json!(self.classic_music_cover_tint));
             head.insert("custom_backup_dir".to_owned(), json!(self.custom_backup_dir));
             head.insert("custom_restore_file".to_owned(), json!(self.custom_restore_file));
-            head.insert("music_round_art_rotate".to_owned(), json!(self.music_round_art_rotate));
             head.insert("island_lyrics_inited".to_owned(), json!(self.island_lyrics_inited));
             head.insert("plugin_custom_values".to_owned(), json!(self.plugin_custom_values));
             head.insert("plugin_custom_subs".to_owned(), json!(self.plugin_custom_subs));
@@ -1597,9 +1580,13 @@ impl Config {
             head.insert("mod_display_brightness_enabled".to_owned(), json!(self.mod_display_brightness_enabled));
             head.insert("mod_bt_devices_enabled".to_owned(), json!(self.mod_bt_devices_enabled));
             head.insert("mod_oppo_connect_enabled".to_owned(), json!(self.mod_oppo_connect_enabled));
+            head.insert("oppo_auto_initialized".to_owned(), json!(self.oppo_auto_initialized));
             head.insert("auto_check_updates".to_owned(), json!(self.auto_check_updates));
             head.insert("update_check_interval_hours".to_owned(), json!(self.update_check_interval_hours));
             head.insert("ai_island_scheme".to_owned(), json!(self.ai_island_scheme));
+            head.insert("ai_split_ratio".to_owned(), json!(self.ai_split_ratio));
+            head.insert("ai_quota_on_right".to_owned(), json!(self.ai_quota_on_right));
+            head.insert("ai_quota_detail_mode".to_owned(), json!(self.ai_quota_detail_mode));
             head.insert("fly_claude_sessions".to_owned(), json!(self.fly_claude_sessions));
             head.insert("fly_codex_sessions".to_owned(), json!(self.fly_codex_sessions));
             head.insert("fly_dsh_sessions".to_owned(), json!(self.fly_dsh_sessions));
@@ -1612,9 +1599,6 @@ impl Config {
             head.insert("fly_muse_sessions".to_owned(), json!(self.fly_muse_sessions));
             head.insert("fly_dot_sessions".to_owned(), json!(self.fly_dot_sessions));
             head.insert("fly_demo_sessions".to_owned(), json!(self.fly_demo_sessions));
-            head.insert("border_effect".to_owned(), json!(self.border_effect));
-            head.insert("border_plays_on".to_owned(), json!(self.border_plays_on));
-            head.insert("border_interval".to_owned(), json!(self.border_interval));
             head.insert("liquid_glass_mode".to_owned(), json!(self.liquid_glass_mode));
             head.insert("lg_refract".to_owned(), json!(self.lg_refract));
             head.insert("lg_chroma".to_owned(), json!(self.lg_chroma));
@@ -1623,7 +1607,6 @@ impl Config {
             head.insert("lg_edge_width".to_owned(), json!(self.lg_edge_width));
             head.insert("lg_edge_opacity".to_owned(), json!(self.lg_edge_opacity));
             head.insert("lg_morph".to_owned(), json!(self.lg_morph));
-            head.insert("music_ui_style".to_owned(), json!(self.music_ui_style));
             head.insert("music_auto_hide_when_idle".to_owned(), json!(self.music_auto_hide_when_idle));
             head.insert("win_theme".to_owned(), json!(self.win_theme));
             head.insert("custom_accent".to_owned(), json!(self.custom_accent));
@@ -1685,6 +1668,8 @@ impl Config {
             head.insert("oppo_wechat_dedup".to_owned(), json!(self.oppo_wechat_dedup));
             head.insert("oppo_notify_mirror_enabled".to_owned(), json!(self.oppo_notify_mirror_enabled));
             head.insert("oppo_suppress_native".to_owned(), json!(self.oppo_suppress_native));
+            head.insert("oppo_auto_adapt".to_owned(), json!(self.oppo_auto_adapt));
+            head.insert("pc_qq_notifications".to_owned(), json!(self.pc_qq_notifications));
             head.insert("translate_ai_provider".to_owned(), json!(self.translate_ai_provider));
             head.insert("translate_ai_base_url".to_owned(), json!(self.translate_ai_base_url));
             head.insert("translate_ai_api_key".to_owned(), json!(self.translate_ai_api_key));
@@ -1744,6 +1729,7 @@ impl Config {
             head.insert("auralsle_otp_capsule".to_owned(), json!(self.auralsle_otp_capsule));
             head.insert("notebook_battery_enabled".to_owned(), json!(self.notebook_battery_enabled));
             head.insert("notebook_battery_page_visible".to_owned(), json!(self.notebook_battery_page_visible));
+            head.insert("merge_battery_and_wireless".to_owned(), json!(self.merge_battery_and_wireless));
             head.insert("notebook_battery_display_mode".to_owned(), json!(self.notebook_battery_display_mode.min(1)));
             head.insert("notebook_battery_readout_style".to_owned(), json!(self.notebook_battery_readout_style.min(2)));
             head.insert("notebook_battery_hide_when_full".to_owned(), json!(self.notebook_battery_hide_when_full));

@@ -1015,7 +1015,7 @@ impl App {
     }
 
     pub(crate) fn weather_city_picker(&mut self, ui: &mut egui::Ui) -> bool {
-        use crate::extras::{settings_control_row,settings_hint};
+        use crate::extras::{settings_control_row, settings_status};
         let popup=egui::Id::new("weather-city-options");
         let mut enter=false;
         let response=settings_control_row(ui,"城市名称",80.0,|ui|{
@@ -1059,8 +1059,7 @@ impl App {
             self.weather.city_input=position.label.clone();self.weather.selected_city=Some(position);
             ui.memory_mut(|m|m.close_popup());
         }
-        if let Some(position)=self.weather.picked_city(){settings_hint(ui,&format!("已选择：{} · {}",position.label,position.region));}
-        else {settings_hint(ui,"输入中英文城市名，从下拉列表选择具体地区，再点「添加」。");}
+        if let Some(position)=self.weather.picked_city(){settings_status(ui,&format!("已选择：{} · {}",position.label,position.region),false);}
         enter && self.weather.picked_city().is_some()
     }
 
@@ -1156,7 +1155,7 @@ impl App {
                     [42, 44, 48]
                 }
             }
-            crate::model::Skin::GlassDark | crate::model::Skin::Lumen | crate::model::Skin::Acrylic => {
+            crate::model::Skin::GlassDark => {
                 let (r, g, b) = crate::glass::GROUND_DARK;
                 [r, g, b]
             }
@@ -1169,19 +1168,6 @@ impl App {
                     (bg * 155.0 + 18.0).clamp(18.0, 215.0) as u8,
                     (bb * 160.0 + 20.0).clamp(20.0, 220.0) as u8,
                 ]
-            }
-            crate::model::Skin::Classic => {
-                let base_mat = self.preview_fill();
-                if base_mat.a() > 0 {
-                    let af = base_mat.a() as f32 / 255.0;
-                    [
-                        (base_mat.r() as f32 / af).clamp(0.0, 255.0) as u8,
-                        (base_mat.g() as f32 / af).clamp(0.0, 255.0) as u8,
-                        (base_mat.b() as f32 / af).clamp(0.0, 255.0) as u8,
-                    ]
-                } else {
-                    [20, 22, 26]
-                }
             }
         };
 
@@ -1773,7 +1759,7 @@ impl App {
     }
 
     pub(crate) fn weather_settings(&mut self, ui: &mut egui::Ui) {
-        use crate::extras::{settings_card, settings_hint, settings_label};
+        use crate::extras::{settings_card, settings_label, settings_status};
         use crate::settings_theme::color;
         let ctx=ui.ctx().clone();
         let accent=color(&ctx,Color32::from_rgb(96,164,255),Color32::from_rgb(34,108,220));
@@ -1813,7 +1799,7 @@ impl App {
                 });
         }
 
-        settings_label(ui,"城市");
+        settings_label(ui, "城市");
         settings_card(ui,|ui|{
             ui.spacing_mut().item_spacing.y=4.0;
             let current=self.settings.weather_position.clone();
@@ -1833,15 +1819,13 @@ impl App {
             }
             if let Some(position)=removed {self.remove_weather_city(&position);}
             else if let Some(position)=chosen {self.switch_weather_city(position);}
-            ui.add_space(4.0);
-            settings_hint(ui,&format!("最多保存 {} 个城市。点上方列表或岛上天气页的地点就能切换；只有当前城市会在后台定时更新。",weather::MAX_CITIES));
         });
 
         settings_label(ui,"添加城市");
         settings_card(ui,|ui|{
             let full=self.settings.weather_saved.len()>=weather::MAX_CITIES;
             if full {
-                settings_hint(ui,&format!("已保存 {} 个城市，删除一个后再添加。",weather::MAX_CITIES));
+                settings_status(ui,&format!("已保存 {} 个城市，删除一个后再添加。",weather::MAX_CITIES),false);
                 return;
             }
             let mut add=self.weather_city_picker(ui);
@@ -1855,8 +1839,7 @@ impl App {
                 let button=egui::Button::new(text).fill(if ready{accent}else{color(&ctx,Color32::from_rgb(52,52,56),Color32::from_rgb(232,235,240))})
                     .stroke(egui::Stroke::NONE).corner_radius(8.0);
                 add|=ui.add_enabled_ui(ready,|ui|ui.add_sized([88.0,32.0],button)).inner.clicked();
-                let status=if exists {"这个城市已经在列表里"} else if picked.is_none() {"先从下拉列表确认具体地区"} else {""};
-                if !status.is_empty(){ui.label(egui::RichText::new(status).size(11.5).color(ui.visuals().weak_text_color()));}
+                if exists {settings_status(ui,"这个城市已经在列表里",false);}
             });
             if add && ready {self.add_weather_city();}
         });

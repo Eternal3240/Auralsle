@@ -349,7 +349,7 @@ fn run(
             let Some(n) = Notification::from_log_line(&line) else {
                 continue;
             };
-            if n.pkg_name.trim().starts_with("android.") {
+            if n.pkg_name.trim().starts_with("android.") || !n.is_wechat_or_qq() {
                 continue;
             }
             let key = n.dedupe_key();

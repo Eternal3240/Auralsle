@@ -50,7 +50,7 @@ const WECHAT:Adapter=Adapter{
 };
 const QQ:Adapter=Adapter{
     client:Messenger::Qq,name:"QQ",capture:Capture::SystemToast,notification_id:"QQ",
-    aliases:&[],display_names:&["QQ"],process_names:&["QQ.exe"],publishers:&["tencent"],
+    aliases:&["Tencent.QQ","com.tencent.qq","com.tencent.qqnt","QQNT","QQ.exe"],display_names:&["QQ","QQNT"],process_names:&["QQ.exe"],publishers:&["tencent"],
     keep_unidentified:true,dismiss_unread:true,icon_scale:1.12,collapsed_icon_scale:0.92,
     enabled:|settings|settings.read_notifications,tray_enabled:|_|true,paint_icon:qq_icon,
     #[cfg(windows)] native:&qq::ADAPTER,
@@ -115,6 +115,47 @@ pub enum NotificationFilter {All,Only(Messenger)}
 impl NotificationFilter {
     pub fn for_settings(settings:&Settings)->Self{if settings.qq_only{Self::Only(Messenger::Qq)}else{Self::All}}
     pub fn allows(self,id:&str)->bool{match self{Self::All=>true,Self::Only(client)=>Messenger::from_notification_id(id)==Some(client)}}
+}
+
+/// 精准识别来自电脑端 QQ（QQNT / QQ.exe）的系统 Toast 通知，排除 QQ 音乐/浏览器/邮箱及 OPPO 手机镜像。
+pub fn is_pc_qq_toast(app: &str, id: &str, body: &str) -> bool {
+    let trim_app = app.trim();
+    let trim_id = id.trim();
+    let low_app = trim_app.to_ascii_lowercase();
+    let low_id = trim_id.to_ascii_lowercase();
+    let low_body = body.to_ascii_lowercase();
+    let excluded = low_app.contains("qq音乐")
+        || low_app.contains("qqmusic")
+        || low_id.contains("qqmusic")
+        || low_app.contains("qq浏览器")
+        || low_id.contains("qqbrowser")
+        || low_app.contains("qq拼音")
+        || low_id.contains("qqpinyin")
+        || low_app.contains("qq邮箱")
+        || low_id.contains("qqmail")
+        || low_app.contains("qq影音")
+        || low_id.contains("qqplayer")
+        || low_app.contains("qq管家")
+        || low_id.contains("qqpcmgr")
+        || body.contains("正在加载列表")
+        || body.contains("点击选择歌曲播放")
+        || low_app.contains("oppo")
+        || low_app.contains("heytap")
+        || low_app.contains("互传")
+        || low_app.contains("互联")
+        || low_id.contains("oppo")
+        || low_id.contains("heytap")
+        || low_id.contains("devicespace")
+        || low_id.contains("oppo-mirror:")
+        || low_body.contains("oppo 互联");
+    if excluded {
+        return false;
+    }
+    Messenger::from_notification_id(trim_id) == Some(Messenger::Qq)
+        || low_id.ends_with("\\qq.exe")
+        || low_id == "qq.exe"
+        || trim_app.eq_ignore_ascii_case("qq")
+        || trim_app.eq_ignore_ascii_case("qqnt")
 }
 
 /// 来源和原始窗口必须一起保留，未知账号不能在点击时绑定到剩余客户端。
@@ -277,6 +318,11 @@ mod tests {
         assert_eq!(Messenger::from_notification_id(" qq "),Some(Messenger::Qq));
         assert_eq!(Messenger::from_notification_id("Tencent.Weixin"),Some(Messenger::Wechat));
         for id in ["QQMusic","企业微信助手","FeishuMeeting","DingTalkHelper","unknown"]{assert_eq!(Messenger::from_notification_id(id),None,"未接入的应用不能误认为现有客户端");}
+        assert!(is_pc_qq_toast("QQ", "QQ", "张三: 晚上开黑"));
+        assert!(is_pc_qq_toast("QQNT", "Tencent.QQ", "新消息"));
+        assert!(is_pc_qq_toast("桌面应用", r"D:\Program Files\Tencent\QQNT\QQ.exe", "你好"));
+        assert!(!is_pc_qq_toast("QQ音乐", "Tencent.QQMusic", "正在加载列表"));
+        assert!(!is_pc_qq_toast("OPPO 互联", "com.oplus.devicespace", "QQ: hi"));
     }
     #[test]
     fn taskbar_clients_do_not_duplicate_system_toasts_or_hide_other_apps(){

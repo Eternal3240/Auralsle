@@ -11,6 +11,14 @@ use super::manifest::{self, CompatRecord};
 const MARKER: &[u8] = b"createNotification different users return";
 const HAS_OWN: &[u8] = b"hasOwnProperty(\"userIdentifier\")";
 const CMP: &[u8] = b"!=e.userIdentifier";
+const PATCHED_CMP: &[u8] = b"0&&e.userIdentifier";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AsarPatchState {
+    Unpatched,
+    Patched,
+    Unsupported(String),
+}
 
 #[derive(Debug, Clone)]
 pub struct PatchResult {
@@ -197,6 +205,61 @@ pub fn verify_asar_integrity(path: &Path) -> Result<bool, String> {
     Ok(verify_bg_bytes(&data, &meta))
 }
 
+/// 纯结构检验 `background.js` 是否处于未打补丁（含 `hasOwnProperty("userIdentifier") && <ident>!=e.userIdentifier`）或已打补丁态。
+fn inspect_bg_patch_state(data: &[u8]) -> Result<AsarPatchState, String> {
+    let Some(p) = find_bytes(data, MARKER, 0, data.len()) else {
+        return Ok(AsarPatchState::Unsupported(
+            "找不到 createNotification different users return（O+ 版本结构已变更）".to_owned(),
+        ));
+    };
+    if find_bytes(data, MARKER, p + 1, data.len()).is_some() {
+        return Ok(AsarPatchState::Unsupported(
+            "createNotification different users return 不唯一，拒绝修改".to_owned(),
+        ));
+    }
+    let Some(anchor) = rfind_bytes(data, HAS_OWN, p) else {
+        return Ok(AsarPatchState::Unsupported(
+            "找不到 hasOwnProperty(userIdentifier) 判断".to_owned(),
+        ));
+    };
+    if p.saturating_sub(anchor) > 220 {
+        return Ok(AsarPatchState::Unsupported(
+            "userIdentifier 分支距离超出预期范围，拒绝修改".to_owned(),
+        ));
+    }
+    if let Some(cmp_pos) = find_bytes(data, CMP, anchor, p) {
+        let mut s = cmp_pos;
+        while s > 0 && is_js_ident(data[s - 1]) {
+            s -= 1;
+        }
+        let e = cmp_pos + 2;
+        if s < cmp_pos && e > s && (e - s) >= 3 && (s == 0 || data[s - 1] != b'.') {
+            return Ok(AsarPatchState::Unpatched);
+        }
+        return Ok(AsarPatchState::Unsupported(
+            "分身拦截变量表达式不符合安全替换规则".to_owned(),
+        ));
+    }
+    if find_bytes(data, PATCHED_CMP, anchor, p).is_some() {
+        return Ok(AsarPatchState::Patched);
+    }
+    Ok(AsarPatchState::Unsupported(
+        "未识别的 userIdentifier 条件结构".to_owned(),
+    ))
+}
+
+/// 校验 ASAR 完整性并识别 `Unpatched` / `Patched` / `Unsupported`。
+pub fn inspect_asar_patch_state(path: &Path) -> Result<AsarPatchState, String> {
+    let meta = parse_asar(path)?;
+    let data = read_bg_bytes(path, &meta)?;
+    if !verify_bg_bytes(&data, &meta) {
+        return Ok(AsarPatchState::Unsupported(
+            "app.asar 完整性校验未通过".to_owned(),
+        ));
+    }
+    inspect_bg_patch_state(&data)
+}
+
 /// 在 `background.js` 字节中查找分身拦截判断（形如 `z!=`，紧跟 `e.userIdentifier`），若已打补丁则返回 `Ok(None)`。
 fn find_user_identifier_filter(data: &[u8]) -> Result<Option<(usize, usize)>, String> {
     let Some(p) = find_bytes(data, MARKER, 0, data.len()) else {
@@ -216,8 +279,8 @@ fn find_user_identifier_filter(data: &[u8]) -> Result<Option<(usize, usize)>, St
         s -= 1;
     }
     let e = cmp_pos + 2; // 只替换 `<ident>!=`，保留后续 `e.userIdentifier` 以保持与官方 `0&&e.userIdentifier` 补丁完全一致
-    if e <= s || (e - s) < 3 {
-        return Err("判断表达式过短，拒绝修改".into());
+    if e <= s || (e - s) < 3 || (s > 0 && data[s - 1] == b'.') {
+        return Err("判断表达式不符合安全替换规则，拒绝修改".into());
     }
     Ok(Some((s, e)))
 }
@@ -365,7 +428,7 @@ pub fn patch_asar_to_temp(src: &Path, tmp: &Path) -> Result<PatchResult, String>
     })
 }
 
-pub(crate) fn probe_dir_writable(dir: &Path) -> Result<(), String> {
+pub(crate) fn probe_dir_writable_detail(dir: &Path) -> Result<(), (bool, String)> {
     let probe = dir.join(format!(".auralsle_write_test_{}.tmp", std::process::id()));
     match std::fs::OpenOptions::new()
         .create_new(true)
@@ -377,12 +440,143 @@ pub(crate) fn probe_dir_writable(dir: &Path) -> Result<(), String> {
             let _ = std::fs::remove_file(&probe);
             Ok(())
         }
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Err(format!(
-            "没有管理员权限，无法写入 OPPO 互联目录（{}）。请以管理员身份运行灵屿后重试。",
-            dir.display()
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Err((
+            true,
+            format!(
+                "没有管理员权限，无法写入 OPPO 互联目录（{}）。请授权管理员权限后重试。",
+                dir.display()
+            ),
         )),
-        Err(e) => Err(format!("无法写入目录 {}: {e}", dir.display())),
+        Err(e) => Err((false, format!("无法写入目录 {}: {e}", dir.display()))),
     }
+}
+
+pub(crate) fn probe_dir_writable(dir: &Path) -> Result<(), String> {
+    probe_dir_writable_detail(dir).map_err(|(_, msg)| msg)
+}
+
+/// 按 Windows `CommandLineToArgvW` 规则转义单个命令行参数（处理空格、双引号与尾部反斜杠）。
+pub(crate) fn quote_win_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 4);
+    out.push('"');
+    let mut backslashes: usize = 0;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                for _ in 0..(backslashes * 2 + 1) {
+                    out.push('\\');
+                }
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                for _ in 0..backslashes {
+                    out.push('\\');
+                }
+                backslashes = 0;
+                out.push(ch);
+            }
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
+/// 通过官方 `ShellExecuteExW` (`"runas"`) 触发 UAC 提权并运行灵屿自举单次适配/恢复子命令，等待其结束并返回结果。
+/// 外层 `Err` 表示用户取消或未能拉起提权进程（尚未结束 O+Connect）；外层 `Ok` 表示提权子进程已执行结束。
+#[cfg(windows)]
+pub(crate) fn run_elevated_worker(
+    mode_flag: &str,
+    exe_path: &Path,
+    asar_path: &Path,
+    record_path: &Path,
+) -> Result<Result<(), String>, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("无法获取灵屿可执行文件路径: {e}"))?;
+    let unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let result_path = std::env::temp_dir().join(format!(
+        "auralsle-oppo-compat-{}-{unix_ms}.txt",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&result_path);
+
+    let params = [
+        quote_win_arg(mode_flag),
+        quote_win_arg(&exe_path.to_string_lossy()),
+        quote_win_arg(&asar_path.to_string_lossy()),
+        quote_win_arg(&record_path.to_string_lossy()),
+        quote_win_arg(&result_path.to_string_lossy()),
+    ]
+    .join(" ");
+
+    let exe_w: Vec<u16> = current_exe
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let params_w: Vec<u16> = params.encode_utf16().chain(std::iter::once(0)).collect();
+
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: windows::core::w!("runas"),
+        lpFile: PCWSTR(exe_w.as_ptr()),
+        lpParameters: PCWSTR(params_w.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+
+    if let Err(e) = unsafe { ShellExecuteExW(&mut info) } {
+        let _ = std::fs::remove_file(&result_path);
+        if e.code() == windows::core::HRESULT::from_win32(ERROR_CANCELLED.0) {
+            return Err("已取消管理员授权，未修改任何文件。".to_owned());
+        }
+        return Err(format!("请求管理员权限失败: {e}"));
+    }
+
+    if info.hProcess.is_invalid() {
+        let _ = std::fs::remove_file(&result_path);
+        return Ok(Err("未获取到管理员进程句柄，无法确认适配结果。".to_owned()));
+    }
+
+    let wait_rc = unsafe { WaitForSingleObject(info.hProcess, 120_000) };
+    let mut exit_code = 1u32;
+    let _ = unsafe { GetExitCodeProcess(info.hProcess, &mut exit_code) };
+    let _ = unsafe { CloseHandle(info.hProcess) };
+
+    let raw = std::fs::read_to_string(&result_path).ok();
+    let _ = std::fs::remove_file(&result_path);
+
+    if let Some(raw) = raw {
+        let trimmed = raw.trim();
+        if trimmed == "OK" {
+            return Ok(Ok(()));
+        }
+        if let Some(err) = trimmed.strip_prefix("ERR:") {
+            return Ok(Err(err.trim().to_owned()));
+        }
+    }
+
+    if wait_rc != WAIT_OBJECT_0 {
+        return Ok(Err("管理员适配操作超时，请检查 OPPO 互联状态。".to_owned()));
+    }
+    Ok(Err(format!(
+        "管理员适配进程未返回有效结果（退出码 {exit_code}），请检查 OPPO 互联状态。"
+    )))
 }
 
 pub(crate) fn kill_oconnect_and_wait() {
@@ -455,10 +649,15 @@ pub(crate) fn atomic_swap_file(target: &Path, new_tmp: &Path, fallback_bak: &Pat
     Ok(())
 }
 
-/// 一键适配入口：白名单校验 -> 权限校验 -> 关闭所有 O+ -> 备份 `.bak`（不覆盖已有）-> 临时打补丁并校验 -> 原子替换 -> 静默重启 O+ -> 失败自动回滚。
-pub fn apply_adapt(exe_path: &Path, asar_path: &Path) -> Result<DetectReport, AdaptFailure> {
+/// 核心适配执行流程：校验文件与结构 -> 关闭 O+ -> 刷新官方 `.bak` -> 打补丁并复验 -> 原子替换 -> 写记录 -> 可选重启 O+。
+pub(crate) fn apply_adapt_core(
+    exe_path: &Path,
+    asar_path: &Path,
+    record_path: &Path,
+    restart_after: bool,
+) -> Result<DetectReport, AdaptFailure> {
     let make_err = |msg: String| -> AdaptFailure {
-        let mut rep = detect::detect_with_paths(Some(exe_path), Some(asar_path), &manifest::record_path());
+        let mut rep = detect::detect_with_paths(Some(exe_path), Some(asar_path), record_path);
         rep.status = CompatStatus::FailedRolledBack;
         rep.detail = msg.clone();
         AdaptFailure {
@@ -466,30 +665,48 @@ pub fn apply_adapt(exe_path: &Path, asar_path: &Path) -> Result<DetectReport, Ad
             error: msg,
         }
     };
+    let maybe_restart = || -> Result<(), String> {
+        if restart_after {
+            restart_oconnect_silent(exe_path)
+        } else {
+            Ok(())
+        }
+    };
 
     let current_sha = manifest::sha256_file(asar_path).map_err(&make_err)?;
-    let Some(entry) = manifest::whitelist_entry_for_original(&current_sha) else {
-        let rep = detect::detect_with_paths(Some(exe_path), Some(asar_path), &manifest::record_path());
-        let err = if manifest::is_known_patched(&current_sha) {
-            "当前 OPPO 互联已完成适配，无需重复操作。".to_owned()
-        } else {
-            format!("当前版本不在支持白名单内（SHA256: {}），已拒绝修改。", current_sha)
-        };
-        return Err(AdaptFailure { report: rep, error: err });
-    };
+    match inspect_asar_patch_state(asar_path).map_err(&make_err)? {
+        AsarPatchState::Patched => {
+            return Ok(detect::detect_with_paths(
+                Some(exe_path),
+                Some(asar_path),
+                record_path,
+            ));
+        }
+        AsarPatchState::Unsupported(reason) => {
+            return Err(make_err(format!(
+                "OPPO 互联结构校验未通过（SHA256: {current_sha}）：{reason}"
+            )));
+        }
+        AsarPatchState::Unpatched => {}
+    }
 
     let res_dir = asar_path
         .parent()
         .ok_or_else(|| make_err("无效的 app.asar 路径".to_owned()))?;
     probe_dir_writable(res_dir).map_err(&make_err)?;
 
-    kill_oconnect_and_wait();
+    if !cfg!(test) {
+        kill_oconnect_and_wait();
+    }
 
+    // 当 O+ 升级到新的官方未适配版本时，刷新 app.asar.bak 为当前版本原文件，防止日后误还原旧版本。
     let bak_path = PathBuf::from(format!("{}.bak", asar_path.display()));
-    if !bak_path.exists() {
+    let bak_matches_current = bak_path.exists()
+        && manifest::sha256_file(&bak_path).ok().as_deref() == Some(current_sha.as_str());
+    if !bak_matches_current {
         if let Err(e) = std::fs::copy(asar_path, &bak_path) {
-            let _ = restart_oconnect_silent(exe_path);
-            return Err(make_err(format!("创建官方备份 app.asar.bak 失败: {e}")));
+            let _ = maybe_restart();
+            return Err(make_err(format!("更新官方备份 app.asar.bak 失败: {e}")));
         }
     }
 
@@ -500,28 +717,37 @@ pub fn apply_adapt(exe_path: &Path, asar_path: &Path) -> Result<DetectReport, Ad
         Ok(p) => p,
         Err(e) => {
             let _ = std::fs::remove_file(&tmp_path);
-            let _ = restart_oconnect_silent(exe_path);
+            let _ = maybe_restart();
             return Err(make_err(e));
         }
     };
 
-    if patched.patched_sha256 != entry.patched_sha256 {
+    if let Some(entry) = manifest::whitelist_entry_for_original(&current_sha) {
+        if patched.patched_sha256 != entry.patched_sha256 {
+            let _ = std::fs::remove_file(&tmp_path);
+            let _ = maybe_restart();
+            return Err(make_err(format!(
+                "补丁后校验和与已知版本不匹配（期望 {}，实际 {}），已中止并保持官方原文件。",
+                entry.patched_sha256, patched.patched_sha256
+            )));
+        }
+    } else if !matches!(inspect_asar_patch_state(&tmp_path), Ok(AsarPatchState::Patched)) {
         let _ = std::fs::remove_file(&tmp_path);
-        let _ = restart_oconnect_silent(exe_path);
-        return Err(make_err(format!(
-            "补丁后校验和与白名单不匹配（期望 {}，实际 {}），已中止并保持官方原文件。",
-            entry.patched_sha256, patched.patched_sha256
-        )));
+        let _ = maybe_restart();
+        return Err(make_err("补丁后临时文件结构复验未通过，已中止并保持官方原文件。".to_owned()));
     }
 
     if let Err(e) = atomic_swap_file(asar_path, &tmp_path, &bak_path) {
         let _ = std::fs::remove_file(&tmp_path);
-        let _ = restart_oconnect_silent(exe_path);
+        let _ = maybe_restart();
         return Err(make_err(e));
     }
 
-    let version = detect::read_pe_file_version(exe_path)
-        .unwrap_or_else(|| entry.version.to_owned());
+    let version = detect::read_pe_file_version(exe_path).unwrap_or_else(|| {
+        manifest::whitelist_entry_for_original(&current_sha)
+            .map(|e| e.version.to_owned())
+            .unwrap_or_default()
+    });
     let rec = CompatRecord {
         oplus_exe: exe_path.to_string_lossy().into_owned(),
         oplus_version: version,
@@ -531,16 +757,16 @@ pub fn apply_adapt(exe_path: &Path, asar_path: &Path) -> Result<DetectReport, Ad
         patched_sha256: patched.patched_sha256,
         adapted_at_unix: manifest::unix_now(),
     };
-    if let Err(e) = manifest::save_record(&rec) {
+    if let Err(e) = manifest::save_record_at(record_path, &rec) {
         // 回滚还原官方备份
         let _ = super::restore::restore_asar_from_backup(asar_path, &bak_path);
-        let _ = restart_oconnect_silent(exe_path);
+        let _ = maybe_restart();
         return Err(make_err(format!("写入适配记录失败，已自动回滚: {e}")));
     }
 
-    if let Err(e) = restart_oconnect_silent(exe_path) {
+    if let Err(e) = maybe_restart() {
         return Err(AdaptFailure {
-            report: detect::detect_with_paths(Some(exe_path), Some(asar_path), &manifest::record_path()),
+            report: detect::detect_with_paths(Some(exe_path), Some(asar_path), record_path),
             error: format!("补丁已完成，但静默重启 OPPO 互联失败: {e}"),
         });
     }
@@ -548,6 +774,76 @@ pub fn apply_adapt(exe_path: &Path, asar_path: &Path) -> Result<DetectReport, Ad
     Ok(detect::detect_with_paths(
         Some(exe_path),
         Some(asar_path),
-        &manifest::record_path(),
+        record_path,
     ))
+}
+
+/// 一键适配入口：结构校验 -> 权限探测（必要时触发 Windows UAC 提权执行）-> 普通权限静默重启 O+。
+pub fn apply_adapt(exe_path: &Path, asar_path: &Path) -> Result<DetectReport, AdaptFailure> {
+    let record_path = manifest::record_path();
+    let make_err = |msg: String| -> AdaptFailure {
+        let mut rep = detect::detect_with_paths(Some(exe_path), Some(asar_path), &record_path);
+        rep.status = CompatStatus::FailedRolledBack;
+        rep.detail = msg.clone();
+        AdaptFailure {
+            report: rep,
+            error: msg,
+        }
+    };
+
+    let current_sha = manifest::sha256_file(asar_path).map_err(&make_err)?;
+    match inspect_asar_patch_state(asar_path).map_err(&make_err)? {
+        AsarPatchState::Patched => {
+            return Ok(detect::detect_with_paths(
+                Some(exe_path),
+                Some(asar_path),
+                &record_path,
+            ));
+        }
+        AsarPatchState::Unsupported(reason) => {
+            return Err(make_err(format!(
+                "OPPO 互联结构校验未通过（SHA256: {current_sha}）：{reason}"
+            )));
+        }
+        AsarPatchState::Unpatched => {}
+    }
+
+    let res_dir = asar_path
+        .parent()
+        .ok_or_else(|| make_err("无效的 app.asar 路径".to_owned()))?;
+    match probe_dir_writable_detail(res_dir) {
+        Ok(()) => apply_adapt_core(exe_path, asar_path, &record_path, true),
+        Err((true, msg)) => {
+            #[cfg(all(windows, not(test)))]
+            {
+                match run_elevated_worker("--oppo-compat-adapt", exe_path, asar_path, &record_path) {
+                    Err(uac_err) => return Err(make_err(uac_err)),
+                    Ok(worker_res) => {
+                        let restart_res = restart_oconnect_silent(exe_path);
+                        if let Err(err) = worker_res {
+                            return Err(make_err(err));
+                        }
+                        if let Err(err) = restart_res {
+                            return Err(AdaptFailure {
+                                report: detect::detect_with_paths(
+                                    Some(exe_path),
+                                    Some(asar_path),
+                                    &record_path,
+                                ),
+                                error: format!("补丁已完成，但静默重启 OPPO 互联失败: {err}"),
+                            });
+                        }
+                        return Ok(detect::detect_with_paths(
+                            Some(exe_path),
+                            Some(asar_path),
+                            &record_path,
+                        ));
+                    }
+                }
+            }
+            #[cfg(not(all(windows, not(test))))]
+            Err(make_err(msg))
+        }
+        Err((false, msg)) => Err(make_err(msg)),
+    }
 }

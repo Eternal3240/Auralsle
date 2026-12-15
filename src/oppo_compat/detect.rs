@@ -137,18 +137,21 @@ pub fn read_pe_file_version(_path: &Path) -> Option<String> {
     None
 }
 
-/// 纯逻辑状态分类器（方便单元测试覆盖全部 6 种状态，且不碰真实 O+ 安装）。
-pub fn classify_state(
+/// 纯逻辑状态分类器（支持白名单校验与基于 ASAR 锚点结构的通用跨版本识别）。
+pub fn classify_state_with_asar(
     current_sha256: &str,
     integrity_ok: bool,
+    patch_state: Option<&patch::AsarPatchState>,
     backup_exists: bool,
     backup_integrity_ok: bool,
     record: Option<&CompatRecord>,
 ) -> (CompatStatus, bool, bool, String) {
     let cur = current_sha256.trim().to_ascii_uppercase();
     let can_restore = backup_exists && backup_integrity_ok;
-
-    if manifest::is_known_patched(&cur) && integrity_ok {
+    let is_patched = integrity_ok
+        && (manifest::is_known_patched(&cur)
+            || matches!(patch_state, Some(patch::AsarPatchState::Patched)));
+    if is_patched {
         return (
             CompatStatus::Adapted,
             false,
@@ -157,32 +160,41 @@ pub fn classify_state(
         );
     }
 
+    let is_unpatched = manifest::is_known_original(&cur)
+        || matches!(patch_state, Some(patch::AsarPatchState::Unpatched));
+
     if let Some(rec) = record {
         if !rec.patched_sha256.eq_ignore_ascii_case(&cur) {
-            if manifest::is_known_original(&cur) && integrity_ok {
+            if is_unpatched && integrity_ok {
                 return (
                     CompatStatus::NeedsReadaptAfterUpdate,
                     true,
                     can_restore,
-                    "检测到 OPPO 互联已更新并覆盖补丁，当前新版本在支持白名单内，可点击「一键适配」重新适配。".to_owned(),
+                    "检测到 OPPO 互联已更新并覆盖补丁，当前新版本结构校验通过，支持自动/一键重新适配。".to_owned(),
                 );
             }
+            let detail = match patch_state {
+                Some(patch::AsarPatchState::Unsupported(reason)) => {
+                    format!("检测到 OPPO 互联版本已变化，但结构校验未通过：{reason}")
+                }
+                _ => "检测到 OPPO 互联版本已变化，且当前文件结构暂不兼容，无法自动修改。".to_owned(),
+            };
             return (
                 CompatStatus::NeedsReadaptAfterUpdate,
                 false,
                 can_restore,
-                "检测到 OPPO 互联版本已变化，但当前文件哈希不在支持白名单内，暂不支持自动修改。".to_owned(),
+                detail,
             );
         }
     }
 
-    if manifest::is_known_original(&cur) {
+    if is_unpatched {
         if integrity_ok {
             return (
                 CompatStatus::SupportedUnpatched,
                 true,
                 can_restore,
-                "检测到官方支持版本，可点击「一键适配」开启微信/QQ 分身通知放行。".to_owned(),
+                "检测到兼容的 OPPO 互联版本，可自动或点击「一键适配」开启微信/QQ 分身通知放行。".to_owned(),
             );
         }
         return (
@@ -193,11 +205,33 @@ pub fn classify_state(
         );
     }
 
+    let reason = match patch_state {
+        Some(patch::AsarPatchState::Unsupported(msg)) => msg.clone(),
+        _ if !integrity_ok => "app.asar 完整性校验未通过，拒绝修改。".to_owned(),
+        _ => "当前 OPPO 互联版本或 app.asar 结构不兼容，暂不支持适配（安全拒绝修改）。".to_owned(),
+    };
     (
         CompatStatus::Unsupported,
         false,
         can_restore,
-        "当前 OPPO 互联版本或 app.asar 哈希不在白名单中，不支持适配（安全拒绝修改）。".to_owned(),
+        reason,
+    )
+}
+
+pub fn classify_state(
+    current_sha256: &str,
+    integrity_ok: bool,
+    backup_exists: bool,
+    backup_integrity_ok: bool,
+    record: Option<&CompatRecord>,
+) -> (CompatStatus, bool, bool, String) {
+    classify_state_with_asar(
+        current_sha256,
+        integrity_ok,
+        None,
+        backup_exists,
+        backup_integrity_ok,
+        record,
     )
 }
 
@@ -252,10 +286,16 @@ pub fn detect_with_paths(
         }
     };
     let integrity_ok = patch::verify_asar_integrity(&asar).unwrap_or(false);
+    let patch_state = if integrity_ok {
+        patch::inspect_asar_patch_state(&asar).ok()
+    } else {
+        None
+    };
     let rec = manifest::load_record_at(record_path);
-    let (status, can_patch, can_restore, detail) = classify_state(
+    let (status, can_patch, can_restore, detail) = classify_state_with_asar(
         &current_sha256,
         integrity_ok,
+        patch_state.as_ref(),
         backup_exists,
         backup_integrity_ok,
         rec.as_ref(),

@@ -107,6 +107,26 @@ const WIRELESS_PLUGIN_ID: &str = "daozai.wireless-receivers";
 #[cfg(windows)]
 const WIRELESS_FEEDBACK_URL: &str = "https://github.com/Renly1994/xiaotang-daozai/issues/267";
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DaozaiDiscovery {
+    pub source_dir: PathBuf,
+    pub plugin_ids: Vec<String>,
+    pub has_pinned_order: bool,
+    pub has_appearance: bool,
+    pub has_material: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DaozaiImportReport {
+    pub source_dir: PathBuf,
+    pub imported_plugins: Vec<String>,
+    pub skipped_existing: Vec<String>,
+    pub invalid_plugins: Vec<String>,
+    pub imported_pinned_order: bool,
+    pub imported_appearance: bool,
+    pub imported_material: bool,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Field {
@@ -198,6 +218,8 @@ struct Manifest {
     capabilities: Vec<String>,
     data_version: u32,
     permissions: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    source_file_optional: bool,
     #[cfg(windows)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     write_sources: Vec<source_write::WriteSource>,
@@ -265,6 +287,7 @@ fn default_refresh() -> u32 {
     60
 }
 type Values = BTreeMap<String, String>;
+const CHRISTMAS_PLUGIN: &str = "daozai.christmas-desktop";
 #[derive(Clone, Serialize, Deserialize)]
 struct Package {
     manifest: Manifest,
@@ -636,6 +659,11 @@ impl Manifest {
         self.source_kind().is_some()
     }
 
+    // File authorization remains separate; this only controls rendering without a ready source.
+    fn requires_ready_source(&self) -> bool {
+        self.requires_read_source() && !self.source_file_optional
+    }
+
     /// 这个插件的输出落在哪些位置，由能力表从能力和归属算出。
     fn surfaces(&self) -> Vec<Surface> {
         capabilities::check(&self.runtime, &self.owner, &self.capabilities).unwrap_or_default()
@@ -703,11 +731,20 @@ impl Manifest {
         {
             return Err(fail("请核对插件 ID、作者、版本和 API 版本"));
         }
+        if m.source_file_optional && m.source_kind() != Some(SourceKind::File) {
+            return Err(fail("sourceFileOptional 仅用于 source.read: file"));
+        }
         let min_refresh = m.min_refresh_seconds();
         if !(min_refresh..=86400).contains(&m.refresh_seconds) {
             return Err(fail(&format!("refreshSeconds 须为 {min_refresh}～86400 秒")));
         }
         capabilities::check(&m.runtime, &m.owner, &m.capabilities).map_err(|e| fail(&e))?;
+        let christmas = m.has_capability("appearance.christmas");
+        if christmas != (m.id == CHRISTMAS_PLUGIN)
+            || christmas && (!cfg!(windows) || m.owner != "status" || !m.permissions.is_empty())
+        {
+            return Err(fail("圣诞桌面能力仅适用于 Windows 上的官方圣诞桌面插件"));
+        }
         if m.navigation_icon.is_some() && (m.owner != "status" || !m.has_capability("status.page")) {
             return Err(fail("navigationIcon 只适用于声明了 status.page 的独立功能插件"));
         }
@@ -1265,6 +1302,7 @@ impl Package {
         }
         if self.manifest.has_capability("island.pinned") && self.manifest.supports_canvas_images() {
             input["supports_pinned_side_canvas"] = Value::Bool(true);
+            input["pinned_canvas_max_height"] = json!(crate::plugin_canvas::PINNED_MAX_HEIGHT);
         }
         if let Some(codex) = codex.filter(|_| self.manifest.has_capability("codex.tasks")) {
             input["codexTasks"] = codex.clone();
@@ -1274,6 +1312,9 @@ impl Package {
         }
         if self.manifest.has_capability("quota.read") {
             input["quotaAccounts"] = json!(quota_accounts.unwrap_or_default());
+        }
+        if self.manifest.has_capability("quota.source") {
+            input["quota_max_windows"] = json!(crate::quota_plugin::MAX_WINDOWS);
         }
         let launch_apps = launch_apps.filter(|_| self.manifest.has_capability("apps.launch"));
         if self.manifest.has_capability("apps.launch") {
@@ -1322,7 +1363,7 @@ impl Package {
         let invocation = call.prepare(&mut input);
         let invocation = if track_form { interactions::ACTION_WITH_FORM_READS } else { invocation };
         let mocked_ready = mock.and_then(|mock| mock.apply(&mut input));
-        let ready = !require_source || mocked_ready.unwrap_or(source_ready);
+        let ready = !self.manifest.requires_ready_source() || mocked_ready.unwrap_or(source_ready);
         let raw = devtools::run_script(
             self.source.as_bytes(), &self.manifest.entry, input.to_string(), invocation, logs,
         )?;
@@ -1569,6 +1610,8 @@ pub struct LocalPlugins {
     #[cfg(windows)]
     market_job: Option<market_state::MarketJob>,
     #[cfg(windows)]
+    market_file_update: Option<market_state::PendingFileUpdate>,
+    #[cfg(windows)]
     market_favorites: BTreeMap<String, String>,
     #[cfg(windows)]
     market_browse_preferences: MarketBrowsePreferences,
@@ -1628,6 +1671,8 @@ impl LocalPlugins {
             #[cfg(windows)]
             market_job: None,
             #[cfg(windows)]
+            market_file_update: None,
+            #[cfg(windows)]
             market_favorites: Default::default(),
             #[cfg(windows)]
             market_browse_preferences: MarketBrowsePreferences::read(&dir),
@@ -1673,39 +1718,24 @@ impl LocalPlugins {
         };
         let read = (|| -> Result<()> {
             fs::create_dir_all(&s.dir)?;
-            for item in fs::read_dir(&s.dir)? {
-                let p = item?.path();
-                if p.extension().and_then(|v| v.to_str()) != Some("json") {
-                    continue;
-                }
-                let id = p
-                    .file_stem()
-                    .and_then(|v| v.to_str())
-                    .and_then(|s| s.strip_prefix("local-"))
-                    .unwrap_or_default();
-                if !valid_id(id) {
-                    continue;
-                }
-                // 快照中的脚本、包数据和设置字符串在 JSON 中还会转义。
-                let parsed = bounded(&p, font_assets::SNAPSHOT_LIMIT)
-                    .ok()
-                    .and_then(|v| {
-                        let record = serde_json::from_str::<Record>(&v).ok()?;
-                        (v.len() <= 4 * 1024 * 1024 || record.package.as_ref().is_some_and(|package| {
-                            package.manifest.has_capability("appearance.font")
-                        })).then_some(record)
-                    });
-                let valid = parsed.as_ref().is_some_and(|r| r.valid(id));
-                if valid {
-                    s.records.insert(id.into(), parsed.unwrap());
-                } else {
-                    s.invalid.insert(id.into());
-                }
-            }
+            s.load_records_from_dir()?;
             Ok(())
         })();
         if let Err(e) = read {
             s.notice = e.to_string()
+        }
+        if !cfg!(test)
+            && !s.dir.join(".daozai-imported").exists()
+            && !Self::dir_has_local_snapshots(&s.dir)
+            && (std::env::var_os("DAOZAI_DATA_DIR").is_some()
+                || std::env::var_os("AURALSLE_DATA_DIR").is_none())
+        {
+            if let Some(source_dir) =
+                Self::daozai_local_plugins_dir().filter(|src| src != &s.dir && src.is_dir())
+            {
+                let _ = s.import_daozai_plugins_from(&source_dir);
+                let _ = crate::model::atomic_write(&s.dir.join(".daozai-imported"), b"1");
+            }
         }
         s.restore_pins();
         s.refresh_page_shortcuts();
@@ -1717,6 +1747,276 @@ impl LocalPlugins {
             s.sync_wireless();
         }
         s
+    }
+
+    fn dir_has_local_snapshots(dir: &Path) -> bool {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return false;
+        };
+        entries.filter_map(std::result::Result::ok).any(|entry| {
+            let path = entry.path();
+            path.extension().and_then(|v| v.to_str()) == Some("json")
+                && path
+                    .file_stem()
+                    .and_then(|v| v.to_str())
+                    .and_then(|stem| stem.strip_prefix("local-"))
+                    .is_some_and(valid_id)
+        })
+    }
+
+    fn parse_record_file(path: &Path, id: &str) -> Option<Record> {
+        let v = bounded(path, font_assets::SNAPSHOT_LIMIT).ok()?;
+        let record = serde_json::from_str::<Record>(&v).ok()?;
+        let size_ok = v.len() <= 4 * 1024 * 1024
+            || record
+                .package
+                .as_ref()
+                .is_some_and(|package| package.manifest.has_capability("appearance.font"));
+        (size_ok && record.valid(id)).then_some(record)
+    }
+
+    fn load_records_from_dir(&mut self) -> Result<()> {
+        for item in fs::read_dir(&self.dir)? {
+            let p = item?.path();
+            if p.extension().and_then(|v| v.to_str()) != Some("json") {
+                continue;
+            }
+            let id = p
+                .file_stem()
+                .and_then(|v| v.to_str())
+                .and_then(|s| s.strip_prefix("local-"))
+                .unwrap_or_default();
+            if !valid_id(id) {
+                continue;
+            }
+            if let Some(record) = Self::parse_record_file(&p, id) {
+                self.records.insert(id.into(), record);
+            } else {
+                self.invalid.insert(id.into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn daozai_local_plugins_dir() -> Option<PathBuf> {
+        if let Some(root) = std::env::var_os("DAOZAI_DATA_DIR").filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(root).join("local-plugins"));
+        }
+        std::env::var_os("APPDATA")
+            .filter(|v| !v.is_empty())
+            .map(|appdata| PathBuf::from(appdata).join("Daozai").join("local-plugins"))
+    }
+
+    pub fn discover_daozai_plugins_from(source_dir: &Path) -> DaozaiDiscovery {
+        let mut discovery = DaozaiDiscovery {
+            source_dir: source_dir.to_path_buf(),
+            ..DaozaiDiscovery::default()
+        };
+        if !source_dir.is_dir() {
+            return discovery;
+        }
+        if let Ok(entries) = fs::read_dir(source_dir) {
+            for entry in entries.filter_map(std::result::Result::ok) {
+                let path = entry.path();
+                if path.extension().and_then(|v| v.to_str()) != Some("json") {
+                    continue;
+                }
+                let Some(id) = path
+                    .file_stem()
+                    .and_then(|v| v.to_str())
+                    .and_then(|stem| stem.strip_prefix("local-"))
+                else {
+                    continue;
+                };
+                if !valid_id(id) {
+                    continue;
+                }
+                if Self::parse_record_file(&path, id).is_some() {
+                    discovery.plugin_ids.push(id.to_owned());
+                }
+            }
+        }
+        discovery.plugin_ids.sort();
+        discovery.has_pinned_order = !pinned::PinnedState::read_order_from_dir(source_dir).is_empty();
+        discovery.has_appearance = source_dir
+            .join(appearance_assets::Selection::FILE)
+            .is_file()
+            || source_dir
+                .join(appearance_assets::Selection::LEGACY_IMPORT_FILE)
+                .is_file();
+        #[cfg(feature = "sdk-material")]
+        {
+            discovery.has_material = Self::read_material_id(source_dir).is_some();
+        }
+        discovery
+    }
+
+    pub fn discover_daozai_plugins(&self) -> Option<DaozaiDiscovery> {
+        let source_dir = Self::daozai_local_plugins_dir()?;
+        if source_dir == self.dir || !source_dir.is_dir() {
+            return None;
+        }
+        let discovery = Self::discover_daozai_plugins_from(&source_dir);
+        if discovery.plugin_ids.is_empty()
+            && !discovery.has_pinned_order
+            && !discovery.has_appearance
+            && !discovery.has_material
+        {
+            None
+        } else {
+            Some(discovery)
+        }
+    }
+
+    pub fn import_daozai_plugins(&mut self) -> Result<DaozaiImportReport> {
+        let Some(source_dir) = Self::daozai_local_plugins_dir() else {
+            return Ok(DaozaiImportReport::default());
+        };
+        self.import_daozai_plugins_from(&source_dir)
+    }
+
+    pub fn import_daozai_plugins_from(&mut self, source_dir: &Path) -> Result<DaozaiImportReport> {
+        let mut report = DaozaiImportReport {
+            source_dir: source_dir.to_path_buf(),
+            ..DaozaiImportReport::default()
+        };
+        if source_dir == self.dir || !source_dir.is_dir() {
+            return Ok(report);
+        }
+        fs::create_dir_all(&self.dir)?;
+        let mut entries: Vec<_> = fs::read_dir(source_dir)?
+            .filter_map(std::result::Result::ok)
+            .map(|entry| entry.path())
+            .collect();
+        entries.sort();
+        for p in entries {
+            if p.extension().and_then(|v| v.to_str()) != Some("json") {
+                continue;
+            }
+            let id = p
+                .file_stem()
+                .and_then(|v| v.to_str())
+                .and_then(|s| s.strip_prefix("local-"))
+                .unwrap_or_default();
+            if !valid_id(id) {
+                continue;
+            }
+            if self.records.contains_key(id) || self.path(id).exists() {
+                report.skipped_existing.push(id.to_owned());
+                continue;
+            }
+            let Some(record) = Self::parse_record_file(&p, id) else {
+                report.invalid_plugins.push(id.to_owned());
+                continue;
+            };
+            let encoded = serde_json::to_vec(&record)?;
+            crate::model::atomic_write(&self.path(id), &encoded)?;
+            self.records.insert(id.into(), record);
+            self.invalid.remove(id);
+            report.imported_plugins.push(id.to_owned());
+        }
+
+        if self.pinned.order.is_empty() && !pinned::PinnedState::has_order_file(&self.dir) {
+            let source_order: Vec<String> = pinned::PinnedState::read_order_from_dir(source_dir)
+                .into_iter()
+                .filter(|id| self.records.contains_key(id))
+                .collect();
+            if !source_order.is_empty() && self.pinned.save(&self.dir, source_order).is_ok() {
+                report.imported_pinned_order = true;
+            }
+        }
+
+        let imported_appearance = appearance_assets::Selection::read_from_file(
+            &source_dir.join(appearance_assets::Selection::FILE),
+        )
+        .or_else(|| {
+            appearance_assets::Selection::read_from_file(
+                &source_dir.join(appearance_assets::Selection::LEGACY_IMPORT_FILE),
+            )
+        });
+        if let Some(mut source_selection) = imported_appearance {
+            let mut next_selection = self.appearance.clone();
+            let mut changed = false;
+            for kind in appearance_assets::Kind::SELECTABLE {
+                let candidate = source_selection.get(kind).and_then(|v| v.clone());
+                let Some(id) = candidate.filter(|id| self.records.contains_key(id)) else {
+                    continue;
+                };
+                if let Some(slot) = next_selection.get(kind) {
+                    if slot.is_none() {
+                        *slot = Some(id);
+                        changed = true;
+                    }
+                }
+            }
+            if changed && self.save_appearance(next_selection).is_ok() {
+                report.imported_appearance = true;
+            }
+        }
+
+        #[cfg(feature = "sdk-material")]
+        if self.selected_material.is_none() && !self.dir.join("active-material.json").exists() {
+            if let Some(material_id) =
+                Self::read_material_id(source_dir).filter(|id| self.material_permission_granted(id))
+            {
+                if crate::model::atomic_write(
+                    &self.dir.join("active-material.json"),
+                    &serde_json::to_vec(&Some(&material_id))?,
+                )
+                .is_ok()
+                {
+                    self.selected_material = Some(material_id);
+                    report.imported_material = true;
+                }
+            }
+        }
+
+        #[cfg(windows)]
+        self.import_source_secrets_if_present(source_dir);
+
+        self.restore_pins();
+        self.refresh_page_shortcuts();
+        self.retain_available_appearance();
+        #[cfg(windows)]
+        self.sync_wireless();
+        Ok(report)
+    }
+
+    #[cfg(windows)]
+    fn import_source_secrets_if_present(&self, source_dir: &Path) {
+        let secrets_path = source_dir.join("source-secrets.json");
+        if !secrets_path.is_file() {
+            return;
+        }
+        let Ok(raw) = bounded(&secrets_path, 256 * 1024) else {
+            return;
+        };
+        let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) else {
+            return;
+        };
+        for (k, v) in map {
+            match v {
+                Value::String(secret) => {
+                    let plugin_id = k.split(':').next().unwrap_or(&k);
+                    if self.records.contains_key(plugin_id)
+                        && source_https::load_secret(&k).ok().flatten().is_none()
+                    {
+                        let _ = source_https::save_secret(&k, &secret);
+                    }
+                }
+                Value::Object(slots) if self.records.contains_key(&k) => {
+                    for (slot, val) in slots {
+                        if let Some(secret) = val.as_str() {
+                            let key = source_https::secret_key(&k, &slot);
+                            if source_https::load_secret(&key).ok().flatten().is_none() {
+                                let _ = source_https::save_secret(&key, secret);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     #[cfg(windows)]
@@ -1799,6 +2099,43 @@ impl LocalPlugins {
         let (id, record) = self.records.iter().find(|(_, record)| record.enabled
             && record.package.as_ref().is_some_and(|package| package.manifest.is_mail_view()))?;
         Some((id.as_str(), record.package.as_ref()?.mail_view(&record.values).ok()?))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn christmas_effects(&self) -> (bool, bool) {
+        let Some(record) = self.records.get(CHRISTMAS_PLUGIN).filter(|record| {
+            record.enabled
+                && !record.market_revoked
+                && !record.status_page_disabled
+                && record
+                    .package
+                    .as_ref()
+                    .is_some_and(|package| package.manifest.has_capability("appearance.christmas"))
+        }) else {
+            return (false, false);
+        };
+        Self::christmas_values(record)
+    }
+
+    #[cfg(windows)]
+    fn christmas_values(record: &Record) -> (bool, bool) {
+        let on = |key| record.values.get(key).is_some_and(|value| value == "true");
+        (on("desktop-snow"), on("island-snow"))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn christmas_switches(&self) -> (bool, bool) {
+        self.records
+            .get(CHRISTMAS_PLUGIN)
+            .map_or((false, false), Self::christmas_values)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn set_christmas_switches(&mut self, desktop: bool, island: bool) -> Result<()> {
+        let mut values = self.installed(CHRISTMAS_PLUGIN)?.values;
+        values.insert("desktop-snow".into(), desktop.to_string());
+        values.insert("island-snow".into(), island.to_string());
+        self.save(CHRISTMAS_PLUGIN, values)
     }
 
     pub(crate) fn active_page_shortcut_colors(&self) -> Option<&BTreeMap<String, [u8; 3]>> {
@@ -1940,7 +2277,7 @@ impl LocalPlugins {
         self.errors.remove(id);
         self.drafts.remove(id);
     }
-    pub(crate) fn install(&mut self, path: &Path) -> Result<()> {
+    pub fn install(&mut self, path: &Path) -> Result<()> {
         let path = path.canonicalize()?;
         let pkg = Package::read(&path)?;
         if pkg.manifest.is_wireless() {
@@ -2004,7 +2341,7 @@ impl LocalPlugins {
             .cloned()
             .ok_or_else(|| fail("插件未安装"))
     }
-    pub(crate) fn enable(&mut self, id: &str, on: bool) -> Result<()> {
+    pub fn enable(&mut self, id: &str, on: bool) -> Result<()> {
         let mut r = self.installed(id)?;
         #[cfg(windows)]
         if on && r.market_revoked {
@@ -2026,7 +2363,7 @@ impl LocalPlugins {
         Ok(())
     }
 
-    pub(crate) fn set_status_page_enabled(&mut self, id: &str, on: bool) -> Result<()> {
+    pub fn set_status_page_enabled(&mut self, id: &str, on: bool) -> Result<()> {
         self.set_status_page_display(id, on, false)
     }
 
@@ -2144,7 +2481,7 @@ impl LocalPlugins {
     }
 
     #[cfg(windows)]
-    pub(crate) fn set_codex_tasks_grant(&mut self, id: &str, granted: bool) -> Result<()> {
+    pub fn set_codex_tasks_grant(&mut self, id: &str, granted: bool) -> Result<()> {
         let mut record = self.installed(id)?;
         if !record.package.as_ref().unwrap().manifest.has_capability("codex.tasks") {
             return Err(fail("此插件未声明 Codex 任务能力"));
@@ -2230,7 +2567,7 @@ impl LocalPlugins {
         }
     }
 
-    fn uninstall(&mut self, id: &str, keep: bool) -> Result<()> {
+    pub fn uninstall(&mut self, id: &str, keep: bool) -> Result<()> {
         let record = self.installed(id)?;
         #[cfg(windows)]
         return source_secrets::with_changes(id, &source_secrets::cleared_record(&record), || {
@@ -2341,12 +2678,11 @@ impl LocalPlugins {
         self.tick_features(tasks_on, calendar_on, false, today);
     }
 
-    #[cfg(test)]
-    pub(crate) fn tick_features(&mut self, tasks_on: bool, calendar_on: bool, quota_on: bool, today: &str) {
+    pub fn tick_features(&mut self, tasks_on: bool, calendar_on: bool, quota_on: bool, today: &str) {
         self.tick_features_with_visible_status(tasks_on, calendar_on, quota_on, today, |_| false);
     }
 
-    pub(crate) fn tick_features_with_visible_status(
+    pub fn tick_features_with_visible_status(
         &mut self, tasks_on: bool, calendar_on: bool, quota_on: bool, today: &str, visible: impl Fn(&str) -> bool,
     ) {
         self.tick_features_at(tasks_on, calendar_on, quota_on, today, visible, Instant::now());
@@ -2736,6 +3072,7 @@ impl LocalPlugins {
                 let package = r.package.as_ref().unwrap();
                 if matches!(&call, Call::Refresh)
                     && package.manifest.is_status_page()
+                    && package.manifest.requires_ready_source()
                     && matches!(&source, SourceInput::Offline | SourceInput::OfflineWithReason { .. })
                 {
                     return Ok(Rendered::StatusOffline);
@@ -2967,7 +3304,7 @@ impl LocalPlugins {
             }
             Some(Ok(_)) => (None, StatusHealth::Stale),
             Some(Err(health)) => (None, *health),
-            None if package.manifest.requires_read_source() && record.source_grant().is_none() => {
+            None if package.manifest.requires_ready_source() && record.source_grant().is_none() => {
                 (None, StatusHealth::Unconfigured)
             }
             None if self.errors.get(id).is_some_and(|error| error.starts_with("插件画面有误")) => {
@@ -3000,6 +3337,103 @@ impl LocalPlugins {
         }
         self.markers.values().next().map(String::as_str)
     }
+
+    pub fn has_plugin(&self, id: &str) -> bool {
+        self.records.get(id).is_some_and(|r| r.package.is_some())
+    }
+
+    pub fn is_plugin_enabled(&self, id: &str) -> bool {
+        self.records.get(id).is_some_and(|r| r.enabled)
+    }
+
+    pub fn installed_plugin_ids(&self) -> Vec<String> {
+        self.records
+            .iter()
+            .filter_map(|(id, r)| r.package.as_ref().map(|_| id.clone()))
+            .collect()
+    }
+
+    pub fn plugin_storage(&self, id: &str) -> Option<&Value> {
+        self.records.get(id).map(|r| &r.storage)
+    }
+
+    pub fn save_plugin_values(&mut self, id: &str, values: BTreeMap<String, String>) -> Result<()> {
+        self.save(id, values)
+    }
+
+    pub fn status_page_list(&self) -> Vec<(String, String)> {
+        self.status_pages()
+            .map(|(id, name)| (id.to_owned(), name.to_owned()))
+            .collect()
+    }
+
+    pub fn pinned_order(&self) -> &[String] {
+        &self.pinned.order
+    }
+
+    pub fn select_skin_asset(&mut self, id: Option<&str>) -> Result<()> {
+        self.select_appearance(appearance_assets::Kind::Skin, id)
+    }
+
+    pub fn active_skin_info(&self) -> Option<(crate::model::Skin, bool)> {
+        self.active_skin().map(|skin| (skin.base, skin.opaque_paper))
+    }
+
+    pub fn sync_quota_shares(&mut self, state: &crate::quota_ui::State, active: bool) {
+        self.quota_shares_updated = None;
+        self.update_quota_shares(state, active);
+    }
+
+    pub fn grant_quota_share(&mut self, plugin: &str, account: &str, allow: bool) -> Result<()> {
+        self.set_quota_share(plugin, account, allow)
+    }
+
+    pub fn quota_share_ids(&self) -> Vec<String> {
+        self.quota_accounts.iter().map(|share| share.id.clone()).collect()
+    }
+
+    pub fn quota_share_snapshot(&self, account_id: &str) -> Option<Value> {
+        self.quota_accounts
+            .iter()
+            .find(|share| share.id == account_id)
+            .map(|share| share.value.clone())
+    }
+
+    pub fn quota_plugin_output(&self, id: &str) -> Option<Value> {
+        self.quota.get(id).map(|q| {
+            let windows: Vec<_> = q
+                .windows
+                .iter()
+                .map(|w| {
+                    json!({
+                        "label": w.label,
+                        "remaining_pct": w.remaining_pct,
+                        "remaining": w.remaining,
+                        "used": w.used,
+                        "limit": w.limit,
+                        "unit": w.unit,
+                        "period_secs": w.period_secs,
+                        "reset_at": w.reset_at,
+                    })
+                })
+                .collect();
+            json!({
+                "windows": windows,
+                "expires_at": q.expires_at,
+            })
+        })
+    }
+
+    pub fn codex_snapshot_json(&self) -> Value {
+        #[cfg(windows)]
+        {
+            serde_json::to_value(&self.codex_snapshot).unwrap_or(Value::Null)
+        }
+        #[cfg(not(windows))]
+        {
+            Value::Null
+        }
+    }
 }
 
 impl Drop for LocalPlugins {
@@ -3028,3 +3462,72 @@ mod status_source_tests;
 #[cfg(test)]
 #[path = "script_input_tests.rs"]
 mod script_input_tests;
+
+#[cfg(test)]
+mod daozai_import_tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            Self(std::env::temp_dir().join(format!(
+                "auralsle-{label}-{}-{}",
+                std::process::id(),
+                SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            )))
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn discover_and_import_daozai_plugins_non_destructively() -> Result<()> {
+        let daozai_root = TempDir::new("daozai-src");
+        let auralsle_root = TempDir::new("auralsle-dst");
+        let daozai_dir = daozai_root.0.join("local-plugins");
+        let auralsle_dir = auralsle_root.0.join("local-plugins");
+
+        let mut source = LocalPlugins::open(daozai_dir.clone());
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("spike/examples/live-pay/plugin.json");
+        source.install(&sample)?;
+        source.enable("example.live-pay", true)?;
+        source.set_pinned("example.live-pay", true)?;
+
+        let skin_sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("spike/examples/celadon-skin/plugin.json");
+        source.install(&skin_sample)?;
+        source.enable("example.celadon-skin", true)?;
+        source.select_skin_asset(Some("example.celadon-skin"))?;
+
+        let discovery = LocalPlugins::discover_daozai_plugins_from(&daozai_dir);
+        assert!(discovery.plugin_ids.contains(&"example.live-pay".to_owned()));
+        assert!(discovery.plugin_ids.contains(&"example.celadon-skin".to_owned()));
+        assert!(discovery.has_pinned_order);
+        assert!(discovery.has_appearance);
+
+        let mut dest = LocalPlugins::open(auralsle_dir.clone());
+        let report = dest.import_daozai_plugins_from(&daozai_dir)?;
+        assert_eq!(report.imported_plugins.len(), 2);
+        assert!(report.imported_pinned_order);
+        assert!(report.imported_appearance);
+        assert!(dest.has_plugin("example.live-pay"));
+        assert!(dest.is_plugin_enabled("example.live-pay"));
+        assert_eq!(dest.pinned_order(), &["example.live-pay".to_owned()]);
+        assert_eq!(dest.active_skin_info(), Some((crate::model::Skin::Cream, true)));
+
+        // Source directory remains completely intact and unmodified
+        assert!(daozai_dir.join("local-example.live-pay.json").is_file());
+        assert!(daozai_dir.join("island-pinned.json").is_file());
+
+        // Re-importing skips existing plugins without overwriting
+        let second = dest.import_daozai_plugins_from(&daozai_dir)?;
+        assert!(second.imported_plugins.is_empty());
+        assert_eq!(second.skipped_existing.len(), 2);
+        Ok(())
+    }
+}

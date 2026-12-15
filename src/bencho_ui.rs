@@ -1888,13 +1888,39 @@ pub(crate) fn draw_glass_radio_group<T: PartialEq + Copy>(
     } else {
         paint::mix(surface_bg, accent, 0.86)
     };
+    // 3. 选项响应检测与按压反馈（先探测交互，以让滑动胶囊同步呈现按压下沉与加深变色）
+    let mut changed = false;
+    let mut resps = Vec::with_capacity(options.len());
+    for (idx, ((option, _), cell)) in options.iter().zip(cell_rects.iter()).enumerate() {
+        let resp = ui.interact(*cell, group_id.with(("opt", idx)), Sense::click());
+        if enabled && resp.hovered() {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if enabled && resp.clicked() && *option != *value {
+            *value = *option;
+            changed = true;
+        }
+        resps.push(resp);
+    }
+
+    let sel_pressed = enabled && resps.get(selected_idx).is_some_and(|r| r.is_pointer_button_down_on());
+    let glider_draw_rect = if sel_pressed {
+        glider_rect.shrink2(egui::vec2(1.1, 0.8)).translate(egui::vec2(0.0, 0.9))
+    } else {
+        glider_rect
+    };
+    let final_glider_fill = if sel_pressed {
+        paint::mix(glider_fill, Color32::BLACK, if dark { 0.22 } else { 0.18 })
+    } else {
+        glider_fill
+    };
     if enabled {
         let glow_halo = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), if dark { 28 } else { 22 });
-        p.rect_filled(glider_rect.expand(1.2), glider_r + 1.2, glow_halo);
+        p.rect_filled(glider_draw_rect.expand(1.2), glider_r + 1.2, glow_halo);
     }
-    p.rect_filled(glider_rect, glider_r, glider_fill);
+    p.rect_filled(glider_draw_rect, glider_r, final_glider_fill);
 
-    // 3. 选项文字层与交互点击
+    // 4. 选项文字层与未选中格的按压瞬时高亮
     let acc_lum = 0.299 * accent.r() as f32 + 0.587 * accent.g() as f32 + 0.114 * accent.b() as f32;
     let active_fg = if !enabled {
         if dark { Color32::from_gray(116) } else { Color32::from_gray(152) }
@@ -1912,25 +1938,34 @@ pub(crate) fn draw_glass_radio_group<T: PartialEq + Copy>(
     };
     let hover_fg = if dark { Color32::WHITE } else { Color32::BLACK };
 
-    let mut changed = false;
-    for (idx, ((option, label), cell)) in options.iter().zip(cell_rects.iter()).enumerate() {
-        let resp = ui.interact(*cell, group_id.with(("opt", idx)), Sense::click());
-        if enabled && resp.hovered() {
-            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if enabled && resp.clicked() && *option != *value {
-            *value = *option;
-            changed = true;
-        }
+    for (idx, ((_, label), (cell, resp))) in options.iter().zip(cell_rects.iter().zip(resps.iter())).enumerate() {
+        let cell_pressed = enabled && resp.is_pointer_button_down_on();
         let g = st.opt_glow[idx];
+        if cell_pressed && idx != selected_idx {
+            let press_fill = if dark {
+                Color32::from_white_alpha(20)
+            } else {
+                Color32::from_black_alpha(18)
+            };
+            p.rect_filled(
+                cell.shrink2(egui::vec2(1.2, 0.9)).translate(egui::vec2(0.0, 0.9)),
+                glider_r,
+                press_fill,
+            );
+        }
         let base_fg = if enabled && resp.hovered() && g < 0.5 {
             paint::mix(rest_fg, hover_fg, 0.85)
         } else {
             rest_fg
         };
         let col = paint::mix(base_fg, active_fg, g);
+        let text_center = if cell_pressed {
+            cell.center() + egui::vec2(0.0, 0.9)
+        } else {
+            cell.center()
+        };
         p.text(
-            cell.center(),
+            text_center,
             egui::Align2::CENTER_CENTER,
             *label,
             FontId::proportional(font_size),

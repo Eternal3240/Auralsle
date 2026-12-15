@@ -36,5 +36,9 @@ $psExe=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $values=@{DisplayName='灵屿 AuraIsle';DisplayVersion=$version;Publisher='灵屿 AuraIsle';InstallLocation=$installDir;DisplayIcon=$exePath+',0';UninstallString=('"'+$psExe+'" -NoProfile -ExecutionPolicy Bypass -File "'+(Join-Path $installDir 'uninstall.ps1')+'"')}
 foreach($name in $values.Keys){New-ItemProperty -Path $key -Name $name -Value $values[$name] -PropertyType String -Force | Out-Null}
 foreach($name in @('NoModify','NoRepair')){New-ItemProperty -Path $key -Name $name -Value 1 -PropertyType DWord -Force | Out-Null}
+$pawnIoSetup=Join-Path $PSScriptRoot 'PawnIO_setup.exe'
+if((Test-Path -LiteralPath $pawnIoSetup) -and -not (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\PawnIO')){
+    try{Start-Process -FilePath $pawnIoSetup -ArgumentList '-install','-silent' -Verb RunAs -Wait -WindowStyle Hidden}catch{}
+}
 Start-Process -FilePath $exePath -WorkingDirectory $installDir -WindowStyle Hidden
 Write-Output ('灵屿 AuraIsle '+$version+' 已安装：'+$exePath)

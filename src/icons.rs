@@ -638,7 +638,9 @@ fn resolve_local_app_icon_image(app_id: &str, app_name: &str) -> Option<ColorIma
     let cfg = crate::auralsle_ai_status::config::get();
     for (k, p) in &cfg.app_paths {
         let kl = k.to_lowercase();
-        if (!kl.is_empty() && s.contains(&kl)) || (!app_name.is_empty() && kl.contains(&app_name.to_lowercase())) {
+        if (!kl.is_empty() && token_or_exact_match(&s, &kl))
+            || (!app_name.is_empty() && stem_matches_keyword(&kl, &app_name.to_lowercase()))
+        {
             let pb = PathBuf::from(p);
             if pb.exists() {
                 if let Some(img) = shell_icon(&pb) {
@@ -690,7 +692,7 @@ fn resolve_local_app_icon_image(app_id: &str, app_name: &str) -> Option<ColorIma
     if s.contains("cursor") {
         exe_candidates.insert(0, "cursor.exe".into());
     }
-    if s.contains("code") || s.contains("vscode") {
+    if should_match_vscode(&s) {
         exe_candidates.push("code.exe".into());
     }
     if s.contains("edge") {
@@ -751,7 +753,10 @@ fn resolve_local_app_icon_image(app_id: &str, app_name: &str) -> Option<ColorIma
                 let exe_name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase();
                 let stem = exe_name.trim_end_matches(".exe");
                 let hit = exe_candidates.iter().any(|c| c == &exe_name)
-                    || (stem.len() >= 3 && lnk_keywords.iter().any(|k| k.len() >= 3 && (stem.contains(k) || k.contains(stem))));
+                    || (stem.len() >= 3
+                        && lnk_keywords
+                            .iter()
+                            .any(|k| stem_matches_keyword(stem, k)));
                 if hit && entry.th32ProcessID != 0 {
                     if let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID) {
                         let mut buf = [0u16; 2048];
@@ -951,7 +956,7 @@ fn find_icon_from_uninstall_registry(keywords: &[String]) -> Option<ColorImage> 
             let disp_name = read_sz(parent, &sub_w, "DisplayName").unwrap_or_default().to_lowercase();
             let sub_low = sub_name.to_lowercase();
             let matched = keywords.iter().any(|k| {
-                k.len() >= 2 && (disp_name.contains(k) || sub_low.contains(k))
+                k.len() >= 2 && (stem_matches_keyword(&disp_name, k) || stem_matches_keyword(&sub_low, k))
             });
             if matched {
                 if let Some(raw_icon) = read_sz(parent, &sub_w, "DisplayIcon") {
@@ -995,7 +1000,7 @@ fn find_matching_lnk(dir: &Path, keywords: &[String], depth: usize) -> Option<Pa
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_lowercase();
-        if !stem.is_empty() && keywords.iter().any(|k| !k.is_empty() && (stem.contains(k) || k.contains(&stem))) {
+        if !stem.is_empty() && keywords.iter().any(|k| stem_matches_keyword(&stem, k)) {
             return Some(path);
         }
     }
@@ -1007,7 +1012,56 @@ fn find_matching_lnk(dir: &Path, keywords: &[String], depth: usize) -> Option<Pa
     None
 }
 
+/// 判断文本中是否包含独立词元（按非字母数字字符切分，避免 `"code"` 误匹配 `"codex"` / `"opencode"`）。
+fn contains_word_token(haystack: &str, token: &str) -> bool {
+    haystack
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| w == token)
+}
+
+fn token_or_exact_match(haystack: &str, needle: &str) -> bool {
+    if needle.len() >= 6 {
+        haystack.contains(needle)
+    } else {
+        contains_word_token(haystack, needle)
+    }
+}
+
+/// 判断是否应将应用匹配到 Visual Studio Code (`code.exe`)，显式排除 Codex / OpenCode / ZCode 等 AI 工具。
+fn should_match_vscode(low: &str) -> bool {
+    if low.contains("codex")
+        || low.contains("opencode")
+        || low.contains("zcode")
+        || low.contains("codebuddy")
+        || low.contains("commandcode")
+    {
+        return false;
+    }
+    low.contains("vscode")
+        || low.contains("visual studio code")
+        || low.contains("code.exe")
+        || contains_word_token(low, "code")
+}
+
+/// 进程名 / Uninstall 项 / 快捷方式关键字匹配：禁止短词干 `"code"` 反向匹配 `"codex"` 等包含 `"code"` 的关键字。
+fn stem_matches_keyword(stem: &str, keyword: &str) -> bool {
+    let s = stem.trim();
+    let k = keyword.trim();
+    if s.is_empty() || k.len() < 2 {
+        return false;
+    }
+    if s == k {
+        return true;
+    }
+    if k.len() >= 3 && s.contains(k) {
+        return true;
+    }
+    s.len() >= 6 && k.contains(s)
+}
+
 static RUNTIME_APP_LOGOS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, ColorImage>>> =
+    std::sync::OnceLock::new();
+static RUNTIME_DOMINANT_RGB: std::sync::OnceLock<std::sync::Mutex<HashMap<String, [u8; 3]>>> =
     std::sync::OnceLock::new();
 static ASYNC_NATIVE_ICON_IMAGES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Option<ColorImage>>>> =
     std::sync::OnceLock::new();
@@ -1032,6 +1086,163 @@ fn aumid_cache_path(app_id: &str) -> Option<PathBuf> {
     Some(crate::oppo_notify::default_icon_dir().join(format!("aumid-{clean}.png")))
 }
 
+fn rgb_to_hsv_u8(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
+    let (rf, gf, bf) = (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let d = max - min;
+    let v = max;
+    let s = if max <= 1e-9 { 0.0 } else { d / max };
+    let h = if d <= 1e-9 {
+        0.0
+    } else {
+        let mut deg = if (max - rf).abs() <= 1e-9 {
+            60.0 * (((gf - bf) / d).rem_euclid(6.0))
+        } else if (max - gf).abs() <= 1e-9 {
+            60.0 * ((bf - rf) / d + 2.0)
+        } else {
+            60.0 * ((rf - gf) / d + 4.0)
+        };
+        if deg < 0.0 {
+            deg += 360.0;
+        }
+        deg
+    };
+    (h, s, v)
+}
+
+fn dominant_rgb_from_iter<'a, I>(pixels: I) -> Option<[u8; 3]>
+where
+    I: Iterator<Item = (u8, u8, u8, u8)>,
+{
+    const BINS: usize = 24;
+    let mut weight = [0.0f64; BINS];
+    let mut red = [0.0f64; BINS];
+    let mut green = [0.0f64; BINS];
+    let mut blue = [0.0f64; BINS];
+    let mut opaque = 0usize;
+    let mut colored = 0usize;
+
+    for (r, g, b, a) in pixels {
+        if a < 128 {
+            continue;
+        }
+        opaque += 1;
+        let (h, s, v) = rgb_to_hsv_u8(r, g, b);
+        if s < 0.25 || v < 0.25 {
+            continue;
+        }
+        colored += 1;
+        let bin = ((h / (360.0 / BINS as f64)) as usize) % BINS;
+        let w = s * v;
+        weight[bin] += w;
+        red[bin] += r as f64 * w;
+        green[bin] += g as f64 * w;
+        blue[bin] += b as f64 * w;
+    }
+
+    let min_colored = ((opaque as f64) * 0.08).ceil() as usize;
+    if opaque == 0 || colored < min_colored.max(3) {
+        return None;
+    }
+
+    let mut best = 0usize;
+    let mut most = -1.0f64;
+    for b in 0..BINS {
+        let sum = weight[(b + BINS - 1) % BINS] + weight[b] + weight[(b + 1) % BINS];
+        if sum > most {
+            most = sum;
+            best = b;
+        }
+    }
+
+    let mut r_sum = 0.0f64;
+    let mut g_sum = 0.0f64;
+    let mut b_sum = 0.0f64;
+    let mut total = 0.0f64;
+    for b in [(best + BINS - 1) % BINS, best, (best + 1) % BINS] {
+        r_sum += red[b];
+        g_sum += green[b];
+        b_sum += blue[b];
+        total += weight[b];
+    }
+    if total <= 1e-9 {
+        return None;
+    }
+    Some([
+        (r_sum / total).round().clamp(0.0, 255.0) as u8,
+        (g_sum / total).round().clamp(0.0, 255.0) as u8,
+        (b_sum / total).round().clamp(0.0, 255.0) as u8,
+    ])
+}
+
+/// 按 BrimDeck ColorMath.Dominant（HSV 24-bin 邻域加权）提取图标主色；黑白灰/全透明返回 `None`。
+pub fn dominant_rgb_from_rgba(rgba: &[u8]) -> Option<[u8; 3]> {
+    dominant_rgb_from_iter(
+        rgba.chunks_exact(4)
+            .map(|px| (px[0], px[1], px[2], px[3])),
+    )
+}
+
+pub fn dominant_rgb_from_color_image(img: &ColorImage) -> Option<[u8; 3]> {
+    dominant_rgb_from_iter(
+        img.pixels
+            .iter()
+            .map(|c| (c.r(), c.g(), c.b(), c.a())),
+    )
+}
+
+pub fn cache_dominant_rgb(key: &str, rgb: [u8; 3]) {
+    let clean = key.trim().to_ascii_lowercase();
+    if clean.is_empty() {
+        return;
+    }
+    if let Ok(mut map) = RUNTIME_DOMINANT_RGB
+        .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+        .lock()
+    {
+        if map.len() >= 512 {
+            map.clear();
+        }
+        map.insert(clean, rgb);
+    }
+}
+
+pub fn dominant_rgb_for(app_id: &str, app_name: &str) -> Option<[u8; 3]> {
+    let id_clean = app_id.trim().to_ascii_lowercase();
+    let name_clean = app_name.trim().to_ascii_lowercase();
+    let norm_key = format!("{id_clean}:{name_clean}");
+    if let Ok(map) = RUNTIME_DOMINANT_RGB
+        .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+        .lock()
+    {
+        for k in [norm_key.as_str(), id_clean.as_str(), name_clean.as_str()] {
+            if !k.is_empty() && k != ":" {
+                if let Some(rgb) = map.get(k) {
+                    return Some(*rgb);
+                }
+            }
+        }
+    }
+    if !id_clean.is_empty() {
+        if let Some(img) = lookup_runtime_logo(app_id) {
+            if let Some(rgb) = dominant_rgb_from_color_image(&img) {
+                cache_dominant_rgb(&id_clean, rgb);
+                return Some(rgb);
+            }
+        }
+    }
+    if let Ok(map) = async_native_icon_images().lock() {
+        if let Some(Some(img)) = map.get(&norm_key) {
+            if let Some(rgb) = dominant_rgb_from_color_image(img) {
+                cache_dominant_rgb(&norm_key, rgb);
+                return Some(rgb);
+            }
+        }
+    }
+    None
+}
+
 /// 缓存运行时从 Windows 通知 `AppInfo.DisplayInfo.GetLogo` 读取到的来源应用图标（仅存于 `%APPDATA%\Auralsle\icon-cache`）。
 pub fn register_runtime_logo(app_id: &str, bytes: &[u8]) {
     if bytes.len() < 8 || is_excluded_oppo_app(app_id, "") {
@@ -1050,6 +1261,9 @@ pub fn register_runtime_logo(app_id: &str, bytes: &[u8]) {
         return;
     }
     let ci = ColorImage::from_rgba_unmultiplied([w, h], rgba.as_raw());
+    if let Some(rgb) = dominant_rgb_from_rgba(rgba.as_raw()) {
+        cache_dominant_rgb(&key, rgb);
+    }
     if let Ok(mut map) = RUNTIME_APP_LOGOS
         .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
         .lock()
@@ -1086,6 +1300,9 @@ fn lookup_runtime_logo(app_id: &str) -> Option<ColorImage> {
         return None;
     }
     let ci = ColorImage::from_rgba_unmultiplied([w, h], rgba.as_raw());
+    if let Some(rgb) = dominant_rgb_from_color_image(&ci) {
+        cache_dominant_rgb(&key, rgb);
+    }
     if let Ok(mut map) = RUNTIME_APP_LOGOS
         .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
         .lock()
@@ -1153,6 +1370,12 @@ pub fn extract_app_icon_texture(
             .and_then(|map| map.get(&norm_key).cloned());
         match resolved_opt {
             Some(Some(img)) => {
+                if let Some(rgb) = dominant_rgb_from_color_image(&img) {
+                    cache_dominant_rgb(&norm_key, rgb);
+                    if !app_id.trim().is_empty() {
+                        cache_dominant_rgb(app_id, rgb);
+                    }
+                }
                 let tex = ctx.load_texture(
                     format!("app-native-icon-{norm_key}"),
                     img,
@@ -1464,6 +1687,249 @@ pub fn load_antigravity_software_icon_image(target_px: u32) -> Option<ColorImage
     }
 }
 
+
+// ──────────────────────────────────────────────────────────────────────────────
+// BrimDeck Agent 图标三级提取管线（AgentApps.cs + AgentIcons.cs + NoticeIcons.cs）
+// 优先级：1) Start Menu AUMID (`shell:AppsFolder\<aumid>` -> IShellItemImageFactory)
+//        2) CLI 程序自身图标 (`exe:<path>` -> thumbnail / shell_icon)
+//        3) 内置 BrimDeck 官方 PNG (`assets/agents/<id>.png`)
+// 特例：codex 跳过 AUMID 直接使用内置白底黑标 PNG，防止浅色主题隐身。
+// ──────────────────────────────────────────────────────────────────────────────
+
+fn brim_agent_aumids(harness_id: &str) -> &'static [&'static str] {
+    match harness_id {
+        "claude" => &["Claude_pzs8sxrjxfjjc!Claude"],
+        "codex" => &[], // 遵循 BrimDeck AgentIcons.cs：桌面端 Start Menu 图标为纯白透明标，直接使用内置 PNG
+        "cursor" => &["Anysphere.Cursor"],
+        "antigravity" => &["electron.app.Antigravity", "Google.AntigravityIDE"],
+        "qoder" => &["com.qoder.app", "AlibabaCloud.Qoder"],
+        "qoder-cn" => &["com.qodercn.app", "AlibabaCloud.QoderCN"],
+        "kimi" => &["com.kimi.code.desktop"],
+        "trae" => &["ByteDance.Trae"],
+        "trae-cn" => &["ByteDance.TraeCN"],
+        "opencode" => &["ai.opencode.desktop"],
+        "workbuddy" => &["WorkBuddy.WorkBuddy"],
+        "workbuddy-ai" => &["WorkBuddy.WorkBuddyAI"],
+        "zcode" => &["dev.zcode.app"],
+        "mimo" => &["com.xiaomi.mimo.desktop"],
+        "commandcode" => &["ai.commandcode.desktop", "electron.app.Command Code"],
+        "dsh" => &["com.deepseek.dsh"],
+        _ => &[],
+    }
+}
+
+fn canonical_agent_icon_id(raw: &str) -> &str {
+    match raw {
+        "claude" | "claude-code" | "claudecode" | "anthropic" => "claude",
+        "codex" | "openai-codex" | "openai" => "codex",
+        "cursor" => "cursor",
+        "antigravity" | "agy" => "antigravity",
+        "workbuddy" | "workbuddy-ai" | "codebuddy" => "workbuddy",
+        "dsh" | "deepseek" | "deepseek-harness" | "deepseekharness" => "dsh",
+        "opencode" | "opencode-go" | "opencodego" => "opencode",
+        "kimi" | "kimi-api" | "kimi-platform" => "kimi",
+        "qoder" => "qoder",
+        "qoder-cn" | "qodercn" => "qoder-cn",
+        "trae" => "trae",
+        "trae-cn" | "traecn" => "trae-cn",
+        "zcode" => "zcode",
+        "mimo" => "mimo",
+        "commandcode" => "commandcode",
+        "doubao" | "dola" | "豆包" => "doubao",
+        other => other,
+    }
+}
+
+fn brim_agent_bundled_png(harness_id: &str) -> Option<&'static [u8]> {
+    match harness_id {
+        "claude" => Some(include_bytes!("../assets/agents/claude.png")),
+        "codex" => Some(include_bytes!("../assets/agents/codex.png")),
+        "cursor" => Some(include_bytes!("../assets/agents/cursor.png")),
+        "antigravity" => Some(include_bytes!("../assets/agents/antigravity.png")),
+        "kimi" => Some(include_bytes!("../assets/agents/kimi.png")),
+        "opencode" => Some(include_bytes!("../assets/agents/opencode.png")),
+        "commandcode" => Some(include_bytes!("../assets/agents/commandcode.png")),
+        "dsh" => Some(include_bytes!("../assets/agents/dsh.png")),
+        "doubao" => Some(include_bytes!("../assets/ai-icons/doubao.png")),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+fn brim_agent_exe_candidates(harness_id: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    match harness_id {
+        "codeagent" => {
+            if let Ok(pf) = std::env::var("ProgramFiles") {
+                out.push(PathBuf::from(pf).join("CodeAgentCLI").join("bin").join("codeagentcli.exe"));
+            }
+        }
+        "qoder" => {
+            let base = std::env::var("QODER_CONFIG_DIR")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from)
+                .or_else(|| std::env::var("USERPROFILE").ok().map(|h| PathBuf::from(h).join(".qoder")));
+            if let Some(b) = base {
+                out.push(b.join("bin").join("qodercli").join("qodercli.exe"));
+            }
+        }
+        "qoder-cn" => {
+            let base = std::env::var("QODERCN_CONFIG_DIR")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from)
+                .or_else(|| std::env::var("USERPROFILE").ok().map(|h| PathBuf::from(h).join(".qoder-cn")));
+            if let Some(b) = base {
+                out.push(b.join("bin").join("qoderclicn").join("qoderclicn.exe"));
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+#[cfg(windows)]
+fn extract_aumid_shell_icon(aumid: &str, size: i32) -> Option<egui::ColorImage> {
+    let parsing_name = format!("shell:AppsFolder\\{aumid}");
+    let (w, h, rgba) = thumbnail(Path::new(&parsing_name), size)?;
+    if w == 0 || h == 0 || rgba.len() != w * h * 4 {
+        return None;
+    }
+    // 跳过全透明占位图
+    if rgba.chunks_exact(4).all(|px| px[3] < 8) {
+        return None;
+    }
+    Some(egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba))
+}
+
+#[cfg(windows)]
+fn agent_async_images() -> &'static std::sync::Mutex<std::collections::HashMap<String, Option<egui::ColorImage>>> {
+    static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Option<egui::ColorImage>>>> = std::sync::OnceLock::new();
+    MAP.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+#[cfg(windows)]
+fn agent_async_pending() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static SET: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+fn decode_bundled_agent_png(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    Some(egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw()))
+}
+
+/// 按 BrimDeck 方案提取指定 Agent 工具的真实图标纹理：
+/// 1) 后台通过 `shell:AppsFolder\<AUMID>` (IShellItemImageFactory) 或 CLI `.exe` 提取本机真实图标；
+/// 2) 提取期间或未安装桌面端时，即时回退到内置 BrimDeck 官方 PNG（`assets/agents/<id>.png`）。
+pub fn extract_agent_harness_icon(
+    ctx: &egui::Context,
+    harness_id: &str,
+) -> Option<egui::TextureHandle> {
+    let raw_id = harness_id.trim().to_ascii_lowercase();
+    if raw_id.is_empty() {
+        return None;
+    }
+    let id = canonical_agent_icon_id(&raw_id).to_string();
+
+    #[cfg(windows)]
+    {
+        let native_key = egui::Id::new(("brim_agent_native_tex_v1", id.as_str()));
+        if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(native_key)) {
+            return Some(tex);
+        }
+
+        let resolved = agent_async_images()
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&id).cloned());
+        match resolved {
+            Some(Some(img)) => {
+                let tex = ctx.load_texture(
+                    format!("brim-agent-native-{id}"),
+                    img,
+                    egui::TextureOptions::LINEAR,
+                );
+                crate::skin_paint::mark_colored(tex.id());
+                ctx.data_mut(|d| d.insert_temp(native_key, tex.clone()));
+                return Some(tex);
+            }
+            Some(None) => {}
+            None => {
+                let aumids = brim_agent_aumids(&id);
+                let exes = brim_agent_exe_candidates(&id);
+                if !aumids.is_empty() || !exes.is_empty() {
+                    let should_spawn = agent_async_pending()
+                        .lock()
+                        .ok()
+                        .is_some_and(|mut pend| pend.insert(id.clone()));
+                    if should_spawn {
+                        let id_owned = id.clone();
+                        let ctx_clone = ctx.clone();
+                        std::thread::spawn(move || {
+                            let mut found: Option<egui::ColorImage> = None;
+                            for &aumid in brim_agent_aumids(&id_owned) {
+                                if let Some(img) = extract_aumid_shell_icon(aumid, 64) {
+                                    found = Some(img);
+                                    break;
+                                }
+                            }
+                            if found.is_none() {
+                                for exe in brim_agent_exe_candidates(&id_owned) {
+                                    if exe.exists() {
+                                        let img = thumbnail(&exe, 64)
+                                            .and_then(|(w, h, rgba)| {
+                                                if w > 0 && h > 0 && rgba.len() == w * h * 4 {
+                                                    Some(egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba))
+                                                } else {
+                                                    None
+                                                }
+                                            })
+                                            .or_else(|| shell_icon(&exe));
+                                        if let Some(img) = img {
+                                            found = Some(img);
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            if let Ok(mut map) = agent_async_images().lock() {
+                                map.insert(id_owned.clone(), found);
+                            }
+                            if let Ok(mut pend) = agent_async_pending().lock() {
+                                pend.remove(&id_owned);
+                            }
+                            ctx_clone.request_repaint();
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // 回退到内置 BrimDeck 官方 PNG（立即返回，零闪烁）
+    let brand_key = egui::Id::new(("brim_agent_brand_tex_v1", id.as_str()));
+    if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(brand_key)) {
+        return Some(tex);
+    }
+    if let Some(bytes) = brim_agent_bundled_png(&id) {
+        if let Some(img) = decode_bundled_agent_png(bytes) {
+            let tex = ctx.load_texture(
+                format!("brim-agent-brand-{id}"),
+                img,
+                egui::TextureOptions::LINEAR,
+            );
+            crate::skin_paint::mark_colored(tex.id());
+            ctx.data_mut(|d| d.insert_temp(brand_key, tex.clone()));
+            return Some(tex);
+        }
+    }
+
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1534,5 +2000,39 @@ mod tests {
         assert_eq!(out.size, [32, 32]);
         assert!(out.pixels[16 * 32 + 16].a() > 0, "居中区域应保留实体像素");
         assert_eq!(out.pixels[0].a(), 0, "边缘应保留透明留白");
+    }
+
+    #[test]
+    fn codex_never_matches_vscode_or_short_code_stem() {
+        assert!(!should_match_vscode("codex.exe codex"));
+        assert!(!should_match_vscode("opencode"));
+        assert!(!should_match_vscode("zcode.exe zcode"));
+        assert!(should_match_vscode("code.exe visual studio code"));
+        assert!(should_match_vscode("vscode"));
+        assert!(!stem_matches_keyword("code", "codex"));
+        assert!(!stem_matches_keyword("code", "zcode"));
+        assert!(stem_matches_keyword("codex", "codex"));
+        assert!(stem_matches_keyword("visual studio code", "vscode") == false);
+        assert!(stem_matches_keyword("visual studio code", "code"));
+    }
+
+    #[test]
+    fn dominant_rgb_ignores_gray_and_picks_vivid_hue() {
+        let mut gray = vec![0u8; 64 * 4];
+        for px in gray.chunks_exact_mut(4) {
+            px.copy_from_slice(&[200, 200, 200, 255]);
+        }
+        assert_eq!(dominant_rgb_from_rgba(&gray), None);
+
+        let mut wechat = vec![0u8; 16 * 4];
+        for (idx, px) in wechat.chunks_exact_mut(4).enumerate() {
+            if idx < 12 {
+                px.copy_from_slice(&[7, 193, 96, 255]);
+            } else {
+                px.copy_from_slice(&[255, 255, 255, 255]);
+            }
+        }
+        let rgb = dominant_rgb_from_rgba(&wechat).expect("应提取微信绿色主色");
+        assert!(rgb[1] > rgb[0] && rgb[1] > rgb[2]);
     }
 }

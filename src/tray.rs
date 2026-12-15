@@ -306,6 +306,13 @@ fn show_menu_at(hwnd: HWND, ctx: &Ctx, x: i32, y: i32) {
             match cmd {
                 CMD_ABOUT => about(),
                 CMD_EXIT => {
+                    crate::dot_motion::request_power_off();
+                    let wait_start = std::time::Instant::now();
+                    while !crate::dot_motion::is_power_off_done()
+                        && wait_start.elapsed() < std::time::Duration::from_millis(1650)
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
                     crate::resources::allow_root_exit();
                     (ctx.before_exit)();
                     remove_icon(hwnd);
@@ -957,14 +964,14 @@ mod tests {
 
     #[test]
     fn autostart_mode_roundtrips_command_arguments() {
-        let exe = std::path::Path::new(r"D:\AMicSoftEXE\AuraIsle\AuraIsle.exe");
+        let exe = std::path::Path::new(r"D:\Apps\AuraIsle\AuraIsle.exe");
         let normal = build_autostart_command(exe, AutostartMode::Normal);
         let priority = build_autostart_command(exe, AutostartMode::Priority);
         let delayed = build_autostart_command(exe, AutostartMode::Delayed);
 
-        assert_eq!(normal, "\"D:\\AMicSoftEXE\\AuraIsle\\AuraIsle.exe\"");
-        assert_eq!(priority, "\"D:\\AMicSoftEXE\\AuraIsle\\AuraIsle.exe\" --autostart-priority");
-        assert_eq!(delayed, "\"D:\\AMicSoftEXE\\AuraIsle\\AuraIsle.exe\" --autostart-delay");
+        assert_eq!(normal, "\"D:\\Apps\\AuraIsle\\AuraIsle.exe\"");
+        assert_eq!(priority, "\"D:\\Apps\\AuraIsle\\AuraIsle.exe\" --autostart-priority");
+        assert_eq!(delayed, "\"D:\\Apps\\AuraIsle\\AuraIsle.exe\" --autostart-delay");
 
         assert_eq!(AutostartMode::from_command(&normal), AutostartMode::Normal);
         assert_eq!(AutostartMode::from_command(&priority), AutostartMode::Priority);

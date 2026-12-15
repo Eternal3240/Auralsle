@@ -6,6 +6,16 @@ use std::path::PathBuf;
 
 pub(crate) const ADAPTER:NativeAdapter=NativeAdapter{paths,main_frame,accounts:Some(accounts),ready,strict_window:true,
     open:|target,paths,allow_tray|open(target.unread,paths,allow_tray).map(|_|target),taskbar:None};
+pub(crate) fn start_taskbar(ctx:eframe::egui::Context)->Result<Box<dyn TaskbarSource>,String>{
+    Ok(Box::new(crate::wechat::Listener::for_client(Messenger::Qq,ctx)?))
+}
+pub(crate) fn flash_account_pid(pid:u32,paths:&[String])->u32{
+    if let Some(accs)=accounts(paths){
+        let owners:Vec<u32>=accs.iter().map(|t|t.unread.pid).collect();
+        if let Some(resolved)=account_tray_pid(pid,&owners,&parent_processes()){return resolved;}
+    }
+    pid
+}
 fn main_frame(class:&str,style:u32,extended:u32)->bool{matches!(class,"Chrome_WidgetWin_1"|"TXGuiFoundation") && frame_style(class,style,extended)}
 fn open(unread:Unread,paths:&[String],_:bool)->Result<(),OpenError>{unsafe{
     let window=HWND(unread.window as *mut _);
@@ -124,14 +134,16 @@ pub(crate) fn accounts(paths:&[String])->Option<Vec<Target>>{unsafe{
 #[cfg(test)]
 mod tests{
     use super::*;
+    use super::super::windows::tests::{TestWindow, WINDOW_TEST_LOCK, wait_no_client_windows};
     #[test]
     fn qq_wake_records_why_neither_window_nor_tray_could_be_used(){unsafe{
-        let window=CreateWindowExW(WINDOW_EX_STYLE(0),w!("STATIC"),w!(""),WS_POPUP,0,0,10,10,None,None,None,None).unwrap();
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        let window=TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0),w!("STATIC"),w!(""),WS_POPUP,0,0,10,10,None,None,None,None).unwrap());
         let paths=[normalized(&std::env::current_exe().unwrap().to_string_lossy())];
         take_wake_steps();
-        let result=open(Unread{source:Messenger::Qq,pid:std::process::id(),window:window.0 as isize},&paths,true);
+        let result=open(Unread{source:Messenger::Qq,pid:std::process::id(),window:window.hwnd().0 as isize},&paths,true);
         let steps=take_wake_steps();
-        let _=DestroyWindow(window);
+        drop(window);
         assert_eq!(result,Err(OpenError::Unavailable));
         assert_eq!(steps,["没有可见的 QQ 主窗口".to_string(),"提醒窗口不是 QQ 托盘宿主（Static）".to_string()],"依次记录切前台和托盘两条路为什么都走不通");
         take_wake_steps();
@@ -140,6 +152,8 @@ mod tests{
     }}
     #[test]
     fn qq_single_tray_account_ignores_its_auxiliary_main_windows(){unsafe{
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        wait_no_client_windows(&[Messenger::Qq,Messenger::Feishu]);
         use windows::Win32::{Foundation::LRESULT,System::LibraryLoader::GetModuleHandleW,UI::Shell::*};
         unsafe extern "system" fn proc(h:HWND,m:u32,w:WPARAM,l:LPARAM)->LRESULT{DefWindowProcW(h,m,w,l)}
         struct Fixture{windows:Vec<HWND>,icon:NOTIFYICONDATAW}
@@ -167,14 +181,16 @@ mod tests{
     }}
     #[test]
     fn qq_multiple_main_windows_in_one_process_are_not_a_unique_account(){unsafe{
+        let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        wait_no_client_windows(&[Messenger::Qq,Messenger::Feishu]);
         use windows::{core::w,Win32::{Foundation::LRESULT,System::LibraryLoader::GetModuleHandleW}};
         unsafe extern "system" fn proc(h:HWND,m:u32,w:WPARAM,l:LPARAM)->LRESULT{DefWindowProcW(h,m,w,l)}
         let instance=GetModuleHandleW(None).unwrap().into();let class=w!("TXGuiFoundation");
         RegisterClassW(&WNDCLASSW{lpfnWndProc:Some(proc),hInstance:instance,lpszClassName:class,..Default::default()});
-        let create=||CreateWindowExW(WINDOW_EX_STYLE(0),class,w!("Auralsle synthetic QQ"),WS_OVERLAPPEDWINDOW,-10000,-10000,400,500,None,None,instance,None).unwrap();
+        let create=||TestWindow(CreateWindowExW(WINDOW_EX_STYLE(0),class,w!("Auralsle synthetic QQ"),WS_OVERLAPPEDWINDOW,-10000,-10000,400,500,None,None,instance,None).unwrap());
         let paths=[normalized(&std::env::current_exe().unwrap().to_string_lossy())];
         let first=create();let one=accounts(&paths);let original=one.as_ref().unwrap()[0];let before=ready_with_paths(original,&paths);let second=create();let ambiguous=accounts(&paths);let after=ready_with_paths(original,&paths);
-        DestroyWindow(first).unwrap();DestroyWindow(second).unwrap();
+        drop(first);drop(second);
         assert_eq!(one.unwrap().len(),1);assert!(before);assert!(!after,"已经绑定的 QQ 目标在出现同进程多主窗口后也不能继续猜测唤起");
         assert!(ambiguous.is_none(),"同进程多个 QQ 主窗口不能随便拿第一个当成唯一账号");
     }}

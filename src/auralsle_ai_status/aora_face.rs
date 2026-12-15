@@ -2158,17 +2158,104 @@ pub fn decorate(c: &Card, cx: f32, state_name: &str, age: f32, y: f32, gaze: [f3
     let (color, outline_override) = resolve_mascot_colors((cfg.aora_color as usize).min(PALETTE.len() - 1), &cfg);
     let face_style = FaceStyle::ALL[(cfg.aora_face_style as usize).min(FaceStyle::ALL.len() - 1)];
     let scale = (cfg.aora_scale as f32 / 100.0).clamp(0.6, 1.5);
-    let lively_bob = if !cfg!(test) && (event_linked_idx.is_some() || ai_linked_idx.is_some() || matches!(idx, 20 | 25 | 26 | 28 | 30 | 31 | 37 | 40)) {
-        (anim_t * 4.5).sin() * 0.75
+    let is_music = state_name == "Music" && ai_linked_idx.is_none();
+    let is_night = if cfg!(test) {
+        false
     } else {
-        0.0
+        use chrono::Timelike;
+        let h = chrono::Local::now().hour();
+        h >= 22 || h < 7
     };
-    let face_cx = cx + gaze[0] * 0.5;
-    let face_cy = 14.5 + y + gaze[1] + lively_bob;
+    let night_cozy = is_night && !is_music && ai_linked_idx.is_none() && event_linked_idx.is_none();
+    let night_sleepy = night_cozy && matches!(state_name, "Awake" | "Dozing" | "Sleeping") && fixed <= 0;
 
-    // 初代 scstc/islo 吉祥物模式：绘制原汁原味的 islo 胶囊眼 + 线性嘴 + 腮红 + 20 态装饰
+    // 自然呼吸律动；听歌时节奏感更强，夜间盖被子时轻缓呼吸
+    let lively_bob = if cfg!(test) {
+        0.0
+    } else if is_music {
+        (anim_t * 5.2).sin() * 0.85
+    } else if night_cozy {
+        (anim_t * 1.35).sin() * 0.32
+    } else if event_linked_idx.is_some() || ai_linked_idx.is_some() || matches!(idx, 20 | 25 | 26 | 28 | 30 | 31 | 37 | 40) {
+        (anim_t * 4.5).sin() * 0.72
+    } else {
+        (anim_t * 2.1).sin() * 0.30
+    };
+
+    // 身体轻微倾斜 + 五官独立跟随鼠标产生立体视线视差
+    let body_cx = cx + gaze[0] * 0.38;
+    let body_cy = 14.5 + y + gaze[1] * 0.28 + lively_bob;
+    let eye_shift_x = if night_sleepy { gaze[0] * 0.25 } else { gaze[0] * 0.92 };
+    let eye_shift_y = if night_sleepy { gaze[1] * 0.20 } else { gaze[1] * 0.78 };
+
+    let draw_headphones = |cx_h: f32, cy_h: f32, rad: f32| {
+        let beat = 1.0 + ((anim_t * 6.0).sin() * 0.5 + 0.5) * 0.08;
+        let band_r = rad * 0.96;
+        let band_pts: Vec<(f32, f32)> = (0..=16)
+            .map(|i| {
+                let a = std::f32::consts::PI * (1.06 + 0.88 * (i as f32 / 16.0));
+                (cx_h + a.cos() * band_r, cy_h + a.sin() * band_r - 1.2 * scale)
+            })
+            .collect();
+        c.path(&band_pts, 2.3 * scale, Color32::from_rgb(56, 62, 76));
+        c.path(&band_pts, 1.1 * scale, Color32::from_rgb(138, 152, 180));
+        let cup_w = 3.6 * scale * beat;
+        let cup_h = 7.4 * scale * beat;
+        for side in [-1.0_f32, 1.0] {
+            let ex = cx_h + side * (rad * 0.94);
+            let ey = cy_h + 0.6 * scale;
+            c.fill(ex - cup_w * 0.5, ey - cup_h * 0.5, cup_w, cup_h, cup_w * 0.48, Color32::from_rgb(44, 48, 60));
+            c.stroke(ex - cup_w * 0.5, ey - cup_h * 0.5, cup_w, cup_h, cup_w * 0.48, 0.75 * scale, Color32::from_rgb(122, 186, 255));
+            let inner_w = cup_w * 0.48;
+            let inner_h = cup_h * 0.58;
+            c.fill(ex - inner_w * 0.5, ey - inner_h * 0.5, inner_w, inner_h, inner_w * 0.45, Color32::from_rgb(96, 165, 250));
+        }
+    };
+
+    let draw_night_blanket = |cx_b: f32, cy_b: f32, rad: f32| {
+        // 柔软的星夜小被子：覆盖在吉祥物下半身，顶部带奶白色翻边与小星星点缀
+        let bw = rad * 2.15;
+        let bh = rad * 0.92;
+        let bx = cx_b - bw * 0.5;
+        let by = cy_b + rad * 0.16;
+        c.fill(bx, by, bw, bh, 5.2 * scale, Color32::from_rgb(82, 98, 168));
+        c.stroke(bx, by, bw, bh, 5.2 * scale, 0.75 * scale, Color32::from_rgba_unmultiplied(178, 194, 255, 165));
+        // 奶白色被子翻边
+        let cuff_h = (3.0 * scale).max(2.0);
+        c.fill(bx + 0.6 * scale, by - 0.5 * scale, bw - 1.2 * scale, cuff_h, 2.2 * scale, Color32::from_rgb(236, 238, 248));
+        // 小被子上的精致星点装饰
+        let star_col = Color32::from_rgba_unmultiplied(253, 230, 138, 210);
+        c.circle(cx_b - rad * 0.45, by + bh * 0.58, 0.95 * scale, star_col);
+        c.circle(cx_b + rad * 0.42, by + bh * 0.52, 0.85 * scale, star_col);
+        c.circle(cx_b + rad * 0.04, by + bh * 0.72, 0.72 * scale, Color32::from_rgba_unmultiplied(216, 180, 254, 195));
+        if night_sleepy {
+            let z_bob = ((anim_t * 1.4).sin() + 1.0) * 0.9 * scale;
+            c.text(
+                cx_b + rad * 0.95,
+                cy_b - rad * 0.35 - z_bob,
+                "z",
+                6.8 * scale,
+                crate::theme::W::Bold,
+                Color32::from_rgb(186, 178, 255),
+                crate::paint::H::Left,
+            );
+            c.text(
+                cx_b + rad * 1.28,
+                cy_b - rad * 0.72 - z_bob * 1.2,
+                "z",
+                5.2 * scale,
+                crate::theme::W::Bold,
+                Color32::from_rgba_unmultiplied(186, 178, 255, 180),
+                crate::paint::H::Left,
+            );
+        }
+    };
+
+    // 初代 scstc/islo 吉祥物模式：绘制原汁原味的 islo 胶囊眼 + 线性嘴 + 腮红 + 20 态装饰 + 耳机/小被子
     if shape == BodyShape::Islo {
-        let islo_face = if ai_linked_idx.is_some() {
+        let islo_face = if night_sleepy {
+            super::islo_face::Face::Sleeping
+        } else if ai_linked_idx.is_some() {
             aora_idx_to_islo_face(idx, state_name)
         } else if fixed > 0 && fixed <= 20 {
             super::islo_face::Face::from_index(fixed as usize - 1)
@@ -2182,12 +2269,18 @@ pub fn decorate(c: &Card, cx: f32, state_name: &str, age: f32, y: f32, gaze: [f3
         } else {
             color
         };
-        super::islo_face::draw_custom(c, cx, 15.0 + y, scale, islo_face, anim_t, gaze, islo_ink);
+        let boosted_gaze = if night_sleepy { [gaze[0] * 0.35, gaze[1] * 0.25] } else { [gaze[0] * 1.35, gaze[1] * 1.2] };
+        super::islo_face::draw_custom(c, cx, 15.0 + y + lively_bob, scale, islo_face, anim_t, boosted_gaze, islo_ink);
+        if is_music {
+            draw_headphones(cx + gaze[0] * 0.35, 14.5 + y + lively_bob, 12.2 * scale);
+        } else if night_cozy {
+            draw_night_blanket(cx + gaze[0] * 0.25, 15.0 + y + lively_bob, 11.8 * scale);
+        }
         return true;
     }
 
     let body_r = 13.5 * scale;
-    draw_shape_dual(c, face_cx, face_cy, body_r, shape, color, outline_override, style);
+    draw_shape_dual(c, body_cx, body_cy, body_r, shape, color, outline_override, style);
     let ink = resolve_mascot_ink(color, outline_override, style, &cfg);
     let ([fx, fy], eye_fit) = if matches!(style, ArtStyle::KaomojiPlain | ArtStyle::KaomojiBubble) {
         ([0.0, 0.0], 1.0)
@@ -2195,15 +2288,42 @@ pub fn decorate(c: &Card, cx: f32, state_name: &str, age: f32, y: f32, gaze: [f3
         shape_face_fit(shape)
     };
     let r = 0.92 * scale * eye_fit;
-    let draw_idx = if ai_linked_idx.is_none() && state_name == "Music" && fixed <= 0 { 25 } else { idx };
-    draw_face_in_style(c, face_cx + fx * body_r, face_cy + fy * body_r, r, draw_idx, ink, face_style, style, anim_t);
-    if state_name == "Music" && ai_linked_idx.is_none() {
-        let bob = (anim_t * 2.4).sin() * 1.1;
-        let nx = face_cx + 15.5 * scale;
-        let ny = face_cy - 4.0 * scale + bob;
+    let draw_idx = if night_sleepy {
+        1 // 夜间待机自动切换为安睡闭眼状态，悬停鼠标时会探头好奇张望
+    } else if is_music && fixed <= 0 {
+        25
+    } else {
+        idx
+    };
+    let face_x = body_cx + fx * body_r + eye_shift_x;
+    let face_y = body_cy + fy * body_r + eye_shift_y;
+    draw_face_in_style(c, face_x, face_y, r, draw_idx, ink, face_style, style, anim_t);
+
+    // 悬停好奇或听歌时增加淡淡腮红，更生动可爱
+    if !cfg!(test) && (state_name == "Curious" || is_music) && !matches!(style, ArtStyle::KaomojiPlain | ArtStyle::KaomojiBubble) {
+        let blush = Color32::from_rgba_unmultiplied(255, 130, 156, 115);
+        for side in [-1.0_f32, 1.0] {
+            c.fill(
+                face_x + side * 6.2 * scale - 1.6 * scale,
+                face_y + 2.4 * scale,
+                3.2 * scale,
+                1.5 * scale,
+                0.75 * scale,
+                blush,
+            );
+        }
+    }
+
+    if is_music {
+        draw_headphones(body_cx, body_cy, body_r);
+        let bob = (anim_t * 2.6).sin() * 1.2;
+        let nx = body_cx + 15.8 * scale;
+        let ny = body_cy - 4.2 * scale + bob;
         c.seg((nx, ny - 2.6), (nx, ny + 2.6), 1.1, Color32::WHITE);
         c.seg((nx, ny - 2.6), (nx + 2.8, ny - 1.7), 1.1, Color32::WHITE);
         c.circle(nx - 1.1, ny + 2.6, 1.4, Color32::WHITE);
+    } else if night_cozy {
+        draw_night_blanket(body_cx, body_cy, body_r);
     }
     true
 }

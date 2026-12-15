@@ -66,8 +66,68 @@ const LIST_Y: f32 = 234.0;
 const ROW: f32 = 18.0;
 const BODY_BOTTOM: f32 = APP_Y + APP_H;
 const GB: f64 = 1073741824.0;
-/// 颗粒闪烁的刷新间隔：只在展开页可见时按这个节奏重绘，不跑满帧。
-const SHIMMER: Duration = Duration::from_millis(90);
+/// 颗粒闪烁的刷新间隔：运动时 16 ms（60 FPS），静止后温柔波动 33 ms。
+const SHIMMER: Duration = Duration::from_millis(33);
+const SHIMMER_ACTIVE: Duration = Duration::from_millis(16);
+
+#[derive(Clone, Copy, Debug)]
+struct TankSpring {
+    pos: f32,
+    vel: f32,
+    last_t: f64,
+}
+
+impl TankSpring {
+    fn step(&mut self, target: f32, now: f64) -> bool {
+        let dt = (now - self.last_t).clamp(0.0, 0.05) as f32;
+        self.last_t = now;
+        if dt <= 0.0 {
+            return (target - self.pos).abs() > 0.06 || self.vel.abs() > 0.15;
+        }
+        // 二阶轻微欠阻尼弹簧：平滑加速并在接近目标时柔和回稳，不再线性直上直下。
+        let omega = 9.0_f32;
+        let zeta = 0.76_f32;
+        let sub = (dt * 0.5).max(0.001);
+        for _ in 0..2 {
+            let acc = (target - self.pos) * (omega * omega) - self.vel * (2.0 * zeta * omega);
+            self.vel += acc * sub;
+            self.pos = (self.pos + self.vel * sub).clamp(0.0, 100.0);
+        }
+        if (target - self.pos).abs() < 0.05 && self.vel.abs() < 0.12 {
+            self.pos = target;
+            self.vel = 0.0;
+            false
+        } else {
+            true
+        }
+    }
+}
+
+fn step_tank_spring(ctx: &egui::Context, id: egui::Id, target: f32, now: f64, live: bool) -> (f32, f32, bool) {
+    if !live {
+        return (target, 0.0, false);
+    }
+    ctx.data_mut(|d| {
+        let spring = d.get_temp_mut_or_insert_with(id, || TankSpring {
+            pos: target,
+            vel: 0.0,
+            last_t: now,
+        });
+        let moving = spring.step(target, now);
+        (spring.pos, spring.vel, moving)
+    })
+}
+
+/// 液面波动高度采样：在基线高度上叠加缓和的双谐波涌浪与速度倾斜，彻底告别生硬水平直线。
+fn tank_wave_y(rect: [f32; 4], x_pos: f32, base_top: f32, amp: f32, vel: f32, t: f64, seed: u32) -> f32 {
+    let [x, y, w, h] = rect;
+    let u = (((x_pos - x) / w.max(1.0)) * 2.0 - 1.0).clamp(-1.0, 1.0);
+    let phase = seed as f64 * 0.618;
+    let harmonic = 0.68 * (u as f64 * 3.6 + t * 2.45 + phase).sin()
+        + 0.32 * (u as f64 * 6.8 - t * 3.35 + phase * 1.7).cos();
+    let tilt = (vel * 0.032).clamp(-2.2, 2.2) * u;
+    (base_top + tilt + amp * harmonic as f32).clamp(y + 0.8, y + h - 0.8)
+}
 
 fn tab_w() -> f32 {
     (RIGHT - LEFT - TAB_GAP * 4.) / 5.
@@ -314,7 +374,37 @@ fn glass_rim(c: &Card, rect: [f32; 4], r: f32, color: Color32, k: f32) {
 /// 颗粒：网格按整块玻璃 `shape` 对齐（分段条跨段连续），只画 `area` 里、横向落在 `span` 内的格。
 /// `lit` 时越靠底越密、各自闪烁，`energy`（0..1）越高越密、闪得越快；没亮的格留一点底纹。
 #[allow(clippy::too_many_arguments)]
-fn cells(c: &Card, shape: [f32; 4], r: f32, area: [f32; 4], span: (f32, f32), color: Color32, energy: f32, t: f64, seed: u32, k: f32, lit: bool) {
+fn cells(
+    c: &Card,
+    shape: [f32; 4],
+    r: f32,
+    area: [f32; 4],
+    span: (f32, f32),
+    color: Color32,
+    energy: f32,
+    t: f64,
+    seed: u32,
+    k: f32,
+    lit: bool,
+) {
+    cells_wave(c, shape, r, area, span, color, energy, t, seed, k, lit, None);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cells_wave(
+    c: &Card,
+    shape: [f32; 4],
+    r: f32,
+    area: [f32; 4],
+    span: (f32, f32),
+    color: Color32,
+    energy: f32,
+    t: f64,
+    seed: u32,
+    k: f32,
+    lit: bool,
+    wave: Option<(f32, f32, f32)>,
+) {
     let [sx, sy, sw, sh] = shape;
     let [ax, ay, aw, ah] = area;
     let cols = ((sw - 1.4) / PITCH).floor().max(0.) as u32;
@@ -329,16 +419,20 @@ fn cells(c: &Card, shape: [f32; 4], r: f32, area: [f32; 4], span: (f32, f32), co
         if px + DOT / 2. < span.0.max(ax) || px + DOT / 2. > span.1.min(ax + aw) {
             continue;
         }
+        let col_top = match wave {
+            Some((base_top, amp, vel)) => tank_wave_y(shape, px + DOT / 2., base_top, amp, vel, t, seed),
+            None => top,
+        };
         for j in 0..rows {
             let py = oy + j as f32 * PITCH;
-            if py + DOT / 2. < top || py + DOT / 2. > bottom || !inside_round(shape, r, px + DOT / 2., py + DOT / 2., 0.9) {
+            if py + DOT / 2. < col_top || py + DOT / 2. > bottom || !inside_round(shape, r, px + DOT / 2., py + DOT / 2., 0.9) {
                 continue;
             }
             if !lit {
                 c.fill(px, py, DOT, DOT, 0.3, alpha(color, 0.05 * k));
                 continue;
             }
-            let depth = ((py + DOT - top) / ah.max(1.)).clamp(0., 1.);
+            let depth = ((py + DOT - col_top) / (bottom - col_top).max(1.)).clamp(0., 1.);
             let chance = (0.16 + 0.6 * energy) * (0.12 + 0.88 * depth.powf(1.6));
             if hash(seed.wrapping_add(i), j) > chance {
                 c.fill(px, py, DOT, DOT, 0.3, alpha(color, 0.07 * k));
@@ -352,8 +446,8 @@ fn cells(c: &Card, shape: [f32; 4], r: f32, area: [f32; 4], span: (f32, f32), co
     }
 }
 
-/// 竖直读数柱：一根带颗粒底纹的小圆角玻璃柱，占用从底部点亮（同一外形裁出来，不另贴内胆），顶端一道平直的亮线。
-fn tank(c: &Card, rect: [f32; 4], value: Option<f32>, color: Color32, t: f64, seed: u32) {
+/// 竖直读数柱：带颗粒底纹的圆角玻璃柱，占高按弹簧平滑涌动，液面呈柔和弯月波浪而非平直横条。
+fn tank(c: &Card, rect: [f32; 4], value: Option<f32>, vel: f32, color: Color32, t: f64, seed: u32) {
     let [x, y, w, h] = rect;
     let r = (w * 0.2).min(3.);
     c.fill(x, y, w, h, r, alpha(color, 0.04));
@@ -362,15 +456,64 @@ fn tank(c: &Card, rect: [f32; 4], value: Option<f32>, color: Color32, t: f64, se
     let Some(f) = value.map(|v| (v / 100.).clamp(0., 1.)).filter(|f| *f > 0.004) else {
         return;
     };
-    let top = y + h - (h * f).max(1.5);
+    let base_top = y + h - (h * f).max(1.8);
     c.glow(x + w / 2., y + h, w * 1.6, alpha(color, 0.08 + 0.12 * f));
-    let lit = c.clipped(x - 2., top, w + 4., y + h - top + 3.);
-    glass_body(&lit, rect, r, color, 1.);
-    cells(&lit, rect, r, [x, top, w, y + h - top], (x, x + w), color, f, t, seed, 1., true);
-    glass_rim(&lit, rect, r, color, 1.);
-    if f < 0.995 {
-        c.glow(x + w / 2., top + 1., w * 0.8, alpha(color, 0.30));
-        c.seg((x + 1.2, top + 0.7), (x + w - 1.2, top + 0.7), 1.4, mix(color, Color32::WHITE, 0.55));
+
+    let wavy = f < 0.992;
+    let base_amp = if h >= 28.0 { 1.35 } else { 0.72 };
+    let amp = if wavy {
+        (base_amp + (vel.abs() * 0.04).min(2.0)).min((h * f * 0.42).max(0.35))
+    } else {
+        0.0
+    };
+    let steps = (w.ceil() as usize).clamp(6, 16);
+    let x0 = x + 0.6;
+    let x1 = x + w - 0.6;
+    let mut wave_pts = Vec::with_capacity(steps + 1);
+    let mut min_top = y + h;
+    for s in 0..=steps {
+        let u = s as f32 / steps as f32;
+        let wx = x0 + (x1 - x0) * u;
+        let wy = if wavy {
+            tank_wave_y(rect, wx, base_top, amp, vel, t, seed)
+        } else {
+            y + 0.8
+        };
+        min_top = min_top.min(wy);
+        wave_pts.push((wx, wy));
+    }
+
+    // 柔和液面填充网格：从波动弯月面填充到底部圆角内缘
+    if x1 > x0 {
+        let lit_clip = c.clipped(x, y + 0.5, w, h - 1.0);
+        let mut mesh = egui::Mesh::default();
+        let top_col = alpha(color, 0.14);
+        let bot_col = alpha(color, 0.26);
+        let bot_y = y + h - 0.8;
+        for (i, &(wx, wy)) in wave_pts.iter().enumerate() {
+            mesh.colored_vertex(lit_clip.pos(wx, wy), top_col);
+            mesh.colored_vertex(lit_clip.pos(wx, bot_y), bot_col);
+            if i > 0 {
+                let idx = (i as u32 - 1) * 2;
+                mesh.add_triangle(idx, idx + 1, idx + 2);
+                mesh.add_triangle(idx + 1, idx + 3, idx + 2);
+            }
+        }
+        lit_clip.painter.add(egui::Shape::mesh(mesh));
+    }
+
+    let lit = c.clipped(x - 2., min_top - 0.5, w + 4., y + h - min_top + 3.5);
+    cells_wave(&lit, rect, r, [x, y, w, h], (x, x + w), color, f, t, seed, 1., true, Some((base_top, amp, vel)));
+    let rim_top = wave_pts.iter().map(|p| p.1).sum::<f32>() / wave_pts.len() as f32;
+    let rim = c.clipped(x - 2., rim_top, w + 4., y + h - rim_top + 3.);
+    glass_rim(&rim, rect, r, color, 1.);
+
+    if wavy {
+        let mid_y = wave_pts[wave_pts.len() / 2].1;
+        c.glow(x + w / 2., mid_y + 0.8, w * 0.78, alpha(color, 0.26));
+        let crest_col = mix(color, Color32::WHITE, 0.58);
+        let pts: Vec<Pos2> = wave_pts.iter().map(|&(wx, wy)| c.pos(wx, wy)).collect();
+        c.painter.add(egui::Shape::line(pts, egui::Stroke::new(1.35 * c.s, crest_col)));
     }
 }
 
@@ -531,15 +674,33 @@ fn program_icon_texture(ctx: &egui::Context, name: &str, image: &egui::ColorImag
 
 /// 程序图标：有系统图标就画图标，没有就画一个带首字母的小方块。
 fn program_icon(c: &Card, x: f32, y: f32, size: f32, program: &Process, color: Color32) {
-    if let Some(image) = &program.icon {
-        let texture = program_icon_texture(c.ui.ctx(), &program.name, image);
+    if let Some(image) = &program.presentation.icon {
+        let key = program.presentation.path.as_deref().unwrap_or(&program.name);
+        let texture = program_icon_texture(c.ui.ctx(), key, image);
         let uv = egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.));
         c.painter.image(texture, c.rect(x, y, size, size), uv, Color32::WHITE);
         return;
     }
     c.fill(x, y, size, size, 3., alpha(color, 0.22));
-    let letter: String = program.name.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
+    let letter: String = program.display_name().chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
     c.centered_text(x + size / 2., y + size / 2., &letter, size * 0.62, W::Bold, color, H::Center);
+}
+
+fn program_name(c: &Card, (x, base): (f32, f32), width: f32, size: f32, program: &Process, id: impl std::hash::Hash) {
+    let title = program.display_name();
+    let label = c.fit(title, size, W::Regular, width);
+    c.text(x, base, &label, size, W::Regular, INK, H::Left);
+    if c.live {
+        let rect = c.rect(x - 18., base - 13., width + 18., 17.).intersect(c.painter.clip_rect());
+        c.ui.interact(rect, c.ui.id().with(("performance-program-name", id)), egui::Sense::hover())
+            .on_hover_ui(|ui| {
+                ui.label(title);
+                let executable = program.executable_name();
+                if title != executable {
+                    ui.label(executable);
+                }
+            });
+    }
 }
 
 /// 霓虹折线：宽而淡的光、中等的光、亮芯三层叠出来。
@@ -684,7 +845,7 @@ impl App {
 
     /// 逐核：每个逻辑处理器一根柱。`rich` 时每根是一只小玻璃液位，否则是简洁的渐变柱（常驻用）。
     /// 核数太多时相邻的核合并成一根（取平均）。
-    fn core_bars(&self, c: &Card, rect: [f32; 4], max_cols: usize, rich: Option<f64>) {
+    fn core_bars(&self, c: &Card, rect: [f32; 4], max_cols: usize, rich: Option<f64>) -> bool {
         let [x, y, w, h] = rect;
         let loads = &self.performance.latest.cores;
         let group = loads.len().div_ceil(max_cols).max(1);
@@ -712,13 +873,21 @@ impl App {
         } else {
             Vec::new()
         };
+        let mut any_moving = false;
         for (i, load) in cols.iter().enumerate() {
             let bx = x + slot * i as f32 + (slot - bar) / 2.;
             match rich {
                 Some(t) => {
-                    let shown = if c.live { ctx.animate_value_with_time(egui::Id::new(("performance-core", i)), *load, 0.4) } else { *load };
+                    let (shown, vel, moving) = step_tank_spring(
+                        &ctx,
+                        egui::Id::new(("perf-tank-core-spring", i)),
+                        *load,
+                        t,
+                        c.live,
+                    );
+                    any_moving |= moving;
                     let color = if shown >= 85. { mix(CPU_COLOR, HOT, ((shown - 85.) / 15.).clamp(0., 1.)) } else { CPU_COLOR };
-                    tank(c, [bx, y, bar, h], Some(shown), color, t, 11 + i as u32 * 7);
+                    tank(c, [bx, y, bar, h], Some(shown), vel, color, t, 11 + i as u32 * 7);
                     let peak = peaks.get(i).copied().unwrap_or(0.).max(shown);
                     if peak - shown > 3. && h > 12. {
                         let py = y + h - (h * peak / 100.).clamp(1.5, h - 1.5);
@@ -735,6 +904,7 @@ impl App {
                 }
             }
         }
+        any_moving
     }
 
     // ---------- 常驻：顶部岛 ----------
@@ -758,13 +928,27 @@ impl App {
                     let width = column.width();
                     let CustomColumn(first, second) = column;
                     if let Some(second) = second {
-                        for (m, y) in [(first, 9.5), (second, 21.)] {
+                        let pairs = [(first, 9.5), (second, 21.)];
+                        let mut max_lbl = 0.0_f32;
+                        let mut max_val = 0.0_f32;
+                        let mut rows = Vec::with_capacity(2);
+                        for (m, y) in pairs {
                             let label = m.rate_label().unwrap_or_else(|| resident_metric_label(m, r));
                             let value = resident_value(m, r);
-                            let value_width = width - 9. - c.text_w(label, 8., W::Semibold);
-                            let size = 9. * (value_width / c.text_w(&value, 9., W::Bold)).min(1.);
-                            c.centered_text(left + 2., y, label, 8., W::Semibold, metric_color(m), H::Left);
-                            c.centered_text(left + width - 4., y, &value, size, W::Bold, INK, H::Right);
+                            let lw = c.text_w(label, 8.5, W::Semibold);
+                            let avail = (width - 8. - lw).max(20.);
+                            let size = 9. * (avail / c.text_w(&value, 9., W::Bold).max(1.)).min(1.);
+                            let vw = c.text_w(&value, size, W::Bold);
+                            max_lbl = max_lbl.max(lw);
+                            max_val = max_val.max(vw);
+                            rows.push((m, y, label, value, size));
+                        }
+                        let gap = 4.0_f32;
+                        let group_w = (max_lbl + gap + max_val).min(width - 4.);
+                        let group_left = left + (width - group_w) * 0.5;
+                        for (m, y, label, value, size) in rows {
+                            c.centered_text(group_left, y, label, 8.5, W::Semibold, metric_color(m), H::Left);
+                            c.centered_text(group_left + group_w, y, &value, size, W::Bold, INK, H::Right);
                         }
                     } else {
                         let cx = left + width / 2.;
@@ -816,11 +1000,23 @@ impl App {
                 if !network_online {
                     return;
                 }
-                // 上行在顶、下行在底，收紧左右箭头与速率文本边距
-                for (i, metric) in Metric::RATE_PAIRS[0].into_iter().enumerate() {
+                // 上行在顶、下行在底，按实际文本宽度紧凑居中排布箭头与速率
+                let vals: Vec<(Metric, String)> = Metric::RATE_PAIRS[0]
+                    .into_iter()
+                    .map(|m| (m, resident_value(m, r)))
+                    .collect();
+                let max_vw = vals
+                    .iter()
+                    .map(|(_, v)| c.text_w(v, 9.5, W::Bold))
+                    .fold(0.0_f32, f32::max);
+                let arrow_w = 8.0_f32;
+                let gap = 3.5_f32;
+                let group_w = (arrow_w + gap + max_vw).min(50.0);
+                let group_left = x - group_w * 0.5;
+                for (i, (metric, val)) in vals.into_iter().enumerate() {
                     let cy = 9.5 + i as f32 * 11.0;
-                    c.centered_text(x - 29., cy, metric.rate_label().unwrap(), 10.5, W::Bold, metric_color(metric), H::Left);
-                    c.centered_text(x + 29., cy, &resident_value(metric, r), 10.0, W::Bold, INK, H::Right);
+                    c.centered_text(group_left, cy, metric.rate_label().unwrap(), 9.5, W::Bold, metric_color(metric), H::Left);
+                    c.centered_text(group_left + group_w, cy, &val, 9.5, W::Bold, INK, H::Right);
                 }
             }
         }
@@ -943,10 +1139,6 @@ impl App {
     pub(crate) fn page_performance(&mut self, c: &Card) {
         let ctx = c.ui.ctx().clone();
         let t = ctx.input(|i| i.time);
-        // 颗粒闪烁按固定节奏重绘，只在页面真正显示时。
-        if c.live {
-            ctx.request_repaint_after(SHIMMER);
-        }
         let view = self.performance_view();
         // 换到别的详情页时程序列表回到顶部；同一页收起再展开还停在原处。
         if view != self.performance.list_view {
@@ -955,14 +1147,14 @@ impl App {
         }
         self.performance.list_first = self.performance.list_first.min(self.performance_list_max());
         // 总览 ↔ 详情切换时整页交叉淡入，并有一点缩放，像推进去 / 退出来。
-        // 动画状态不区分可交互与否：展开到一半（只画不交互）和展开完成共用一份，重新展开时不会从旧值再跳一次。
         let depth = ctx.animate_bool_with_time(egui::Id::new("performance-depth"), view != View::Overview, 0.26);
         let r = self.performance.latest.clone();
+        let mut spring_moving = false;
         if depth < 1. {
             let k = 1. - depth;
             let layer = c.faded(k * k).scaled(209.5, PAGE_H / 2., 1. + 0.04 * depth);
             let layer = if view == View::Overview { layer } else { layer.ghost() };
-            self.performance_overview(&layer, &r, t);
+            spring_moving |= self.performance_overview(&layer, &r, t);
         }
         if depth > 0. {
             let layer = c.faded(depth * depth).scaled(209.5, PAGE_H / 2., 0.96 + 0.04 * depth);
@@ -970,6 +1162,9 @@ impl App {
             // 退回总览的途中仍然画上一个详情页。
             let shown = if view == View::Overview { self.performance.last_detail } else { view };
             self.performance_detail(&layer, shown, &r, t);
+        }
+        if c.live {
+            ctx.request_repaint_after(if spring_moving { SHIMMER_ACTIVE } else { SHIMMER });
         }
         if view != View::Overview {
             self.performance.last_detail = view;
@@ -998,7 +1193,7 @@ impl App {
         collapsed.strip_suffix(" GPU").unwrap_or(&collapsed).to_string()
     }
 
-    fn performance_overview(&mut self, c: &Card, r: &Reading, t: f64) {
+    fn performance_overview(&mut self, c: &Card, r: &Reading, t: f64) -> bool {
         let ctx = c.ui.ctx().clone();
         // ---- CPU、显卡、内存：大数字 + 读数柱 + 一分钟曲线，底部一条各自的「构成」 ----
         let monitor_temperature = self.settings.performance_temperature;
@@ -1025,6 +1220,7 @@ impl App {
             (if integrated { "共享显存" } else { "专用显存" }, Self::capacity_compact(vram)),
             ("可用", r.memory.map_or_else(|| "—".into(), |_| bytes(total.saturating_sub(used)))),
         ];
+        let mut any_moving = false;
         for (i, view) in [View::Cpu, View::Gpu, View::Memory].into_iter().enumerate() {
             let [x, y, w, _] = top_card(i);
             let color = COLORS[i];
@@ -1035,7 +1231,14 @@ impl App {
             if let Some(p) = self.peak(|s| metric(s, i), 60.) {
                 c.centered_text(x + w - 10., y + 15., &format!("峰值 {p:.0}%"), 8.5, W::Regular, FAINT, H::Right);
             }
-            let shown = value.map(|v| if c.live { ctx.animate_value_with_time(egui::Id::new(("performance-top", i)), v, 0.45) } else { v });
+            let (shown, tank_vel) = match value {
+                Some(v) => {
+                    let (sv, vel, mv) = step_tank_spring(&ctx, egui::Id::new(("perf-tank-top-spring", i)), v, t, c.live);
+                    any_moving |= mv;
+                    (Some(sv), vel)
+                }
+                None => (None, 0.0),
+            };
             match shown {
                 Some(v) => {
                     let nw = c.text(x + 11., y + 54., &format!("{v:.0}"), 26., W::Bold, INK, H::Left);
@@ -1050,13 +1253,15 @@ impl App {
             let sub_w = w - if i == 0 { 41. } else { 43. };
             c.text(x + 11., y + 69., &c.fit(&subs[i], 9.0, W::Regular, sub_w), 9.0, W::Regular, sub_color, H::Left);
             self.plot(c, |s| metric(s, i), [x + 10., y + 74., w - 50., 16.], 60., 100., color, 1.1, 0.22, false, true);
-            tank(c, [x + w - 29., y + 25., 19., 65.], shown, color, t, 3 + i as u32 * 131);
+            tank(c, [x + w - 29., y + 25., 19., 65.], shown, tank_vel, color, t, 3 + i as u32 * 131);
             let (label, amount) = &rows[i];
             c.text(x + 11., y + 104., label, 8.5, W::Regular, MUTED, H::Left);
             c.text(x + w - 10., y + 104., &c.fit(amount, 8.3, W::Bold, w - 56.), 8.3, W::Bold, INK, H::Right);
             let strip = [x + 10., y + 109., w - 20., 16.];
             match i {
-                0 => self.core_bars(c, strip, 16, Some(t)),
+                0 => {
+                    any_moving |= self.core_bars(c, strip, 16, Some(t));
+                }
                 1 => glass_bar(c, strip, &[(share(vram).unwrap_or(0.), color)], None, r.gpu.unwrap_or(0.) / 100., t, 5, "overview-vram"),
                 _ => {
                     let whole = total.max(1) as f32;
@@ -1093,6 +1298,7 @@ impl App {
         }
         // ---- 程序：左右两栏，一栏看谁最占 CPU、一栏看谁最占内存，各自只有一个读数 ----
         self.programs_table(c, r);
+        any_moving
     }
 
     /// 总览底部的程序区：「CPU 最高」和「内存最多」并排，每栏前四名。
@@ -1107,9 +1313,9 @@ impl App {
             ("CPU 最高", View::Cpu, &r.by_cpu, Box::new(|p: &Process| (p.cpu, format!("{:.1}%", p.cpu)))),
             ("内存最多", View::Memory, &r.by_memory, Box::new(|p: &Process| (p.memory as f32, bytes(p.memory)))),
         ];
-        for (k, (title, view, list, value)) in columns.into_iter().enumerate() {
+        for (column, (title, view, list, value)) in columns.into_iter().enumerate() {
             let color = view_color(view);
-            let left = x + k as f32 * (half + 1.) + 10.;
+            let left = x + column as f32 * (half + 1.) + 10.;
             let right = left + half - 20.;
             c.circle(left + 2.5, y + 13., 2.4, color);
             c.centered_text(left + 9., y + 13., title, 9., W::Regular, MUTED, H::Left);
@@ -1130,7 +1336,7 @@ impl App {
                 let base = row_y + 13.;
                 program_icon(c, left, base - 10.5, 13., program, color);
                 let tw = c.text_w(&text, 9.5, W::Bold);
-                c.text(left + 18., base, &c.fit(&program.name, 9.5, W::Regular, right - left - 24. - tw), 9.5, W::Regular, INK, H::Left);
+                program_name(c, (left + 18., base), right - left - 24. - tw, 9.5, program, (column, i));
                 c.text(right, base, &text, 9.5, W::Bold, INK, H::Right);
             }
         }
@@ -1244,10 +1450,17 @@ impl App {
     }
     /// 左列大环下面的读数。
     fn hero_rows<'a>(&self, c: &Card, rows: impl IntoIterator<Item = (&'a str, String, Color32)>) {
-        for (i, (label, value, ink)) in rows.into_iter().enumerate() {
-            let base = 238. + i as f32 * 24.;
-            c.text(LEFT, base, label, 9.5, W::Regular, MUTED, H::Left);
-            c.text(SIDE_R, base, &c.fit(&value, 10.5, W::Bold, 70.), 10.5, W::Bold, ink, H::Right);
+        let items: Vec<_> = rows.into_iter().collect();
+        let (start, step, label_sz, val_sz) = if items.len() <= 5 {
+            (238.0_f32, 24.0_f32, 9.5_f32, 10.5_f32)
+        } else {
+            let span = (items.len().saturating_sub(1)).max(1) as f32;
+            (230.0_f32, ((346.0 - 230.0) / span).min(20.5), 9.0_f32, 10.0_f32)
+        };
+        for (i, (label, value, ink)) in items.into_iter().enumerate() {
+            let base = start + i as f32 * step;
+            c.text(LEFT, base, label, label_sz, W::Regular, MUTED, H::Left);
+            c.text(SIDE_R, base, &c.fit(&value, val_sz, W::Bold, 70.), val_sz, W::Bold, ink, H::Right);
         }
     }
     /// 右列小节标题：左侧名称，右侧补充说明。
@@ -1283,7 +1496,7 @@ impl App {
             let (amount, text) = value(program);
             let tint = mix(color, SURFACE, (i as f32 * 0.14).min(0.56));
             program_icon(c, COL_X, base - 10.5, 13., program, color);
-            c.text(COL_X + 19., base, &c.fit(&program.name, 10., W::Regular, 94.), 10., W::Regular, INK, H::Left);
+            program_name(c, (COL_X + 19., base), 94., 10., program, ("detail", i));
             let bar_x = COL_X + 118.;
             let len = (50. * amount / top).clamp(2., 50.);
             c.fill(bar_x, base - 5., 50., 3., 1.5, alpha(color, 0.12));
@@ -1329,11 +1542,21 @@ impl App {
             (label, temperature(r.cpu_temp), temperature_color(r.cpu_temp))
         });
         let power_row = ("封装功耗", resident_value(Metric::CpuPower, r), INK);
-        self.hero_rows(c, temperature_row.into_iter().chain(std::iter::once(power_row)).chain([
-            ("频率", r.cpu_mhz.map_or_else(|| "—".into(), |m| format!("{:.2} GHz", m / 1000.)), INK),
-            ("用户态", percent(user), INK),
-            ("内核态", percent(r.cpu_kernel), INK),
-        ]));
+        let core_power_row = r.cpu_core_watts.map(|w| ("核心功耗", format!("{w:.1} W"), INK));
+        let voltage_row = r.cpu_voltage.map(|v| ("核心电压", format!("{v:.3} V"), INK));
+        self.hero_rows(
+            c,
+            temperature_row
+                .into_iter()
+                .chain(std::iter::once(power_row))
+                .chain(core_power_row)
+                .chain(voltage_row)
+                .chain([
+                    ("频率", r.cpu_mhz.map_or_else(|| "—".into(), |m| format!("{:.2} GHz", m / 1000.)), INK),
+                    ("用户态", percent(user), INK),
+                    ("内核态", percent(r.cpu_kernel), INK),
+                ]),
+        );
         let user_peak = self.peak(|s| s.cpu, 60.).map(|p| format!("峰值 {p:.0}%")).unwrap_or_default();
         self.section(c, VIZ_Y - 7., "最近一分钟", &user_peak, FAINT);
         self.trend(c, |s| s.cpu, 100., color, [COL_X, VIZ_Y, COL_W, 56.]);
@@ -1398,12 +1621,18 @@ impl App {
     fn performance_memory(&self, c: &Card, r: &Reading, color: Color32, t: f64) {
         self.hero(c, "memory", r.ram(), &percent(r.ram()), "已用", color);
         let (used, total) = r.memory.unwrap_or((0, 0));
-        self.hero_rows(c, [
-            ("已用", r.memory.map_or_else(|| "—".into(), |_| bytes(used)), INK),
-            ("可用", r.memory.map_or_else(|| "—".into(), |_| bytes(total.saturating_sub(used))), INK),
-            ("缓存", r.memory.map_or_else(|| "—".into(), |_| bytes(memory_parts(r).0[2].1)), INK),
-            ("总量", r.memory.map_or_else(|| "—".into(), |_| bytes(total)), INK),
-        ]);
+        let dram_power_row = r.dram_watts.map(|w| ("内存功耗", format!("{w:.1} W"), INK));
+        self.hero_rows(
+            c,
+            [
+                ("已用", r.memory.map_or_else(|| "—".into(), |_| bytes(used)), INK),
+                ("可用", r.memory.map_or_else(|| "—".into(), |_| bytes(total.saturating_sub(used))), INK),
+                ("缓存", r.memory.map_or_else(|| "—".into(), |_| bytes(memory_parts(r).0[2].1)), INK),
+                ("总量", r.memory.map_or_else(|| "—".into(), |_| bytes(total)), INK),
+            ]
+            .into_iter()
+            .chain(dram_power_row),
+        );
         let (parts, free) = memory_parts(r);
         let whole = total.max(1) as f32;
         let bar = [COL_X, VIZ_Y - 1., COL_W, 28.];
@@ -1450,7 +1679,7 @@ impl App {
             (ease("from", from), ease("to", to))
         });
         let note = match (hovered, focus) {
-            (Some(i), _) => format!("{} {}", programs[i].name, bytes(programs[i].memory)),
+            (Some(i), _) => format!("{} {}", programs[i].display_name(), bytes(programs[i].memory)),
             (None, _) if available_hover => format!("可用 {}", bytes(available)),
             (None, Some(i)) => format!("{} {}", parts[i].0, bytes(parts[i].1)),
             (None, None) => format!("可用 {}", bytes(available)),
@@ -1579,12 +1808,93 @@ impl App {
     }
 
     fn performance_metric_settings(&mut self, ui: &mut egui::Ui) -> Vec<Metric> {
-        const GAP: f32 = 6.;
-        const CHIP_HEIGHT: f32 = 28.;
+        const GAP: f32 = 8.;
+        const CHIP_HEIGHT: f32 = 38.;
         let mut order: Vec<_> = Metric::ordered(&self.settings.performance_metric_order).collect();
+
+        // 将关联指标合并为直观的功能块（内存+显存、上传+下载、磁盘读+写），
+        // 按当前自定义顺序排列各功能块，点击整块开关并支持拖动排序。
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum MetricGroup {
+            Cpu,
+            Gpu,
+            Memory,
+            Network,
+            Disk,
+            CpuTemp,
+            GpuTemp,
+            CpuPower,
+            GpuPower,
+        }
+        impl MetricGroup {
+            const ALL: [Self; 9] = [
+                Self::Cpu,
+                Self::Gpu,
+                Self::Memory,
+                Self::Network,
+                Self::Disk,
+                Self::CpuTemp,
+                Self::GpuTemp,
+                Self::CpuPower,
+                Self::GpuPower,
+            ];
+            fn metrics(self) -> &'static [Metric] {
+                match self {
+                    Self::Cpu => &[Metric::Cpu],
+                    Self::Gpu => &[Metric::Gpu],
+                    Self::Memory => &[Metric::Ram, Metric::Vram],
+                    Self::Network => &[Metric::Upload, Metric::Download],
+                    Self::Disk => &[Metric::Read, Metric::Write],
+                    Self::CpuTemp => &[Metric::CpuTemp],
+                    Self::GpuTemp => &[Metric::GpuTemp],
+                    Self::CpuPower => &[Metric::CpuPower],
+                    Self::GpuPower => &[Metric::GpuPower],
+                }
+            }
+            fn mask(self) -> u16 {
+                self.metrics().iter().fold(0u16, |acc, m| acc | m.bit())
+            }
+            fn id(self) -> egui::Id {
+                egui::Id::new(("performance-metric-group", self.mask()))
+            }
+            fn color(self) -> Color32 {
+                metric_color(self.metrics()[0])
+            }
+            fn is_temp(self) -> bool {
+                matches!(self, Self::CpuTemp | Self::GpuTemp)
+            }
+            fn title(self) -> &'static str {
+                match self {
+                    Self::Cpu => "CPU",
+                    Self::Gpu => "GPU",
+                    Self::Memory => "内存 / 显存",
+                    Self::Network => "网速",
+                    Self::Disk => "磁盘",
+                    Self::CpuTemp => "CPU 温度",
+                    Self::GpuTemp => "显卡温度",
+                    Self::CpuPower => "CPU 功耗",
+                    Self::GpuPower => "显卡功耗",
+                }
+            }
+        }
+
+        let mut groups: Vec<MetricGroup> = Vec::with_capacity(MetricGroup::ALL.len());
+        for &m in &order {
+            if let Some(&g) = MetricGroup::ALL.iter().find(|g| g.metrics().contains(&m)) {
+                if !groups.contains(&g) {
+                    groups.push(g);
+                }
+            }
+        }
+        for g in MetricGroup::ALL {
+            if !groups.contains(&g) {
+                groups.push(g);
+            }
+        }
+
         let width = ui.available_width();
-        let columns = (((width + GAP) / (84. + GAP)) as usize).clamp(1, 5);
-        let rows = order.len().div_ceil(columns);
+        let columns = (((width + GAP) / (128. + GAP)) as usize).clamp(1, 3);
+        let rows = groups.len().div_ceil(columns);
         let size = egui::vec2((width + GAP) / columns as f32 - GAP, CHIP_HEIGHT);
         let stride = size + egui::vec2(GAP, GAP);
         let (grid, _) = ui.allocate_exact_size(egui::vec2(width, stride.y * rows as f32 - GAP), egui::Sense::hover());
@@ -1592,68 +1902,178 @@ impl App {
             let offset = egui::vec2((index % columns) as f32 * stride.x, (index / columns) as f32 * stride.y);
             egui::Rect::from_min_size(grid.min + offset, size)
         };
+
         let ctx = ui.ctx().clone();
         let released = ctx.drag_stopped_id().filter(|_| ui.input(|i| {
             i.pointer.button_released(egui::PointerButton::Primary) && !i.key_pressed(egui::Key::Escape)
         }));
         let dragged = ctx.dragged_id().filter(|_| ui.input(|i| i.pointer.primary_down()));
-        let monitor_temperature = self.settings.performance_temperature;
-        let available = |m: Metric| monitor_temperature || m.bit() & Metric::TEMPERATURE_MASK == 0;
-        let source = order.iter().position(|&m| available(m) && Some(metric_chip_id(m)) == dragged.or(released));
+        let source = groups.iter().position(|&g| Some(g.id()) == dragged.or(released));
         let mut floating = None;
         if let (Some(from), Some(pointer)) = (source.filter(|_| ui.is_enabled()), ctx.pointer_interact_pos()) {
-            let metric = order[from];
+            let group = groups[from];
             if grid.expand(GAP / 2.).intersect(ui.clip_rect()).contains(pointer) {
                 let delta = pointer - grid.min + egui::vec2(GAP / 2., GAP / 2.);
                 let col = ((delta.x / stride.x) as usize).min(columns - 1);
-                let to = ((delta.y / stride.y) as usize * columns + col).min(order.len() - 1);
-                order.remove(from);
-                order.insert(to, metric);
+                let to = ((delta.y / stride.y) as usize * columns + col).min(groups.len() - 1);
+                groups.remove(from);
+                groups.insert(to, group);
+                order = groups.iter().flat_map(|g| g.metrics().iter().copied()).collect();
                 if released.is_some() && from != to {
                     self.settings.performance_metric_order.clone_from(&order);
+                    self.settings.performance_bar = BarStyle::Custom;
                     ctx.request_repaint_of(egui::ViewportId::ROOT);
                 }
             }
             if dragged.is_some() {
                 let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pointer);
-                floating = Some((metric, slot(from).translate(pointer - origin)));
+                floating = Some((group, slot(from).translate(pointer - origin)));
             }
         }
+
         let drag_edge = crate::settings_theme::color(&ctx, Color32::from_rgb(92, 160, 240), Color32::from_rgb(62, 132, 230));
-        let mut unavailable = ui.painter().clone();
-        unavailable.multiply_opacity(0.48);
-        for (index, &metric) in order.iter().enumerate() {
-            let rect = slot(index);
-            let enabled = available(metric);
-            let response = if enabled {
-                ui.interact(rect, metric_chip_id(metric), egui::Sense::click_and_drag())
-                    .on_hover_cursor(egui::CursorIcon::Grab)
+        let dark = ui.visuals().dark_mode;
+        let reading = self.performance.latest.clone();
+
+        let paint_group_widget = |painter: &egui::Painter, rect: egui::Rect, g: MetricGroup, on: bool, hovered: bool| {
+            use crate::settings_theme::color as theme_color;
+            let pctx = painter.ctx();
+            let accent = g.color();
+            let pill_bg = if on {
+                Color32::from_rgb(14, 15, 18)
+            } else if hovered {
+                theme_color(pctx, Color32::from_rgb(38, 40, 46), Color32::from_rgb(232, 236, 242))
             } else {
-                ui.interact(rect, metric_chip_id(metric), egui::Sense::hover()).on_hover_text("先开启温度监测")
+                theme_color(pctx, Color32::from_rgb(24, 25, 29), Color32::from_rgb(242, 244, 248))
+            };
+            let radius = 12.0;
+            painter.rect_filled(rect, radius, pill_bg);
+            let edge = if on {
+                alpha(accent, 0.88)
+            } else if hovered {
+                theme_color(pctx, Color32::from_rgb(82, 86, 96), Color32::from_rgb(190, 198, 210))
+            } else {
+                theme_color(pctx, Color32::from_rgb(52, 54, 60), Color32::from_rgb(214, 218, 224))
+            };
+            painter.rect_stroke(rect, radius, egui::Stroke::new(if on { 1.3 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+
+            let value_ink = if on {
+                Color32::WHITE
+            } else {
+                theme_color(pctx, Color32::from_gray(205), Color32::from_rgb(38, 42, 50))
+            };
+            let muted_ink = if on {
+                Color32::from_gray(160)
+            } else {
+                theme_color(pctx, Color32::from_gray(135), Color32::from_gray(110))
+            };
+            let draw_mini_ring = |cx: f32, cy: f32, letter: &str, pct: Option<f32>, col: Color32| {
+                let r = 8.0;
+                let center = egui::pos2(cx, cy);
+                painter.circle_stroke(center, r, egui::Stroke::new(2.2, alpha(col, if on { 0.24 } else { 0.16 })));
+                let frac = (pct.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0);
+                if frac > 0.01 {
+                    let segs = ((frac * 24.0).ceil() as usize).max(2);
+                    let start = -std::f32::consts::FRAC_PI_2;
+                    let pts: Vec<egui::Pos2> = (0..=segs)
+                        .map(|i| {
+                            let a = start + frac * std::f32::consts::TAU * (i as f32 / segs as f32);
+                            egui::pos2(cx + r * a.cos(), cy + r * a.sin())
+                        })
+                        .collect();
+                    painter.add(egui::Shape::line(pts, egui::Stroke::new(2.2, if on { col } else { alpha(col, 0.72) })));
+                }
+                painter.text(center, egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(8.0), if on { col } else { alpha(col, 0.85) });
+            };
+
+            let cy = rect.center().y;
+            match g {
+                MetricGroup::Cpu => {
+                    draw_mini_ring(rect.left() + 18., cy, "C", reading.cpu, CPU_COLOR);
+                    painter.text(egui::pos2(rect.left() + 33., cy), egui::Align2::LEFT_CENTER, &percent(reading.cpu), egui::FontId::proportional(13.0), value_ink);
+                    painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, "CPU", egui::FontId::proportional(10.5), muted_ink);
+                }
+                MetricGroup::Gpu => {
+                    draw_mini_ring(rect.left() + 18., cy, "G", reading.gpu, GPU);
+                    painter.text(egui::pos2(rect.left() + 33., cy), egui::Align2::LEFT_CENTER, &percent(reading.gpu), egui::FontId::proportional(13.0), value_ink);
+                    painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, "GPU", egui::FontId::proportional(10.5), muted_ink);
+                }
+                MetricGroup::Memory => {
+                    draw_mini_ring(rect.left() + 18., cy, "M", reading.ram(), RAM);
+                    painter.text(egui::pos2(rect.left() + 33., cy - 6.5), egui::Align2::LEFT_CENTER, format!("内存 {}", percent(reading.ram())), egui::FontId::proportional(10.5), value_ink);
+                    let vram_str = resident_value(Metric::Vram, &reading);
+                    painter.text(egui::pos2(rect.left() + 33., cy + 6.5), egui::Align2::LEFT_CENTER, format!("显存 {vram_str}"), egui::FontId::proportional(9.5), muted_ink);
+                }
+                MetricGroup::Network => {
+                    let up = resident_value(Metric::Upload, &reading);
+                    let dn = resident_value(Metric::Download, &reading);
+                    painter.text(egui::pos2(rect.left() + 12., cy - 6.5), egui::Align2::LEFT_CENTER, "↑", egui::FontId::proportional(10.5), metric_color(Metric::Upload));
+                    painter.text(egui::pos2(rect.left() + 24., cy - 6.5), egui::Align2::LEFT_CENTER, &up, egui::FontId::proportional(10.5), value_ink);
+                    painter.text(egui::pos2(rect.left() + 12., cy + 6.5), egui::Align2::LEFT_CENTER, "↓", egui::FontId::proportional(10.5), metric_color(Metric::Download));
+                    painter.text(egui::pos2(rect.left() + 24., cy + 6.5), egui::Align2::LEFT_CENTER, &dn, egui::FontId::proportional(10.5), value_ink);
+                    painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, "网速", egui::FontId::proportional(10.0), muted_ink);
+                }
+                MetricGroup::Disk => {
+                    let rd = resident_value(Metric::Read, &reading);
+                    let wr = resident_value(Metric::Write, &reading);
+                    painter.text(egui::pos2(rect.left() + 12., cy - 6.5), egui::Align2::LEFT_CENTER, "读", egui::FontId::proportional(10.0), metric_color(Metric::Read));
+                    painter.text(egui::pos2(rect.left() + 26., cy - 6.5), egui::Align2::LEFT_CENTER, &rd, egui::FontId::proportional(10.5), value_ink);
+                    painter.text(egui::pos2(rect.left() + 12., cy + 6.5), egui::Align2::LEFT_CENTER, "写", egui::FontId::proportional(10.0), metric_color(Metric::Write));
+                    painter.text(egui::pos2(rect.left() + 26., cy + 6.5), egui::Align2::LEFT_CENTER, &wr, egui::FontId::proportional(10.5), value_ink);
+                    painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, "磁盘", egui::FontId::proportional(10.0), muted_ink);
+                }
+                MetricGroup::CpuTemp | MetricGroup::GpuTemp | MetricGroup::CpuPower | MetricGroup::GpuPower => {
+                    let m = g.metrics()[0];
+                    let val = resident_value(m, &reading);
+                    painter.circle_filled(egui::pos2(rect.left() + 14., cy), 3.2, if on { accent } else { alpha(accent, 0.65) });
+                    painter.text(egui::pos2(rect.left() + 23., cy), egui::Align2::LEFT_CENTER, g.title(), egui::FontId::proportional(11.0), muted_ink);
+                    painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, &val, egui::FontId::proportional(12.0), value_ink);
+                }
+            }
+            let _ = dark;
+        };
+
+        for (index, &group) in groups.iter().enumerate() {
+            let rect = slot(index);
+            let response = ui
+                .interact(rect, group.id(), egui::Sense::click_and_drag())
+                .on_hover_cursor(egui::CursorIcon::Grab);
+            let gmask = group.mask();
+            let on = if group.is_temp() {
+                self.settings.performance_temperature && (self.settings.performance_metrics & gmask != 0)
+            } else {
+                self.settings.performance_metrics & gmask != 0
             };
             if response.clicked() {
-                self.settings.performance_metrics ^= metric.bit();
+                if on {
+                    self.settings.performance_metrics &= !gmask;
+                } else {
+                    self.settings.performance_metrics |= gmask;
+                    if group.is_temp() {
+                        self.settings.performance_temperature = true;
+                    }
+                }
+                self.settings.performance_bar = BarStyle::Custom;
+                ctx.request_repaint();
                 ctx.request_repaint_of(egui::ViewportId::ROOT);
             }
-            let on = self.settings.performance_metrics & metric.bit() != 0;
-            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled() && enabled, on, metric.label()));
-            if let Some((_, ghost)) = floating.filter(|(m, _)| *m == metric) {
+            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, group.title()));
+            if let Some((_, ghost)) = floating.filter(|(g, _)| *g == group) {
                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-                ui.painter().rect_filled(rect, 14., alpha(drag_edge, 0.16));
-                ui.painter().rect_stroke(rect, 14., egui::Stroke::new(1.5, drag_edge), egui::StrokeKind::Inside);
-                let layer = egui::LayerId::new(egui::Order::Tooltip, metric_chip_id(metric));
+                ui.painter().rect_filled(rect, 12., alpha(drag_edge, 0.16));
+                ui.painter().rect_stroke(rect, 12., egui::Stroke::new(1.5, drag_edge), egui::StrokeKind::Inside);
+                let layer = egui::LayerId::new(egui::Order::Tooltip, group.id());
                 let painter = ctx.layer_painter(layer);
-                paint_metric_chip(&painter, ui.visuals().dark_mode, ghost, metric, on, true);
-                painter.rect_stroke(ghost, 14., egui::Stroke::new(1.5, drag_edge), egui::StrokeKind::Inside);
+                paint_group_widget(&painter, ghost, group, on, true);
+                painter.rect_stroke(ghost, 12., egui::Stroke::new(1.5, drag_edge), egui::StrokeKind::Inside);
             } else {
-                let painter = if enabled { ui.painter() } else { &unavailable };
-                paint_metric_chip(painter, ui.visuals().dark_mode, rect, metric, on, enabled && response.hovered());
+                paint_group_widget(ui.painter(), rect, group, on, response.hovered());
             }
         }
         let hint = if self.settings.performance_visible_metrics() == 0 {
-            "勾选指标后显示在岛上。"
+            "点击上方实时元素即可勾选显示在岛上。"
         } else {
-            "拖动调整顺序，预览显示已勾选的指标。"
+            "点击开关常驻元素，拖动调整顺序（已合并内存/显存、网速与磁盘读写）。"
         };
         let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
         ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1665,8 +2085,19 @@ impl App {
                 ctx.request_repaint();
                 ctx.request_repaint_of(egui::ViewportId::ROOT);
             }
+            let has_any = self.settings.performance_visible_metrics() != 0;
+            if ui.add_enabled(has_any, egui::Button::new("清空").small()).clicked() {
+                self.settings.performance_metrics = 0;
+                self.settings.performance_bar = BarStyle::Custom;
+                ctx.request_repaint();
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
+            }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                crate::extras::settings_hint(ui, hint);
+                ui.label(
+                    egui::RichText::new(hint)
+                        .size(11.0)
+                        .color(crate::settings_theme::color(&ctx, Color32::from_gray(150), Color32::from_gray(100))),
+                );
             });
         });
         order
@@ -1678,28 +2109,152 @@ impl App {
         let ctx = ui.ctx().clone();
         settings_card(ui, |ui| {
             let before = self.settings.performance_temperature;
-            let native_preview = cfg!(windows) && option_env!("DAOZAI_TEST_BUILD").is_some();
-            let hint = if native_preview {
-                "CPU 封装温度可通过 PawnIO 采集，也可读取已运行的 Core Temp。显卡温度取决于驱动支持。"
+            let native_available = crate::performance::NATIVE_CPU_AVAILABLE;
+            let hint = if native_available {
+                "支持直接通过 PawnIO 驱动读取 CPU 封装温度、封装/核心/内存功耗、核心电压与核显功耗（需安装 PawnIO 并将 IntelMSR.bin / AMDFamily17.bin 放入数据目录 pawnio 文件夹），也可回退读取已运行的 Core Temp。"
             } else {
                 "CPU 温度需要 Core Temp 在后台运行并能显示温度。若这里显示「—」，请先在 Core Temp 里确认能读到温度，单独以管理员身份运行 AuraIsle 不会提供读数。显卡温度取决于驱动支持。"
             };
             setting_row(ui, "温度监测", hint, &mut self.settings.performance_temperature);
             #[cfg(windows)]
-            if native_preview {
-                let sampling = self.performance.latest.native_sensor_active || self.performance.latest.cpu_package_temp;
-                let power_requested = self.settings.performance_metrics & Metric::POWER_MASK != 0;
-                let label = if power_requested {
-                    if sampling { "硬件采集已启动" } else { "启动硬件采集" }
-                } else if sampling {
-                    "正在读取 PawnIO 封装温度"
+            if native_available {
+                let sampling = self.performance.latest.native_sensor_active
+                    || self.performance.latest.cpu_package_temp;
+                let status_id = ui.id().with("pawnio-status-cache");
+                let status = ui
+                    .data(|d| d.get_temp::<crate::performance::PawnIoStatus>(status_id))
+                    .unwrap_or_else(|| {
+                        let s = crate::performance::pawnio_status();
+                        ui.data_mut(|d| d.insert_temp(status_id, s.clone()));
+                        s
+                    });
+                let (dot_col, status_text, action_kind) = if sampling {
+                    (
+                        Color32::from_rgb(74, 210, 130),
+                        "PawnIO 驱动已就绪 · 正在采集 CPU 温度、功耗与核心电压",
+                        0u8,
+                    )
+                } else if !status.driver_installed {
+                    (
+                        Color32::from_rgb(245, 166, 35),
+                        "未检测到 PawnIO 驱动 · 安装后可直读 CPU 温度与功耗",
+                        1u8,
+                    )
+                } else if !status.library_found {
+                    (
+                        Color32::from_rgb(245, 166, 35),
+                        "缺少 PawnIOLib.dll · 请重新安装官方 PawnIO",
+                        1u8,
+                    )
+                } else if !status.module_found {
+                    (
+                        Color32::from_rgb(245, 166, 35),
+                        "缺少 CPU 模块 (.bin) · 请将 IntelMSR.bin 或 AMDFamily17.bin 放入 pawnio 目录",
+                        2u8,
+                    )
+                } else if let Some(err) = status.last_error {
+                    (
+                        Color32::from_rgb(248, 113, 113),
+                        err.message(),
+                        if err == crate::performance::PawnIoInitError::AccessDenied { 4u8 } else { 3u8 },
+                    )
                 } else {
-                    "启动 CPU 自采集"
+                    (
+                        Color32::from_rgb(148, 163, 184),
+                        "PawnIO 驱动与模块已就绪 · 等待启动采集",
+                        3u8,
+                    )
                 };
-                let can_start = (self.settings.performance_temperature || power_requested) && !sampling;
-                if ui.add_enabled(can_start, egui::Button::new(label)).clicked() && !crate::performance::start_cpu_probe() {
-                    self.say("无法启动 CPU 采集器");
+
+                let fb_id = ui.id().with("pawnio-action-feedback");
+                if sampling {
+                    ui.data_mut(|d| d.remove::<String>(fb_id));
                 }
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let (dot_r, _) = ui.allocate_exact_size(egui::vec2(10.0, 18.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot_r.center(), 3.6, dot_col);
+                    ui.label(
+                        egui::RichText::new(status_text)
+                            .size(12.0)
+                            .color(theme_color(&ctx, Color32::from_gray(215), Color32::from_rgb(45, 50, 58))),
+                    );
+                });
+                if let Some(fb) = ui.data(|d| d.get_temp::<String>(fb_id)) {
+                    ui.add_space(2.0);
+                    ui.label(
+                        egui::RichText::new(fb)
+                            .size(11.5)
+                            .color(Color32::from_rgb(245, 166, 35)),
+                    );
+                }
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    match action_kind {
+                        1 => {
+                            if crate::settings_theme::settings_button(ui, "前往下载 PawnIO").clicked() {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab("https://pawnio.eu/"));
+                            }
+                        }
+                        2 => {
+                            if crate::settings_theme::settings_button(ui, "打开 pawnio 目录").clicked() {
+                                let _ = std::fs::create_dir_all(&status.modules_dir);
+                                let _ = std::process::Command::new("explorer.exe").arg(&status.modules_dir).spawn();
+                            }
+                        }
+                        3 => {
+                            if crate::settings_theme::settings_button(ui, "启动 PawnIO 采集").clicked() {
+                                if !self.settings.performance_temperature {
+                                    self.settings.performance_temperature = true;
+                                    self.settings.save();
+                                }
+                                crate::performance::pawnio_request_reconnect();
+                                match crate::performance::start_cpu_probe() {
+                                    Ok(()) => {
+                                        ui.data_mut(|d| {
+                                            d.insert_temp(fb_id, "已触发 PawnIO 采集连接，正在等待首帧传感器读数…".to_owned());
+                                        });
+                                    }
+                                    Err(message) => {
+                                        self.say(message);
+                                        ui.data_mut(|d| {
+                                            d.insert_temp(fb_id, message.to_owned());
+                                        });
+                                    }
+                                }
+                                let fresh = crate::performance::pawnio_status();
+                                ui.data_mut(|d| d.insert_temp(status_id, fresh));
+                                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                                ctx.request_repaint();
+                            }
+                        }
+                        4 => {
+                            if crate::settings_theme::settings_button(ui, "以管理员身份重启").clicked() {
+                                if !self.settings.performance_temperature {
+                                    self.settings.performance_temperature = true;
+                                    self.settings.save();
+                                }
+                                match crate::performance::pawnio_relaunch_as_admin() {
+                                    Ok(()) => std::process::exit(0),
+                                    Err(message) => {
+                                        ui.data_mut(|d| d.insert_temp(fb_id, message.to_owned()));
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    if crate::settings_theme::settings_button(ui, "重新检测").clicked() {
+                        crate::performance::pawnio_request_reconnect();
+                        let fresh = crate::performance::pawnio_status();
+                        ui.data_mut(|d| d.insert_temp(status_id, fresh));
+                        ui.data_mut(|d| d.remove::<String>(fb_id));
+                        ctx.request_repaint_of(egui::ViewportId::ROOT);
+                        ctx.request_repaint();
+                    }
+                });
             }
             if before != self.settings.performance_temperature {
                 ctx.request_repaint_of(egui::ViewportId::ROOT);
@@ -1739,76 +2294,66 @@ impl App {
                     if response.clicked() && !selected {
                         self.settings.performance_bar = style;
                     }
-                    let order = (style == BarStyle::Custom && self.settings.performance_bar == BarStyle::Custom)
-                        .then(|| self.performance_metric_settings(ui));
                     if preview.width() > 40. {
-                        self.performance_style_preview(ui, style, preview, order.as_deref().unwrap_or(&self.settings.performance_metric_order));
+                        self.performance_style_preview(ui, style, preview, &self.settings.performance_metric_order);
                     }
                 }
-                let hint = match self.settings.performance_bar {
-                    BarStyle::Custom => "",
-                    BarStyle::Gauges => "依次显示 CPU、显卡和内存占用率。",
-                    BarStyle::Cores => "显示处理器占用率，每个逻辑处理器一根柱，按负载升高；核心较多时相邻的合成一根。",
-                    BarStyle::Pulse => "显示 CPU 占用率和最近 16 秒的负载曲线。",
-                    BarStyle::Dashboard => "横向并排显示负载曲线、三项占用率、网速和磁盘读写；侧边停靠时同样的内容竖着排。",
-                    BarStyle::Network => "分别显示物理网卡的上传与下载速度。",
-                };
-                if !hint.is_empty() {
-                    crate::extras::settings_hint(ui, hint);
-                }
+                ui.add_space(4.);
+                ui.separator();
+                ui.add_space(4.);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("自由选择常驻元素")
+                            .size(12.5)
+                            .strong()
+                            .color(theme_color(&ctx, Color32::WHITE, Color32::from_rgb(30, 34, 41))),
+                    );
+                    ui.label(
+                        egui::RichText::new("（点击勾选/取消，拖动排序；点击任意项自动切至「自由搭配」）")
+                            .size(11.0)
+                            .color(theme_color(&ctx, Color32::from_gray(155), Color32::from_gray(100))),
+                    );
+                });
+                ui.add_space(4.);
+                let _ = self.performance_metric_settings(ui);
             });
         });
         settings_label(ui, "展开页");
         settings_card(ui, |ui| {
             settings_segmented(ui, &mut self.settings.performance_view, &View::ALL.map(|v| (v, v.label())), 44.);
-            crate::extras::settings_hint(ui, "展开时先显示的页面。总览里点卡片进入详情，标题旁的返回键回到总览；移开鼠标收起后再展开，仍停在刚才的页面，点常驻指标或切到其它页面后从这里开始。硬件未提供的读数显示为 —。");
-            crate::extras::settings_hint(ui, "程序排行和分区容量只在展开页打开时统计，收起后停止。");
         });
     }
-}
-
-fn metric_chip_id(metric: Metric) -> egui::Id {
-    egui::Id::new(("performance-metric", metric.bit()))
-}
-
-fn paint_metric_chip(painter: &egui::Painter, dark: bool, rect: egui::Rect, metric: Metric, on: bool, hovered: bool) {
-    use crate::settings_theme::color as theme_color;
-    let ctx = painter.ctx();
-    let label = metric.label();
-    let color = metric_color(metric);
-    let font = egui::FontId::proportional(12.);
-    let base = theme_color(ctx, Color32::from_rgb(29, 29, 32), Color32::from_rgb(242, 244, 247));
-    let fill = if on {
-        mix(base, color, if dark { 0.22 } else { 0.28 })
-    } else if hovered {
-        theme_color(ctx, Color32::from_rgb(44, 44, 48), Color32::from_rgb(232, 235, 240))
-    } else {
-        base
-    };
-    painter.rect_filled(rect, 14., fill);
-    let edge = if on {
-        alpha(color, 0.8)
-    } else {
-        theme_color(ctx, Color32::from_rgb(58, 58, 63), Color32::from_rgb(214, 218, 224))
-    };
-    painter.rect_stroke(rect, 14., egui::Stroke::new(1., edge), egui::StrokeKind::Inside);
-    let dot = rect.left_center() + egui::vec2(12., 0.);
-    if on {
-        painter.circle_filled(dot, 3., color);
-    } else {
-        painter.circle_stroke(dot, 2.6, egui::Stroke::new(1.1, theme_color(ctx, Color32::from_gray(120), Color32::from_gray(150))));
-    }
-    let ink = theme_color(
-        ctx,
-        if on { Color32::WHITE } else { Color32::from_gray(200) },
-        if on { Color32::from_rgb(30, 34, 41) } else { Color32::from_gray(80) },
-    );
-    painter.text(rect.left_center() + egui::vec2(20., 0.), egui::Align2::LEFT_CENTER, label, font, ink);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn performance_hover_shows_original_filename_without_metadata() {
+        let ctx = egui::Context::default();
+        let program = Process { name: "Tiny.EXE".into(), ..Default::default() };
+        let mut texts = Vec::new();
+        for frame in 0..12 {
+            let input = egui::RawInput {
+                time: Some(frame as f64 * 0.2),
+                events: vec![egui::Event::PointerMoved(egui::pos2(50., 46.))],
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let card = Card::new(ui, Pos2::ZERO, ui.max_rect());
+                    program_name(&card, (40., 52.), 120., 10., &program, "sample");
+                });
+            });
+            texts = output.shapes.into_iter().filter_map(|item| match item.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            }).collect();
+        }
+        assert!(texts.iter().filter(|text| text.as_str() == "Tiny").count() >= 2, "榜单和悬停都应显示短名称：{texts:?}");
+        assert!(texts.iter().any(|text| text == "Tiny.EXE"), "悬停应保留采样的文件名及后缀大小写：{texts:?}");
+    }
 
     fn draw_program_icons(ctx: &egui::Context, names: &[usize]) -> egui::FullOutput {
         let image = std::sync::Arc::new(egui::ColorImage::new([1, 1], Color32::WHITE));
@@ -1818,7 +2363,7 @@ mod tests {
                 for name in names {
                     let process = Process {
                         name: format!("App-{name}"),
-                        icon: Some(image.clone()),
+                        presentation: crate::performance::ProcessPresentation { icon: Some(image.clone()), ..Default::default() },
                         ..Default::default()
                     };
                     program_icon(&card, 0., 0., 13., &process, INK);
@@ -1901,5 +2446,35 @@ mod tests {
         app.settings.performance_metrics |= Metric::Cpu.bit();
         assert!(app.performance_on_bar());
         assert_eq!(app.live_performance_metrics(), Metric::Cpu.bit());
+    }
+
+    #[test]
+    fn tank_spring_and_wave_meniscus_animate_smoothly_without_overshoot_bounds() {
+        let mut s = TankSpring { pos: 10.0, vel: 0.0, last_t: 0.0 };
+        let mut prev_pos = 10.0;
+        let mut saw_positive_vel = false;
+        for step in 1..=90 {
+            let t = step as f64 * 0.016;
+            let _ = s.step(75.0, t);
+            assert!(s.pos >= prev_pos - 2.0 && s.pos <= 100.0);
+            if s.vel > 5.0 {
+                saw_positive_vel = true;
+            }
+            prev_pos = s.pos;
+        }
+        assert!(saw_positive_vel, "弹簧过渡期间应具有平滑非零速度");
+        assert!((s.pos - 75.0).abs() < 1.0, "弹簧应在 ~1.4s 内稳态收敛: got {}", s.pos);
+
+        let rect = [100.0, 20.0, 19.0, 65.0];
+        let mut ys = Vec::new();
+        for i in 0..=8 {
+            let x = rect[0] + rect[2] * i as f32 / 8.0;
+            let wy = tank_wave_y(rect, x, 50.0, 1.35, 18.0, 0.42, 3);
+            assert!(wy >= rect[1] + 0.8 && wy <= rect[1] + rect[3] - 0.8);
+            ys.push(wy);
+        }
+        let span = ys.iter().cloned().fold(f32::NEG_INFINITY, f32::max)
+            - ys.iter().cloned().fold(f32::INFINITY, f32::min);
+        assert!(span > 0.2, "液面顶部必须形成自然波浪起伏而非平直直线: span={span}");
     }
 }

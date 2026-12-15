@@ -24,7 +24,7 @@ use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Dxgi::{IDXGIDevice, DXGI_ERROR_ACCESS_LOST};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
@@ -39,6 +39,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GW_HWNDNEXT, LWA_ALPHA, SPI_GETDESKWALLPAPER, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
     WS_EX_TRANSPARENT,
 };
+
+mod duplication;
+use duplication::Duplication;
 
 use super::log;
 
@@ -239,7 +242,8 @@ pub(super) enum CaptureMode {
 #[derive(Default)]
 pub struct Backdrop {
     mode: Option<CaptureMode>,
-    source: Option<Wgc>,
+    source: Option<Source>,
+    wgc_monitor: Option<Monitor>,
     behind: Option<BehindCompositor>,
     topology: Option<Vec<(isize, ScreenRect)>>,
     next_topology_check: Option<Instant>,
@@ -287,7 +291,11 @@ impl Backdrop {
             }
             self.waiting_since = None;
             if let Some(error) = &self.failed {
-                if error.starts_with("WGC") || error.starts_with("启动 WGC") {
+                if error.starts_with("WGC")
+                    || error.starts_with("启动 WGC")
+                    || error.starts_with("启动材质")
+                    || error.starts_with("后台桌面合成")
+                {
                     self.failed = None;
                 }
             }
@@ -328,12 +336,10 @@ impl Backdrop {
             return Ok(());
         }
         let now = Instant::now();
-        if matches!(mode, CaptureMode::Wgc) {
-            if self.retry_at.is_some_and(|at| now < at) {
-                return Ok(());
-            }
-            self.retry_at = None;
+        if self.retry_at.is_some_and(|at| now < at) {
+            return Ok(());
         }
+        self.retry_at = None;
         if self.next_topology_check.map_or(true, |next| now >= next) {
             self.next_topology_check = Some(now + Duration::from_millis(100));
             let topology = desktop_topology();
@@ -344,6 +350,7 @@ impl Backdrop {
             {
                 self.source = None;
                 self.plate = None;
+                self.wgc_monitor = None;
                 self.settle_until = Some(now + Duration::from_millis(1000));
                 log("显示器拓扑变化，等待桌面稳定后重建抓屏会话");
             }
@@ -378,6 +385,12 @@ impl Backdrop {
                 compositor.poll_crop(rect, monitor.bounds, island_hwnd, excluded)
             {
                 self.waiting_since = None;
+                self.saw_rejected_frame = false;
+                if !self.retry_delay.is_zero() {
+                    log("后台桌面合成已恢复可用桌面帧，继续绘制材质");
+                    self.retry_delay = Duration::ZERO;
+                    self.retry_at = None;
+                }
                 let (brightness, _) = split_luma(&cropped, rect, geometry.theme_bounds());
                 self.revision += 1;
                 self.plate = Some(CleanPlate {
@@ -396,7 +409,17 @@ impl Backdrop {
                 .waiting_since
                 .is_some_and(|since| now - since >= Duration::from_secs(6))
             {
-                return Err("后台桌面合成未能提供可用的桌面帧".into());
+                if self.retry_delay.is_zero() {
+                    log("后台桌面合成等待超时，暂用基础皮肤并重试");
+                }
+                self.behind = None;
+                self.plate = None;
+                self.waiting_since = None;
+                self.saw_rejected_frame = false;
+                self.retry_delay = (self.retry_delay * 2)
+                    .clamp(Duration::from_millis(500), Duration::from_secs(8));
+                self.retry_at = Some(now + self.retry_delay);
+                return Ok(());
             }
             return Ok(());
         }
@@ -405,20 +428,45 @@ impl Backdrop {
         if self
             .source
             .as_ref()
-            .is_some_and(|source| source.monitor != monitor)
+            .is_some_and(|source| source.monitor() != monitor)
         {
             self.source = None;
             self.plate = None;
         }
         if self.source.is_none() {
-            self.source = Some(Wgc::new(monitor).map_err(|err| format!("启动 WGC：{err}"))?);
+            let source = if self.wgc_monitor == Some(monitor) {
+                Wgc::new(monitor).map(Source::Wgc)
+            } else {
+                Source::new(monitor)
+            }
+            .map_err(|err| format!("启动材质底片：{err}"))?;
+            if matches!(source, Source::Wgc(_)) {
+                self.wgc_monitor = Some(monitor);
+            }
+            self.source = Some(source);
             self.waiting_since = None;
             self.saw_rejected_frame = false;
         }
         let source = self.source.as_mut().unwrap();
-        let raw = source
-            .read(rect, &source_box, self.plate.is_none())
-            .map_err(|err| format!("读取 WGC 帧：{err}"))?;
+        let raw = match source.read(rect, &source_box, self.plate.is_none()) {
+            Ok(raw) => raw,
+            Err(error) if matches!(source, Source::Dxgi(_)) => {
+                self.source = None;
+                self.plate = None;
+                self.waiting_since = None;
+                self.saw_rejected_frame = false;
+                if error.code() == DXGI_ERROR_ACCESS_LOST {
+                    // 调分辨率或切换显示器后，重新取得当前输出。
+                    self.settle_until = Some(now + Duration::from_millis(500));
+                    log("DXGI 底片失效，等待桌面稳定后重建");
+                } else {
+                    log(&format!("DXGI 底片不可用，改用 WGC：{error}"));
+                    self.wgc_monitor = Some(monitor);
+                }
+                return Ok(());
+            }
+            Err(error) => return Err(format!("读取 WGC 帧：{error}")),
+        };
         self.apply_sample(geometry, now, raw);
         Ok(())
     }
@@ -443,7 +491,7 @@ impl Backdrop {
                 self.waiting_since = None;
                 self.saw_rejected_frame = false;
                 if !self.retry_delay.is_zero() {
-                    log("WGC 已恢复干净底片，继续绘制材质");
+                    log("已恢复干净底片，继续绘制材质");
                     self.retry_delay = Duration::ZERO;
                     self.retry_at = None;
                 }
@@ -471,7 +519,11 @@ impl Backdrop {
                 } else {
                     "未收到可用的桌面首帧"
                 };
-                log(&format!("WGC 等待超时（{cause}），暂用基础皮肤并重试"));
+                log(&format!("底片等待超时（{cause}），暂用基础皮肤并重试"));
+            }
+            if let Some(Source::Dxgi(source)) = &self.source {
+                self.wgc_monitor = Some(source.monitor);
+                log("DXGI 未能提供可用底片，改用 WGC");
             }
             self.source = None;
             self.plate = None;
@@ -558,6 +610,45 @@ impl Apartment {
 impl Drop for Apartment {
     fn drop(&mut self) {
         unsafe { RoUninitialize() };
+    }
+}
+
+enum Source {
+    Dxgi(Duplication),
+    Wgc(Wgc),
+}
+
+impl Source {
+    fn new(monitor: Monitor) -> windows::core::Result<Self> {
+        match Duplication::new(monitor) {
+            Ok(source) => {
+                log(&format!("DXGI 底片已启动：{:?}", monitor.bounds));
+                Ok(Self::Dxgi(source))
+            }
+            Err(error) => {
+                log(&format!("DXGI 底片不可用，改用 WGC：{error}"));
+                Wgc::new(monitor).map(Self::Wgc)
+            }
+        }
+    }
+
+    fn monitor(&self) -> Monitor {
+        match self {
+            Self::Dxgi(source) => source.monitor,
+            Self::Wgc(source) => source.monitor,
+        }
+    }
+
+    fn read(
+        &mut self,
+        rect: ScreenRect,
+        src_box: &D3D11_BOX,
+        recrop: bool,
+    ) -> windows::core::Result<Option<Vec<u8>>> {
+        match self {
+            Self::Dxgi(source) => source.read(rect, src_box, recrop),
+            Self::Wgc(source) => source.read(rect, src_box, recrop),
+        }
     }
 }
 
@@ -659,40 +750,44 @@ impl Wgc {
         if size.Width != self.monitor.bounds.width || size.Height != self.monitor.bounds.height {
             return Ok(None);
         }
-        let size = (rect.width, rect.height);
-        if self
-            .staging
-            .as_ref()
-            .map_or(true, |(current, _)| *current != size)
-        {
-            // 保留最近一帧的全屏源，尺寸变化时仍从源重新裁剪，不沿用旧尺寸的纹理。
-            self.staging = Some((size, new_staging(&self.device, size)?));
-        }
-        let (_, staging) = self.staging.as_ref().unwrap();
         let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
         let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        let mut pixels = vec![0; rect.row_bytes() * rect.height as usize];
-        unsafe {
-            self.context
-                .CopySubresourceRegion(staging, 0, 0, 0, 0, &texture, 0, Some(src_box));
-            self.context
-                .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-            let pitch = mapped.RowPitch as usize;
-            let valid = !mapped.pData.is_null() && pitch >= rect.row_bytes();
-            if valid {
-                for (row, dest) in pixels.chunks_exact_mut(rect.row_bytes()).enumerate() {
-                    let from = (mapped.pData as *const u8).add(row * pitch);
-                    dest.copy_from_slice(std::slice::from_raw_parts(from, rect.row_bytes()));
-                }
-            }
-            self.context.Unmap(staging, 0);
-            if !valid {
-                return Err(Error::from(E_FAIL));
+        read_texture(&self.device, &self.context, &mut self.staging, &texture, rect, src_box).map(Some)
+    }
+}
+
+fn read_texture(
+    device: &ID3D11Device,
+    context: &ID3D11DeviceContext,
+    staging: &mut Option<((i32, i32), ID3D11Texture2D)>,
+    texture: &ID3D11Texture2D,
+    rect: ScreenRect,
+    src_box: &D3D11_BOX,
+) -> windows::core::Result<Vec<u8>> {
+    let size = (rect.width, rect.height);
+    if staging.as_ref().is_none_or(|(current, _)| *current != size) {
+        *staging = Some((size, new_staging(device, size)?));
+    }
+    let (_, staging) = staging.as_ref().unwrap();
+    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+    let mut pixels = vec![0; rect.row_bytes() * rect.height as usize];
+    unsafe {
+        context.CopySubresourceRegion(staging, 0, 0, 0, 0, texture, 0, Some(src_box));
+        context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+        let pitch = mapped.RowPitch as usize;
+        let valid = !mapped.pData.is_null() && pitch >= rect.row_bytes();
+        if valid {
+            for (row, dest) in pixels.chunks_exact_mut(rect.row_bytes()).enumerate() {
+                let from = (mapped.pData as *const u8).add(row * pitch);
+                dest.copy_from_slice(std::slice::from_raw_parts(from, rect.row_bytes()));
             }
         }
-        Ok(Some(pixels))
+        context.Unmap(staging, 0);
+        if !valid {
+            return Err(Error::from(E_FAIL));
+        }
     }
+    Ok(pixels)
 }
 
 impl Drop for Wgc {

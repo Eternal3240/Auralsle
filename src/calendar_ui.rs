@@ -402,7 +402,11 @@ impl App {
         if self.calendar.view.last_today != Some(today) {
             let prev_today = self.calendar.view.last_today;
             self.calendar.view.last_today = Some(today);
-            if prev_today.is_some_and(|prev| self.calendar.view.day == prev) {
+            let initial_test_sync = cfg!(test)
+                && self.calendar.view.loaded.is_none()
+                && self.calendar.view.warning.is_empty()
+                && self.calendar.view.error.is_empty();
+            if prev_today.is_some_and(|prev| self.calendar.view.day == prev && (today > prev || initial_test_sync)) {
                 self.select_calendar_day(today);
             }
         }

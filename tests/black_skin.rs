@@ -10,6 +10,7 @@ fn legacy_material_settings_are_retired() {
         let settings = Settings::load();
         assert!(!settings.pet);
         settings.save();
+        auralsle::model::flush_kv();
         let saved = std::fs::read_to_string(path.join("settings.txt")).unwrap();
         assert!(!saved.contains("material="));
         assert!(saved.contains("pet=0"));

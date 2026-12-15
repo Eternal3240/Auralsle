@@ -1,10 +1,11 @@
 //! Windows USB 接收器的 HID 报告传输。
+use super::DeviceKind;
 use std::{ffi::c_void, time::Instant};
 use windows::{
     core::{Owned, HRESULT, PCWSTR},
     Win32::{
         Devices::{DeviceAndDriverInstallation::*, HumanInterfaceDevice::*, Properties::*},
-        Foundation::{ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, HANDLE},
+        Foundation::{ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, HANDLE, HWND},
         Storage::FileSystem::{
             CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ,
             FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -18,9 +19,10 @@ use windows::{
     },
 };
 
-// Windows SDK hidclass.h：FILE_DEVICE_KEYBOARD，功能号 100，分别为 IN/OUT_DIRECT。
+// Windows SDK hidclass.h：FILE_DEVICE_KEYBOARD，功能号 100/104，分别为 IN/OUT_DIRECT。
 const IOCTL_HID_SET_FEATURE: u32 = 0x000b_0191;
 const IOCTL_HID_GET_FEATURE: u32 = 0x000b_0192;
+pub(super) const IOCTL_HID_GET_INPUT_REPORT: u32 = 0x000b_01a2;
 
 pub(super) struct Collection {
     pub(super) usage_page: u16,
@@ -44,10 +46,55 @@ impl Drop for Preparsed {
 }
 
 pub(super) fn collections(instance: &str) -> Vec<Collection> {
+    let mut collections = Vec::new();
+    visit_hid_nodes(instance, |node, id, interface| {
+        if hardware_usages(node)
+            .into_iter()
+            .any(|(page, usage)| supported_usage(page, usage, interface))
+        {
+            if let Some(paths) = present_paths(id) {
+                collections.extend(
+                    paths
+                        .split_inclusive(|&unit| unit == 0)
+                        .filter(|path| path.len() > 1 && path.last() == Some(&0))
+                        .filter_map(|path| collection_for(path, interface)),
+                );
+            }
+        }
+    });
+    collections
+}
+
+pub(super) fn receiver_kind(instance: &str) -> Option<DeviceKind> {
+    let mut usages = Vec::new();
+    visit_hid_nodes(instance, |node, _, _| usages.extend(hardware_usages(node)));
+    unambiguous_kind(usages)
+}
+
+fn unambiguous_kind(usages: impl IntoIterator<Item = (u16, u16)>) -> Option<DeviceKind> {
+    let mut found = None;
+    for usage in usages {
+        let kind = match usage {
+            (0x01, 0x02) => DeviceKind::Mouse,
+            (0x01, 0x04 | 0x05) => DeviceKind::Gamepad,
+            (0x01, 0x06 | 0x07) => DeviceKind::Keyboard,
+            (0x0d, 0x02) => DeviceKind::Pen,
+            (0x0d, 0x05) => DeviceKind::Trackpad,
+            _ => continue,
+        };
+        if found.is_some_and(|previous| previous != kind) {
+            return None;
+        }
+        found = Some(kind);
+    }
+    found
+}
+
+fn visit_hid_nodes(instance: &str, mut visit: impl FnMut(u32, PCWSTR, Option<u8>)) {
     let instance = instance.strip_prefix("usb:").unwrap_or(instance);
     let instance = instance.to_ascii_uppercase();
     if !instance.starts_with("USB\\VID_") {
-        return Vec::new();
+        return;
     }
     let instance: Vec<_> = instance.encode_utf16().chain([0]).collect();
     let mut root = 0;
@@ -59,9 +106,8 @@ pub(super) fn collections(instance: &str) -> Vec<Collection> {
         )
     } != CR_SUCCESS
     {
-        return Vec::new();
+        return;
     }
-    let mut collections = Vec::new();
     let mut pending = vec![(root, None)];
     while let Some((node, parent_interface)) = pending.pop() {
         let mut id = [0u16; MAX_DEVICE_ID_LEN as usize];
@@ -88,15 +134,8 @@ pub(super) fn collections(instance: &str) -> Vec<Collection> {
             continue;
         }
         let interface = interface.or(parent_interface);
-        if bus == "HID" && supported_collection(node, interface) {
-            if let Some(paths) = present_paths(PCWSTR(id.as_ptr())) {
-                collections.extend(
-                    paths
-                        .split_inclusive(|&unit| unit == 0)
-                        .filter(|path| path.len() > 1 && path.last() == Some(&0))
-                        .filter_map(|path| collection_for(path, interface)),
-                );
-            }
+        if bus == "HID" {
+            visit(node, PCWSTR(id.as_ptr()), interface);
         }
         let mut child = 0;
         if unsafe { CM_Get_Child(&mut child, node, 0) } == CR_SUCCESS {
@@ -110,7 +149,6 @@ pub(super) fn collections(instance: &str) -> Vec<Collection> {
             }
         }
     }
-    collections
 }
 
 fn present_paths(instance: PCWSTR) -> Option<Vec<u16>> {
@@ -185,7 +223,7 @@ fn supported_usage(page: u16, usage: u16, interface: Option<u8>) -> bool {
         || (page, usage, interface) == (0x000a, 0x0000, Some(2))
 }
 
-fn supported_collection(node: u32, interface: Option<u8>) -> bool {
+fn hardware_usages(node: u32) -> Vec<(u16, u16)> {
     let mut kind = DEVPROPTYPE::default();
     let mut ids = [0u16; 512];
     let mut size = std::mem::size_of_val(&ids) as u32;
@@ -201,21 +239,19 @@ fn supported_collection(node: u32, interface: Option<u8>) -> bool {
     } != CR_SUCCESS
         || kind != DEVPROP_TYPE_STRING_LIST
     {
-        return false;
+        return Vec::new();
     }
     String::from_utf16_lossy(&ids[..size as usize / 2])
         .to_ascii_uppercase()
         .split('\0')
-        .filter_map(|id| id.strip_prefix("HID_DEVICE_UP:")?.split_once("_U:"))
-        .any(|(page, usage)| {
-            let (Ok(page), Ok(usage)) = (
-                u16::from_str_radix(page, 16),
-                u16::from_str_radix(usage, 16),
-            ) else {
-                return false;
-            };
-            supported_usage(page, usage, interface)
+        .filter_map(|id| {
+            let (page, usage) = id.strip_prefix("HID_DEVICE_UP:")?.split_once("_U:")?;
+            Some((
+                u16::from_str_radix(page, 16).ok()?,
+                u16::from_str_radix(usage, 16).ok()?,
+            ))
         })
+        .collect()
 }
 
 fn open_path(path: &[u16], access: u32) -> Option<Owned<HANDLE>> {
@@ -300,6 +336,7 @@ enum Operation {
     Write,
     SetFeature,
     GetFeature,
+    GetInputReport,
 }
 
 impl Handle {
@@ -350,6 +387,26 @@ impl Handle {
         Some(report)
     }
 
+    pub(super) fn get_input_report(&mut self, report_id: u8, deadline: Instant) -> Option<Vec<u8>> {
+        if self.input_len == 0 {
+            return None;
+        }
+        let mut report = vec![0; self.input_len];
+        report[0] = report_id;
+        let received = self.transfer(&mut report, deadline, Operation::GetInputReport)?;
+        if received == 0 || received > report.len() || report[0] != report_id {
+            return None;
+        }
+        report.truncate(received + usize::from(report_id == 0 && received < report.len()));
+        Some(report)
+    }
+
+    pub(super) fn flush_queue(&self) {
+        unsafe {
+            let _ = HidD_FlushQueue(*self.file);
+        }
+    }
+
     fn transfer(&mut self, report: &mut [u8], deadline: Instant, kind: Operation) -> Option<usize> {
         if Instant::now() >= deadline {
             return None;
@@ -386,6 +443,16 @@ impl Handle {
                     None,
                     Some(&mut operation),
                 ),
+                Operation::GetInputReport => DeviceIoControl(
+                    file,
+                    IOCTL_HID_GET_INPUT_REPORT,
+                    Some(buffer.cast_const()),
+                    len,
+                    Some(buffer),
+                    len,
+                    None,
+                    Some(&mut operation),
+                ),
             }
         };
         if submitted.is_err_and(|err| err.code() != HRESULT::from_win32(ERROR_IO_PENDING.0)) {
@@ -408,9 +475,486 @@ impl Handle {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct HidBatteryField {
+    pub is_feature: bool,
+    pub report_id: u8,
+    pub usage_page: u16,
+    pub usage: u16,
+    pub link_collection: u16,
+    pub logical_min: i32,
+    pub logical_max: i32,
+    pub is_button: bool,
+}
+
+impl HidBatteryField {
+    pub(super) fn is_charging_button(self) -> bool {
+        self.usage_page == 0x85 && self.usage == 0x44
+    }
+}
+
+pub(super) struct HidInfo {
+    pub path: String,
+    pub vendor: u16,
+    pub product: u16,
+    pub usage_page: u16,
+    pub usage: u16,
+    pub input_len: usize,
+    pub output_len: usize,
+    pub feature_len: usize,
+    pub product_name: String,
+    pub serial: String,
+    pub interface: Option<u8>,
+    pub collection: Option<u8>,
+    pub is_bluetooth: bool,
+    pub battery_fields: Vec<HidBatteryField>,
+    pub input_ids: std::collections::HashSet<u8>,
+    pub output_ids: std::collections::HashSet<u8>,
+    pub feature_ids: std::collections::HashSet<u8>,
+    preparsed: Preparsed,
+}
+
+impl HidInfo {
+    pub(super) fn supports_report(&self, id: u8, output: bool) -> bool {
+        if output { self.output_ids.contains(&id) } else { self.input_ids.contains(&id) }
+    }
+
+    pub(super) fn supports_feature(&self, id: u8) -> bool {
+        self.feature_ids.contains(&id)
+    }
+
+    pub(super) fn open_read_only(&self) -> Option<Handle> {
+        let path_w: Vec<u16> = self.path.encode_utf16().chain([0]).collect();
+        let file = open_path(&path_w, GENERIC_READ.0)?;
+        let event = unsafe { Owned::new(CreateEventW(None, true, false, PCWSTR::null()).ok()?) };
+        Some(Handle { file, event, input_len: self.input_len, output_len: self.output_len, feature_len: self.feature_len })
+    }
+    pub(super) fn has_standard_battery(&self) -> bool {
+        !self.battery_fields.is_empty()
+            && !self.is_bluetooth
+            && !matches!(self.usage_page, 0x84 | 0x85)
+    }
+
+    pub(super) fn open_fallback(&self) -> Option<Handle> {
+        let path_w: Vec<u16> = self.path.encode_utf16().chain([0]).collect();
+        for access in [
+            (GENERIC_READ | GENERIC_WRITE).0,
+            GENERIC_READ.0,
+            0,
+        ] {
+            if let Some(file) = open_path(&path_w, access) {
+                let event = unsafe { Owned::new(CreateEventW(None, true, false, PCWSTR::null()).ok()?) };
+                return Some(Handle {
+                    file,
+                    event,
+                    input_len: self.input_len,
+                    output_len: self.output_len,
+                    feature_len: self.feature_len,
+                });
+            }
+        }
+        None
+    }
+
+    pub(super) fn open_rw_or_zero(&self, read_write: bool) -> Option<Handle> {
+        let path_w: Vec<u16> = self.path.encode_utf16().chain([0]).collect();
+        let access = if read_write {
+            (GENERIC_READ | GENERIC_WRITE).0
+        } else {
+            0
+        };
+        let file = open_path(&path_w, access)?;
+        let event = unsafe { Owned::new(CreateEventW(None, true, false, PCWSTR::null()).ok()?) };
+        Some(Handle {
+            file,
+            event,
+            input_len: self.input_len,
+            output_len: self.output_len,
+            feature_len: self.feature_len,
+        })
+    }
+
+    pub(super) fn read_battery_field(&self, field: &HidBatteryField, deadline: Instant) -> Option<i32> {
+        let mut handle = self.open_fallback()?;
+        let len = if field.is_feature {
+            self.feature_len
+        } else {
+            self.input_len
+        };
+        if len < 2 {
+            return None;
+        }
+        let mut raw = if field.is_feature {
+            handle.get_feature(field.report_id, deadline)?
+        } else {
+            handle.get_input_report(field.report_id, deadline)?
+        };
+        if raw.is_empty() || raw[0] != field.report_id {
+            return None;
+        }
+        let received = raw.len();
+        raw.resize(len, 0);
+        let parse = |buf: &mut [u8]| -> Option<i32> {
+            let rtype = if field.is_feature { HidP_Feature } else { HidP_Input };
+            if field.is_button {
+                let max_len = unsafe {
+                    HidP_MaxUsageListLength(rtype, field.usage_page, self.preparsed.0)
+                };
+                if max_len == 0 {
+                    return None;
+                }
+                let mut usages = vec![0u16; max_len as usize];
+                let mut cnt = max_len;
+                let st = unsafe {
+                    HidP_GetUsages(
+                        rtype,
+                        field.usage_page,
+                        field.link_collection,
+                        usages.as_mut_ptr(),
+                        &mut cnt,
+                        self.preparsed.0,
+                        buf,
+                    )
+                };
+                if st != HIDP_STATUS_SUCCESS {
+                    return None;
+                }
+                let n = (cnt as usize).min(usages.len());
+                Some(i32::from(usages[..n].contains(&field.usage)))
+            } else {
+                let mut val = 0u32;
+                let st = unsafe {
+                    HidP_GetUsageValue(
+                        rtype,
+                        field.usage_page,
+                        field.link_collection,
+                        field.usage,
+                        &mut val,
+                        self.preparsed.0,
+                        buf,
+                    )
+                };
+                (st == HIDP_STATUS_SUCCESS).then_some(val as i32)
+            }
+        };
+        if received >= len {
+            return parse(&mut raw);
+        }
+        raw[received..].fill(0);
+        let v_zero = parse(&mut raw)?;
+        raw[received..].fill(0xFF);
+        let v_ones = parse(&mut raw)?;
+        (v_zero == v_ones).then_some(v_zero)
+    }
+}
+
+pub(super) fn is_bluetooth_path(path: &str) -> bool {
+    let low = path.to_ascii_lowercase();
+    low.contains("{00001124-") || low.contains("{00001812-") || low.contains("bthledevice")
+}
+
+pub(super) fn parse_ids(path: &str) -> (u16, u16) {
+    let low = path.to_ascii_lowercase();
+    let hex4 = |prefix: &str| -> Option<u16> {
+        let mut idx = 0;
+        while let Some(pos) = low[idx..].find(prefix) {
+            let start = idx + pos + prefix.len();
+            let tail = &low[start..];
+            if tail.len() >= 4 && tail.as_bytes()[..4].iter().all(|b| b.is_ascii_hexdigit()) {
+                return u16::from_str_radix(&tail[..4], 16).ok();
+            }
+            // Handle vid_0002046d-style 8-char BT PNP prefix (last 4 hex chars)
+            if tail.len() >= 8 && tail.as_bytes()[..8].iter().all(|b| b.is_ascii_hexdigit()) {
+                return u16::from_str_radix(&tail[4..8], 16).ok();
+            }
+            idx = start;
+        }
+        None
+    };
+    let vid = hex4("vid_").or_else(|| hex4("vid&")).unwrap_or(0);
+    let pid = hex4("pid_").or_else(|| hex4("pid&")).unwrap_or(0);
+    (vid, pid)
+}
+
+fn path_hex_tag(path: &str, tag: &str) -> Option<u8> {
+    let low = path.to_ascii_lowercase();
+    let pos = low.find(tag)?;
+    let rest = low.get(pos + tag.len()..)?;
+    if rest.len() >= 2 {
+        u8::from_str_radix(&rest[..2], 16).ok()
+    } else {
+        None
+    }
+}
+
+pub(super) fn enumerate_hid_paths() -> Vec<String> {
+    struct DevSet(HDEVINFO);
+    impl Drop for DevSet {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = SetupDiDestroyDeviceInfoList(self.0);
+            }
+        }
+    }
+    let guid = unsafe { HidD_GetHidGuid() };
+    let Ok(raw_set) = (unsafe {
+        SetupDiGetClassDevsW(
+            Some(&guid),
+            PCWSTR::null(),
+            HWND::default(),
+            DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
+        )
+    }) else {
+        return Vec::new();
+    };
+    let set = DevSet(raw_set);
+    let mut out = Vec::new();
+    let mut detail_buf = Vec::<u8>::new();
+    for i in 0..u32::MAX {
+        let mut if_data = SP_DEVICE_INTERFACE_DATA {
+            cbSize: std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
+            ..Default::default()
+        };
+        if unsafe { SetupDiEnumDeviceInterfaces(set.0, None, &guid, i, &mut if_data) }.is_err() {
+            break;
+        }
+        let mut need = 0u32;
+        let _ = unsafe { SetupDiGetDeviceInterfaceDetailW(set.0, &if_data, None, 0, Some(&mut need), None) };
+        if need < 8 || need > 16 * 1024 {
+            continue;
+        }
+        detail_buf.resize(need as usize + 8, 0);
+        let detail_ptr = detail_buf.as_mut_ptr().cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
+        unsafe {
+            (*detail_ptr).cbSize = if cfg!(target_pointer_width = "64") { 8 } else { 6 };
+        }
+        if unsafe {
+            SetupDiGetDeviceInterfaceDetailW(
+                set.0,
+                &if_data,
+                Some(detail_ptr),
+                need,
+                Some(&mut need),
+                None,
+            )
+        }
+        .is_ok()
+        {
+            let path_start = detail_buf.as_ptr() as usize + 4;
+            let u16_count = (need as usize).saturating_sub(4) / 2;
+            let slice = unsafe { std::slice::from_raw_parts(path_start as *const u16, u16_count) };
+            let end = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+            let s = String::from_utf16_lossy(&slice[..end]);
+            if !s.is_empty() {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn parent_bluetooth_address(path: &str) -> Option<String> {
+    let trimmed = path.strip_prefix("\\\\?\\").unwrap_or(path);
+    let no_guid = trimmed.rsplit_once("#{").map(|(l, _)| l).unwrap_or(trimmed);
+    let inst = no_guid.replace('#', "\\");
+    let inst_w: Vec<u16> = inst.encode_utf16().chain([0]).collect();
+    let mut node = 0u32;
+    if unsafe { CM_Locate_DevNodeW(&mut node, PCWSTR(inst_w.as_ptr()), CM_LOCATE_DEVNODE_NORMAL) }
+        != CR_SUCCESS
+    {
+        return None;
+    }
+    let mut parent = 0u32;
+    if unsafe { CM_Get_Parent(&mut parent, node, 0) } != CR_SUCCESS {
+        return None;
+    }
+    let mut buf = [0u16; MAX_DEVICE_ID_LEN as usize];
+    if unsafe { CM_Get_Device_IDW(parent, &mut buf, 0) } != CR_SUCCESS {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let id = String::from_utf16_lossy(&buf[..end]);
+    if id.to_ascii_uppercase().starts_with("BTHENUM\\") {
+        super::state::pnp_address(&id)
+    } else {
+        None
+    }
+}
+
+fn is_std_battery_usage(page: u16, usage: u16) -> bool {
+    matches!(
+        (page, usage),
+        (0x06, 0x20) | (0x0D, 0x3B) | (0x85, 0x64 | 0x65 | 0x66)
+    )
+}
+
+fn read_hid_string(handle: HANDLE, reader: unsafe fn(HANDLE, *mut c_void, u32) -> windows::Win32::Foundation::BOOLEAN) -> String {
+    let mut buf = [0u16; 128];
+    if !unsafe { reader(handle, buf.as_mut_ptr().cast(), (buf.len() * 2) as u32) }.as_bool() {
+        return String::new();
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end]).trim().to_owned()
+}
+
+pub(super) fn query_hid_info(path: &str, scan_battery_fields: bool) -> Option<HidInfo> {
+    let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let handle = open_path(&wide, 0)?;
+    let mut attrs = HIDD_ATTRIBUTES {
+        Size: std::mem::size_of::<HIDD_ATTRIBUTES>() as u32,
+        ..Default::default()
+    };
+    if !unsafe { HidD_GetAttributes(*handle, &mut attrs) }.as_bool() {
+        return None;
+    }
+    let mut prepared = PHIDP_PREPARSED_DATA::default();
+    if !unsafe { HidD_GetPreparsedData(*handle, &mut prepared) }.as_bool() {
+        return None;
+    }
+    let preparsed = Preparsed(prepared);
+    let mut caps = HIDP_CAPS::default();
+    if unsafe { HidP_GetCaps(preparsed.0, &mut caps) } != HIDP_STATUS_SUCCESS {
+        return None;
+    }
+
+    let mut input_ids = std::collections::HashSet::new();
+    let mut output_ids = std::collections::HashSet::new();
+    let mut feature_ids = std::collections::HashSet::new();
+    let mut battery_fields = Vec::new();
+
+    for (rtype, btn_cnt, val_cnt, is_input_or_feat, is_feature) in [
+        (HidP_Input, caps.NumberInputButtonCaps, caps.NumberInputValueCaps, true, false),
+        (HidP_Output, caps.NumberOutputButtonCaps, caps.NumberOutputValueCaps, false, false),
+        (HidP_Feature, caps.NumberFeatureButtonCaps, caps.NumberFeatureValueCaps, true, true),
+    ] {
+        let id_set = match rtype {
+            HidP_Input => &mut input_ids,
+            HidP_Output => &mut output_ids,
+            _ => &mut feature_ids,
+        };
+        if btn_cnt > 0 {
+            let mut b_caps = vec![HIDP_BUTTON_CAPS::default(); btn_cnt as usize];
+            let mut len = btn_cnt;
+            if unsafe { HidP_GetButtonCaps(rtype, b_caps.as_mut_ptr(), &mut len, preparsed.0) }
+                == HIDP_STATUS_SUCCESS
+            {
+                for c in b_caps.iter().take(len as usize) {
+                    id_set.insert(c.ReportID);
+                    if scan_battery_fields && is_input_or_feat && c.UsagePage == 0x85 {
+                        let (umin, umax) = unsafe {
+                            if c.IsRange.as_bool() {
+                                (c.Anonymous.Range.UsageMin, c.Anonymous.Range.UsageMax)
+                            } else {
+                                (c.Anonymous.NotRange.Usage, c.Anonymous.NotRange.Usage)
+                            }
+                        };
+                        if umin <= 0x44 && umax >= 0x44 {
+                            battery_fields.push(HidBatteryField {
+                                is_feature,
+                                report_id: c.ReportID,
+                                usage_page: 0x85,
+                                usage: 0x44,
+                                link_collection: c.LinkCollection,
+                                logical_min: 0,
+                                logical_max: 1,
+                                is_button: true,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        if val_cnt > 0 {
+            let mut v_caps = vec![HIDP_VALUE_CAPS::default(); val_cnt as usize];
+            let mut len = val_cnt;
+            if unsafe { HidP_GetValueCaps(rtype, v_caps.as_mut_ptr(), &mut len, preparsed.0) }
+                == HIDP_STATUS_SUCCESS
+            {
+                for c in v_caps.iter().take(len as usize) {
+                    id_set.insert(c.ReportID);
+                    if scan_battery_fields && is_input_or_feat {
+                        let (umin, umax) = unsafe {
+                            if c.IsRange.as_bool() {
+                                (c.Anonymous.Range.UsageMin, c.Anonymous.Range.UsageMax)
+                            } else {
+                                (c.Anonymous.NotRange.Usage, c.Anonymous.NotRange.Usage)
+                            }
+                        };
+                        if umin == 0x44 && umax == 0x44 && c.UsagePage == 0x85 {
+                            battery_fields.push(HidBatteryField {
+                                is_feature,
+                                report_id: c.ReportID,
+                                usage_page: 0x85,
+                                usage: 0x44,
+                                link_collection: c.LinkCollection,
+                                logical_min: c.LogicalMin,
+                                logical_max: c.LogicalMax,
+                                is_button: false,
+                            });
+                        } else {
+                            for usage in umin..=umax {
+                                if is_std_battery_usage(c.UsagePage, usage) {
+                                    battery_fields.push(HidBatteryField {
+                                        is_feature,
+                                        report_id: c.ReportID,
+                                        usage_page: c.UsagePage,
+                                        usage,
+                                        link_collection: c.LinkCollection,
+                                        logical_min: c.LogicalMin,
+                                        logical_max: c.LogicalMax,
+                                        is_button: false,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let product_name = read_hid_string(*handle, |h, b, l| unsafe { HidD_GetProductString(h, b, l) });
+    let serial = read_hid_string(*handle, |h, b, l| unsafe { HidD_GetSerialNumberString(h, b, l) });
+
+    Some(HidInfo {
+        path: path.to_owned(),
+        vendor: attrs.VendorID,
+        product: attrs.ProductID,
+        usage_page: caps.UsagePage,
+        usage: caps.Usage,
+        input_len: usize::from(caps.InputReportByteLength),
+        output_len: usize::from(caps.OutputReportByteLength),
+        feature_len: usize::from(caps.FeatureReportByteLength),
+        product_name,
+        serial,
+        interface: path_hex_tag(path, "mi_"),
+        collection: path_hex_tag(path, "&col"),
+        is_bluetooth: is_bluetooth_path(path),
+        battery_fields,
+        input_ids,
+        output_ids,
+        feature_ids,
+        preparsed,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hid_classification_requires_one_device_type() {
+        for (usage, expected) in [
+            ((1, 2), DeviceKind::Mouse),
+            ((1, 5), DeviceKind::Gamepad),
+            ((1, 6), DeviceKind::Keyboard),
+            ((0x0d, 5), DeviceKind::Trackpad),
+        ] {
+            assert_eq!(unambiguous_kind([usage, usage, (0x0c, 1), (0xff00, 1)]), Some(expected));
+        }
+        assert_eq!(unambiguous_kind([(1, 2), (1, 6)]), None);
+        assert_eq!(unambiguous_kind([(0x0c, 1), (0xff00, 1)]), None);
+    }
 
     #[test]
     fn hid_collection_keeps_the_observed_nonvendor_input_exception_narrow() {

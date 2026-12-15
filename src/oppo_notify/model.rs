@@ -259,6 +259,10 @@ impl Notification {
         )
     }
 
+    pub fn is_wechat_or_qq(&self) -> bool {
+        self.is_wechat() || self.is_qq()
+    }
+
     /// 仅读取来源应用小图标（`small_icon_byte_str`），不缓存联系人头像等个人图片（`large_icon_byte_str`）。
     pub fn icon_b64(&self) -> Option<&str> {
         let s = self.header_view.small_icon_byte_str.trim();
@@ -344,5 +348,27 @@ mod tests {
         assert_eq!(n.dedupe_key(), "999|com.tencent.mm|838453658|null|99910682");
         assert_eq!(n.title(), "分身测试");
         assert_eq!(n.body(), "来自应用分身的一条消息");
+    }
+
+    #[test]
+    fn wechat_and_qq_filter_allows_clones_and_rejects_other_apps() {
+        for (pkg, uid, expected) in [
+            ("com.tencent.mm", 0, true),
+            ("com.tencent.mm", 999, true),
+            ("com.tencent.mobileqq", 0, true),
+            ("com.tencent.mobileqq", 999, true),
+            ("com.tencent.tim", 0, true),
+            ("com.tencent.qqlite", 0, true),
+            ("com.xingin.xhs", 0, false),
+            ("com.max.xiaoheihe", 0, false),
+            ("com.tmall.wireless", 0, false),
+            ("com.coloros.weather2", 0, false),
+        ] {
+            let line = format!(
+                r#"2026-12-14 09:50:00,000 [1] INFO toastNotification.NotificationHelp [(null)] - ShowToast Data received:{{"contractedChild":{{"contractedTitle":"测试","contractedContent":"内容"}},"pkgName":"{pkg}","userIdentifier":{uid}}}"#
+            );
+            let n = Notification::from_log_line(&line).unwrap();
+            assert_eq!(n.is_wechat_or_qq(), expected, "pkg={pkg} uid={uid}");
+        }
     }
 }

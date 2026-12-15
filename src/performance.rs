@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(crate) use windows::start_cpu_probe;
+pub(crate) use windows::{pawnio_relaunch_as_admin, pawnio_request_reconnect, pawnio_status, start_cpu_probe, PawnIoInitError, PawnIoStatus, NATIVE_CPU_AVAILABLE};
+#[cfg(not(windows))]
+pub(crate) const NATIVE_CPU_AVAILABLE: bool = false;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Metric {
@@ -56,9 +58,9 @@ impl Metric {
     }
     fn width(self) -> f32 {
         match self {
-            Self::Cpu | Self::Gpu | Self::Ram => 52.,
-            Self::CpuPower | Self::GpuPower => 84.,
-            Self::Vram | Self::GpuTemp | Self::CpuTemp => 68.,
+            Self::Cpu | Self::Gpu | Self::Ram => 40.,
+            Self::CpuPower | Self::GpuPower => 76.,
+            Self::Vram | Self::GpuTemp | Self::CpuTemp => 60.,
             _ => BarStyle::RATE_WIDTH,
         }
     }
@@ -84,7 +86,7 @@ pub enum BarStyle {
     Cores,
 }
 impl BarStyle {
-    pub(crate) const RATE_WIDTH: f32 = 66.;
+    pub(crate) const RATE_WIDTH: f32 = 54.;
     pub(crate) const fn effective_mask(mask: u16, network_online: bool) -> u16 {
         if network_online {
             mask
@@ -133,7 +135,7 @@ impl BarStyle {
             Self::Gauges => 146.,
             Self::Pulse => 78.,
             Self::Cores => 104.,
-            Self::Network => if network_online { 66. } else { 0. },
+            Self::Network => if network_online { 54. } else { 0. },
             Self::Dashboard => if network_online { 308. } else { 242. },
         }
     }
@@ -216,15 +218,50 @@ impl View {
 /// 一个程序（同名进程合并）在最近一秒的处理器占用和私有内存。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Process {
+    /// 系统采样的原始映像名，保留扩展名及其大小写。
     pub name: String,
+    pub system_title: Option<&'static str>,
     pub cpu: f32,
     pub memory: u64,
     /// 最近一秒的读写字节数（文件、管道等全部读写，不只磁盘）。
     pub io: f32,
-    /// 同名进程里内存最多的那个进程号，用来找程序文件取图标。
+    /// 同名进程里内存最多的那个进程，用来查找程序文件。
     pub pid: usize,
+    pub created: i64,
+    pub presentation: ProcessPresentation,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ProcessPresentation {
+    pub description: Option<std::sync::Arc<str>>,
+    pub path: Option<std::sync::Arc<str>>,
     /// 程序图标（32 px），取不到时为空，界面画首字母。
     pub icon: Option<std::sync::Arc<eframe::egui::ColorImage>>,
+}
+
+impl Process {
+    pub(crate) fn display_name(&self) -> &str {
+        self.system_title.or(self.presentation.description.as_deref()).unwrap_or_else(|| {
+            let name = self.executable_name();
+            match name.len().checked_sub(4) {
+                Some(end) if name.get(end..).is_some_and(|ext| ext.eq_ignore_ascii_case(".exe")) => &name[..end],
+                _ => name,
+            }
+        })
+    }
+
+    pub(crate) fn executable_name(&self) -> &str {
+        &self.name
+    }
+}
+#[cfg(test)]
+#[test]
+fn performance_program_name_preserves_sampled_filename_without_metadata() {
+    for (image, title) in [("Mixed.CaSe.EXE", "Mixed.CaSe"), ("System", "System"), ("Memory Compression", "Memory Compression"), ("工具", "工具")] {
+        let program = Process { name: image.into(), ..Default::default() };
+        assert_eq!(program.display_name(), title);
+        assert_eq!(program.executable_name(), image);
+    }
 }
 /// 一个本地固定磁盘分区的容量。
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -240,6 +277,9 @@ pub(crate) struct Reading {
     pub cpu_temp: Option<f32>,
     pub cpu_package_temp: bool,
     pub cpu_watts: Option<f32>,
+    pub cpu_core_watts: Option<f32>,
+    pub dram_watts: Option<f32>,
+    pub cpu_voltage: Option<f32>,
     pub native_sensor_active: bool,
     pub gpu: Option<f32>,
     pub memory: Option<(u64, u64)>,
@@ -316,8 +356,8 @@ impl Reading {
 pub(crate) enum GpuPowerKind { Board, Package, Core }
 
 impl Reading {
-    pub(crate) fn available_resident_metrics(&self, mut mask: u16) -> u16 {
-        if self.gpu_watts.is_none() { mask &= !Metric::GpuPower.bit(); }
+    pub(crate) fn available_resident_metrics(&self, mask: u16) -> u16 {
+        // 用户在「自由搭配」中主动勾选的指标不再因传感器暂未返回读数而被静默隐藏（无读数时显示「—」）
         mask
     }
 }
@@ -353,6 +393,8 @@ pub(crate) struct Monitor {
     pub list_view: View,
     #[cfg(windows)]
     worker: Option<Worker>,
+    #[cfg(windows)]
+    probe_pause: Option<std::os::windows::io::OwnedHandle>,
     #[cfg(windows)]
     temperature_since: Option<Instant>,
     #[cfg(windows)]
@@ -429,6 +471,8 @@ impl Monitor {
         {
             if !enabled {
                 if self.worker.take().is_some() {
+                    // 只暂停采集，不结束已授权的助手，重新开启后无需再次授权。
+                    self.probe_pause = windows::pause_probe();
                     self.latest = Reading::default();
                     self.history.clear();
                 }
@@ -437,6 +481,7 @@ impl Monitor {
                 self.latest.cpu_watts = None;
                 return;
             }
+            self.probe_pause = None;
             if temperature {
                 self.temperature_since.get_or_insert_with(Instant::now);
             } else if self.temperature_since.take().is_some() {
@@ -550,6 +595,11 @@ mod tests {
         queue.lock().unwrap().push_back((Instant::now(), reading));
         monitor.tick(true, false, false, true, &ctx);
         assert_eq!((monitor.latest.cpu_temp, monitor.latest.gpu_temp), (Some(55.), Some(65.)));
+        assert!(monitor.probe_pause.is_none());
+        monitor.tick(false, false, false, true, &ctx);
+        assert!(monitor.probe_pause.is_some());
+        monitor.tick(true, false, false, true, &ctx);
+        assert!(monitor.probe_pause.is_none());
     }
 
     #[test]
@@ -581,7 +631,7 @@ mod tests {
 fn resident_power_metrics_keep_cpu_slot_and_hide_absent_gpu() {
     let mask = Metric::Cpu.bit() | Metric::CpuPower.bit() | Metric::GpuPower.bit();
     let order = [Metric::GpuPower, Metric::CpuPower, Metric::Cpu];
-    assert_eq!(Reading::default().available_resident_metrics(mask), Metric::Cpu.bit() | Metric::CpuPower.bit());
+    assert_eq!(Reading::default().available_resident_metrics(mask), mask);
     let reading = Reading { gpu_watts: Some(60.), ..Default::default() };
     let shown = reading.available_resident_metrics(mask);
     assert_eq!(shown, mask);
@@ -611,7 +661,7 @@ fn offline_network_hides_rate_metrics_and_collapses_layout() {
     let net_only = Metric::Upload.bit() | Metric::Download.bit();
     let mixed = Metric::Cpu.bit() | Metric::Upload.bit() | Metric::Download.bit();
 
-    assert_eq!(BarStyle::Network.width_for(0, &[], true), 66.);
+    assert_eq!(BarStyle::Network.width_for(0, &[], true), 54.);
     assert_eq!(BarStyle::Network.width_for(0, &[], false), 0.);
     assert_eq!(BarStyle::Network.side_height_for(0, &[], true), 34.);
     assert_eq!(BarStyle::Network.side_height_for(0, &[], false), 0.);

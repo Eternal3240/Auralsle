@@ -587,17 +587,11 @@ impl Runtime {
         let was_light = self.appearance().light;
         let backdrop = self.backdrop.get_or_insert_with(Backdrop::default);
         let waiting_first = !backdrop.has_ready_plate();
-        let sample_due = if matches!(capture_mode, backdrop::CaptureMode::Wgc) {
-            match backdrop.retry_at() {
-                Some(at) => started >= at,
-                None => waiting_first
-                    || self.screen != Some(geometry.screen)
-                    || self.cadence.remaining(started, interval).is_zero(),
-            }
-        } else {
-            waiting_first
+        let sample_due = match backdrop.retry_at() {
+            Some(at) => started >= at,
+            None => waiting_first
                 || self.screen != Some(geometry.screen)
-                || self.cadence.remaining(started, interval).is_zero()
+                || self.cadence.remaining(started, interval).is_zero(),
         };
         let plate = if sample_due {
             self.cadence.last_sample = Some(started);
@@ -672,11 +666,7 @@ impl Runtime {
             self.backend.clear_backdrop();
             None
         };
-        let retry_at = if matches!(capture_mode, backdrop::CaptureMode::Wgc) {
-            backdrop.retry_at()
-        } else {
-            None
-        };
+        let retry_at = backdrop.retry_at();
 
         let has_shape = shape.is_some();
         self.ready = has_shape;

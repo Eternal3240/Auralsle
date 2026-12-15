@@ -16,9 +16,17 @@ impl DeviceKind {
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum BatterySource {Windows,Gatt,UsbReceiver}
+pub enum BatterySource {Windows,Gatt,UsbReceiver,AppleAdvert,Gaming,PhoneLink,Hid}
 impl BatterySource {
-    pub fn label(self)->&'static str {match self {Self::Windows=>"Windows 设备电量",Self::Gatt=>"蓝牙电池服务",Self::UsbReceiver=>"2.4G 接收器"}}
+    pub fn label(self)->&'static str {match self {
+        Self::Windows=>"Windows 设备电量",
+        Self::Gatt=>"蓝牙电池服务",
+        Self::UsbReceiver=>"2.4G 接收器",
+        Self::AppleAdvert=>"Apple 广播电量",
+        Self::Gaming=>"游戏手柄电量",
+        Self::PhoneLink=>"手机连接",
+        Self::Hid=>"HID 设备电量",
+    }}
 }
 
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -50,19 +58,35 @@ pub struct Device {
     pub reading:Option<BatteryReading>,
     pub charging_only:Option<(bool,Instant)>,
     pub connected:bool,
+    pub parts:Vec<(String, Option<u8>, bool)>,
 }
 impl Default for Device {
-    fn default()->Self {Self{id:String::new(),name:String::new(),battery:None,kind:DeviceKind::Other,receiver_icon_kind:None,reading:None,charging_only:None,connected:true}}
+    fn default()->Self {Self{id:String::new(),name:String::new(),battery:None,kind:DeviceKind::Other,receiver_icon_kind:None,reading:None,charging_only:None,connected:true,parts:Vec::new()}}
 }
 impl Device {
     pub(crate) fn icon_kind(&self)->DeviceKind {
         if self.kind==DeviceKind::Receiver24G {self.receiver_icon_kind.unwrap_or(self.kind)} else {self.kind}
     }
     pub fn stale_at(&self,now:Instant)->bool {!self.connected||self.reading.as_ref().is_some_and(|r|now.saturating_duration_since(r.observed)>FRESH_FOR)}
-    pub fn summary(&self)->String {match self.battery.filter(|_|!self.stale_at(Instant::now())) {
-        Some(b)=>format!("{} · 电量 {}{b}%",self.name,if self.reading.as_ref().is_some_and(|reading|reading.approximate) {"≈"} else {""}),
-        None=>self.name.clone()
-    }}
+    pub fn summary(&self)->String {
+        if self.stale_at(Instant::now()) {
+            return self.name.clone();
+        }
+        if !self.parts.is_empty() {
+            let p_str: Vec<String> = self
+                .parts
+                .iter()
+                .filter_map(|(lbl, pct, _)| pct.map(|v| format!("{lbl} {v}%")))
+                .collect();
+            if !p_str.is_empty() {
+                return format!("{} · {}", self.name, p_str.join(" "));
+            }
+        }
+        match self.battery {
+            Some(b)=>format!("{} · 电量 {}{b}%",self.name,if self.reading.as_ref().is_some_and(|reading|reading.approximate) {"≈"} else {""}),
+            None=>self.name.clone()
+        }
+    }
 }
 
 #[derive(Clone,Debug)]
@@ -155,10 +179,17 @@ impl State {
     }
     pub fn devices(&self,now:Instant)->Vec<Device> {
         let mut devices:Vec<_>=self.entries.iter().filter(|e|e.kind!=DeviceKind::Phone).map(|e|{
-            let reading=e.readings.iter().filter(|r|r.active).map(|r|&r.value).max_by_key(|r|{
+            let mut reading=e.readings.iter().filter(|r|r.active).map(|r|&r.value).max_by_key(|r|{
                 let fresh=now.saturating_duration_since(r.observed)<=FRESH_FOR;
                 (fresh,fresh&&r.source==BatterySource::Gatt,r.observed)
             }).cloned();
+            if let Some(ref mut best) = reading {
+                if best.charging.is_none() {
+                    best.charging = e.readings.iter()
+                        .filter(|r| r.active && now.saturating_duration_since(r.value.observed) <= FRESH_FOR)
+                        .find_map(|r| r.value.charging);
+                }
+            }
             Device{id:e.key.clone(),name:e.name.clone(),kind:e.kind,battery:reading.as_ref().map(|r|r.percent),reading,connected:e.connected,..Device::default()}
         }).collect();
         devices.sort_by(|a,b|b.connected.cmp(&a.connected).then_with(||a.id.cmp(&b.id)));devices

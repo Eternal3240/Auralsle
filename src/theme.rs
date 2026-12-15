@@ -397,6 +397,24 @@ pub fn build_fonts_with_custom(_custom_path: &str)->FontDefinitions {
     }
     icon_list.extend(builtin.iter().cloned());
     fonts.families.insert(FontFamily::Name("fluent_icons".into()), icon_list);
+    // 为 Monospace 字体族补充中文字体回退，修复日志与诊断中心中文显示为 □□□□ 的乱码问题
+    let mut mono = fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    if let Some(k) = add(&mut fonts, &cjk[0], "cjk0".into()) {
+        if !mono.contains(&k) {
+            mono.push(k);
+        }
+    }
+    if let Some(k) = add(&mut fonts, &tc[0], "tc0".into()) {
+        if !mono.contains(&k) {
+            mono.push(k);
+        }
+    }
+    if let Some(k) = add(&mut fonts, &jp[0], "jp0".into()) {
+        if !mono.contains(&k) {
+            mono.push(k);
+        }
+    }
+    fonts.families.insert(FontFamily::Monospace, mono);
     fonts
 }
 

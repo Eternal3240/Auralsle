@@ -248,70 +248,6 @@ impl App {
         }
         (ca, cb)
     }
-    /// 根据当前播放歌曲的节奏特征、实时播放位置以及当前同步歌词音节密度，计算第 `bar_idx / total_bars` 根频谱柱的旋律律动幅度 `(0.0..=1.0)`。
-    pub(crate) fn melody_spectrum_amp(&self, bar_idx: usize, total_bars: usize) -> f32 {
-        let np = &self.media;
-        if !np.playing || np.title.is_empty() {
-            let idle_u = bar_idx as f32 / total_bars.max(1) as f32;
-            return 0.12 + 0.06 * (idle_u * std::f32::consts::TAU).sin().abs();
-        }
-        // 1) 从歌名哈希推导稳定的曲风 BPM (104..138 BPM) 与律动相位
-        let mut h: u32 = 2166136261;
-        for b in np.title.bytes() {
-            h = (h ^ b as u32).wrapping_mul(16777619);
-        }
-        let bpm = 104.0 + (h % 35) as f32;
-        let beat_hz = bpm / 60.0;
-        let pos_t = self.lyric_position().max(self.t as f32);
-
-        // 2) 从当前正在演唱的歌词行提取人声能量包络与音节脉冲
-        let mut vocal_energy = 0.65_f32;
-        let mut syllable_freq = 4.2_f32;
-        if let Some(lyrics) = &self.ly.lyrics {
-            if let Some(idx) = lyrics.index_at(self.lyric_position()) {
-                if let Some(line) = lyrics.lines.get(idx) {
-                    let char_cnt = line.text.chars().count();
-                    let next_t = lyrics
-                        .lines
-                        .get(idx + 1)
-                        .map(|l| l.t)
-                        .unwrap_or((line.t + 4.0).max(np.duration as f32));
-                    let dur = (next_t - line.t).clamp(0.8, 8.0);
-                    let elapsed = (self.lyric_position() - line.t).max(0.0);
-                    let line_u = (elapsed / dur).clamp(0.0, 1.0);
-                    // 乐句起音爆发 -> 句中跌宕 -> 句尾收束
-                    let phrase_env = (1.0 - (line_u * 2.0 - 0.85).powi(2)).clamp(0.25, 1.0);
-                    vocal_energy = if char_cnt == 0 {
-                        0.32
-                    } else {
-                        (0.45 + (char_cnt.min(24) as f32 / 24.0) * 0.55) * phrase_env
-                    };
-                    syllable_freq = (char_cnt.clamp(3, 18) as f32 / dur).clamp(2.6, 7.5);
-                }
-            }
-        }
-
-        // 3) 分频段声学合成：低频鼓点 (Bass Kick) + 中频人声共振 (Vocal Formant) + 高频泛音 (Treble Shimmer)
-        let u = bar_idx as f32 / (total_bars.saturating_sub(1).max(1) as f32);
-        let beat_ang = pos_t * beat_hz * std::f32::consts::TAU;
-        let kick = (beat_ang.sin().max(0.0)).powi(3);
-        let sub_bass = ((beat_ang * 0.5 + bar_idx as f32 * 0.35).cos() * 0.5 + 0.5).powi(2);
-        let vocal_wave = ((pos_t * syllable_freq * std::f32::consts::TAU + bar_idx as f32 * 0.82).sin() * 0.5 + 0.5)
-            * vocal_energy;
-        let harmonic = ((pos_t * (beat_hz * 2.0) * std::f32::consts::TAU - bar_idx as f32 * 1.15).sin() * 0.5 + 0.5)
-            * (0.4 + 0.6 * vocal_energy);
-
-        // 中心略高、两端灵动的自然声场曲线
-        let center_bell = 1.0 - ((u - 0.45).abs() * 1.15).powi(2) * 0.42;
-        let raw = if u < 0.28 {
-            0.22 + 0.52 * kick + 0.26 * sub_bass
-        } else if u < 0.72 {
-            0.20 + 0.56 * vocal_wave + 0.24 * kick
-        } else {
-            0.18 + 0.50 * harmonic + 0.32 * vocal_wave
-        };
-        (raw * center_bell).clamp(0.14, 1.0)
-    }
 
     /// 统一获取当前音乐页面应展示的实时歌词文本（修复图六红框显示固定占位词的问题）。
     pub(crate) fn current_music_lyric_text(&self) -> (String, f32) {
@@ -362,1087 +298,22 @@ impl App {
     /// 音乐岛样式 2：黑胶唱片机 (Vinyl Studio Deck) — 修复图四：
     /// 取消外部方框遮罩与粗白圈，直接绘制与原白色圆同等大小（直径 52px，半径 26px）的大圆形专辑图 + 唱臂 + 旋律电平表 + 精简底部播控
     #[allow(dead_code)]
-    fn page_music_vinyl(&mut self, c: &Card, _env: &Env, cmds: &mut Vec<Cmd>) {
-        let np = self.media.clone();
-        let has = !np.title.is_empty();
-        let ctx = c.ui.ctx().clone();
-        let playing_t = ctx.animate_bool_with_time(egui::Id::new("np-playing-vinyl"), np.playing, 0.26);
-        let cur_local = self.cursor_local;
-        let (accent_a, accent_b) = if has {
-            cover_colors(&np.title)
-        } else {
-            (Color32::from_rgb(245, 158, 11), Color32::from_rgb(239, 68, 68))
-        };
-
-        let allow_album_bg = cfg!(test)
-            || (self.settings.skin.supports_album_bg_tint()
-                && (crate::auralsle_ai_status::config::get().fluid_cover_tint
-                    || matches!(crate::auralsle_ai_status::config::get().auralsle_color_source.as_str(), "Custom" | "System")));
-        if allow_album_bg {
-            c.glow(76.0, 58.0, 72.0, paint::alpha(accent_a, 0.14 + 0.14 * playing_t));
-        }
-
-        // 1) 左舱：直接绘制一个大号圆形专辑图（支持「圆形专辑图旋转」开关控制 33⅓ RPM 真纹理旋转，需求 12）
-        let (vcx, vcy, art_r) = (74.0_f32, 58.0_f32, 26.0_f32);
-        let rot_on = crate::auralsle_ai_status::config::get().music_round_art_rotate;
-        c.circle(vcx, vcy, 31.0, Color32::from_rgb(16, 17, 22));
-        c.ring(vcx, vcy, 29.2, 0.7, Color32::from_white_alpha(20));
-        self.draw_circular_album_art(c, vcx, vcy, art_r, rot_on, accent_a, accent_b);
-
-        // 精密唱臂（播放时平滑摆入唱盘外沿，暂停时归位）
-        let arm_pivot = (111.0_f32, 26.0_f32);
-        let arm_elbow = (lerp(114.0, 107.0, playing_t), lerp(48.0, 50.0, playing_t));
-        let arm_tip = (lerp(112.0, 98.5, playing_t), lerp(66.0, 64.0, playing_t));
-        c.circle(arm_pivot.0, arm_pivot.1, 4.0, Color32::from_gray(175));
-        c.circle(arm_pivot.0, arm_pivot.1, 1.8, Color32::from_gray(90));
-        c.seg(arm_pivot, arm_elbow, 1.8, Color32::from_gray(220));
-        c.seg(arm_elbow, arm_tip, 1.6, Color32::from_gray(220));
-        c.circle(arm_tip.0, arm_tip.1, 2.3, accent_a);
-
-        // 2) 右上舱：黑胶录音室信息与同步歌词舱 (x=124, y=20, w=256, h=54)
-        let (rc_x, rc_y, rc_w, rc_h) = (124.0, 20.0, 256.0, 54.0);
-        c.fill(rc_x, rc_y, rc_w, rc_h, 11.5, Color32::from_white_alpha(12));
-        c.stroke(rc_x, rc_y, rc_w, rc_h, 11.5, 0.8, Color32::from_white_alpha(20));
-
-        // 右上角 33⅓ RPM 金标胶囊 + 8 柱旋律 VU 电平表
-        c.fill(322.0, 24.0, 52.0, 14.0, 7.0, paint::alpha(accent_a, 0.22));
-        c.stroke(322.0, 24.0, 52.0, 14.0, 7.0, 0.7, paint::alpha(accent_a, 0.60));
-        c.text(348.0, 33.8, "33⅓ RPM", 7.5, W::Bold, accent_a, H::Center);
-        for vi in 0..8 {
-            let target_v = self.melody_spectrum_amp(vi, 8);
-            let vamp = ctx.animate_value_with_time(egui::Id::new(("melody-vn-bar", vi)), target_v, 0.085);
-            let vh = (20.0 * vamp).clamp(3.0, 20.0);
-            let vx = 326.0 + vi as f32 * 6.0;
-            c.fill(vx, 67.0 - vh, 3.6, vh, 1.5, mix(accent_a, accent_b, vi as f32 / 7.0));
-        }
-
-        let info_x = 132.0;
-        let info_w = 184.0;
-        if !has {
-            c.text(info_x, 36.0, "黑胶唱片机 · Vinyl Studio", 12.8, W::Bold, theme::WHITE, H::Left);
-            c.text(info_x, 50.0, "33⅓ RPM 圆形专辑唱盘与旋律电平", 9.4, W::Semibold, accent_a, H::Left);
-            c.text(info_x, 64.5, "♪ 播放音乐后唱臂落槽并同步滚动歌词", 8.8, W::Regular, theme::GRAY, H::Left);
-        } else {
-            c.text(info_x, 35.5, &c.fit(&np.title, 12.8, W::Bold, info_w), 12.8, W::Bold, theme::WHITE, H::Left);
-            let artist_line = if np.artist.is_empty() { "未知艺术家".to_owned() } else { np.artist.clone() };
-            c.text(info_x, 49.0, &c.fit(&artist_line, 9.4, W::Semibold, info_w), 9.4, W::Semibold, accent_a, H::Left);
-            let (cur_l, l_alpha) = self.current_music_lyric_text();
-            c.text(info_x, 64.5, &c.fit(&cur_l, 9.6, W::Bold, info_w), 9.6, W::Bold, paint::alpha(Color32::WHITE, l_alpha), H::Left);
-        }
-
-        // 3) 右下舱：唱针进度轨 (x=124, y=78, w=256, h=19)
-        c.fill(124.0, 78.0, 256.0, 19.0, 9.5, Color32::from_white_alpha(11));
-        let (bx, bw, by) = (158.0, 188.0, 87.5);
-        let bar = c.hit_drag(bx - 4.0, by - 8.0, bw + 8.0, 16.0, "m-seek-vinyl");
-        let seek_position = if has && np.duration > 0.0 && (bar.is_pointer_button_down_on() || bar.clicked() || bar.drag_stopped()) {
-            bar.interact_pointer_pos()
-                .or_else(|| ctx.input(|i| i.pointer.interact_pos()))
-                .map(|pointer| ((c.to_local(pointer).x - bx) / bw).clamp(0.0, 1.0) as f64 * np.duration)
-        } else {
-            None
-        };
-        let position = seek_position.unwrap_or(np.position);
-        let frac = if np.duration > 0.0 { (position / np.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
-        let (bh, bpress) = c.hover_t(&bar);
-        let th = lerp(4.0, 6.0, if has { bh.max(bpress) } else { 0.0 });
-        c.fill(bx, by - th * 0.5, bw, th, th * 0.5, Color32::from_white_alpha(26));
-        if frac > 0.0 {
-            let pw = (bw * frac).max(th);
-            c.fill(bx, by - th * 0.5, pw, th, th * 0.5, accent_a);
-            c.circle(bx + pw, by, lerp(4.0, 5.6, bh.max(bpress)), Color32::WHITE);
-        }
-        if (bar.clicked() || bar.drag_stopped()) && seek_position.is_some() {
-            cmds.push(Cmd::Media(Transport::Seek(seek_position.unwrap())));
-        }
-        c.text(130.0, 91.0, &mmss(position), 8.6, W::Semibold, Color32::from_gray(205), H::Left);
-        let rem = if has && np.duration <= 0.0 { "--:--".into() } else { format!("-{}", mmss((np.duration - position).max(0.0))) };
-        c.text(374.0, 91.0, &rem, 8.6, W::Semibold, Color32::from_gray(205), H::Right);
-
-        // 4) 底部居中黑胶控制坞 + 音量键（已取消左右两枚冗余按钮）
-        let y = 114.5;
-        let ic = if has { theme::WHITE } else { Color32::from_rgb(108, 112, 122) };
-        c.fill(126.0, y - 12.0, 166.0, 24.0, 12.0, Color32::from_white_alpha(12));
-        let prev_r = c.hit(134.0, y - 12.0, 36.0, 24.0, "m-prev-vn");
-        let (ph, pp) = c.hover_t(&prev_r);
-        let pmag = crate::auralsle_ai_status::ui::magnet_offset(cur_local, Pos2::new(152.0, y), 24.0, 3.0);
-        if ph > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(ph), 152.0 + pmag.x, y + pmag.y, 10.5, accent_a, ph, false); }
-        paint::skip(&c.scaled(152.0 + pmag.x, y + pmag.y, 1.0 - 0.1 * pp), 152.0 + pmag.x, y + pmag.y, -1.0, ic);
-
-        let play_r = c.hit(180.0, y - 12.0, 58.0, 24.0, "m-play-vn");
-        let (play_hov, play_press) = c.hover_t(&play_r);
-        let c_mag = crate::auralsle_ai_status::ui::magnet_offset(cur_local, Pos2::new(209.0, y), 26.0, 2.8);
-        paint_music_play_button(c, 209.0 + c_mag.x, y + c_mag.y, 52.0, 20.0, play_hov, play_press, playing_t, accent_a, 12.5);
-
-        let next_r = c.hit(248.0, y - 12.0, 36.0, 24.0, "m-next-vn");
-        let (nh, np_p) = c.hover_t(&next_r);
-        let nmag = crate::auralsle_ai_status::ui::magnet_offset(cur_local, Pos2::new(266.0, y), 24.0, 3.0);
-        if nh > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(nh), 266.0 + nmag.x, y + nmag.y, 10.5, accent_a, nh, false); }
-        paint::skip(&c.scaled(266.0 + nmag.x, y + nmag.y, 1.0 - 0.1 * np_p), 266.0 + nmag.x, y + nmag.y, 1.0, ic);
-
-        if has {
-            if prev_r.clicked() { cmds.push(Cmd::Media(Transport::Prev)); }
-            if play_r.clicked() { cmds.push(Cmd::Media(Transport::Toggle)); }
-            if next_r.clicked() { cmds.push(Cmd::Media(Transport::Next)); }
-        }
-
-        let vol_r = c.hit(355.0, y - 11.0, 24.0, 22.0, "m-vol-vn");
-        let (vh, vp) = c.hover_t(&vol_r);
-        if vh > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(vh), 367.0, y, 10.5, accent_a, vh, false); }
-        let (_volume, muted) = self.music_volume_ui.unwrap_or((100, false));
-        paint::speaker(&c.scaled(367.0, y, 1.0 - 0.08 * vp), 367.0, y, muted, ic);
-        if vol_r.clicked() && self.music_volume_ui.is_some() {
-            self.music_volume_open = !self.music_volume_open;
-        }
-    }
-
-    /// 音乐岛样式 3：全宽旋律声波画布 (Studio Waveform) — 居中大歌词 + 贯穿式 28 柱跟随音乐旋律动态声波进度条
-    #[allow(dead_code)]
-    fn page_music_waveform(&mut self, c: &Card, _env: &Env, cmds: &mut Vec<Cmd>) {
-        let np = self.media.clone();
-        let has = !np.title.is_empty();
-        let ctx = c.ui.ctx().clone();
-        let playing_t = ctx.animate_bool_with_time(egui::Id::new("np-playing-wave"), np.playing, 0.22);
-        let (accent_a, accent_b) = if has {
-            cover_colors(&np.title)
-        } else {
-            (Color32::from_rgb(56, 189, 248), Color32::from_rgb(168, 85, 247))
-        };
-
-        // 1) 顶栏：纯净专辑封面（无外圈白色遮罩）+ 歌名/歌手
-        let (art_x, art_y, art_s) = (44.0, 20.0, 28.0);
-        if let Some((image, texture)) = &self.music_artwork {
-            let [w, h] = image.size;
-            let (uw, vh) = if w > h { (h as f32 / w as f32, 1.0) } else { (1.0, w as f32 / h as f32) };
-            let uv = Rect::from_center_size(Pos2::new(0.5, 0.5), egui::vec2(uw, vh));
-            c.painter.add(
-                egui::epaint::RectShape::filled(c.rect(art_x, art_y, art_s, art_s), 7.0 * c.s, Color32::WHITE)
-                    .with_texture(texture.id(), uv),
-            );
-        } else {
-            c.fill(art_x, art_y, art_s, art_s, 7.0, accent_a);
-            paint::note(c, art_x + 14.0, art_y + 14.0, 12.0, Color32::WHITE);
-        }
-        if has && !cfg!(test) && c.hit(art_x, art_y, art_s, art_s, "waveform-art-open").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("点击跳转到音乐软件").clicked() {
-            crate::auralsle_music::focus_player_source(&np.source);
-        }
-        let header_title = if has {
-            if np.artist.is_empty() {
-                np.title.clone()
-            } else {
-                format!("{} · {}", np.title, np.artist)
-            }
-        } else {
-            "全宽声波画布 · 暂无音乐".to_owned()
-        };
-        c.text(80.0, 38.0, &c.fit(&header_title, 12.2, W::Bold, 220.0), 12.2, W::Bold, theme::WHITE, H::Left);
-
-        // 2) 中央大字高亮实时歌词
-        let (lyric_line, _) = self.current_music_lyric_text();
-        c.text(209.5, 60.0, &c.fit(&lyric_line, 11.8, W::Bold, 326.0), 11.8, W::Bold, mix(accent_a, Color32::WHITE, 0.45), H::Center);
-
-        // 3) 贯穿式 28 柱跟随音乐旋律动态声波进度条
-        let (wx, ww, wy_mid) = (44.0, 331.0, 84.0);
-        let wave_hit = c.hit_drag(wx, wy_mid - 14.0, ww, 28.0, "m-seek-waveform");
-        let seek_position = if has && np.duration > 0.0 && (wave_hit.is_pointer_button_down_on() || wave_hit.clicked() || wave_hit.drag_stopped()) {
-            wave_hit
-                .interact_pointer_pos()
-                .or_else(|| ctx.input(|i| i.pointer.interact_pos()))
-                .map(|pointer| ((c.to_local(pointer).x - wx) / ww).clamp(0.0, 1.0) as f64 * np.duration)
-        } else {
-            None
-        };
-        let position = seek_position.unwrap_or(np.position);
-        let frac = if np.duration > 0.0 { (position / np.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
-        if (wave_hit.clicked() || wave_hit.drag_stopped()) && seek_position.is_some() {
-            cmds.push(Cmd::Media(Transport::Seek(seek_position.unwrap())));
-        }
-
-        let bars = 28usize;
-        let step = ww / bars as f32;
-        for i in 0..bars {
-            let u = (i as f32 + 0.5) / bars as f32;
-            let target_amp = self.melody_spectrum_amp(i, bars);
-            let wave_amp = ctx.animate_value_with_time(egui::Id::new(("melody-wf-bar", i)), target_amp, 0.085);
-            let bh = (24.0 * wave_amp).clamp(4.0, 24.0);
-            let bx = wx + i as f32 * step + (step - 5.2) * 0.5;
-            let col = if u <= frac {
-                mix(accent_a, accent_b, u)
-            } else {
-                Color32::from_white_alpha(38)
-            };
-            c.fill(bx, wy_mid - bh * 0.5, 4.8, bh, 2.4, col);
-        }
-
-        // 4) 底部播控与时间戳
-        let y = 115.5;
-        let ic = if has { theme::WHITE } else { Color32::from_rgb(96, 98, 106) };
-        c.text(44.0, y + 4.0, &mmss(position), 9.2, W::Semibold, theme::GRAY, H::Left);
-        let rem = if has && np.duration <= 0.0 { "--:--".into() } else { format!("-{}", mmss((np.duration - position).max(0.0))) };
-        c.text(375.0, y + 4.0, &rem, 9.2, W::Semibold, theme::GRAY, H::Right);
-
-        let prev_r = c.hit(148.0, y - 12.0, 28.0, 24.0, "m-prev-wf");
-        let (ph, pp) = c.hover_t(&prev_r);
-        if ph > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(ph), 162.0, y, 10.5, accent_a, ph, false); }
-        if prev_r.clicked() && has {
-            cmds.push(Cmd::Media(Transport::Prev));
-        }
-        paint::skip(&c.scaled(162.0, y, 1.0 - 0.08 * pp), 162.0, y, -1.0, ic);
-
-        let play_r = c.hit(190.0, y - 13.0, 40.0, 26.0, "m-play-wf");
-        let (p_hov, p_press) = c.hover_t(&play_r);
-        paint_music_play_button(c, 210.0, y, 38.0, 22.0, p_hov, p_press, playing_t, accent_a, 12.5);
-        if play_r.clicked() && has {
-            cmds.push(Cmd::Media(Transport::Toggle));
-        }
-
-        let next_r = c.hit(244.0, y - 12.0, 28.0, 24.0, "m-next-wf");
-        let (nh, np_p) = c.hover_t(&next_r);
-        if nh > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(nh), 258.0, y, 10.5, accent_a, nh, false); }
-        if next_r.clicked() && has {
-            cmds.push(Cmd::Media(Transport::Next));
-        }
-        paint::skip(&c.scaled(258.0, y, 1.0 - 0.08 * np_p), 258.0, y, 1.0, ic);
-    }
-
-    /// 音乐岛样式 4：Fly流光卡（移植自 flyl1u/fly-island 流光极光媒体卡片，全新流光渲染架构）：
-    /// - 封面色彩提取 + 动态流光极光网格底板（Dual Orbiting Aurora Glow）+ 360° 环绕流光彗星边框；
-    /// - 左侧悬浮封面（随旋律律动呼吸外环，无白色遮罩）+ 右上 16 柱旋律流光频谱带；
-    /// - 中央磨砂流光逐字卡拉 OK 歌词舱（主句逐字点亮 + 副句预览，点击可刷新歌词）；
-    /// - 底部流光彗星进度条（带 paint::chase 渐隐光尾）与全功能磨砂播控坞。
-    fn page_music_fly_island(&mut self, c: &Card, _env: &Env, cmds: &mut Vec<Cmd>) {
-        let np = self.media.clone();
-        let has = !np.title.is_empty();
-        let ctx = c.ui.ctx().clone();
-        let playing_t = ctx.animate_bool_with_time(egui::Id::new("np-playing-fly"), np.playing, 0.20);
-        if np.playing {
-            ctx.request_repaint();
-        }
-        let (accent_a, accent_b) = if has {
-            self.extract_artwork_colors()
-        } else {
-            (Color32::from_rgb(56, 189, 248), Color32::from_rgb(168, 85, 247))
-        };
-
-        let phase = (self.t as f32) * if np.playing { 1.65 } else { 0.35 };
-        let (cx_card, cy_card, cw_card, ch_card, r_card) = (36.0_f32, 8.0_f32, 348.0_f32, 126.0_f32, 15.0_f32);
-
-        // 1) 流光卡底层玻璃底座 + 双极光动态流光球 (Aurora Streaming Mesh)
-        let allow_album_bg = cfg!(test)
-            || (self.settings.skin.supports_album_bg_tint()
-                && (crate::auralsle_ai_status::config::get().fluid_cover_tint
-                    || matches!(crate::auralsle_ai_status::config::get().auralsle_color_source.as_str(), "Custom" | "System")));
-        let keep_lg_pure = self.settings.skin == crate::model::Skin::LiquidGlass;
-        c.fill(
-            cx_card,
-            cy_card,
-            cw_card,
-            ch_card,
-            r_card,
-            if keep_lg_pure && !cfg!(test) {
-                Color32::from_white_alpha(14)
-            } else {
-                Color32::from_rgba_unmultiplied(16, 18, 26, 228)
-            },
-        );
-        if allow_album_bg {
-            let inner = c.clipped(cx_card, cy_card, cw_card, ch_card);
-            inner.hgrad(
-                cx_card,
-                cy_card,
-                cw_card,
-                ch_card,
-                r_card,
-                paint::alpha(accent_a, 0.26 + 0.08 * playing_t),
-                paint::alpha(accent_b, 0.24 + 0.08 * playing_t),
-            );
-            let orb1_x = cx_card + 78.0 + (phase * 0.9).cos() * 46.0;
-            let orb1_y = cy_card + 42.0 + (phase * 1.1).sin() * 24.0;
-            let orb2_x = cx_card + 268.0 + (phase * 0.8 + 1.8).sin() * 52.0;
-            let orb2_y = cy_card + 86.0 + (phase * 1.0 + 0.9).cos() * 22.0;
-            inner.glow(orb1_x, orb1_y, 78.0, paint::alpha(accent_a, 0.34));
-            inner.glow(orb2_x, orb2_y, 82.0, paint::alpha(accent_b, 0.32));
-            // 顶部斜向镜面流光亮带
-            inner.vgrad(
-                cx_card + 1.0,
-                cy_card + 1.0,
-                cw_card - 2.0,
-                34.0,
-                r_card,
-                Color32::from_white_alpha(26),
-                Color32::TRANSPARENT,
-            );
-        }
-
-        // 2) 360° 环绕流光彗星边框（Fly Streaming Ribbon Border）
-        c.stroke(cx_card, cy_card, cw_card, ch_card, r_card, 1.0, Color32::from_white_alpha(28));
-        {
-            let segs = 40usize;
-            let head_u = (phase * 0.22).rem_euclid(1.0);
-            let perim_pt = |u: f32| -> (f32, f32) {
-                let u = u.rem_euclid(1.0);
-                let top_w = cw_card - 2.0 * r_card;
-                let side_h = ch_card - 2.0 * r_card;
-                let total = 2.0 * (top_w + side_h);
-                let mut d = u * total;
-                if d < top_w {
-                    return (cx_card + r_card + d, cy_card);
-                }
-                d -= top_w;
-                if d < side_h {
-                    return (cx_card + cw_card, cy_card + r_card + d);
-                }
-                d -= side_h;
-                if d < top_w {
-                    return (cx_card + cw_card - r_card - d, cy_card + ch_card);
-                }
-                d -= top_w;
-                (cx_card, cy_card + ch_card - r_card - d)
-            };
-            for i in 0..segs {
-                let u0 = i as f32 / segs as f32;
-                let u1 = (i + 1) as f32 / segs as f32;
-                let dist = (head_u - u0).rem_euclid(1.0);
-                let dist2 = (head_u + 0.5 - u0).rem_euclid(1.0);
-                let tail1 = (1.0 - (dist / 0.32).clamp(0.0, 1.0)).powi(2);
-                let tail2 = (1.0 - (dist2 / 0.28).clamp(0.0, 1.0)).powi(2);
-                let intensity = tail1.max(tail2 * 0.85);
-                if intensity > 0.05 {
-                    let col = if tail1 >= tail2 {
-                        mix(accent_a, Color32::WHITE, tail1 * 0.55)
-                    } else {
-                        mix(accent_b, Color32::WHITE, tail2 * 0.45)
-                    };
-                    let p0 = perim_pt(u0);
-                    let p1 = perim_pt(u1);
-                    c.seg(p0, p1, 1.4 + intensity * 0.9, paint::alpha(col, intensity * 0.88));
-                }
-            }
-        }
-
-        // 3) 左侧悬浮封面舞台（带旋律脉动光环，无白圈遮罩）
-        let (art_x, art_y, art_s) = (48.0_f32, 18.0_f32, 54.0_f32);
-        let beat_amp = self.melody_spectrum_amp(1, 16);
-        let beat_s = ctx.animate_value_with_time(egui::Id::new("fly-art-beat"), beat_amp, 0.08);
-        c.glow(
-            art_x + art_s * 0.5,
-            art_y + art_s * 0.5,
-            art_s * (0.62 + 0.18 * beat_s),
-            paint::alpha(accent_a, 0.42),
-        );
-        if let Some((image, texture)) = &self.music_artwork {
-            let [w, h] = image.size;
-            let (uw, vh) = if w > h { (h as f32 / w as f32, 1.0) } else { (1.0, w as f32 / h as f32) };
-            let uv = Rect::from_center_size(Pos2::new(0.5, 0.5), egui::vec2(uw, vh));
-            c.painter.add(
-                egui::epaint::RectShape::filled(c.rect(art_x, art_y, art_s, art_s), 11.0 * c.s, Color32::WHITE)
-                    .with_texture(texture.id(), uv),
-            );
-        } else {
-            let cc = c.clipped(art_x, art_y, art_s, art_s);
-            cc.vgrad(art_x, art_y, art_s, art_s, 11.0, accent_a, accent_b);
-            paint::note(&cc, art_x + art_s * 0.5, art_y + art_s * 0.5, 21.0, Color32::WHITE);
-        }
-        if has && !cfg!(test) && c.hit(art_x, art_y, art_s, art_s, "fly-art-open").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("点击跳转到音乐软件").clicked() {
-            crate::auralsle_music::focus_player_source(&np.source);
-        }
-
-        // 4) 中上：歌名、歌手流光徽章 + 右上 16 柱旋律流光频谱矩阵
-        let info_x = 112.0_f32;
-        let info_w = 160.0_f32;
-        if has {
-            c.text(info_x, 30.5, &c.fit(&np.title, 13.0, W::Bold, info_w), 13.0, W::Bold, theme::WHITE, H::Left);
-            let artist = if np.artist.is_empty() { "未知艺术家" } else { np.artist.as_str() };
-            let fit_art = c.fit(artist, 9.2, W::Semibold, info_w - 10.0);
-            let aw = (c.text_w(&fit_art, 9.2, W::Semibold) + 12.0).min(info_w);
-            c.fill(info_x, 35.0, aw, 14.5, 7.2, paint::alpha(accent_a, 0.24));
-            c.text(info_x + 6.0, 45.2, &fit_art, 9.2, W::Semibold, mix(accent_a, Color32::WHITE, 0.45), H::Left);
-        } else {
-            c.text(info_x, 30.5, "Fly 流光音乐卡", 13.0, W::Bold, theme::WHITE, H::Left);
-            c.text(info_x, 45.2, "封面流光染色 · 旋律律动频谱", 9.2, W::Semibold, mix(accent_a, Color32::WHITE, 0.45), H::Left);
-        }
-
-        // 右上 16 柱旋律流光频谱带 (x = 278..372, y = 18..46)
-        let eq_bars = 16usize;
-        let eq_x0 = 278.0_f32;
-        let eq_w = 94.0_f32;
-        let eq_step = eq_w / eq_bars as f32;
-        let eq_mid_y = 33.0_f32;
-        for bi in 0..eq_bars {
-            let u = bi as f32 / (eq_bars - 1) as f32;
-            let target_a = self.melody_spectrum_amp(bi, eq_bars);
-            let amp = ctx.animate_value_with_time(egui::Id::new(("fly-aurora-eq", bi)), target_a, 0.08);
-            let bh = (22.0 * amp).clamp(3.2, 22.0);
-            let bx = eq_x0 + bi as f32 * eq_step + (eq_step - 3.6) * 0.5;
-            let col = mix(accent_a, accent_b, u);
-            c.fill(bx, eq_mid_y - bh * 0.5, 3.4, bh, 1.7, col);
-        }
-
-        // 5) 中央磨砂流光逐字卡拉 OK 歌词舱（双语译文 + 专辑氛围柔和透光）
-        let trans_l = self.current_music_lyric_translation();
-        c.fill(112.0, 51.0, 260.0, 27.0, 8.5, Color32::from_white_alpha(15));
-        c.stroke(112.0, 51.0, 260.0, 27.0, 8.5, 0.75, paint::alpha(accent_a, 0.38));
-        let (_prev_l, cur_l, _next_l, word_prog) = self.glance_lyric_triplet();
-        let ambient_lit = mix(accent_a, Color32::WHITE, 0.52);
-        if let Some(tr) = trans_l {
-            draw_karaoke_lyric_tinted(c, 242.0, 62.5, 246.0, &cur_l, 9.8, word_prog, ambient_lit);
-            c.text(
-                242.0,
-                73.8,
-                &c.fit(&tr, 7.6, W::Regular, 244.0),
-                7.6,
-                W::Regular,
-                paint::alpha(mix(accent_b, Color32::WHITE, 0.55), 0.85),
-                H::Center,
-            );
-        } else {
-            draw_karaoke_lyric_tinted(c, 242.0, 68.5, 246.0, &cur_l, 10.4, word_prog, ambient_lit);
-        }
-        if c.hit(112.0, 53.0, 260.0, 24.0, "fly-lyric-bar-hit")
-            .on_hover_text("点击重新匹配或刷新当前歌曲同步歌词")
-            .clicked()
-        {
-            self.show_lyrics = true;
-            self.settings.lyrics_enabled = true;
-            self.ly.key.clear();
-            self.ly.manual_retry = true;
-        }
-
-        // 6) 贯穿式流光彗星进度轨 (x = 48..372, y = 88.0)
-        let (bx, bw, by) = (48.0_f32, 324.0_f32, 88.0_f32);
-        let bar = c.hit_drag(bx - 4.0, by - 7.0, bw + 8.0, 14.0, "m-seek-fly");
-        let seek_position = if has && np.duration > 0.0 && (bar.is_pointer_button_down_on() || bar.clicked() || bar.drag_stopped()) {
-            bar.interact_pointer_pos()
-                .or_else(|| ctx.input(|i| i.pointer.interact_pos()))
-                .map(|pointer| ((c.to_local(pointer).x - bx) / bw).clamp(0.0, 1.0) as f64 * np.duration)
-        } else {
-            None
-        };
-        let position = seek_position.unwrap_or(np.position);
-        let frac = if np.duration > 0.0 { (position / np.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
-        c.fill(bx, by - 2.2, bw, 4.4, 2.2, Color32::from_white_alpha(26));
-        if frac > 0.0 {
-            let pw = (bw * frac).max(5.0);
-            let head_x = bx + pw;
-            c.hgrad(bx, by - 2.2, pw, 4.4, 2.2, accent_a, accent_b);
-            paint::chase(c, bx, head_x, by, 4.4, mix(accent_a, Color32::WHITE, 0.35), if np.playing { 0.78 } else { 0.42 });
-            c.glow(head_x, by, 9.5, paint::alpha(accent_b, 0.65));
-            c.circle(head_x, by, 4.2, Color32::WHITE);
-        }
-        if (bar.clicked() || bar.drag_stopped()) && seek_position.is_some() {
-            cmds.push(Cmd::Media(Transport::Seek(seek_position.unwrap())));
-        }
-
-        // 7) 底部时间戳与流光胶囊播控坞 (y = 112.0)
-        let cy_ctrl = 112.0_f32;
-        let ic = if has { theme::WHITE } else { Color32::from_gray(115) };
-        c.text(48.0, cy_ctrl + 3.8, &mmss(position), 9.2, W::Semibold, mix(accent_a, Color32::WHITE, 0.4), H::Left);
-        let rem = if has && np.duration <= 0.0 { "--:--".into() } else { format!("-{}", mmss((np.duration - position).max(0.0))) };
-        c.text(372.0, cy_ctrl + 3.8, &rem, 9.2, W::Regular, Color32::from_gray(195), H::Right);
-
-        c.fill(152.0, cy_ctrl - 12.5, 116.0, 25.0, 12.5, Color32::from_white_alpha(16));
-        c.stroke(152.0, cy_ctrl - 12.5, 116.0, 25.0, 12.5, 0.8, Color32::from_white_alpha(28));
-        let prev_fly = c.hit(156.0, cy_ctrl - 12.0, 30.0, 24.0, "m-prev-fly");
-        let (pf_h, pf_p) = c.hover_t(&prev_fly);
-        if pf_h > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(pf_h), 171.0, cy_ctrl, 10.5, accent_a, pf_h, false); }
-        if prev_fly.clicked() && has {
-            cmds.push(Cmd::Media(Transport::Prev));
-        }
-        paint::skip(&c.scaled(171.0, cy_ctrl, 1.0 - 0.08 * pf_p), 171.0, cy_ctrl, -0.92, ic);
-
-        let play_r = c.hit(192.0, cy_ctrl - 12.5, 36.0, 25.0, "m-play-fly");
-        let (p_hov, p_press) = c.hover_t(&play_r);
-        paint_music_play_button(c, 210.0, cy_ctrl, 34.0, 20.0, p_hov, p_press, playing_t, accent_a, 11.0);
-        if play_r.clicked() && has {
-            cmds.push(Cmd::Media(Transport::Toggle));
-        }
-
-        let next_fly = c.hit(234.0, cy_ctrl - 12.0, 30.0, 24.0, "m-next-fly");
-        let (nf_h, nf_p) = c.hover_t(&next_fly);
-        if nf_h > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(nf_h), 249.0, cy_ctrl, 10.5, accent_a, nf_h, false); }
-        if next_fly.clicked() && has {
-            cmds.push(Cmd::Media(Transport::Next));
-        }
-        paint::skip(&c.scaled(249.0, cy_ctrl, 1.0 - 0.08 * nf_p), 249.0, cy_ctrl, 0.92, ic);
-    }
-
-    /// 音乐岛样式 5：Glance 灵动自适应音乐控件 (移植自 https://github.com/lulu-loopp/glance ，需求 7)：
-    /// - 不写死岛体长度，整个岛体就是 Glance 音乐控件，岛体宽高随所选形态（紧凑歌词横条 / 三行歌词流光卡 / 黑胶频谱舞台）及当前歌名与歌词长度实时弹性伸缩！
-    /// - 支持逐字点亮卡拉 OK 歌词、封面色彩流体烟雾背景、三形态一键无缝切换与音量滑条。
-    fn page_music_glance(&mut self, c: &Card, _env: &Env, cmds: &mut Vec<Cmd>) {
-        let np = self.media.clone();
-        let has = !np.title.is_empty();
-        let ctx = c.ui.ctx().clone();
-        let playing_t = ctx.animate_bool_with_time(egui::Id::new("np-playing-glance"), np.playing, 0.22);
-        let cfg = crate::auralsle_ai_status::config::get();
-        let form = cfg.glance_music_form % 3;
-
-        let cur_w = 419.0_f32;
-        let cur_h = self.h.pos.clamp(124.0, 240.0);
-        let x0 = 0.0_f32;
-        let pad_l = 38.0_f32;
-        let pad_r = 381.0_f32;
-        let inner_w = 343.0_f32;
-
-        let (accent_a, accent_b) = if has {
-            self.extract_artwork_colors()
-        } else {
-            (Color32::from_rgb(56, 189, 248), Color32::from_rgb(168, 85, 247))
-        };
-        let clamp_vivid = |col: Color32| -> Color32 {
-            let (mut r, mut g, mut b) = (col.r() as f32, col.g() as f32, col.b() as f32);
-            let max_c = r.max(g).max(b).max(1.0);
-            let min_c = r.min(g).min(b);
-            if min_c > 135.0 {
-                let pull = (min_c - 110.0) * 0.72;
-                r = (r - pull).max(28.0);
-                g = (g - pull).max(28.0);
-                b = (b - pull).max(36.0);
-            }
-            if max_c > 205.0 {
-                let scale = 205.0 / max_c;
-                r *= scale;
-                g *= scale;
-                b *= scale;
-            }
-            Color32::from_rgb(r.round() as u8, g.round() as u8, b.round() as u8)
-        };
-        let play_col_a = clamp_vivid(accent_a);
-
-        // 1) Glance 背景节拍流光（除液态玻璃外，所有支持取色的主题下生效）
-        let allow_album_bg = cfg!(test)
-            || (self.settings.skin.supports_album_bg_tint()
-                && (crate::auralsle_ai_status::config::get().fluid_cover_tint
-                    || matches!(crate::auralsle_ai_status::config::get().auralsle_color_source.as_str(), "Custom" | "System")));
-        if allow_album_bg {
-            let beat_phase = (self.t as f32 * if np.playing { 2.4 } else { 0.6 }).sin() * 18.0;
-            c.glow(x0 + cur_w * 0.28 + beat_phase, cur_h * 0.42, cur_w * 0.34, paint::alpha(accent_a, 0.18 + 0.14 * playing_t));
-            c.glow(x0 + cur_w * 0.72 - beat_phase, cur_h * 0.48, cur_w * 0.32, paint::alpha(accent_b, 0.15 + 0.12 * playing_t));
-        }
-
-        // 2) 顶栏安全区 (y = -5.5，对应岛体 y = 8.5)：Glance 三种形态平滑滑动切换胶囊
-        let form_x0 = (pad_r - 78.0).max(246.0);
-        let form_y0 = -5.5_f32;
-        c.fill(form_x0, form_y0, 78.0, 17.5, 8.8, Color32::from_rgba_unmultiplied(24, 26, 34, 215));
-        c.stroke(form_x0, form_y0, 78.0, 17.5, 8.8, 0.75, Color32::from_white_alpha(26));
-        let slide_fx = ctx.animate_value_with_time(
-            egui::Id::new("glance-form-slide-x"),
-            form_x0 + 1.5 + (form as f32) * 25.2,
-            0.18,
-        );
-        let pill_col = paint::alpha(paint::mix(accent_a, crate::auralsle_ai_status::plugins::active_accent_color(), 0.45), 0.90);
-        c.fill(slide_fx, form_y0 + 1.5, 24.6, 14.5, 7.25, pill_col);
-        for (fi, (f_val, f_lbl)) in [(0u8, "横条"), (1u8, "卡片"), (2u8, "舞台")].iter().enumerate() {
-            let bx = form_x0 + 1.5 + fi as f32 * 25.2;
-            let sel = form == *f_val;
-            let hit = c.hit(bx, form_y0, 25.0, 17.5, ("glance-m-form", *f_val));
-            c.centered_text(
-                bx + 12.3,
-                form_y0 + 8.75,
-                f_lbl,
-                7.4,
-                if sel { W::Bold } else { W::Regular },
-                if sel { theme::WHITE } else { Color32::from_gray(182) },
-                H::Center,
-            );
-            if hit.clicked() && !sel {
-                let nf = *f_val;
-                crate::auralsle_ai_status::config::update(|c_mut| c_mut.glance_music_form = nf);
-            }
-        }
-
-        // 辅助：提取当前句、上一句、下一句以及当前句逐字点亮进度 (0.0..=1.0)
-        let (prev_line, cur_line, next_line, word_prog) = {
-            if let Some(lyrics) = &self.ly.lyrics {
-                if !lyrics.lines.is_empty() {
-                    let pos = self.lyric_position();
-                    let k_pos = self.karaoke_position();
-                    let line_found = if lyrics.synced {
-                        lyrics.index_at(pos)
-                    } else {
-                        Some(((pos.max(0.0) / 4.0) as usize) % lyrics.lines.len())
-                    };
-                    let idx = line_found.unwrap_or(0);
-                    let prev_s = if idx > 0 {
-                        lyrics.lines.get(idx - 1).map(|l| crate::lyrics::normalize_lyric_whitespace(&l.text)).unwrap_or_default()
-                    } else {
-                        String::new()
-                    };
-                    let cur_s = lyrics
-                        .lines
-                        .get(idx)
-                        .map(|l| crate::lyrics::normalize_lyric_whitespace(&l.text))
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| self.current_music_lyric_text().0);
-                    let next_s = lyrics
-                        .lines
-                        .get(idx + 1)
-                        .map(|l| crate::lyrics::normalize_lyric_whitespace(&l.text))
-                        .unwrap_or_default();
-                    let cur_t1 = crate::app::App::next_distinct_lyric_time(&lyrics.lines, idx, 3.5, np.duration as f32);
-                    let p_word = if !lyrics.synced {
-                        0.85
-                    } else if line_found.is_none() {
-                        0.0
-                    } else {
-                        lyrics.lines.get(idx).map_or(1.0, |l| l.word_progress(cur_t1, k_pos))
-                    };
-                    (prev_s, cur_s, next_s, p_word)
-                } else {
-                    (String::new(), self.current_music_lyric_text().0, String::new(), 1.0)
-                }
-            } else {
-                (String::new(), self.current_music_lyric_text().0, String::new(), 1.0)
-            }
-        };
-
-        // 辅助：居中/左对齐逐字点亮 + 专辑氛围透光 + 超宽跟随进度平滑横向滚动（含软淡出，绝不 `...` 截断）
-        let draw_karaoke_lyric_center = |card: &Card, lx: f32, ly: f32, max_w: f32, text: &str, fsz: f32, prog: f32, tint_col: Color32| {
-            let norm = crate::lyrics::normalize_lyric_whitespace(text);
-            let text = norm.as_str();
-            let phase = if cfg!(test) { 0.0 } else { card.ui.ctx().input(|i| i.time) as f32 * 2.4 };
-            let ly = ly + if cfg!(test) { 0.0 } else { phase.sin() * 0.8 };
-            let raw_tw = card.text_w(text, fsz, W::Bold);
-            let box_x = lx - max_w * 0.5;
-            let viewport = card.clipped(box_x, ly - fsz - 4.0, max_w, fsz + 10.0);
-            let draw_x = if !cfg!(test) && raw_tw > max_w + 0.5 {
-                let target_sx = crate::auralsle_music::lyric_scroll_offset(raw_tw, max_w, prog);
-                let sx = card.ui.ctx().animate_value_with_time(egui::Id::new("gl-karaoke-scroll-c"), target_sx, 0.12);
-                box_x - sx
-            } else {
-                lx - raw_tw * 0.5
-            };
-            viewport.karaoke_text_smooth_fade(
-                draw_x,
-                ly,
-                text,
-                fsz,
-                W::Bold,
-                H::Left,
-                prog.clamp(0.0, 1.0),
-                mix(tint_col, theme::WHITE, 0.55),
-                Color32::from_white_alpha(115),
-                Some(tint_col),
-                false,
-                (raw_tw > max_w + 0.5).then_some((box_x, box_x + max_w, 12.0)),
-            );
-        };
-
-        let draw_karaoke_lyric_left = |card: &Card, start_x: f32, ly: f32, max_w: f32, text: &str, fsz: f32, prog: f32, tint_col: Color32| {
-            let norm = crate::lyrics::normalize_lyric_whitespace(text);
-            let text = norm.as_str();
-            let phase = if cfg!(test) { 0.0 } else { card.ui.ctx().input(|i| i.time) as f32 * 2.4 };
-            let ly = ly + if cfg!(test) { 0.0 } else { phase.sin() * 0.8 };
-            let raw_tw = card.text_w(text, fsz, W::Bold);
-            let viewport = card.clipped(start_x, ly - fsz - 4.0, max_w, fsz + 10.0);
-            let draw_x = if !cfg!(test) && raw_tw > max_w + 0.5 {
-                let target_sx = crate::auralsle_music::lyric_scroll_offset(raw_tw, max_w, prog);
-                let sx = card.ui.ctx().animate_value_with_time(egui::Id::new("gl-karaoke-scroll-l"), target_sx, 0.12);
-                start_x - sx
-            } else {
-                start_x
-            };
-            viewport.karaoke_text_smooth_fade(
-                draw_x,
-                ly,
-                text,
-                fsz,
-                W::Bold,
-                H::Left,
-                prog.clamp(0.0, 1.0),
-                mix(tint_col, theme::WHITE, 0.55),
-                Color32::from_white_alpha(115),
-                Some(tint_col),
-                false,
-                (raw_tw > max_w + 0.5).then_some((start_x, start_x + max_w, 12.0)),
-            );
-        };
-
-        let draw_long_progress = |by: f32, hit_id: &str, out_cmds: &mut Vec<Cmd>| {
-            let bx = pad_l + 36.0;
-            let bw = (inner_w - 72.0).max(160.0);
-            let bar = c.hit_drag(bx - 4.0, by - 7.0, bw + 8.0, 14.0, hit_id);
-            let seek_pos = if has && np.duration > 0.0 && (bar.is_pointer_button_down_on() || bar.clicked() || bar.drag_stopped()) {
-                bar.interact_pointer_pos()
-                    .or_else(|| ctx.input(|i| i.pointer.interact_pos()))
-                    .map(|p| ((c.to_local(p).x - bx) / bw).clamp(0.0, 1.0) as f64 * np.duration)
-            } else {
-                None
-            };
-            let pos = seek_pos.unwrap_or(np.position);
-            let frac = if np.duration > 0.0 { (pos / np.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
-            c.text(pad_l, by + 3.4, &mmss(pos), 8.8, W::Semibold, Color32::from_gray(205), H::Left);
-            let rem = if has && np.duration <= 0.0 { "--:--".into() } else { format!("-{}", mmss((np.duration - pos).max(0.0))) };
-            c.text(pad_r, by + 3.4, &rem, 8.8, W::Semibold, Color32::from_gray(205), H::Right);
-            paint_themed_music_progress_bar(c, bx, by, bw, frac, accent_a, np.playing, self.t);
-            if (bar.clicked() || bar.drag_stopped()) && seek_pos.is_some() {
-                out_cmds.push(Cmd::Media(Transport::Seek(seek_pos.unwrap())));
-            }
-        };
-
-        let draw_long_dock = |y_ctrl: f32, tag: &str, out_cmds: &mut Vec<Cmd>| {
-            let mid_x = 209.5_f32;
-            let ic = if has { theme::WHITE } else { Color32::from_gray(110) };
-            c.fill(mid_x - 74.0, y_ctrl - 14.0, 148.0, 28.0, 14.0, Color32::from_rgba_unmultiplied(18, 20, 28, 210));
-            c.stroke(mid_x - 74.0, y_ctrl - 14.0, 148.0, 28.0, 14.0, 0.85, Color32::from_white_alpha(26));
-            let prev_gl = c.hit(mid_x - 64.0, y_ctrl - 13.0, 32.0, 26.0, (tag, "prev"));
-            let (ph, pp) = c.hover_t(&prev_gl);
-            if ph > 0.01 {
-                crate::auralsle_music::paint_music_trigger_circle(&c.faded(ph), mid_x - 48.0, y_ctrl, 11.0, accent_a, ph, false);
-            }
-            if prev_gl.clicked() && has {
-                out_cmds.push(Cmd::Media(Transport::Prev));
-            }
-            paint::skip(&c.scaled(mid_x - 48.0, y_ctrl, 1.0 - 0.08 * pp), mid_x - 48.0, y_ctrl, -1.0, ic);
-
-            let play_r = c.hit(mid_x - 24.0, y_ctrl - 14.0, 48.0, 28.0, (tag, "play"));
-            let (p_hov, p_press) = c.hover_t(&play_r);
-            paint_music_play_button(c, mid_x, y_ctrl, 46.0, 22.0, p_hov, p_press, playing_t, play_col_a, 12.0);
-            if play_r.clicked() && has {
-                out_cmds.push(Cmd::Media(Transport::Toggle));
-            }
-
-            let next_gl = c.hit(mid_x + 32.0, y_ctrl - 13.0, 32.0, 26.0, (tag, "next"));
-            let (nh, np_p) = c.hover_t(&next_gl);
-            if nh > 0.01 {
-                crate::auralsle_music::paint_music_trigger_circle(&c.faded(nh), mid_x + 48.0, y_ctrl, 11.0, accent_a, nh, false);
-            }
-            if next_gl.clicked() && has {
-                out_cmds.push(Cmd::Media(Transport::Next));
-            }
-            paint::skip(&c.scaled(mid_x + 48.0, y_ctrl, 1.0 - 0.08 * np_p), mid_x + 48.0, y_ctrl, 1.0, ic);
-        };
-
-        if form == 0 {
-            // ── 形态 0：Glance 紧凑歌词横条（恢复自适应紧凑高度 142px，不拉长）──
-            c.fill(pad_l, 18.0, inner_w, 74.0, 13.0, Color32::from_white_alpha(12));
-            c.stroke(pad_l, 18.0, inner_w, 74.0, 13.0, 0.85, Color32::from_white_alpha(22));
-            let art_x = pad_l + 8.0;
-            let art_y = 24.0_f32;
-            let art_s = 48.0_f32;
-            if let Some((image, texture)) = &self.music_artwork {
-                let [w, h] = image.size;
-                let (uw, vh) = if w > h { (h as f32 / w as f32, 1.0) } else { (1.0, w as f32 / h as f32) };
-                let uv = Rect::from_center_size(Pos2::new(0.5, 0.5), egui::vec2(uw, vh));
-                c.painter.add(
-                    egui::epaint::RectShape::filled(c.rect(art_x, art_y, art_s, art_s), 10.5 * c.s, Color32::WHITE)
-                        .with_texture(texture.id(), uv),
-                );
-            } else {
-                let cc = c.clipped(art_x, art_y, art_s, art_s);
-                cc.vgrad(art_x, art_y, art_s, art_s, 10.5, accent_a, accent_b);
-                paint::note(&cc, art_x + art_s * 0.5, art_y + art_s * 0.5, 19.0, Color32::WHITE);
-            }
-            if has && !cfg!(test) && c.hit(art_x, art_y, art_s, art_s, "glance-m0-art-open").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("点击跳转到音乐软件").clicked() {
-                crate::auralsle_music::focus_player_source(&np.source);
-            }
-
-            let info_x = art_x + art_s + 10.0;
-            let ctrl_w = 82.0_f32;
-            let info_w = (pad_r - 10.0 - info_x - ctrl_w).max(90.0);
-            let title_str = if has { np.title.as_str() } else { "Glance 音乐横条" };
-            let artist_str = if has {
-                if np.artist.is_empty() { "正在播放" } else { np.artist.as_str() }
-            } else {
-                "随歌词逐字点亮与实时进度自适应"
-            };
-            c.text(info_x, 37.0, &c.fit(title_str, 12.0, W::Bold, info_w), 12.0, W::Bold, theme::WHITE, H::Left);
-            c.text(info_x, 50.0, &c.fit(artist_str, 8.8, W::Semibold, info_w), 8.8, W::Semibold, mix(accent_a, Color32::WHITE, 0.4), H::Left);
-            draw_karaoke_lyric_left(c, info_x, 66.5, info_w + ctrl_w - 6.0, &cur_line, 9.6, word_prog, accent_a);
-
-            let cy_ctrl = 41.0_f32;
-            let cx_ctrl = pad_r - 45.0;
-            let ic = if has { theme::WHITE } else { Color32::from_gray(115) };
-            c.fill(cx_ctrl - 37.0, cy_ctrl - 11.5, 76.0, 23.0, 11.5, Color32::from_rgba_unmultiplied(18, 20, 28, 210));
-            c.stroke(cx_ctrl - 37.0, cy_ctrl - 11.5, 76.0, 23.0, 11.5, 0.8, Color32::from_white_alpha(24));
-            let prev_gl0 = c.hit(cx_ctrl - 35.0, cy_ctrl - 11.0, 22.0, 22.0, "gl-m0-prev");
-            let (p0h, p0p) = c.hover_t(&prev_gl0);
-            if p0h > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(p0h), cx_ctrl - 24.0, cy_ctrl, 9.5, accent_a, p0h, false); }
-            if prev_gl0.clicked() && has {
-                cmds.push(Cmd::Media(Transport::Prev));
-            }
-            paint::skip(&c.scaled(cx_ctrl - 24.0, cy_ctrl, 1.0 - 0.08 * p0p), cx_ctrl - 24.0, cy_ctrl, -0.82, ic);
-            let play_r = c.hit(cx_ctrl - 12.0, cy_ctrl - 11.0, 26.0, 22.0, "gl-m0-play");
-            let (p_hov, p_press) = c.hover_t(&play_r);
-            paint_music_play_button(c, cx_ctrl + 1.0, cy_ctrl, 24.0, 19.0, p_hov, p_press, playing_t, play_col_a, 10.2);
-            if play_r.clicked() && has {
-                cmds.push(Cmd::Media(Transport::Toggle));
-            }
-            let next_gl0 = c.hit(cx_ctrl + 15.0, cy_ctrl - 11.0, 22.0, 22.0, "gl-m0-next");
-            let (n0h, n0p) = c.hover_t(&next_gl0);
-            if n0h > 0.01 { crate::auralsle_music::paint_music_trigger_circle(&c.faded(n0h), cx_ctrl + 26.0, cy_ctrl, 9.5, accent_a, n0h, false); }
-            if next_gl0.clicked() && has {
-                cmds.push(Cmd::Media(Transport::Next));
-            }
-            paint::skip(&c.scaled(cx_ctrl + 26.0, cy_ctrl, 1.0 - 0.08 * n0p), cx_ctrl + 26.0, cy_ctrl, 0.82, ic);
-
-            let bx = pad_l + 8.0;
-            let bw = (inner_w - 16.0).max(120.0);
-            let by = 82.0_f32;
-            let bar = c.hit_drag(bx, by - 6.0, bw, 12.0, "gl-m0-seek");
-            let seek_pos = if has && np.duration > 0.0 && (bar.is_pointer_button_down_on() || bar.clicked() || bar.drag_stopped()) {
-                bar.interact_pointer_pos()
-                    .or_else(|| ctx.input(|i| i.pointer.interact_pos()))
-                    .map(|p| ((c.to_local(p).x - bx) / bw).clamp(0.0, 1.0) as f64 * np.duration)
-            } else {
-                None
-            };
-            let pos = seek_pos.unwrap_or(np.position);
-            let frac = if np.duration > 0.0 { (pos / np.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
-            c.fill(bx, by - 1.8, bw, 3.6, 1.8, Color32::from_white_alpha(24));
-            if frac > 0.0 {
-                let pw = (bw * frac).max(3.6);
-                c.hgrad(bx, by - 1.8, pw, 3.6, 1.8, accent_a, accent_b);
-                c.circle(bx + pw, by, 3.4, Color32::WHITE);
-            }
-            if (bar.clicked() || bar.drag_stopped()) && seek_pos.is_some() {
-                cmds.push(Cmd::Media(Transport::Seek(seek_pos.unwrap())));
-            }
-        } else if form == 1 {
-            // ── 形态 1：Glance 三行歌词卡片（恢复 188px 紧凑比例）──
-            let art_x = pad_l;
-            let art_y = 20.0_f32;
-            let art_s = 88.0_f32;
-            if let Some((image, texture)) = &self.music_artwork {
-                let [w, h] = image.size;
-                let (uw, vh) = if w > h { (h as f32 / w as f32, 1.0) } else { (1.0, w as f32 / h as f32) };
-                let uv = Rect::from_center_size(Pos2::new(0.5, 0.5), egui::vec2(uw, vh));
-                c.painter.add(
-                    egui::epaint::RectShape::filled(c.rect(art_x, art_y, art_s, art_s), 13.5 * c.s, Color32::WHITE)
-                        .with_texture(texture.id(), uv),
-                );
-            } else {
-                let cc = c.clipped(art_x, art_y, art_s, art_s);
-                cc.vgrad(art_x, art_y, art_s, art_s, 13.5, accent_a, accent_b);
-                paint::note(&cc, art_x + art_s * 0.5, art_y + art_s * 0.5, 28.0, Color32::WHITE);
-            }
-            c.stroke(art_x, art_y, art_s, art_s, 13.5, 0.8, Color32::from_white_alpha(26));
-            if has && !cfg!(test) && c.hit(art_x, art_y, art_s, art_s, "glance-m1-art-open").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("点击跳转到音乐软件").clicked() {
-                crate::auralsle_music::focus_player_source(&np.source);
-            }
-
-            let rx = art_x + art_s + 10.0;
-            let rw = (pad_r - rx).max(160.0);
-            let rcx = rx + rw * 0.5;
-            let title_str = if has {
-                if np.artist.is_empty() { np.title.clone() } else { format!("{} — {}", np.title, np.artist) }
-            } else {
-                "Glance 三行歌词卡片 · 自适应岛体".to_owned()
-            };
-            c.fill(rx, 20.0, rw, 18.0, 6.0, Color32::from_white_alpha(10));
-            c.circle(rx + 8.5, 29.0, 2.4, accent_a);
-            c.text(
-                rx + 15.0,
-                33.2,
-                &c.fit(&title_str, 10.5, W::Bold, rw - 22.0),
-                10.5,
-                W::Bold,
-                mix(accent_a, Color32::WHITE, 0.55),
-                H::Left,
-            );
-
-            c.fill(rx, 42.0, rw, 66.0, 10.0, Color32::from_white_alpha(12));
-            c.stroke(rx, 42.0, rw, 66.0, 10.0, 0.85, Color32::from_white_alpha(22));
-            let trans_line = self.current_music_lyric_translation();
-            let prev_disp = if prev_line.is_empty() { "· · ·" } else { prev_line.as_str() };
-            let next_disp = trans_line.as_deref().unwrap_or(if next_line.is_empty() { "· · ·" } else { next_line.as_str() });
-            c.text(rcx, 57.5, &c.fit(prev_disp, 9.0, W::Regular, rw - 16.0), 9.0, W::Regular, Color32::from_white_alpha(105), H::Center);
-            draw_karaoke_lyric_center(c, rcx, 78.0, rw - 16.0, &cur_line, 11.2, word_prog, accent_a);
-            c.text(rcx, 98.0, &c.fit(next_disp, 9.0, W::Regular, rw - 16.0), 9.0, W::Regular, mix(accent_b, Color32::from_white_alpha(165), 0.5), H::Center);
-
-            draw_long_progress(121.0, "gl-m1-seek", cmds);
-            draw_long_dock(144.0, "gl-m1", cmds);
-        } else {
-            // ── 形态 2：Glance 黑胶频谱舞台（恢复 196px 紧凑比例）──
-            let outer_r = 42.0_f32;
-            let art_r = 31.0_f32;
-            let vcx = pad_l + outer_r;
-            let vcy = 66.0_f32;
-            c.circle(vcx, vcy, outer_r, Color32::from_rgb(14, 15, 20));
-            c.ring(vcx, vcy, outer_r - 2.2, 0.85, Color32::from_white_alpha(26));
-            c.ring(vcx, vcy, outer_r - 6.0, 0.65, paint::alpha(accent_a, 0.35));
-            self.draw_circular_album_art(c, vcx, vcy, art_r, cfg.music_round_art_rotate, accent_a, accent_b);
-            c.circle(vcx, vcy, 5.4, Color32::from_rgb(18, 19, 24));
-            c.circle(vcx, vcy, 2.1, Color32::from_white_alpha(190));
-
-            let rx = pad_l + outer_r * 2.0 + 10.0;
-            let rw = (pad_r - rx).max(180.0);
-            let title_str = if has { np.title.as_str() } else { "Glance 黑胶频谱音乐舞台" };
-            let artist_str = if has {
-                if np.artist.is_empty() { "未知艺术家" } else { np.artist.as_str() }
-            } else {
-                "转动唱片 + 逐字滚动歌词 + 22 柱旋律频谱"
-            };
-            c.text(rx, 35.0, &c.fit(title_str, 13.0, W::Bold, rw), 13.0, W::Bold, theme::WHITE, H::Left);
-            c.text(rx, 49.0, &c.fit(artist_str, 9.2, W::Semibold, rw), 9.2, W::Semibold, mix(accent_a, Color32::WHITE, 0.40), H::Left);
-
-            let trans_line = self.current_music_lyric_translation();
-            draw_karaoke_lyric_left(c, rx, 67.5, rw, &cur_line, 11.4, word_prog, accent_a);
-            let next_disp = trans_line.as_deref().unwrap_or(if next_line.is_empty() { prev_line.as_str() } else { next_line.as_str() });
-            if !next_disp.is_empty() {
-                c.text(rx, 82.0, &c.fit(next_disp, 8.8, W::Regular, rw), 8.8, W::Regular, mix(accent_b, Color32::from_white_alpha(155), 0.55), H::Left);
-            }
-
-            let eq_bars = 22usize;
-            let eq_step = rw / eq_bars as f32;
-            let eq_bot = 108.0_f32;
-            for bi in 0..eq_bars {
-                let target_a = self.melody_spectrum_amp(bi, eq_bars);
-                let amp = ctx.animate_value_with_time(egui::Id::new(("glance-st-bar", bi)), target_a, 0.08);
-                let bh = (20.0 * amp).clamp(3.0, 20.0);
-                let bx = rx + bi as f32 * eq_step;
-                c.fill(bx, eq_bot - bh, (eq_step - 2.2).clamp(3.2, 5.2), bh, 1.8, mix(accent_a, accent_b, bi as f32 / (eq_bars - 1) as f32));
-            }
-
-            draw_long_progress(125.0, "gl-m2-seek", cmds);
-            draw_long_dock(149.0, "gl-m2", cmds);
-        }
-    }
-
-    /// 绘制支持平滑旋转的圆形专辑封面（仅作用于圆形专辑图：黑胶唱机与 Glance 舞台，需求 12）。
-    pub(crate) fn draw_circular_album_art(
-        &self,
-        c: &Card,
-        cx: f32,
-        cy: f32,
-        r: f32,
-        rotate_enabled: bool,
-        accent_a: Color32,
-        accent_b: Color32,
-    ) {
-        let angle = if rotate_enabled && self.media.playing {
-            (self.t as f32 * 0.65).rem_euclid(std::f32::consts::TAU)
-        } else {
-            0.0
-        };
-        if rotate_enabled && self.media.playing {
-            c.ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
-        }
-        if !self.media.title.trim().is_empty() && !cfg!(test)
-            && c.hit(cx - r, cy - r, r * 2.0, r * 2.0, "glance-m2-art-open")
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("点击跳转到音乐软件")
-                .clicked()
-        {
-            crate::auralsle_music::focus_player_source(&self.media.source);
-        }
-        if let Some((image, texture)) = &self.music_artwork {
-            let [w, h] = image.size;
-            let (uw, vh) = if w > h { (h as f32 / w as f32, 1.0) } else { (1.0, w as f32 / h as f32) };
-            let segs = 36usize;
-            let mut mesh = egui::Mesh::with_texture(texture.id());
-            let center_p = c.pos(cx, cy);
-            mesh.vertices.push(egui::epaint::Vertex {
-                pos: center_p,
-                uv: Pos2::new(0.5, 0.5),
-                color: Color32::WHITE,
-            });
-            for i in 0..=segs {
-                let theta = (i as f32 / segs as f32) * std::f32::consts::TAU;
-                let px = cx + r * theta.cos();
-                let py = cy + r * theta.sin();
-                let uv_theta = theta - angle;
-                let u = 0.5 + 0.5 * uw * uv_theta.cos();
-                let v = 0.5 + 0.5 * vh * uv_theta.sin();
-                mesh.vertices.push(egui::epaint::Vertex {
-                    pos: c.pos(px, py),
-                    uv: Pos2::new(u, v),
-                    color: Color32::WHITE,
-                });
-                if i > 0 {
-                    mesh.add_triangle(0, i as u32, (i + 1) as u32);
-                }
-            }
-            c.painter.add(egui::Shape::mesh(mesh));
-        } else {
-            c.circle(cx, cy, r, mix(accent_a, accent_b, 0.42));
-            paint::note(c, cx, cy, r * 0.72, Color32::WHITE);
-        }
-    }
-
-    /// 计算 Glance 音乐控件当前形态对应的岛体宽高 `(width, height)`（按形态自适应长度）。
-    pub(crate) fn glance_music_target_dims(&self) -> (f32, f32) {
-        let cfg = crate::auralsle_ai_status::config::get();
-        let form = cfg.glance_music_form % 3;
-        match form {
-            0 => (419.0, 142.0),
-            1 => (419.0, 188.0),
-            _ => (419.0, 196.0),
-        }
-    }
-
-    fn paint_music_ai_status_pill(&mut self, c: &Card) {
-        if cfg!(test) || !crate::auralsle_ai_status::config::get().music_show_ai_status {
-            return;
-        }
-        let Some(shown) = crate::auralsle_ai_status::shown() else {
-            return;
-        };
-        let phase_col = match shown.agent.phase {
-            crate::auralsle_ai_status::state::Phase::Waiting => Color32::from_rgb(251, 191, 36),
-            crate::auralsle_ai_status::state::Phase::Error => Color32::from_rgb(248, 113, 113),
-            crate::auralsle_ai_status::state::Phase::Done => Color32::from_rgb(52, 211, 153),
-            _ => Color32::from_rgb(56, 189, 248),
-        };
-        let phase_txt = match shown.agent.phase {
-            crate::auralsle_ai_status::state::Phase::Waiting => "等待确认",
-            crate::auralsle_ai_status::state::Phase::Error => "异常",
-            crate::auralsle_ai_status::state::Phase::Done => "已完成",
-            _ => "运行中",
-        };
-        let label = format!("{} · {}", shown.agent.name, phase_txt);
-        let txt = c.fit(&label, 8.6, W::Semibold, 118.0);
-        let tw = c.text_w(&txt, 8.6, W::Semibold);
-        let pw = tw + 22.0;
-        let px = if self.auralsle_music_island_active() { crate::app::PW - pw - 16.0 } else { 366.0 - pw };
-        let py = if self.auralsle_music_island_active() { 14.0 } else { 4.0 };
-        let hit = c.hit(px, py, pw, 18.0, "music-ai-status-pill").on_hover_cursor(egui::CursorIcon::PointingHand);
-        let from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
-        c.fill(px, py, pw, 18.0, 9.0, Color32::from_rgba_unmultiplied(18, 22, 30, 188));
-        c.stroke(px, py, pw, 18.0, 9.0, 0.8, paint::alpha(phase_col, 0.65));
-        c.circle(px + 9.0, py + 9.0, 2.8, phase_col);
-        c.text(px + 15.0, py + 12.2, &txt, 8.6, W::Semibold, theme::WHITE, H::Left);
-        crate::skin_paint::tone_since(c.ui.ctx(), c.painter.layer_id(), from, |col, _| col);
-        if hit.clicked() {
-            let target = if crate::auralsle_ai_status::config::get().ai_island_scheme == 2 { 6 } else { 8 };
-            self.show_page(target);
-        }
-    }
 
     pub(crate) fn page_music(&mut self, c: &Card, _env: &Env, cmds: &mut Vec<Cmd>) {
         if !cfg!(test) {
-            match crate::auralsle_ai_status::config::get().music_ui_style {
-                5 => {
-                    self.page_music_glance(c, _env, cmds);
-                    return;
-                }
-                1 | 2 | 3 | 4 | 6 => {
-                    self.page_music_auralsle(c, _env, cmds);
-                    return;
-                }
-                _ => {}
-            }
+            self.page_music_auralsle(c, _env, cmds);
+            return;
         }
         let np=self.media.clone();
         let has=!np.title.is_empty();
         let with_lyrics=has && self.show_lyrics;
         let ctx=c.ui.ctx().clone();
         let playing_t=ctx.animate_bool_with_time(egui::Id::new("np-playing"),np.playing,0.22);
-        let classic_tint_on = !cfg!(test)
-            && (crate::auralsle_ai_status::config::get().classic_music_cover_tint
-                || matches!(crate::auralsle_ai_status::config::get().auralsle_color_source.as_str(), "Custom" | "System"));
-        let (classic_acc_a, classic_acc_b) = if has {
+        let (classic_acc_a, _) = if has {
             self.extract_artwork_colors()
         } else {
             (theme::WHITE, theme::WHITE)
         };
-        if classic_tint_on
-            && has
-            && self.settings.skin != crate::model::Skin::LiquidGlass
-        {
-            // [需求 13]：经典分栏启用专辑封面取色双径向柔光背板与封面光晕
-            c.glow(68.0, 52.0, 68.0, paint::alpha(classic_acc_a, 0.22 + 0.12 * playing_t));
-            c.glow(295.0, 62.0, 84.0, paint::alpha(classic_acc_b, 0.16 + 0.10 * playing_t));
-        }
         let art_x = 44.0;
         let art_size = if with_lyrics { 44.0 } else { 62.0 };
         let art_y = if with_lyrics { 23.0 } else { 13.0 };
@@ -2013,23 +884,38 @@ impl App {
             } else {
                 (theme::WHITE, theme::GRAY)
             };
-            let ambient_tint = mix(ca, theme::WHITE, 0.48);
+            #[cfg(feature="sdk-js")]
+            let (active_ink, inactive_ink) = self.plugins.appearance_lyrics();
+            #[cfg(not(feature="sdk-js"))]
+            let (active_ink, inactive_ink) = (None::<Color32>, None::<Color32>);
             for (index,line) in lyrics.lines.iter().enumerate().skip(first).take(6) {
                 let distance=index as f32-position;
                 if distance.abs()>2.2 {continue;}
                 let active=current==Some(index);
                 let ink=if active {
-                    if !cfg!(test) && crate::auralsle_ai_status::config::get().classic_music_cover_tint {
-                        ambient_tint
-                    } else {
-                        theme::WHITE
-                    }
+                    active_ink.unwrap_or(theme::WHITE)
                 } else {
-                    theme::GRAY
+                    inactive_ink.unwrap_or(theme::GRAY)
                 };
                 let row=col.faded((1.0-distance.abs()*0.35).clamp(0.0,1.0));
                 let font=row.font(if active {12.0}else{10.0},if active {W::Semibold}else{W::Regular});
                 let norm_line = crate::lyrics::normalize_lyric_whitespace(&line.text);
+                #[cfg(feature="sdk-js")]
+                if let Some(surface)=self.plugins.lyrics_surface(false).filter(|_|active && self.settings.expanded_lyric_style && norm_line.len()<=crate::lyrics_style::STYLED_TEXT_LIMIT) {
+                    let width=col_w*c.s;
+                    let (mut job,map)=crate::lyrics_style::job(&norm_line,font.clone(),ink,width,
+                        |s|row.painter.layout_no_wrap(s.to_owned(),font.clone(),ink).size().x);
+                    job.wrap.max_rows=2;
+                    job.wrap.break_anywhere=true;
+                    let galley=row.painter.layout_job(job);
+                    let has_trans = active && line.translation.as_ref().is_some_and(|tr| !tr.trim().is_empty());
+                    let extra_y = if has_trans { -5.0 } else { 0.0 };
+                    let y=mid_y+distance*row_step+extra_y-galley.size().y/(2.0*c.s);
+                    crate::lyrics_style::draw(&row,row.pos(tx,y),galley,&map,line,
+                        lyric_pos,lyrics.line_end(index,self.media.duration as f32),surface,ink,
+                        self.media.playing,lyrics.synced);
+                    continue;
+                }
                 // 维语等从右往左的歌词：先按阅读顺序分行再逐行转换（#200）。
                 let text=crate::rtl_text::display_wrapped(&norm_line,col_w*c.s,|s|row.painter.layout_no_wrap(s.to_owned(),font.clone(),ink).size().x).into_owned();
                 let mut job=egui::text::LayoutJob::simple(text,font,ink,col_w*c.s);
@@ -2512,8 +1398,9 @@ impl App {
             }
         }
         if cfg!(test) {
-            c.text(344.0,23.0,"添加",size::SMALL,W::Regular,theme::GRAY,H::Right);
-            if c.hit(311.0,8.0,38.0,22.0,"shelf-add").on_hover_text("从电脑选择文件").clicked(){cmds.push(Cmd::AddFiles);}
+            let header = c.shifted(-self.right_header_shift(), 0.0);
+            header.text(344.0,23.0,"添加",size::SMALL,W::Regular,theme::GRAY,H::Right);
+            if header.hit(311.0,8.0,38.0,22.0,"shelf-add").on_hover_text("从电脑选择文件").clicked(){cmds.push(Cmd::AddFiles);}
         } else {
             c.fill(38.0, 10.0, 168.0, 19.0, 7.0, Color32::from_white_alpha(12));
             c.text(48.0, 23.2, &format!("已收纳 {} 个文件 · 支持拖入/拖出", n), 8.2, W::Semibold, Color32::from_gray(195), H::Left);
@@ -2996,24 +1883,81 @@ impl App {
         Rect::from_min_max(Pos2::new(left,54.0),Pos2::new(380.0,bot))
     }
     pub(crate) fn page_mail(&mut self, c: &Card, _env: &Env, cmds: &mut Vec<Cmd>) {
-        if !cfg!(test) {
-            if let Some((account, uid)) = self.mail.open_uid.clone() {
-                if let Some(item) = self
-                    .mail_rows()
-                    .iter()
-                    .find(|m| m.uid == uid && m.account.eq_ignore_ascii_case(&account))
-                    .cloned()
-                {
-                    self.mail_detail(c, &item, cmds);
+        if self.runtime_mail_island_active() {
+            if !cfg!(test) && self.t - self.notice_last_sync_at > 15.0 {
+                self.notice_last_sync_at = self.t;
+                cmds.push(Cmd::SyncWindowsNotifications);
+            }
+            let cur_w = crate::app::PW;
+            let left_x = (crate::app::PW - cur_w) * 0.5;
+            let right_x = (crate::app::PW + cur_w) * 0.5;
+            let cfg_p = crate::auralsle_ai_status::config::get();
+            let bottom_tabs = cfg_p.bottom_tabs_active();
+            let shortcuts = !bottom_tabs && self.page_shortcuts_enabled();
+            let hide_arrows = cfg_p.hide_nav_arrows || (shortcuts && self.settings.hide_page_arrows);
+            let side_pad = if hide_arrows { 14.0 } else { 36.0 };
+            let panel_left = left_x + side_pad;
+            let panel_right = right_x - side_pad;
+            let bottom_reserve = if bottom_tabs {
+                52.0
+            } else if shortcuts {
+                46.0
+            } else {
+                32.0
+            };
+            let body_bottom = (self.expanded_height() - bottom_reserve).max(165.0);
+
+            if self.notice_filter == 3 {
+                self.mail_manage_tick();
+                self.draw_notice_filter_bar(c, panel_left, panel_right, body_bottom, cmds);
+                let body_top = 38.0_f32;
+                if self.mail.accounts.is_empty() {
+                    self.draw_mail_empty_wide(c, panel_left, panel_right, body_top, body_bottom);
                     return;
                 }
-                self.mail.open_uid = None;
-            }
-            if let Some(detail) = self.open_msg_detail.clone() {
-                self.draw_msg_detail(c, &detail, cmds);
+                if let Some((account, uid)) = self.mail.open_uid.clone() {
+                    if let Some(item) = self
+                        .mail_rows()
+                        .iter()
+                        .find(|m| m.uid == uid && m.account.eq_ignore_ascii_case(&account))
+                        .cloned()
+                    {
+                        self.mail_detail_wide(c, &item, cmds, panel_left, panel_right, body_top, body_bottom);
+                        return;
+                    }
+                    self.mail.open_uid = None;
+                }
+                self.draw_brim_mail_center(c, cmds, panel_left, panel_right, body_top, body_bottom);
                 return;
             }
-            self.draw_fly_message_island(c, cmds);
+
+            let filtered: Vec<usize> = self
+                .notification_log
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| {
+                    let kind_ok = match self.notice_filter {
+                        1 => r.is_app_source(),
+                        2 => r.is_agent(),
+                        _ => true,
+                    };
+                    kind_ok && (!self.notice_unread_only || r.unread)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            let today = chrono::Local::now().date_naive();
+            let today_cnt = filtered
+                .iter()
+                .filter(|&&i| {
+                    let r = &self.notification_log.items[i];
+                    chrono::DateTime::from_timestamp(r.at, 0)
+                        .map(|dt| dt.with_timezone(&chrono::Local).date_naive() == today)
+                        .unwrap_or(false)
+                })
+                .count();
+            self.draw_notice_filter_bar(c, panel_left, panel_right, today_cnt as f32, cmds);
+            self.draw_brim_notification_center(c, cmds, panel_left, panel_right, body_bottom, &filtered);
             return;
         }
         if self.mail.accounts.is_empty() {
@@ -3225,6 +2169,1679 @@ impl App {
                 if hit.clicked()&&!acted{self.mail_open(&raw);}
             }
         });
+    }
+
+    fn draw_notice_filter_bar(
+        &mut self,
+        c: &Card,
+        panel_left: f32,
+        panel_right: f32,
+        today_cnt: f32,
+        cmds: &mut Vec<Cmd>,
+    ) {
+        let dark = !matches!(self.settings.skin, crate::model::Skin::GlassLight | crate::model::Skin::Cream);
+        let primary_ink = if dark { theme::WHITE } else { Color32::from_gray(24) };
+        let secondary_ink = if dark { theme::GRAY } else { Color32::from_gray(92) };
+        let tab_idle_ink = if dark {
+            Color32::from_rgba_unmultiplied(235, 239, 246, 224)
+        } else {
+            Color32::from_gray(42)
+        };
+        let active_pill_bg = crate::auralsle_ai_status::plugins::active_accent_color();
+
+        let tabs: [(&str, u8); 4] = [("全部", 0), ("应用", 1), ("Agent", 2), ("邮箱", 3)];
+        let pill_w = 37.0_f32;
+        let gap = 2.0_f32;
+        let strip_w = tabs.len() as f32 * pill_w + (tabs.len() - 1) as f32 * gap + 6.0;
+        let strip_x = panel_left;
+        let strip_y = 10.0_f32;
+        let strip_bg = if dark {
+            Color32::from_rgba_unmultiplied(12, 15, 22, 118)
+        } else {
+            Color32::from_black_alpha(16)
+        };
+        c.fill(strip_x, strip_y, strip_w, 22.0, 11.0, strip_bg);
+        for (i, (label, id)) in tabs.iter().enumerate() {
+            let tx = strip_x + 3.0 + i as f32 * (pill_w + gap);
+            let ty = strip_y + 2.0;
+            let active = self.notice_filter == *id;
+            let hit = c
+                .hit(tx, ty, pill_w, 18.0, ("notice-top-filter", *id))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (hv, _) = c.hover_t(&hit);
+            let keep_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            if active {
+                c.fill(tx, ty, pill_w, 18.0, 9.0, active_pill_bg);
+            } else if hv > 0.02 {
+                let fill = if dark {
+                    Color32::from_white_alpha((hv * 28.0) as u8)
+                } else {
+                    Color32::from_black_alpha((hv * 18.0) as u8)
+                };
+                c.fill(tx, ty, pill_w, 18.0, 9.0, fill);
+            }
+            let text_col = if active { Color32::WHITE } else { tab_idle_ink };
+            c.centered_text(
+                tx + pill_w * 0.5,
+                ty + 9.0,
+                label,
+                10.0,
+                if active { W::Bold } else { W::Semibold },
+                text_col,
+                H::Center,
+            );
+            let keep_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            self.panel_keep_ranges.push((keep_from, keep_to));
+            if hit.clicked() {
+                self.notice_filter = *id;
+                self.notice_selected_idx = Some(0);
+                self.notice_menu_open = false;
+            }
+        }
+
+        if self.notice_filter != 3 {
+            let menu_w = 22.0_f32;
+            let menu_x = panel_right - menu_w;
+            let menu_hit = c
+                .hit(menu_x, strip_y + 1.0, menu_w, 20.0, "nc-list-menu")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (mh, _) = c.hover_t(&menu_hit);
+            if mh > 0.02 || self.notice_menu_open {
+                c.fill(
+                    menu_x,
+                    strip_y + 1.0,
+                    menu_w,
+                    20.0,
+                    7.0,
+                    if dark {
+                        Color32::from_white_alpha((16.0 + mh * 18.0) as u8)
+                    } else {
+                        Color32::from_black_alpha((12.0 + mh * 14.0) as u8)
+                    },
+                );
+            }
+            c.centered_text(menu_x + menu_w * 0.5, strip_y + 11.0, "···", 11.5, W::Bold, secondary_ink, H::Center);
+            if menu_hit.clicked() {
+                self.notice_menu_open = !self.notice_menu_open;
+            }
+
+            let read_all_w = 22.0_f32;
+            let read_all_x = menu_x - read_all_w - 3.0;
+            let read_all_hit = c
+                .hit(read_all_x, strip_y + 1.0, read_all_w, 20.0, "nc-list-read-all")
+                .on_hover_text("全部标为已读")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (rh, _) = c.hover_t(&read_all_hit);
+            if rh > 0.02 {
+                c.fill(
+                    read_all_x,
+                    strip_y + 1.0,
+                    read_all_w,
+                    20.0,
+                    7.0,
+                    if dark {
+                        Color32::from_white_alpha((rh * 24.0) as u8)
+                    } else {
+                        Color32::from_black_alpha((rh * 18.0) as u8)
+                    },
+                );
+            }
+            c.centered_text(read_all_x + read_all_w * 0.5, strip_y + 11.0, "✓✓", 9.6, W::Semibold, secondary_ink, H::Center);
+            if read_all_hit.clicked() {
+                self.notification_log.mark_all_read();
+                self.say("已全部设为已读");
+            }
+
+            let unread_w = 34.0_f32;
+            let unread_x = read_all_x - unread_w - 4.0;
+            let unread_hit = c
+                .hit(unread_x, strip_y + 1.0, unread_w, 20.0, "nc-list-unread")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (uh, _) = c.hover_t(&unread_hit);
+            let keep_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            c.fill(
+                unread_x,
+                strip_y + 1.0,
+                unread_w,
+                20.0,
+                10.0,
+                if self.notice_unread_only {
+                    Color32::from_rgb(56, 152, 255)
+                } else if dark {
+                    Color32::from_white_alpha((16.0 + uh * 18.0) as u8)
+                } else {
+                    Color32::from_black_alpha((12.0 + uh * 14.0) as u8)
+                },
+            );
+            c.centered_text(
+                unread_x + unread_w * 0.5,
+                strip_y + 11.0,
+                "未读",
+                9.6,
+                if self.notice_unread_only { W::Bold } else { W::Semibold },
+                if self.notice_unread_only { Color32::WHITE } else { primary_ink },
+                H::Center,
+            );
+            let keep_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            if self.notice_unread_only {
+                self.panel_keep_ranges.push((keep_from, keep_to));
+            }
+            if unread_hit.clicked() {
+                self.notice_unread_only = !self.notice_unread_only;
+                self.notice_selected_idx = Some(0);
+            }
+
+            let reveal_all_id = egui::Id::new("notice-center-reveal-all");
+            let reveal_all_on = c.ui.ctx().data(|d| d.get_temp::<bool>(reveal_all_id)).unwrap_or(false);
+            let mut left_edge = unread_x;
+            if !self.settings.notification_preview {
+                let rev_w = 34.0_f32;
+                let rev_x = unread_x - rev_w - 4.0;
+                let rev_hit = c
+                    .hit(rev_x, strip_y + 1.0, rev_w, 20.0, "nc-list-reveal-all")
+                    .on_hover_text(if reveal_all_on { "重新隐藏消息正文" } else { "一键显示全部被隐藏的消息内容" })
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (rh, _) = c.hover_t(&rev_hit);
+                let r_keep_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+                c.fill(
+                    rev_x,
+                    strip_y + 1.0,
+                    rev_w,
+                    20.0,
+                    10.0,
+                    if reveal_all_on {
+                        Color32::from_rgb(52, 199, 89)
+                    } else if dark {
+                        Color32::from_white_alpha((16.0 + rh * 18.0) as u8)
+                    } else {
+                        Color32::from_black_alpha((12.0 + rh * 14.0) as u8)
+                    },
+                );
+                c.centered_text(
+                    rev_x + rev_w * 0.5,
+                    strip_y + 11.0,
+                    if reveal_all_on { "隐藏" } else { "显示" },
+                    9.6,
+                    if reveal_all_on { W::Bold } else { W::Semibold },
+                    if reveal_all_on { Color32::WHITE } else { primary_ink },
+                    H::Center,
+                );
+                let r_keep_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+                if reveal_all_on {
+                    self.panel_keep_ranges.push((r_keep_from, r_keep_to));
+                }
+                if rev_hit.clicked() {
+                    c.ui.ctx().data_mut(|d| d.insert_temp(reveal_all_id, !reveal_all_on));
+                }
+                left_edge = rev_x;
+            }
+
+            let count_avail = (left_edge - 6.0) - (strip_x + strip_w + 4.0);
+            if count_avail >= 24.0 {
+                let count_label = if count_avail >= 56.0 {
+                    format!("今天 {} 条", today_cnt as usize)
+                } else {
+                    format!("{}条", today_cnt as usize)
+                };
+                c.text(
+                    left_edge - 6.0,
+                    strip_y + 14.5,
+                    &c.fit(&count_label, 9.5, W::Regular, count_avail),
+                    9.5,
+                    W::Regular,
+                    secondary_ink,
+                    H::Right,
+                );
+            }
+        } else if !self.mail.accounts.is_empty() && self.mail.open_uid.is_none() {
+            use crate::mail_manage::{Action, Folder};
+            let folder = self.mail.manage.folder();
+            let trash = folder == Folder::Trash;
+
+            let refresh_x = panel_right - 22.0;
+            let ref_hit = c
+                .hit(refresh_x, strip_y + 1.0, 22.0, 20.0, "nc-mail-refresh")
+                .on_hover_text("刷新邮件")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (rfh, _) = c.hover_t(&ref_hit);
+            if rfh > 0.02 {
+                c.fill(
+                    refresh_x,
+                    strip_y + 1.0,
+                    24.0,
+                    20.0,
+                    7.0,
+                    if dark {
+                        Color32::from_white_alpha((rfh * 24.0) as u8)
+                    } else {
+                        Color32::from_black_alpha((rfh * 18.0) as u8)
+                    },
+                );
+            }
+            c.centered_text(refresh_x + 12.0, strip_y + 11.0, "↻", 12.0, W::Semibold, secondary_ink, H::Center);
+            if ref_hit.clicked() {
+                self.mail_manage_request(None, folder, Action::Load);
+            }
+
+            let trash_x = refresh_x - 25.0;
+            let trash_hit = c
+                .hit(trash_x, strip_y + 1.0, 24.0, 20.0, "nc-mail-trash")
+                .on_hover_text(if trash { "返回收件箱" } else { "打开回收站" })
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (trh, _) = c.hover_t(&trash_hit);
+            if trash || trh > 0.02 {
+                let keep_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+                c.fill(
+                    trash_x,
+                    strip_y + 1.0,
+                    24.0,
+                    20.0,
+                    7.0,
+                    if trash {
+                        Color32::from_rgba_unmultiplied(239, 68, 68, 54)
+                    } else if dark {
+                        Color32::from_white_alpha((trh * 24.0) as u8)
+                    } else {
+                        Color32::from_black_alpha((trh * 18.0) as u8)
+                    },
+                );
+                crate::mail_manage_ui::trash_icon(
+                    c,
+                    trash_x + 12.0,
+                    strip_y + 11.0,
+                    if trash { Color32::from_rgb(248, 113, 113) } else { secondary_ink },
+                );
+                let keep_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+                if trash {
+                    self.panel_keep_ranges.push((keep_from, keep_to));
+                }
+            } else {
+                crate::mail_manage_ui::trash_icon(c, trash_x + 12.0, strip_y + 11.0, secondary_ink);
+            }
+            if trash_hit.clicked() {
+                self.mail_toggle_trash();
+                return;
+            }
+
+            if !trash {
+                let all_ready = self.mail.manage.pending.is_empty()
+                    && self.mail.accounts.iter().any(|a| {
+                        a.enabled
+                            && self.mail.manage.data.contains_key(&(crate::mail::key(a), Folder::Inbox))
+                            && self.mail.manage.identities.get(&crate::mail::key(a)) == Some(a)
+                    });
+                let read_all_x = trash_x - 25.0;
+                let read_all_hit = c
+                    .hit(read_all_x, strip_y + 1.0, 24.0, 20.0, "nc-mail-read-all")
+                    .on_hover_text("全部标为已读")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (rah, _) = c.hover_t(&read_all_hit);
+                if rah > 0.02 && all_ready {
+                    c.fill(
+                        read_all_x,
+                        strip_y + 1.0,
+                        24.0,
+                        20.0,
+                        7.0,
+                        if dark {
+                            Color32::from_white_alpha((rah * 24.0) as u8)
+                        } else {
+                            Color32::from_black_alpha((rah * 18.0) as u8)
+                        },
+                    );
+                }
+                c.centered_text(
+                    read_all_x + 12.0,
+                    strip_y + 11.0,
+                    "✓✓",
+                    10.0,
+                    W::Semibold,
+                    if all_ready { secondary_ink } else { theme::DIM },
+                    H::Center,
+                );
+                if read_all_hit.clicked() && all_ready {
+                    self.mail_manage_request(None, Folder::Inbox, Action::ReadAll);
+                }
+
+                let unread_w = 46.0_f32;
+                let unread_cnt = self
+                    .mail
+                    .recent
+                    .iter()
+                    .filter(|m| self.mail_seen(m, Folder::Inbox) == Some(false))
+                    .count();
+                let unread_x = read_all_x - unread_w - 5.0;
+                let unread_hit = c
+                    .hit(unread_x, strip_y + 1.0, unread_w, 20.0, "nc-mail-unread")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (uh, _) = c.hover_t(&unread_hit);
+                let keep_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+                c.fill(
+                    unread_x,
+                    strip_y + 1.0,
+                    unread_w,
+                    20.0,
+                    10.0,
+                    if self.mail.manage.unread_only {
+                        Color32::from_rgb(56, 152, 255)
+                    } else if dark {
+                        Color32::from_white_alpha((16.0 + uh * 18.0) as u8)
+                    } else {
+                        Color32::from_black_alpha((12.0 + uh * 14.0) as u8)
+                    },
+                );
+                c.centered_text(
+                    unread_x + unread_w * 0.5,
+                    strip_y + 11.0,
+                    &format!("未读 {}", unread_cnt),
+                    9.8,
+                    if self.mail.manage.unread_only { W::Bold } else { W::Semibold },
+                    if self.mail.manage.unread_only { Color32::WHITE } else { primary_ink },
+                    H::Center,
+                );
+                let keep_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+                if self.mail.manage.unread_only {
+                    self.panel_keep_ranges.push((keep_from, keep_to));
+                }
+                if unread_hit.clicked() {
+                    self.mail.manage.unread_only = !self.mail.manage.unread_only;
+                }
+            } else {
+                let trash_label = format!(
+                    "{} {}",
+                    if self.settings.mail_sync_operations { "回收站" } else { "本机回收站" },
+                    self.mail.manage.trash.len()
+                );
+                c.text(trash_x - 8.0, strip_y + 14.5, &trash_label, 10.0, W::Semibold, secondary_ink, H::Right);
+            }
+        }
+        let _ = (cmds, today_cnt);
+    }
+
+    fn draw_brim_notification_center(
+        &mut self,
+        c: &Card,
+        cmds: &mut Vec<Cmd>,
+        panel_left: f32,
+        panel_right: f32,
+        body_bottom: f32,
+        filtered: &[usize],
+    ) {
+        let dark = !matches!(self.settings.skin, crate::model::Skin::GlassLight | crate::model::Skin::Cream);
+        let surface_rgb = if dark { [18, 20, 26] } else { [245, 247, 252] };
+        let primary_ink = if dark { theme::WHITE } else { Color32::from_gray(24) };
+        let secondary_ink = if dark { theme::GRAY } else { Color32::from_gray(96) };
+        let body_top = 38.0_f32;
+        let total_w = (panel_right - panel_left).max(280.0);
+
+        let ratio = self.notice_split_ratio.clamp(0.42, 0.56);
+        let split_x = panel_left + total_w * ratio;
+
+        let left_w = (split_x - 6.0 - panel_left).max(120.0);
+        let card_h = (body_bottom - body_top).max(120.0);
+        let left_rect = c.rect(panel_left, body_top, left_w, card_h);
+
+        let sel_vis = self
+            .notice_selected_idx
+            .unwrap_or(0)
+            .min(filtered.len().saturating_sub(1));
+        let focus_real = filtered.get(sel_vis).copied();
+
+        let card_keep_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+        let left_bg = if dark {
+            Color32::from_rgba_unmultiplied(16, 18, 24, 152)
+        } else {
+            Color32::from_rgba_unmultiplied(245, 247, 252, 224)
+        };
+        c.fill(panel_left, body_top, left_w, card_h, 14.0, left_bg);
+
+        if let Some(real_idx) = focus_real {
+            let rec_app_id = self.notification_log.items[real_idx].app_id.clone();
+            let rec_app_name = self.notification_log.items[real_idx].app_name.clone();
+            let rec_title = self.notification_log.items[real_idx].title.clone();
+            let rec_body = self.notification_log.items[real_idx].body.clone();
+            let rec_at = self.notification_log.items[real_idx].at;
+            let rec_is_agent = self.notification_log.items[real_idx].is_agent();
+            let rec_accent = self.notification_log.items[real_idx].accent_rgb;
+
+            let accent_rgb = rec_accent
+                .or_else(|| crate::icons::dominant_rgb_for(&rec_app_id, &rec_app_name))
+                .unwrap_or_else(|| {
+                    if rec_is_agent {
+                        let harness = rec_app_id.strip_prefix("agent:").unwrap_or("");
+                        let hc = crate::agent::ui::harness_color(harness);
+                        [hc.r(), hc.g(), hc.b()]
+                    } else {
+                        [148, 163, 184]
+                    }
+                });
+
+            crate::notice_glow::paint_notice_glow_rounded(
+                &c.painter,
+                left_rect,
+                14.0 * c.s,
+                accent_rgb,
+                surface_rgb,
+                dark,
+            );
+            // 无白边卡片设计（直接依靠背景渐变与色块区分层次）
+            let card_keep_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            self.panel_keep_ranges.push((card_keep_from, card_keep_to));
+
+            let status_label = if sel_vis == 0 { "最新" } else { "已选" };
+            let source_label = if rec_is_agent {
+                "Agent"
+            } else if rec_app_id.starts_with("oppo-mirror:") {
+                "OPPO 镜像"
+            } else {
+                "Windows"
+            };
+            let pad = 10.0_f32;
+            c.text(panel_left + pad, body_top + 15.0, status_label, 9.6, W::Semibold, secondary_ink, H::Left);
+            c.text(panel_left + left_w - pad, body_top + 15.0, source_label, 9.4, W::Regular, secondary_ink, H::Right);
+
+            let icon_x = panel_left + pad;
+            let icon_y = body_top + 24.0;
+            let icon_sz = 30.0_f32;
+            draw_notice_badge_icon(c, icon_x, icon_y, icon_sz, &rec_app_id, &rec_app_name, accent_rgb, dark);
+            let tx = icon_x + icon_sz + 7.0;
+            let tw = (panel_left + left_w - pad - tx).max(48.0);
+            let rel_str = format_notice_relative_time(rec_at, false);
+            let sub_meta = c.fit(&format!("{rec_app_name} · {rel_str}"), 9.6, W::Regular, tw);
+            c.text(tx, icon_y + 10.5, &sub_meta, 9.6, W::Regular, secondary_ink, H::Left);
+            let fit_title = c.fit(&rec_title, 12.2, W::Bold, tw);
+            c.text(tx, icon_y + 26.5, &fit_title, 12.2, W::Bold, primary_ink, H::Left);
+
+            let bar_cy = body_bottom - 18.0;
+            let btn_r = 11.0_f32;
+            let body_y = body_top + 64.0;
+            let max_body_bottom = (bar_cy - btn_r - 8.0).max(body_y + 18.0);
+            let inner_w = (left_w - pad * 2.0).max(56.0);
+
+            let reveal_id = egui::Id::new(("notice-center-reveal", real_idx, rec_at));
+            let reveal_all_on = c.ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("notice-center-reveal-all"))).unwrap_or(false);
+            let revealed = reveal_all_on || c.ui.ctx().data(|d| d.get_temp::<bool>(reveal_id)).unwrap_or(false);
+            if !self.settings.notification_preview && !revealed {
+                let pill_w = inner_w.min(140.0);
+                let hit = c
+                    .hit(panel_left + pad, body_y, pill_w, 22.0, reveal_id)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (hv, _) = c.hover_t(&hit);
+                c.fill(
+                    panel_left + pad,
+                    body_y,
+                    pill_w,
+                    22.0,
+                    7.0,
+                    if dark {
+                        Color32::from_white_alpha((16.0 + hv * 18.0) as u8)
+                    } else {
+                        Color32::from_black_alpha((12.0 + hv * 14.0) as u8)
+                    },
+                );
+                c.centered_text(
+                    panel_left + pad + 8.0,
+                    body_y + 11.0,
+                    &c.fit("正文已隐藏 · 点击查看", 9.8, W::Regular, pill_w - 14.0),
+                    9.8,
+                    W::Regular,
+                    secondary_ink,
+                    H::Left,
+                );
+                if hit.clicked() {
+                    c.ui.ctx().data_mut(|d| d.insert_temp(reveal_id, true));
+                }
+            } else {
+                let display_text = if rec_body.trim().is_empty() {
+                    rec_title.as_str()
+                } else {
+                    rec_body.as_str()
+                };
+                let body_col = if dark { Color32::from_gray(224) } else { Color32::from_gray(44) };
+                let max_lines = (((max_body_bottom - body_y) / 15.0).floor() as usize).clamp(1, 5);
+                let lines = c.wrap(display_text, 10.4, W::Regular, inner_w, max_lines);
+                for (li, line) in lines.iter().enumerate() {
+                    c.text(
+                        panel_left + pad,
+                        body_y + 11.0 + li as f32 * 15.0,
+                        line,
+                        10.4,
+                        W::Regular,
+                        body_col,
+                        H::Left,
+                    );
+                }
+            }
+
+            let btns_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            let btn_bg = if dark {
+                Color32::from_rgba_unmultiplied(16, 20, 30, 160)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 212)
+            };
+            let btn_hv_bg = if dark {
+                Color32::from_rgba_unmultiplied(30, 38, 54, 212)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 245)
+            };
+            let btn_ring = if dark {
+                Color32::from_white_alpha(64)
+            } else {
+                Color32::from_black_alpha(32)
+            };
+            let btn_icon_ink = if dark { Color32::WHITE } else { Color32::from_gray(22) };
+
+            let open_r = 12.0_f32;
+            let open_cx = panel_left + left_w - pad - open_r;
+            let del_cx = panel_left + pad + btn_r;
+            let btn_step = ((open_cx - open_r - btn_r - 6.0 - del_cx) / 2.0).clamp(24.0, 29.0);
+            let del_hit = c
+                .hit(del_cx - btn_r, bar_cy - btn_r, btn_r * 2.0, btn_r * 2.0, "nc-btn-del")
+                .on_hover_text("删除此条通知")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (dh, _) = c.hover_t(&del_hit);
+            c.circle(del_cx, bar_cy, btn_r, paint::mix(btn_bg, btn_hv_bg, dh));
+            c.ring(del_cx, bar_cy, btn_r, 0.85, btn_ring);
+            paint::trash_can(c, del_cx, bar_cy, 9.5, btn_icon_ink);
+            if del_hit.clicked() && real_idx < self.notification_log.items.len() {
+                self.notification_log.items.remove(real_idx);
+                self.notification_log.save();
+                self.notice_selected_idx = Some(0);
+            }
+
+            let cal_cx = del_cx + btn_step;
+            let cal_hit = c
+                .hit(cal_cx - btn_r, bar_cy - btn_r, btn_r * 2.0, btn_r * 2.0, "nc-btn-cal")
+                .on_hover_text("添加到日程")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (ch, _) = c.hover_t(&cal_hit);
+            c.circle(cal_cx, bar_cy, btn_r, paint::mix(btn_bg, btn_hv_bg, ch));
+            c.ring(cal_cx, bar_cy, btn_r, 0.85, btn_ring);
+            draw_mini_calendar_plus_icon(c, cal_cx, bar_cy, btn_icon_ink);
+            if cal_hit.clicked() {
+                self.open_calendar(None);
+                self.open_calendar_editor(None);
+                if let Some(draft) = self.calendar.draft.as_mut() {
+                    draft.title = if rec_body.trim().is_empty() || rec_title == rec_app_name {
+                        rec_title.clone()
+                    } else {
+                        format!("{rec_title} · {}", rec_body.lines().next().unwrap_or(""))
+                    }
+                    .chars()
+                    .take(80)
+                    .collect();
+                    draft.focused = true;
+                }
+            }
+
+            let todo_cx = cal_cx + btn_step;
+            let todo_hit = c
+                .hit(todo_cx - btn_r, bar_cy - btn_r, btn_r * 2.0, btn_r * 2.0, "nc-btn-todo")
+                .on_hover_text("添加到待办")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (th, _) = c.hover_t(&todo_hit);
+            c.circle(todo_cx, bar_cy, btn_r, paint::mix(btn_bg, btn_hv_bg, th));
+            c.ring(todo_cx, bar_cy, btn_r, 0.85, btn_ring);
+            draw_mini_todo_plus_icon(c, todo_cx, bar_cy, btn_icon_ink);
+            if todo_hit.clicked() {
+                let todo_text: String = if rec_body.trim().is_empty() {
+                    format!("{rec_app_name} · {rec_title}")
+                } else {
+                    format!("{rec_title}：{}", rec_body.replace('\n', " "))
+                }
+                .chars()
+                .take(80)
+                .collect();
+                if !todo_text.trim().is_empty() {
+                    self.todos.items.insert(0, crate::model::TodoItem::new(todo_text));
+                    self.todos.save();
+                    self.say("已添加到待办");
+                }
+            }
+            let open_hit = c
+                .hit(open_cx - open_r, bar_cy - open_r, open_r * 2.0, open_r * 2.0, "nc-btn-open")
+                .on_hover_text("打开来源应用")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (oh, _) = c.hover_t(&open_hit);
+            let open_bg = if dark {
+                paint::mix(Color32::from_gray(236), Color32::WHITE, oh)
+            } else {
+                paint::mix(Color32::from_gray(36), Color32::BLACK, oh)
+            };
+            let open_fg = if dark { Color32::from_gray(20) } else { Color32::WHITE };
+            c.circle(open_cx, bar_cy, open_r, open_bg);
+            draw_mini_open_arrow_icon(c, open_cx, bar_cy, open_fg);
+            let btns_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            self.panel_keep_ranges.push((btns_from, btns_to));
+            if open_hit.clicked() {
+                cmds.push(Cmd::OpenNotificationApp {
+                    app_id: rec_app_id,
+                    app_name: rec_app_name,
+                });
+            }
+        } else {
+            c.stroke(
+                panel_left,
+                body_top,
+                left_w,
+                card_h,
+                14.0,
+                0.8,
+                if dark {
+                    Color32::from_white_alpha(20)
+                } else {
+                    Color32::from_black_alpha(18)
+                },
+            );
+            let card_keep_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            self.panel_keep_ranges.push((card_keep_from, card_keep_to));
+
+            c.centered_text(
+                panel_left + left_w * 0.5,
+                body_top + card_h * 0.44,
+                "暂无通知",
+                13.0,
+                W::Semibold,
+                secondary_ink,
+                H::Center,
+            );
+            c.centered_text(
+                panel_left + left_w * 0.5,
+                body_top + card_h * 0.44 + 22.0,
+                "点击右上 ··· 可发送测试通知",
+                10.5,
+                W::Regular,
+                secondary_ink,
+                H::Center,
+            );
+        }
+
+        c.seg(
+            (split_x, body_top + 6.0),
+            (split_x, body_bottom - 6.0),
+            1.0,
+            if dark {
+                Color32::from_white_alpha(20)
+            } else {
+                Color32::from_black_alpha(18)
+            },
+        );
+        if c.live {
+            let drag_rect = c.rect(split_x - 3.5, body_top + 4.0, 7.0, card_h - 8.0);
+            let drag = c
+                .ui
+                .interact(
+                    drag_rect,
+                    egui::Id::new("notice-center-split-drag"),
+                    egui::Sense::drag(),
+                )
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            if drag.dragged() {
+                if let Some(pos) = c.ui.ctx().pointer_interact_pos() {
+                    let lx = (pos.x - c.origin.x) / c.s;
+                    self.notice_split_ratio = ((lx - panel_left) / total_w).clamp(0.42, 0.56);
+                }
+            }
+        }
+
+        let list_left = split_x + 6.0;
+        let list_w = (panel_right - list_left).max(120.0);
+        let scroll_top = body_top + 2.0;
+        let scroll_rect = c.rect(list_left, scroll_top, list_w, (body_bottom - scroll_top).max(48.0));
+        let mut content = egui::Ui::new(
+            c.ui.ctx().clone(),
+            egui::Id::new(("brim-notice-scroll-ui", c.live)),
+            egui::UiBuilder::new()
+                .max_rect(scroll_rect)
+                .layer_id(c.painter.layer_id())
+                .style(c.ui.style().clone()),
+        );
+        content.set_clip_rect(scroll_rect.intersect(c.painter.clip_rect()));
+        content.set_opacity(c.painter.opacity());
+        if !c.live {
+            content.disable();
+        }
+        let mut clicked_vis: Option<(usize, usize)> = None;
+        let reveal_all_on = c.ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("notice-center-reveal-all"))).unwrap_or(false);
+        let show_preview = self.settings.notification_preview || reveal_all_on;
+        egui::ScrollArea::vertical()
+            .id_salt("brim-notice-list")
+            .max_height((body_bottom - scroll_top).max(48.0) * c.s)
+            .auto_shrink([false, false])
+            .show(&mut content, |ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                for (vis_idx, &real_idx) in filtered.iter().enumerate() {
+                    let rec = &self.notification_log.items[real_idx];
+                    let row_w = ui.available_width().max(60.0);
+                    let (row_rect, row_resp) =
+                        ui.allocate_exact_size(egui::vec2(row_w, 38.0), egui::Sense::click());
+                    let row_resp = row_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let is_sel = focus_real == Some(real_idx);
+                    let row_fill = if is_sel {
+                        if dark {
+                            Color32::from_white_alpha(24)
+                        } else {
+                            Color32::from_black_alpha(18)
+                        }
+                    } else if row_resp.hovered() {
+                        if dark {
+                            Color32::from_white_alpha(14)
+                        } else {
+                            Color32::from_black_alpha(10)
+                        }
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    if row_fill != Color32::TRANSPARENT {
+                        ui.painter().rect_filled(row_rect, 9.0, row_fill);
+                    }
+
+                    let ir = Rect::from_min_size(
+                        Pos2::new(row_rect.left() + 5.0, row_rect.top() + 7.0),
+                        egui::vec2(24.0, 24.0),
+                    );
+                    let accent = rec.accent_rgb
+                        .or_else(|| crate::icons::dominant_rgb_for(&rec.app_id, &rec.app_name))
+                        .unwrap_or([120, 130, 145]);
+                    draw_notice_badge_icon_ui(ui, ir, &rec.app_id, &rec.app_name, accent, dark);
+                    if rec.unread {
+                        ui.painter().circle_filled(
+                            Pos2::new(ir.right() - 1.5, ir.top() + 1.5),
+                            3.5,
+                            Color32::from_rgb(56, 152, 255),
+                        );
+                    }
+
+                    let text_left = ir.right() + 6.0;
+                    let text_right = row_rect.right() - 5.0;
+                    let ts_str = format_notice_relative_time(rec.at, true);
+                    let ts_galley = ui.painter().layout_no_wrap(
+                        ts_str,
+                        theme::font(9.0, W::Regular),
+                        secondary_ink,
+                    );
+                    let ts_w = ts_galley.size().x;
+                    ui.painter().galley(
+                        Pos2::new(text_right - ts_w, row_rect.top() + 5.5),
+                        ts_galley,
+                        secondary_ink,
+                    );
+                    let title_max_w = (text_right - ts_w - 5.0 - text_left).max(24.0);
+                    let fit_title = fit_text_ui(ui, &rec.title, 10.6, W::Bold, title_max_w);
+                    let title_galley = ui.painter().layout_no_wrap(
+                        fit_title,
+                        theme::font(10.6, W::Bold),
+                        primary_ink,
+                    );
+                    ui.painter().galley(
+                        Pos2::new(text_left, row_rect.top() + 4.5),
+                        title_galley,
+                        primary_ink,
+                    );
+
+                    let snippet_raw = if show_preview {
+                        if rec.body.trim().is_empty() {
+                            rec.app_name.clone()
+                        } else {
+                            rec.body.replace('\n', " ")
+                        }
+                    } else {
+                        "内容已隐藏".to_owned()
+                    };
+                    let snippet = fit_text_ui(
+                        ui,
+                        &snippet_raw,
+                        9.8,
+                        W::Regular,
+                        (text_right - text_left).max(24.0),
+                    );
+                    let sub_galley = ui.painter().layout_no_wrap(
+                        snippet,
+                        theme::font(9.8, W::Regular),
+                        secondary_ink,
+                    );
+                    ui.painter().galley(
+                        Pos2::new(text_left, row_rect.top() + 21.0),
+                        sub_galley,
+                        secondary_ink,
+                    );
+
+                    if row_resp.clicked() {
+                        clicked_vis = Some((vis_idx, real_idx));
+                    }
+                }
+            });
+
+        if let Some((vis_idx, real_idx)) = clicked_vis {
+            self.notice_selected_idx = Some(vis_idx);
+            self.notice_menu_open = false;
+            if let Some(item) = self.notification_log.items.get_mut(real_idx) {
+                if item.unread {
+                    item.unread = false;
+                    self.notification_log.save();
+                }
+            }
+        }
+
+        if self.notice_menu_open {
+            let mw = 104.0_f32;
+            let mh_box = 78.0_f32;
+            let mx = panel_right - mw;
+            let my = 62.0_f32;
+            let menu_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            let (menu_bg, menu_border, menu_ink, danger_ink) = match self.settings.skin {
+                crate::model::Skin::Cream => (
+                    Color32::from_rgba_unmultiplied(255, 245, 232, 244),
+                    Color32::from_rgba_unmultiplied(46, 32, 22, 34),
+                    Color32::from_rgb(46, 32, 22),
+                    Color32::from_rgb(208, 48, 48),
+                ),
+                crate::model::Skin::GlassLight => (
+                    Color32::from_rgba_unmultiplied(248, 250, 254, 238),
+                    Color32::from_black_alpha(28),
+                    Color32::from_rgb(22, 22, 26),
+                    Color32::from_rgb(214, 48, 48),
+                ),
+                crate::model::Skin::LiquidGlass => (
+                    Color32::from_rgba_unmultiplied(36, 40, 48, 184),
+                    Color32::from_white_alpha(58),
+                    Color32::WHITE,
+                    Color32::from_rgb(252, 128, 128),
+                ),
+                crate::model::Skin::GlassDark => (
+                    Color32::from_rgba_unmultiplied(26, 28, 34, 218),
+                    Color32::from_white_alpha(36),
+                    Color32::WHITE,
+                    Color32::from_rgb(248, 113, 113),
+                ),
+                crate::model::Skin::Fluid => (
+                    Color32::from_rgba_unmultiplied(32, 35, 42, 206),
+                    Color32::from_white_alpha(40),
+                    Color32::WHITE,
+                    Color32::from_rgb(248, 113, 113),
+                ),
+            };
+            c.fill(mx, my, mw, mh_box, 9.0, menu_bg);
+            c.stroke(mx, my, mw, mh_box, 9.0, 0.9, menu_border);
+            let items = [("刷新系统通知", 0u8), ("发送测试通知", 1), ("清空全部通知", 2)];
+            for (idx, (lbl, act)) in items.iter().enumerate() {
+                let iy = my + 4.0 + idx as f32 * 23.0;
+                let ih = c
+                    .hit(mx + 3.0, iy, mw - 6.0, 21.0, ("nc-pop", *act))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (ihv, _) = c.hover_t(&ih);
+                if ihv > 0.02 {
+                    let hv_fill = if dark {
+                        Color32::from_white_alpha((ihv * 28.0) as u8)
+                    } else {
+                        Color32::from_black_alpha((ihv * 18.0) as u8)
+                    };
+                    c.fill(mx + 3.0, iy, mw - 6.0, 21.0, 6.0, hv_fill);
+                }
+                let col = if *act == 2 { danger_ink } else { menu_ink };
+                c.centered_text(mx + 12.0, iy + 10.5, lbl, 10.5, W::Regular, col, H::Left);
+                if ih.clicked() {
+                    self.notice_menu_open = false;
+                    match *act {
+                        0 => cmds.push(Cmd::SyncWindowsNotifications),
+                        1 => self.push_test_reveal_notification(),
+                        _ => {
+                            self.notification_log.clear();
+                            self.notice_selected_idx = Some(0);
+                            self.say("已清空通知历史");
+                        }
+                    }
+                }
+            }
+            let menu_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            self.panel_keep_ranges.push((menu_from, menu_to));
+        }
+    }
+
+    fn draw_mail_empty_wide(
+        &mut self,
+        c: &Card,
+        panel_left: f32,
+        panel_right: f32,
+        body_top: f32,
+        body_bottom: f32,
+    ) {
+        let dark = !matches!(self.settings.skin, crate::model::Skin::GlassLight | crate::model::Skin::Cream);
+        let primary_ink = if dark { theme::WHITE } else { Color32::from_gray(24) };
+        let secondary_ink = if dark { theme::GRAY } else { Color32::from_gray(96) };
+        let w = (panel_right - panel_left).max(200.0);
+        let h = (body_bottom - body_top).max(120.0);
+        let cx = panel_left + w * 0.5;
+        let cy = body_top + h * 0.5;
+
+        let keep_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+        let bg = if dark {
+            Color32::from_rgba_unmultiplied(16, 18, 24, 152)
+        } else {
+            Color32::from_rgba_unmultiplied(245, 247, 252, 224)
+        };
+        c.fill(panel_left, body_top, w, h, 14.0, bg);
+        crate::notice_glow::paint_notice_glow_rounded(
+            &c.painter,
+            c.rect(panel_left, body_top, w, h),
+            14.0 * c.s,
+            [56, 189, 248],
+            if dark { [16, 18, 24] } else { [245, 247, 252] },
+            dark,
+        );
+        c.stroke(
+            panel_left,
+            body_top,
+            w,
+            h,
+            14.0,
+            0.8,
+            if dark { Color32::from_white_alpha(22) } else { Color32::from_black_alpha(18) },
+        );
+
+        let ic_x = cx;
+        let ic_y = cy - 36.0;
+        c.fill(ic_x - 16.0, ic_y - 12.0, 32.0, 24.0, 7.0, Color32::from_rgba_unmultiplied(56, 189, 248, 38));
+        c.stroke(ic_x - 10.0, ic_y - 7.0, 20.0, 14.0, 2.5, 1.35, Color32::from_rgb(56, 189, 248));
+        c.seg((ic_x - 9.0, ic_y - 5.8), (ic_x, ic_y + 1.4), 1.3, Color32::from_rgb(56, 189, 248));
+        c.seg((ic_x, ic_y + 1.4), (ic_x + 9.0, ic_y - 5.8), 1.3, Color32::from_rgb(56, 189, 248));
+
+        c.centered_text(cx, cy - 2.0, "还没有配置邮箱", 14.0, W::Bold, primary_ink, H::Center);
+        let sub_hint = c.fit("在设置 → 邮箱中添加账号，支持验证码自动识别与邮箱整理", 10.0, W::Regular, (w - 24.0).max(120.0));
+        c.centered_text(
+            cx,
+            cy + 18.0,
+            &sub_hint,
+            10.0,
+            W::Regular,
+            secondary_ink,
+            H::Center,
+        );
+        let btn_w = 104.0_f32;
+        let btn_h = 26.0_f32;
+        let (go, gc) = capsule(
+            c,
+            cx - btn_w * 0.5,
+            cy + 36.0,
+            btn_w,
+            btn_h,
+            "mail-setup-wide",
+            Color32::from_rgb(56, 152, 255),
+            Color32::from_rgb(76, 168, 255),
+        );
+        gc.centered_text(cx, cy + 49.0, "去添加邮箱", 11.2, W::Bold, Color32::WHITE, H::Center);
+        let keep_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+        self.panel_keep_ranges.push((keep_from, keep_to));
+        if go.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.open_mail_settings();
+        }
+    }
+
+    fn draw_brim_mail_center(
+        &mut self,
+        c: &Card,
+        cmds: &mut Vec<Cmd>,
+        panel_left: f32,
+        panel_right: f32,
+        body_top: f32,
+        body_bottom: f32,
+    ) {
+        use crate::mail_manage::{Action, Folder};
+        let dark = !matches!(self.settings.skin, crate::model::Skin::GlassLight | crate::model::Skin::Cream);
+        let surface_rgb = if dark { [18, 20, 26] } else { [245, 247, 252] };
+        let primary_ink = if dark { theme::WHITE } else { Color32::from_gray(24) };
+        let secondary_ink = if dark { theme::GRAY } else { Color32::from_gray(96) };
+        let folder = self.mail.manage.folder();
+        let trash = folder == Folder::Trash;
+        let total_w = (panel_right - panel_left).max(280.0);
+        let ratio = self.notice_split_ratio.clamp(0.42, 0.54);
+        let split_x = panel_left + total_w * ratio;
+        let left_w = (split_x - 6.0 - panel_left).max(120.0);
+        let card_h = (body_bottom - body_top).max(120.0);
+        let left_rect = c.rect(panel_left, body_top, left_w, card_h);
+
+        let cached_mail_rows = self.mail_rows().to_vec();
+        let indices: Vec<usize> = cached_mail_rows
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| trash || !self.mail.manage.unread_only || self.mail_seen(m, folder) == Some(false))
+            .map(|(i, _)| i)
+            .collect();
+
+        let sel_id = egui::Id::new(("brim-mail-selected", trash));
+        let stored_sel = c.ui.ctx().data(|d| d.get_temp::<(String, u32)>(sel_id));
+        let active_real = stored_sel
+            .as_ref()
+            .and_then(|(acc, uid)| {
+                indices
+                    .iter()
+                    .copied()
+                    .find(|&idx| cached_mail_rows[idx].uid == *uid && cached_mail_rows[idx].account.eq_ignore_ascii_case(acc))
+            })
+            .or_else(|| {
+                if !trash && self.settings.mail_code {
+                    self.visible_mail_code().and_then(|otp| {
+                        indices.iter().copied().find(|&idx| {
+                            cached_mail_rows[idx].uid == otp.uid
+                                && cached_mail_rows[idx].account.eq_ignore_ascii_case(&otp.account)
+                        })
+                    })
+                } else {
+                    None
+                }
+            })
+            .or_else(|| indices.first().copied());
+
+        let card_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+        let left_bg = if dark {
+            Color32::from_rgba_unmultiplied(16, 18, 24, 152)
+        } else {
+            Color32::from_rgba_unmultiplied(245, 247, 252, 224)
+        };
+        c.fill(panel_left, body_top, left_w, card_h, 14.0, left_bg);
+
+        if let Some(real_idx) = active_real {
+            let raw = cached_mail_rows[real_idx].clone();
+            let hidden = self.mail_code_hidden(&raw);
+            let disp = self.display_mail(&raw);
+            let seen = self.mail_seen(&raw, folder) == Some(true);
+            let ready = self.mail_ready(&disp.account, folder);
+            let accent = if disp.code.is_some() || hidden {
+                [52, 211, 153]
+            } else {
+                [56, 189, 248]
+            };
+            crate::notice_glow::paint_notice_glow_rounded(
+                &c.painter,
+                left_rect,
+                14.0 * c.s,
+                accent,
+                surface_rgb,
+                dark,
+            );
+            c.stroke(
+                panel_left,
+                body_top,
+                left_w,
+                card_h,
+                14.0,
+                0.8,
+                if dark { Color32::from_white_alpha(22) } else { Color32::from_black_alpha(18) },
+            );
+            let card_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            self.panel_keep_ranges.push((card_from, card_to));
+
+            let status_txt = if trash {
+                "回收站"
+            } else if disp.code.is_some() {
+                "验证码邮件"
+            } else if !seen {
+                "未读邮件"
+            } else {
+                "邮件预览"
+            };
+            c.text(panel_left + 14.0, body_top + 18.0, status_txt, 10.2, W::Semibold, secondary_ink, H::Left);
+            let t_short = disp.time.rsplit(' ').next().unwrap_or(&disp.time);
+            c.text(split_x - 20.0, body_top + 18.0, t_short, 10.0, W::Regular, secondary_ink, H::Right);
+
+            // 信封徽章 + 发件人 & 主题
+            let ic_x = panel_left + 14.0;
+            let ic_y = body_top + 28.0;
+            let ic_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            c.fill(
+                ic_x,
+                ic_y,
+                34.0,
+                34.0,
+                9.0,
+                Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 42),
+            );
+            let ic_col = Color32::from_rgb(accent[0], accent[1], accent[2]);
+            c.stroke(ic_x + 8.0, ic_y + 11.0, 18.0, 12.0, 2.0, 1.2, ic_col);
+            c.seg((ic_x + 8.6, ic_y + 11.8), (ic_x + 17.0, ic_y + 17.5), 1.15, ic_col);
+            c.seg((ic_x + 17.0, ic_y + 17.5), (ic_x + 25.4, ic_y + 11.8), 1.15, ic_col);
+            let ic_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            self.panel_keep_ranges.push((ic_from, ic_to));
+
+            let tx = ic_x + 42.0;
+            let tw = (left_w - 68.0).max(56.0);
+            let fit_from = c.fit(&disp.from, 11.0, W::Semibold, tw);
+            c.text(tx, ic_y + 12.0, &fit_from, 11.0, W::Semibold, secondary_ink, H::Left);
+            let fit_subj = c.fit(&disp.subject, 12.6, W::Bold, tw);
+            c.text(tx, ic_y + 30.0, &fit_subj, 12.6, W::Bold, primary_ink, H::Left);
+
+            let bar_cy = body_bottom - 18.0;
+            let btn_r = 11.0_f32;
+            let body_y = body_top + 70.0;
+            let max_body_bottom = (bar_cy - btn_r - 8.0).max(body_y + 18.0);
+            let mut next_y = body_y;
+
+            if hidden {
+                let rev_hit = c
+                    .hit(panel_left + 14.0, next_y, left_w - 28.0, 28.0, ("mail-spot-reveal", disp.uid))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (rh, _) = c.hover_t(&rev_hit);
+                let box_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+                c.fill(
+                    panel_left + 14.0,
+                    next_y,
+                    left_w - 28.0,
+                    28.0,
+                    8.0,
+                    Color32::from_rgba_unmultiplied(52, 211, 153, (28.0 + rh * 24.0) as u8),
+                );
+                let rev_text = c.fit("验证码已隐藏 · 点击查看 15 秒", 9.4, W::Semibold, (left_w - 40.0).max(60.0));
+                c.centered_text(panel_left + left_w * 0.5, next_y + 14.0, &rev_text, 9.4, W::Semibold, Color32::from_rgb(52, 211, 153), H::Center);
+                let box_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+                self.panel_keep_ranges.push((box_from, box_to));
+                if rev_hit.clicked() {
+                    self.reveal_mail_code(&raw);
+                }
+                next_y += 34.0;
+            } else if let Some(code_str) = disp.code.as_deref().filter(|s| !s.is_empty()) {
+                let copied_id = egui::Id::new("brim-mail-spot-copied");
+                let copied_now = c.ui.ctx()
+                    .data(|d| d.get_temp::<(String, f64)>(copied_id))
+                    .is_some_and(|(stored, at)| stored == code_str && self.t - at < 2.2);
+                let otp_hit = c
+                    .hit(panel_left + 14.0, next_y, left_w - 28.0, 34.0, ("mail-spot-otp", disp.uid))
+                    .on_hover_text("点击复制验证码")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (oh, _) = c.hover_t(&otp_hit);
+                let box_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+                c.fill(
+                    panel_left + 14.0,
+                    next_y,
+                    left_w - 28.0,
+                    34.0,
+                    9.0,
+                    Color32::from_rgba_unmultiplied(16, 185, 129, (34.0 + oh * 28.0) as u8),
+                );
+                c.stroke(
+                    panel_left + 14.0,
+                    next_y,
+                    left_w - 28.0,
+                    34.0,
+                    9.0,
+                    0.8,
+                    Color32::from_rgba_unmultiplied(52, 211, 153, if copied_now { 160 } else { 80 }),
+                );
+                c.centered_text(panel_left + 24.0, next_y + 17.0, code_str, 16.5, W::Bold, Color32::from_rgb(74, 222, 128), H::Left);
+                c.centered_text(
+                    split_x - 30.0,
+                    next_y + 17.0,
+                    if copied_now { "已复制 ✓" } else { "点击复制" },
+                    10.0,
+                    W::Semibold,
+                    if copied_now { Color32::from_rgb(74, 222, 128) } else { secondary_ink },
+                    H::Right,
+                );
+                let box_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+                self.panel_keep_ranges.push((box_from, box_to));
+                if otp_hit.clicked() {
+                    #[cfg(not(test))]
+                    {
+                        let _ = crate::auralsle_otp::copy_code(code_str);
+                    }
+                    cmds.push(Cmd::Copy(code_str.to_owned()));
+                    self.code_copied(code_str);
+                    c.ui.ctx().data_mut(|d| d.insert_temp(copied_id, (code_str.to_owned(), self.t)));
+                }
+                next_y += 40.0;
+            } else if let Some(m) = &disp.meeting {
+                let ignored = self.mail_event_ignored(m);
+                let mt_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+                c.text(
+                    panel_left + 14.0,
+                    next_y + 12.0,
+                    &c.fit(&format!("{} · {}", if ignored { "已忽略日程" } else { "日程" }, m.at), 10.2, W::Semibold, left_w - 28.0),
+                    10.2,
+                    W::Semibold,
+                    if ignored { theme::DIM } else { Color32::from_rgb(74, 222, 128) },
+                    H::Left,
+                );
+                let mt_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+                self.panel_keep_ranges.push((mt_from, mt_to));
+                next_y += 20.0;
+            }
+
+            if next_y + 14.0 < max_body_bottom {
+                let acc_line = c.fit(&format!("收件：{}", disp.account), 9.6, W::Regular, left_w - 28.0);
+                c.text(panel_left + 14.0, next_y + 10.0, &acc_line, 9.6, W::Regular, secondary_ink, H::Left);
+                next_y += 17.0;
+            }
+            if next_y + 16.0 < max_body_bottom {
+                let summary_raw = disp.summary.trim();
+                let snippet_text = if summary_raw.is_empty() {
+                    disp.subject.as_str()
+                } else {
+                    summary_raw
+                };
+                let body_col = if dark { Color32::from_gray(218) } else { Color32::from_gray(46) };
+                let max_lines = (((max_body_bottom - next_y) / 15.5).floor() as usize).clamp(1, 4);
+                let lines = c.wrap(snippet_text, 10.8, W::Regular, (left_w - 28.0).max(56.0), max_lines);
+                for (li, line) in lines.iter().enumerate() {
+                    c.text(panel_left + 14.0, next_y + 11.0 + li as f32 * 15.5, line, 10.8, W::Regular, body_col, H::Left);
+                }
+            }
+
+            // 底部动作按钮：删除/恢复 + 已读/未读 + 白色圆形「查看详情 ↗」
+            let btns_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            let btn_bg = if dark { Color32::from_white_alpha(24) } else { Color32::from_black_alpha(14) };
+            let btn_hv = if dark { Color32::from_white_alpha(44) } else { Color32::from_black_alpha(28) };
+
+            let del_cx = panel_left + 26.0;
+            let del_hit = c
+                .hit(del_cx - btn_r, bar_cy - btn_r, btn_r * 2.0, btn_r * 2.0, ("mail-spot-del", disp.uid))
+                .on_hover_text(if trash {
+                    "恢复到收件箱"
+                } else if self.settings.mail_sync_operations {
+                    "移到邮箱回收站"
+                } else {
+                    "移到本机回收站"
+                })
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (dh, _) = c.hover_t(&del_hit);
+            c.circle(del_cx, bar_cy, btn_r, paint::mix(btn_bg, btn_hv, dh));
+            if trash {
+                c.centered_text(del_cx, bar_cy, "↺", 12.0, W::Bold, Color32::from_rgb(96, 165, 250), H::Center);
+            } else {
+                paint::trash_can(c, del_cx, bar_cy, 10.5, primary_ink);
+            }
+            if del_hit.clicked() && ready {
+                self.mail_manage_request(Some(&disp.account), folder, Action::Move { uid: disp.uid });
+            }
+
+            if !trash {
+                let seen_cx = panel_left + 59.0;
+                let seen_hit = c
+                    .hit(seen_cx - btn_r, bar_cy - btn_r, btn_r * 2.0, btn_r * 2.0, ("mail-spot-seen", disp.uid))
+                    .on_hover_text(if seen { "标为未读" } else { "标为已读" })
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (sh, _) = c.hover_t(&seen_hit);
+                c.circle(seen_cx, bar_cy, btn_r, paint::mix(btn_bg, btn_hv, sh));
+                c.ring(seen_cx, bar_cy, 5.2, 1.15, primary_ink);
+                paint::check(c, seen_cx, bar_cy, 6.2, if seen { 1.0 } else { 0.0 }, 1.2, primary_ink);
+                if seen_hit.clicked() && ready {
+                    self.mail_manage_request(Some(&disp.account), folder, Action::Read { uid: disp.uid, seen: !seen });
+                }
+            }
+
+            if !self.mail.manage.message.is_empty() {
+                let msg_x = if trash { panel_left + 48.0 } else { panel_left + 80.0 };
+                let msg_max_w = (split_x - 48.0 - msg_x).max(30.0);
+                c.text(
+                    msg_x,
+                    bar_cy + 3.5,
+                    &c.fit(&self.mail.manage.message, 8.8, W::Regular, msg_max_w),
+                    8.8,
+                    W::Regular,
+                    secondary_ink,
+                    H::Left,
+                );
+            }
+
+            let open_r = 12.0_f32;
+            let open_cx = panel_left + left_w - 10.0 - open_r;
+            let open_hit = c
+                .hit(open_cx - open_r, bar_cy - open_r, open_r * 2.0, open_r * 2.0, ("mail-spot-open", disp.uid))
+                .on_hover_text("查看完整正文")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (oh, _) = c.hover_t(&open_hit);
+            let open_bg = if dark {
+                paint::mix(Color32::from_gray(236), Color32::WHITE, oh)
+            } else {
+                paint::mix(Color32::from_gray(36), Color32::BLACK, oh)
+            };
+            let open_fg = if dark { Color32::from_gray(20) } else { Color32::WHITE };
+            c.circle(open_cx, bar_cy, open_r, open_bg);
+            draw_mini_open_arrow_icon(c, open_cx, bar_cy, open_fg);
+            let btns_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            self.panel_keep_ranges.push((btns_from, btns_to));
+            if open_hit.clicked() {
+                self.mail_open(&raw);
+            }
+        } else {
+            c.stroke(
+                panel_left,
+                body_top,
+                left_w,
+                card_h,
+                14.0,
+                0.8,
+                if dark { Color32::from_white_alpha(20) } else { Color32::from_black_alpha(18) },
+            );
+            let card_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            self.panel_keep_ranges.push((card_from, card_to));
+            let empty_msg = if !self.mail.manage.pending.is_empty() {
+                "正在同步邮件…"
+            } else if trash {
+                "回收站为空"
+            } else if self.mail.manage.unread_only {
+                "没有未读邮件"
+            } else {
+                "暂无邮件"
+            };
+            c.centered_text(panel_left + left_w * 0.5, body_top + card_h * 0.48, empty_msg, 12.5, W::Semibold, secondary_ink, H::Center);
+        }
+
+        // 中线拖拽调宽
+        c.seg(
+            (split_x, body_top + 6.0),
+            (split_x, body_bottom - 6.0),
+            1.0,
+            if dark { Color32::from_white_alpha(20) } else { Color32::from_black_alpha(18) },
+        );
+        if c.live {
+            let drag_rect = c.rect(split_x - 3.5, body_top + 4.0, 7.0, card_h - 8.0);
+            let drag = c
+                .ui
+                .interact(drag_rect, egui::Id::new("brim-mail-split-drag"), egui::Sense::drag())
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            if drag.dragged() {
+                if let Some(pos) = c.ui.ctx().pointer_interact_pos() {
+                    let lx = (pos.x - c.origin.x) / c.s;
+                    self.notice_split_ratio = ((lx - panel_left) / total_w).clamp(0.38, 0.54);
+                }
+            }
+        }
+
+        // 右栏可滚动邮件列表
+        let list_left = split_x + 10.0;
+        let list_w = (panel_right - list_left).max(120.0);
+        let scroll_top = body_top + 2.0;
+        let scroll_h = (body_bottom - scroll_top).max(48.0);
+        let scroll_rect = c.rect(list_left, scroll_top, list_w, scroll_h);
+        if indices.is_empty() {
+            let empty_msg = if !self.mail.manage.pending.is_empty() {
+                "正在同步邮件…"
+            } else if trash {
+                "回收站为空"
+            } else if self.mail.manage.unread_only {
+                "没有未读邮件"
+            } else {
+                "还没有收到邮件"
+            };
+            c.centered_text(list_left + list_w * 0.5, scroll_top + scroll_h * 0.48, empty_msg, 11.5, W::Regular, secondary_ink, H::Center);
+            return;
+        }
+        let mut content = egui::Ui::new(
+            c.ui.ctx().clone(),
+            egui::Id::new(("brim-mail-scroll-ui", trash, self.mail.manage.unread_only, c.live)),
+            egui::UiBuilder::new()
+                .max_rect(scroll_rect)
+                .layer_id(c.painter.layer_id())
+                .style(c.ui.style().clone()),
+        );
+        content.set_clip_rect(scroll_rect.intersect(c.painter.clip_rect()));
+        content.set_opacity(c.painter.opacity());
+        if !c.live {
+            content.disable();
+        }
+        let mut action_to_run: Option<(String, Action)> = None;
+        let mut select_row: Option<mail::Item> = None;
+        let mut open_row: Option<mail::Item> = None;
+        egui::ScrollArea::vertical()
+            .id_salt(("brim-mail-list", trash, self.mail.manage.unread_only))
+            .max_height(scroll_h * c.s)
+            .auto_shrink([false, false])
+            .show_rows(&mut content, 42.0 * c.s, indices.len(), |ui, range| {
+                for i in range {
+                    let raw = cached_mail_rows[indices[i]].clone();
+                    let disp = self.display_mail(&raw);
+                    let hidden = self.mail_code_hidden(&raw);
+                    let seen = self.mail_seen(&raw, folder);
+                    let ready = self.mail_ready(&disp.account, folder);
+                    let is_sel = active_real == Some(indices[i]);
+                    let row_w = ui.available_width().max(60.0);
+                    let (row_rect, row_resp) = ui.allocate_exact_size(egui::vec2(row_w, 40.0), egui::Sense::click());
+                    let row_resp = row_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let hovered = ui.ctx().pointer_hover_pos().is_some_and(|p| row_rect.contains(p) && ui.clip_rect().contains(p));
+                    let row_fill = if is_sel {
+                        if dark { Color32::from_white_alpha(24) } else { Color32::from_black_alpha(18) }
+                    } else if hovered {
+                        if dark { Color32::from_white_alpha(14) } else { Color32::from_black_alpha(10) }
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    if row_fill != Color32::TRANSPARENT {
+                        ui.painter().rect_filled(row_rect, 9.0, row_fill);
+                    }
+
+                    let dot_x = row_rect.left() + 8.0;
+                    let dot_y = row_rect.top() + 13.0;
+                    let has_code = disp.code.is_some();
+                    if has_code {
+                        ui.painter().circle_filled(Pos2::new(dot_x, dot_y), 3.0, Color32::from_rgb(74, 222, 128));
+                    } else if seen == Some(false) && !trash {
+                        ui.painter().circle_filled(Pos2::new(dot_x, dot_y), 2.8, Color32::from_rgb(56, 152, 255));
+                    }
+
+                    let text_left = row_rect.left() + 16.0;
+                    let text_right = row_rect.right() - 8.0;
+                    let mut acted = false;
+                    let right_reserve = if hovered && ready {
+                        if trash {
+                            let rest_r = Rect::from_min_max(Pos2::new(text_right - 34.0, row_rect.top() + 4.0), Pos2::new(text_right, row_rect.top() + 22.0));
+                            let rh = ui.interact(rest_r, ui.id().with(("bm-rest", disp.uid, &disp.account)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let g = ui.painter().layout_no_wrap("恢复".into(), theme::font(9.5, W::Semibold), theme::BLUE);
+                            ui.painter().galley(Pos2::new(text_right - g.size().x, row_rect.top() + 6.0), g, theme::BLUE);
+                            if rh.clicked() {
+                                action_to_run = Some((disp.account.clone(), Action::Move { uid: disp.uid }));
+                                acted = true;
+                            }
+                            40.0
+                        } else {
+                            let seen_r = Rect::from_min_max(Pos2::new(text_right - 40.0, row_rect.top() + 4.0), Pos2::new(text_right - 20.0, row_rect.top() + 22.0));
+                            let del_r = Rect::from_min_max(Pos2::new(text_right - 20.0, row_rect.top() + 4.0), Pos2::new(text_right, row_rect.top() + 22.0));
+                            let sh = ui.interact(seen_r, ui.id().with(("bm-seen", disp.uid, &disp.account)), egui::Sense::click()).on_hover_text(if seen == Some(true) { "标为未读" } else { "标为已读" }).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let dh = ui.interact(del_r, ui.id().with(("bm-del", disp.uid, &disp.account)), egui::Sense::click()).on_hover_text("删除").on_hover_cursor(egui::CursorIcon::PointingHand);
+                            ui.painter().circle_stroke(seen_r.center(), 4.5, egui::Stroke::new(1.1, secondary_ink));
+                            let sg = ui.painter().layout_no_wrap(if seen == Some(true) { "✓" } else { "" }.into(), theme::font(8.0, W::Bold), secondary_ink);
+                            ui.painter().galley(seen_r.center() - sg.size() * 0.5, sg, secondary_ink);
+                            let dg = ui.painter().layout_no_wrap("✕".into(), theme::font(9.5, W::Semibold), if dh.hovered() { Color32::from_rgb(248, 113, 113) } else { secondary_ink });
+                            ui.painter().galley(del_r.center() - dg.size() * 0.5, dg, secondary_ink);
+                            if sh.clicked() {
+                                action_to_run = Some((disp.account.clone(), Action::Read { uid: disp.uid, seen: seen != Some(true) }));
+                                acted = true;
+                            } else if dh.clicked() {
+                                action_to_run = Some((disp.account.clone(), Action::Move { uid: disp.uid }));
+                                acted = true;
+                            }
+                            44.0
+                        }
+                    } else {
+                        let t_short = disp.time.rsplit(' ').next().unwrap_or(&disp.time).to_owned();
+                        let tg = ui.painter().layout_no_wrap(t_short, theme::font(9.5, W::Regular), secondary_ink);
+                        let tw = tg.size().x;
+                        ui.painter().galley(Pos2::new(text_right - tw, row_rect.top() + 5.5), tg, secondary_ink);
+                        tw + 6.0
+                    };
+
+                    let title_ink = if seen == Some(true) && !is_sel { secondary_ink } else { primary_ink };
+                    let fit_from = fit_text_ui(ui, &disp.from, 11.2, W::Bold, (text_right - right_reserve - text_left).max(30.0));
+                    let fg = ui.painter().layout_no_wrap(fit_from, theme::font(11.2, W::Bold), title_ink);
+                    ui.painter().galley(Pos2::new(text_left, row_rect.top() + 4.5), fg, title_ink);
+
+                    let subj_label = if hidden { format!("[已隐藏] {}", disp.subject) } else { disp.subject.clone() };
+                    let fit_subj = fit_text_ui(ui, &subj_label, 9.8, W::Regular, (text_right - text_left).max(30.0));
+                    let sg = ui.painter().layout_no_wrap(fit_subj, theme::font(9.8, W::Regular), secondary_ink);
+                    ui.painter().galley(Pos2::new(text_left, row_rect.top() + 21.0), sg, secondary_ink);
+
+                    if !acted && row_resp.double_clicked() {
+                        open_row = Some(raw);
+                    } else if !acted && row_resp.clicked() {
+                        if is_sel {
+                            open_row = Some(raw);
+                        } else {
+                            select_row = Some(raw);
+                        }
+                    }
+                }
+            });
+
+        if let Some((acc, act)) = action_to_run {
+            self.mail_manage_request(Some(&acc), folder, act);
+        } else if let Some(item) = open_row {
+            self.mail_open(&item);
+        } else if let Some(item) = select_row {
+            c.ui.ctx().data_mut(|d| d.insert_temp(sel_id, (item.account, item.uid)));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mail_detail_wide(
+        &mut self,
+        c: &Card,
+        raw: &mail::Item,
+        cmds: &mut Vec<Cmd>,
+        panel_left: f32,
+        panel_right: f32,
+        body_top: f32,
+        body_bottom: f32,
+    ) {
+        let dark = !matches!(self.settings.skin, crate::model::Skin::GlassLight | crate::model::Skin::Cream);
+        let primary_ink = if dark { theme::WHITE } else { Color32::from_gray(24) };
+        let secondary_ink = if dark { theme::GRAY } else { Color32::from_gray(96) };
+        let hidden = self.mail_code_hidden(raw);
+        let display = self.display_mail(raw);
+        let item = &display;
+        let body = self.mail_body_lines(item);
+        let card_w = (panel_right - panel_left).max(240.0);
+        let card_h = (body_bottom - body_top).max(140.0);
+
+        let keep_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+        let bg = if dark {
+            Color32::from_rgba_unmultiplied(16, 18, 24, 156)
+        } else {
+            Color32::from_rgba_unmultiplied(245, 247, 252, 226)
+        };
+        c.fill(panel_left, body_top, card_w, card_h, 14.0, bg);
+        c.stroke(
+            panel_left,
+            body_top,
+            card_w,
+            card_h,
+            14.0,
+            0.8,
+            if dark { Color32::from_white_alpha(22) } else { Color32::from_black_alpha(18) },
+        );
+        let keep_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+        self.panel_keep_ranges.push((keep_from, keep_to));
+
+        let inner_l = panel_left + 14.0;
+        let inner_r = panel_right - 14.0;
+        let back = c.hit(inner_r - 40.0, body_top + 6.0, 40.0, 18.0, ("mail-wide-back", item.uid)).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let bh = c.hover_t(&back).0;
+        c.text(inner_r, body_top + 18.0, "返回", 10.5, W::Semibold, if bh > 0.5 { primary_ink } else { secondary_ink }, H::Right);
+        if back.clicked() {
+            self.mail.open_uid = None;
+            return;
+        }
+
+        let read = c.hit(inner_r - 102.0, body_top + 6.0, 56.0, 18.0, ("mail-wide-read", &item.account, item.uid)).on_hover_cursor(egui::CursorIcon::PointingHand);
+        c.text(inner_r - 48.0, body_top + 18.0, "阅读全文", 10.2, W::Regular, if read.hovered() { theme::BLUE } else { secondary_ink }, H::Right);
+        if read.clicked() {
+            self.mail_open_reader(raw);
+        }
+
+        let folder = self.mail.manage.folder();
+        let ready = self.mail_ready(&item.account, folder);
+        let seen = self.mail_seen(raw, folder) == Some(true);
+        let seen_x = if folder == crate::mail_manage::Folder::Inbox {
+            let del_hit = c.hit(inner_r - 140.0, body_top + 6.0, 34.0, 18.0, ("mail-wide-del", item.uid)).on_hover_cursor(egui::CursorIcon::PointingHand);
+            c.text(inner_r - 108.0, body_top + 18.0, "删除", 10.0, W::Regular, if ready { Color32::from_rgb(248, 113, 113) } else { theme::DIM }, H::Right);
+            if del_hit.clicked() && ready {
+                self.mail_manage_request(Some(&item.account), folder, crate::mail_manage::Action::Move { uid: item.uid });
+            }
+            inner_r - 146.0
+        } else {
+            inner_r - 108.0
+        };
+        let status = if folder == crate::mail_manage::Folder::Trash { "恢复" } else if seen { "标为未读" } else { "标为已读" };
+        c.text(seen_x, body_top + 18.0, status, 10.0, W::Regular, if ready { theme::BLUE } else { theme::DIM }, H::Right);
+        if c.hit(seen_x - 48.0, body_top + 6.0, 48.0, 18.0, ("mail-wide-seen", item.uid)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && ready {
+            let action = if folder == crate::mail_manage::Folder::Trash {
+                crate::mail_manage::Action::Move { uid: item.uid }
+            } else {
+                crate::mail_manage::Action::Read { uid: item.uid, seen: !seen }
+            };
+            self.mail_manage_request(Some(&item.account), folder, action);
+        }
+
+        let from = c.fit(&item.from, 11.5, W::Semibold, (seen_x - 56.0 - inner_l).max(60.0));
+        c.text(inner_l, body_top + 18.0, &from, 11.5, W::Semibold, primary_ink, H::Left);
+
+        let subject = c.fit(&item.subject, 13.5, W::Bold, (inner_r - inner_l).max(80.0));
+        c.text(inner_l, body_top + 38.0, &subject, 13.5, W::Bold, primary_ink, H::Left);
+        c.text(inner_r, body_top + 53.0, &item.time, 10.0, W::Regular, secondary_ink, H::Right);
+        let account = format!("收件邮箱：{}", item.account);
+        c.text(inner_l, body_top + 53.0, &c.fit(&account, 10.0, W::Regular, (inner_r - inner_l - 90.0).max(80.0)), 10.0, W::Regular, secondary_ink, H::Left);
+        c.seg((inner_l, body_top + 61.0), (inner_r, body_top + 61.0), 0.7, Color32::from_white_alpha(20));
+
+        let foot_h = 28.0_f32;
+        let foot_y = body_bottom - foot_h;
+        let scroll_h = (foot_y - 4.0 - (body_top + 65.0)).max(36.0);
+        let mut content = egui::Ui::new(
+            c.ui.ctx().clone(),
+            egui::Id::new(("mail-wide-content", &item.account, item.uid, c.live)),
+            egui::UiBuilder::new()
+                .max_rect(c.rect(inner_l, body_top + 65.0, inner_r - inner_l, scroll_h))
+                .layer_id(c.painter.layer_id())
+                .style(c.ui.style().clone()),
+        );
+        content.set_clip_rect(c.rect(inner_l, body_top + 65.0, inner_r - inner_l, scroll_h).intersect(c.painter.clip_rect()));
+        content.set_opacity(c.painter.opacity());
+        if !c.live {
+            content.disable();
+        }
+        content.spacing_mut().item_spacing.y = 6.0 * c.s;
+        content.style_mut().spacing.scroll.floating = false;
+        content.spacing_mut().scroll.bar_width = 4.0 * c.s;
+        egui::ScrollArea::vertical()
+            .id_salt(("mail-wide-body", &item.account, item.uid))
+            .max_height(scroll_h * c.s)
+            .auto_shrink([false, false])
+            .show(&mut content, |ui| {
+                if !body.is_empty() {
+                    crate::mail_reader::body_ui(ui, body.as_ref(), 11.5 * c.s);
+                } else if item.links.is_empty() {
+                    ui.label(egui::RichText::new("（这封邮件没有正文）").font(c.font(12.0, W::Regular)).color(theme::DIM));
+                }
+                for link in &item.links {
+                    let text = format!("{} ↗", c.fit(&link.label, 12.0, W::Regular, (inner_r - inner_l - 24.0).max(80.0)));
+                    if ui.add(egui::Link::new(egui::RichText::new(text).font(c.font(12.0, W::Regular)).color(theme::BLUE))).on_hover_text(&link.url).clicked() {
+                        cmds.push(Cmd::OpenUrl(link.url.clone()));
+                    }
+                }
+            });
+
+        c.seg((inner_l, foot_y), (inner_r, foot_y), 0.7, Color32::from_white_alpha(20));
+        let fy = foot_y + 18.0;
+        if hidden {
+            c.text(inner_l, fy, "验证码已隐藏（不代表失效）", 10.8, W::Regular, secondary_ink, H::Left);
+            c.text(inner_r, fy, "查看 15 秒", 10.5, W::Semibold, theme::BLUE, H::Right);
+            if c.hit(inner_r - 76.0, foot_y + 2.0, 76.0, 24.0, ("mail-wide-reveal", item.uid)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.reveal_mail_code(raw);
+            }
+        } else if let Some(m) = &item.meeting {
+            let ignored = self.mail_event_ignored(m);
+            c.text(inner_l, fy, &format!("{} · {}", if ignored { "已忽略" } else { "日程" }, m.at), 10.5, W::Regular, if ignored { theme::DIM } else { theme::GREEN }, H::Left);
+            c.text(inner_r, fy, if ignored { "恢复日程" } else { "忽略日程" }, 10.5, W::Regular, secondary_ink, H::Right);
+            if c.hit(inner_r - 60.0, foot_y + 2.0, 60.0, 24.0, ("mail-wide-event", item.uid)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.toggle_mail_event(m);
+            }
+        } else if let Some(code) = &item.code {
+            let label = format!("验证码 {code}");
+            let w = c.text(inner_l, fy, &label, 13.0, W::Semibold, theme::GREEN, H::Left);
+            c.text(inner_l + w + 8.0, fy, "点击复制", 10.5, W::Regular, secondary_ink, H::Left);
+            if c.hit(inner_l - 4.0, foot_y + 2.0, w + 70.0, 24.0, ("mail-wide-code", item.uid)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                cmds.push(Cmd::Copy(code.clone()));
+                self.code_copied(code);
+            }
+        } else if !self.mail.manage.message.is_empty() {
+            c.text(inner_r, fy, &c.fit(&self.mail.manage.message, 9.5, W::Regular, 220.0), 9.5, W::Regular, secondary_ink, H::Right);
+        }
     }
 
     /// 岛内邮件详情可滚动，也可以进入独立窗口阅读全文。
@@ -3828,6 +4445,7 @@ impl App {
     }
 
     /// 消息岛内通知/微信/QQ 消息正文详情卡片（支持完整正文滚动、复制、跳转原应用与返回列表）。
+    #[allow(dead_code)]
     fn draw_msg_detail(
         &mut self,
         c: &Card,
@@ -5481,4 +6099,218 @@ fn karaoke_wave_crest(c: &Card, edge: f32, ly: f32, fsz: f32, prog: f32, phase: 
         let a = (0.52 - k as f32 * 0.13).max(0.0);
         c.circle(edge - 2.0 - k as f32 * 3.4, ly - fsz * 0.55 + dy, 1.15, Color32::from_white_alpha((255.0 * a) as u8));
     }
+}
+
+fn format_notice_relative_time(at_unix: i64, compact: bool) -> String {
+    let now_unix = chrono::Utc::now().timestamp();
+    let diff = (now_unix - at_unix).max(0);
+    if diff < 90 {
+        return "刚刚".to_owned();
+    }
+    if !compact && diff < 3600 {
+        return format!("{} 分钟前", diff / 60);
+    }
+    let Some(dt) = chrono::DateTime::from_timestamp(at_unix, 0) else {
+        return "刚刚".to_owned();
+    };
+    let local = dt.with_timezone(&chrono::Local);
+    let today = chrono::Local::now().date_naive();
+    let d = local.date_naive();
+    if d == today {
+        local.format("%H:%M").to_string()
+    } else if d == today.pred_opt().unwrap_or(today) {
+        format!("昨天 {}", local.format("%H:%M"))
+    } else if compact {
+        local.format("%m-%d %H:%M").to_string()
+    } else {
+        local.format("%m月%d日 %H:%M").to_string()
+    }
+}
+
+fn agent_icon_key(app_id: &str) -> Option<&str> {
+    let raw = app_id.strip_prefix("agent:")?;
+    Some(match raw {
+        "qoder-cn" => "qoder",
+        "workbuddy-ai" => "workbuddy",
+        "trae-cn" => "trae",
+        other => other,
+    })
+}
+
+fn draw_notice_badge_icon(
+    c: &Card,
+    x: f32,
+    y: f32,
+    size: f32,
+    app_id: &str,
+    app_name: &str,
+    accent: [u8; 3],
+    dark: bool,
+) {
+    let rect = c.rect(x, y, size, size);
+    let ctx = c.ui.ctx();
+    let rounding = size * 0.25 * c.s;
+    let ppp = ctx.pixels_per_point();
+    if let Some(raw_id) = app_id.strip_prefix("agent:") {
+        if let Some(tex) = crate::icons::extract_agent_harness_icon(ctx, raw_id) {
+            c.painter.image(
+                tex.id(),
+                rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            return;
+        }
+        if let Some(key) = agent_icon_key(app_id) {
+            c.fill(
+                x,
+                y,
+                size,
+                size,
+                size * 0.25,
+                Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 36),
+            );
+            let px = ((size * 0.68) * c.s * ppp).round().max(1.0) as u32;
+            if let Some(tex) = crate::auralsle_ai_status::ui::icon_texture(ctx, key, px) {
+                let pad = size * 0.16;
+                c.painter.image(
+                    tex.id(),
+                    c.rect(x + pad, y + pad, size - pad * 2.0, size - pad * 2.0),
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+                return;
+            }
+        }
+    } else if let Some(tex) = crate::icons::extract_app_icon_texture(ctx, app_id, app_name) {
+        let mut mesh = egui::Mesh::with_texture(tex.id());
+        mesh.add_rect_with_uv(rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+        let _ = rounding;
+        c.painter.add(egui::Shape::mesh(mesh));
+        return;
+    }
+    let plate_col = if dark {
+        Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 46)
+    } else {
+        Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 34)
+    };
+    c.fill(x, y, size, size, size * 0.25, plate_col);
+    let letter: String = app_name
+        .chars()
+        .find(|ch| !ch.is_whitespace())
+        .map(|ch| ch.to_uppercase().collect())
+        .unwrap_or_else(|| "N".to_owned());
+    let ink = Color32::from_rgb(accent[0], accent[1], accent[2]);
+    c.centered_text(x + size * 0.5, y + size * 0.5, &letter, size * 0.44, W::Bold, ink, H::Center);
+}
+
+fn draw_notice_badge_icon_ui(
+    ui: &egui::Ui,
+    rect: Rect,
+    app_id: &str,
+    app_name: &str,
+    accent: [u8; 3],
+    dark: bool,
+) {
+    let ctx = ui.ctx();
+    let size = rect.width();
+    let rounding = size * 0.26;
+    let ppp = ctx.pixels_per_point();
+    if let Some(raw_id) = app_id.strip_prefix("agent:") {
+        if let Some(tex) = crate::icons::extract_agent_harness_icon(ctx, raw_id) {
+            ui.painter().image(
+                tex.id(),
+                rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            return;
+        }
+        if let Some(key) = agent_icon_key(app_id) {
+            ui.painter().rect_filled(
+                rect,
+                rounding,
+                Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 36),
+            );
+            let px = ((size * 0.68) * ppp).round().max(1.0) as u32;
+            if let Some(tex) = crate::auralsle_ai_status::ui::icon_texture(ctx, key, px) {
+                ui.painter().image(
+                    tex.id(),
+                    rect.shrink(size * 0.16),
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+                return;
+            }
+        }
+    } else if let Some(tex) = crate::icons::extract_app_icon_texture(ctx, app_id, app_name) {
+        ui.painter().image(
+            tex.id(),
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        return;
+    }
+    let plate_col = if dark {
+        Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 46)
+    } else {
+        Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 34)
+    };
+    ui.painter().rect_filled(rect, rounding, plate_col);
+    let letter: String = app_name
+        .chars()
+        .find(|ch| !ch.is_whitespace())
+        .map(|ch| ch.to_uppercase().collect())
+        .unwrap_or_else(|| "B".to_owned());
+    let g = ui.painter().layout_no_wrap(
+        letter,
+        theme::font(size * 0.44, W::Bold),
+        Color32::from_rgb(accent[0], accent[1], accent[2]),
+    );
+    let pos = rect.center() - g.size() * 0.5;
+    ui.painter().galley(pos, g, Color32::from_rgb(accent[0], accent[1], accent[2]));
+}
+
+fn fit_text_ui(ui: &egui::Ui, text: &str, size: f32, w: W, max_w: f32) -> String {
+    let font = theme::font(size, w);
+    if ui.painter().layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size().x <= max_w {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        let cand: String = chars[..mid].iter().collect::<String>() + "…";
+        if ui.painter().layout_no_wrap(cand, font.clone(), Color32::WHITE).size().x <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    chars[..lo].iter().collect::<String>() + "…"
+}
+
+fn draw_mini_calendar_plus_icon(c: &Card, cx: f32, cy: f32, col: Color32) {
+    c.stroke(cx - 5.2, cy - 4.4, 10.4, 9.2, 1.8, 1.15, col);
+    c.seg((cx - 5.2, cy - 1.6), (cx + 5.2, cy - 1.6), 1.0, col);
+    c.seg((cx - 2.6, cy - 5.8), (cx - 2.6, cy - 3.6), 1.15, col);
+    c.seg((cx + 2.6, cy - 5.8), (cx + 2.6, cy - 3.6), 1.15, col);
+    c.seg((cx - 2.2, cy + 1.6), (cx + 2.2, cy + 1.6), 1.15, col);
+    c.seg((cx, cy - 0.6), (cx, cy + 3.8), 1.15, col);
+}
+
+fn draw_mini_todo_plus_icon(c: &Card, cx: f32, cy: f32, col: Color32) {
+    c.seg((cx - 5.0, cy - 3.2), (cx + 2.2, cy - 3.2), 1.25, col);
+    c.seg((cx - 5.0, cy), (cx + 2.2, cy), 1.25, col);
+    c.seg((cx - 5.0, cy + 3.2), (cx + 0.2, cy + 3.2), 1.25, col);
+    c.seg((cx + 1.8, cy + 2.4), (cx + 5.4, cy + 2.4), 1.25, col);
+    c.seg((cx + 3.6, cy + 0.6), (cx + 3.6, cy + 4.2), 1.25, col);
+}
+
+fn draw_mini_open_arrow_icon(c: &Card, cx: f32, cy: f32, col: Color32) {
+    c.stroke(cx - 5.0, cy - 4.2, 8.6, 8.6, 1.6, 1.2, col);
+    c.seg((cx - 0.6, cy + 0.6), (cx + 4.6, cy - 4.6), 1.35, col);
+    c.seg((cx + 1.0, cy - 4.6), (cx + 4.6, cy - 4.6), 1.35, col);
+    c.seg((cx + 4.6, cy - 4.6), (cx + 4.6, cy - 1.0), 1.35, col);
 }

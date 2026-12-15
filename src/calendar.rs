@@ -2011,7 +2011,7 @@ mod tests {
         assert!(Provider::Exchange.custom_server() && Provider::Exchange.server().is_empty());
         let saved=Config{provider:Provider::Exchange,username:"me@example.com".into(),href:None,server:Some("https://mail.example.com/".into())};
         assert_eq!(decode_config(&encode_config(&saved)).unwrap(),saved,"Exchange 账号的服务器地址要能保存和读回");
-        assert_eq!(Failure::transport(&std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out")).message, "连不上服务器，检查网络");
+        assert_eq!(Failure::transport(&std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out")).message, "日历服务器连接超时，请检查网络或稍后重试");
         assert_eq!(Failure::status(Provider::DingTalk, 404).message, "服务器地址不对（404）");
     }
 

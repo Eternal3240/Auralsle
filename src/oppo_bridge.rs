@@ -254,17 +254,161 @@ fn shallow_find(dir: &Path, depth: u8) -> Option<PathBuf> {
     None
 }
 
+#[cfg(windows)]
+fn exe_from_uninstall_registry() -> Option<PathBuf> {
+    use windows::{
+        core::{PCWSTR, PWSTR},
+        Win32::System::Registry::{
+            RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
+            HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ,
+        },
+    };
+    let read_sz = |hkey: HKEY, sub: &[u16], val: &str| -> Option<String> {
+        let vw: Vec<u16> = val.encode_utf16().chain(Some(0)).collect();
+        let mut buf = [0u16; 1024];
+        let mut sz = (buf.len() * 2) as u32;
+        unsafe {
+            RegGetValueW(
+                hkey,
+                PCWSTR(sub.as_ptr()),
+                PCWSTR(vw.as_ptr()),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut sz),
+            )
+            .ok()
+            .ok()?;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..len]))
+    };
+    for (root, base) in [
+        (HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        (HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        (HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+    ] {
+        let bw: Vec<u16> = base.encode_utf16().chain(Some(0)).collect();
+        let mut parent = HKEY::default();
+        if unsafe { RegOpenKeyExW(root, PCWSTR(bw.as_ptr()), 0, KEY_READ, &mut parent) }.is_err() {
+            continue;
+        }
+        let mut idx = 0u32;
+        loop {
+            let mut nb = [0u16; 256];
+            let mut nlen = nb.len() as u32;
+            if unsafe { RegEnumKeyExW(parent, idx, PWSTR(nb.as_mut_ptr()), &mut nlen, None, PWSTR::null(), None, None) }.is_err() {
+                break;
+            }
+            idx += 1;
+            let sub = String::from_utf16_lossy(&nb[..nlen as usize]);
+            let sub_w: Vec<u16> = sub.encode_utf16().chain(Some(0)).collect();
+            let disp = read_sz(parent, &sub_w, "DisplayName").unwrap_or_default().to_lowercase();
+            let sub_low = sub.to_lowercase();
+            let matches_oppo = disp.contains("o+connect")
+                || disp.contains("oppo connect")
+                || disp.contains("oppo 互联")
+                || disp.contains("o+互联")
+                || sub_low.contains("o+connect")
+                || sub_low.contains("oppo connect");
+            if !matches_oppo {
+                continue;
+            }
+            if let Some(loc) = read_sz(parent, &sub_w, "InstallLocation") {
+                let p = PathBuf::from(loc.trim().trim_matches('"')).join("O+Connect.exe");
+                if p.is_file() {
+                    unsafe { let _ = RegCloseKey(parent); }
+                    return Some(p);
+                }
+            }
+            for key in ["DisplayIcon", "UninstallString"] {
+                if let Some(raw) = read_sz(parent, &sub_w, key) {
+                    if let Some(exe) = extract_exe(raw.split(',').next().unwrap_or("")) {
+                        let pb = PathBuf::from(&exe);
+                        if pb.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("O+Connect.exe")) && pb.is_file() {
+                            unsafe { let _ = RegCloseKey(parent); }
+                            return Some(pb);
+                        }
+                        if let Some(dir) = pb.parent() {
+                            let cand = dir.join("O+Connect.exe");
+                            if cand.is_file() {
+                                unsafe { let _ = RegCloseKey(parent); }
+                                return Some(cand);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        unsafe { let _ = RegCloseKey(parent); }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn running_o_connect_exe() -> Option<PathBuf> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut ok = Process32FirstW(snap, &mut entry).is_ok();
+        while ok {
+            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            if name.eq_ignore_ascii_case("O+Connect.exe") && entry.th32ProcessID != 0 {
+                if let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID) {
+                    let mut buf = [0u16; 1024];
+                    let mut sz = buf.len() as u32;
+                    let got = QueryFullProcessImageNameW(proc, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut sz).is_ok();
+                    let _ = CloseHandle(proc);
+                    if got && sz > 0 {
+                        let pb = PathBuf::from(String::from_utf16_lossy(&buf[..sz as usize]));
+                        if pb.is_file() {
+                            let _ = CloseHandle(snap);
+                            return Some(pb);
+                        }
+                    }
+                }
+            }
+            ok = Process32NextW(snap, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    None
+}
+
 pub fn locate_exe() -> Option<PathBuf> {
     if let Ok(v) = std::env::var("OPPO_CONNECT_EXE") {
-        if let Some(p) = probe(&v) {
+        let trimmed = v.trim();
+        if trimmed.eq_ignore_ascii_case("none") || trimmed == "0" {
+            return None;
+        }
+        if let Some(p) = probe(trimmed) {
             return Some(p);
         }
     }
     if let Some(p) = exe_from_registry() {
         return Some(p);
     }
+    #[cfg(windows)]
+    if let Some(p) = exe_from_uninstall_registry() {
+        return Some(p);
+    }
+    #[cfg(windows)]
+    if let Some(p) = running_o_connect_exe() {
+        return Some(p);
+    }
     for cand in [
-        r"D:\AMicSoftEXE\Oppo Connect\O+Connect.exe",
         r"C:\Program Files\OPPO Connect\O+Connect.exe",
         r"C:\Program Files\O+Connect\O+Connect.exe",
         r"C:\Program Files\OPPO\O+Connect\O+Connect.exe",
@@ -274,13 +418,70 @@ pub fn locate_exe() -> Option<PathBuf> {
         }
     }
     for root in search_roots() {
-        for sub in ["OPPO Connect", "O+Connect", "OPPO", "OppoConnect"] {
+        for sub in ["OPPO Connect", "O+Connect", "OPPO", "OppoConnect", "Programs\\O+Connect"] {
             if let Some(p) = shallow_find(&root.join(sub), 2) {
                 return Some(p);
             }
         }
     }
     None
+}
+
+static INSTALL_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(bool, std::time::Instant)>>> =
+    std::sync::OnceLock::new();
+
+pub fn refresh_installed() -> bool {
+    let installed = locate_exe().is_some();
+    let cache = INSTALL_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut g) = cache.lock() {
+        *g = Some((installed, std::time::Instant::now()));
+    }
+    installed
+}
+
+pub fn is_installed() -> bool {
+    if let Ok(v) = std::env::var("OPPO_CONNECT_EXE") {
+        let trimmed = v.trim();
+        if trimmed.eq_ignore_ascii_case("none") || trimmed == "0" {
+            return false;
+        }
+        return probe(trimmed).is_some();
+    }
+    let cache = INSTALL_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(g) = cache.lock() {
+        if let Some((val, at)) = *g {
+            if at.elapsed() < std::time::Duration::from_secs(30) {
+                return val;
+            }
+        }
+    }
+    refresh_installed()
+}
+
+/// 根据 OPPO 互联安装状态自动开关关联能力：
+/// - 首次检测到已安装：自动开启 `mod_oppo_connect_enabled` 及悬浮球/通知镜像；
+/// - 未安装：强制关闭并将 `oppo_auto_initialized` 复位（待日后安装时再自动启用）。
+pub fn sync_config_for_install_state() -> bool {
+    let installed = is_installed();
+    let cfg = crate::auralsle_ai_status::config::get();
+    if installed {
+        if !cfg.oppo_auto_initialized {
+            crate::auralsle_ai_status::config::update(|c| {
+                if !c.oppo_auto_initialized {
+                    c.mod_oppo_connect_enabled = true;
+                    c.oppo_drag_transfer_enabled = true;
+                    c.oppo_notify_mirror_enabled = true;
+                    c.oppo_auto_initialized = true;
+                }
+            });
+        }
+    } else if cfg.mod_oppo_connect_enabled || cfg.oppo_auto_initialized {
+        crate::auralsle_ai_status::config::update(|c| {
+            c.mod_oppo_connect_enabled = false;
+            c.oppo_auto_initialized = false;
+        });
+    }
+    installed
 }
 
 // ───────────────────────── 日志与连接状态探测 ─────────────────────────
@@ -998,4 +1199,32 @@ pub fn send_files_async(paths: Vec<PathBuf>) -> mpsc::Receiver<TransferEvent> {
             }
         });
     rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oppo_install_env_override_controls_visibility() {
+        let dir = std::env::temp_dir().join(format!("auralsle-oppo-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let fake_exe = dir.join("O+Connect.exe");
+        std::fs::write(&fake_exe, b"stub").unwrap();
+        let prev = std::env::var_os("OPPO_CONNECT_EXE");
+
+        std::env::set_var("OPPO_CONNECT_EXE", "none");
+        assert!(!is_installed());
+        assert!(locate_exe().is_none());
+
+        std::env::set_var("OPPO_CONNECT_EXE", &fake_exe);
+        assert!(is_installed());
+        assert_eq!(locate_exe().as_deref(), Some(fake_exe.as_path()));
+
+        match prev {
+            Some(v) => std::env::set_var("OPPO_CONNECT_EXE", v),
+            None => std::env::remove_var("OPPO_CONNECT_EXE"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

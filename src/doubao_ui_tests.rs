@@ -84,11 +84,11 @@ fn doubao_quota_gallery() {
     for light in [false,true] {
         let name=if light{"light"}else{"dark"};
         let mut h=H::new();fixture(&mut h);h.app.settings.pet=false;
-        h.app.settings.skin=if light{crate::model::Skin::GlassLight}else{crate::model::Skin::Classic};
+        h.app.settings.skin=if light{crate::model::Skin::GlassLight}else{crate::model::Skin::Fluid};
         h.app.show_page(6);let mut raster=feature_raster();
         shoot_feature(&mut h,&mut raster,&dest,&format!("doubao-island-{name}"),60,Some(H::local(260.0,60.0)),"2026-11-11");
         let mut resident=H::new();fixture(&mut resident);resident.app.settings.pet=false;resident.app.settings.show_battery=false;
-        resident.app.settings.skin=if light{crate::model::Skin::GlassLight}else{crate::model::Skin::Classic};
+        resident.app.settings.skin=if light{crate::model::Skin::GlassLight}else{crate::model::Skin::Fluid};
         let path=dest.join(format!("doubao-resident-{name}.png"));
         shoot_feature(&mut resident,&mut raster,&dest,&format!("doubao-resident-{name}"),90,None,"2026-11-11");
         let image=image::open(&path).unwrap().to_rgba8();let width=((resident.app.current_width()*2.0).ceil()as u32+32).min(image.width());

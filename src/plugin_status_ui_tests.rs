@@ -268,16 +268,17 @@ fn plugin_settings_pages_gear_routes_by_id_and_sidebar_fits() {
     for size in [egui::vec2(690.0, 560.0), egui::vec2(600.0, 450.0)] {
         let output = render_settings(&mut h, size);
         for (_, name) in standalone { assert!(visible(&output, name, true), "侧栏未完整显示 {name}"); }
-        assert_eq!(visible_rows(&output, "插件", true), 5, "四个功能标记和一个底部集市入口");
+        assert_eq!(visible_rows(&output, "插件", true), 1, "侧栏底部应保留插件集市入口");
         assert_eq!(visible_rows(&output, "插件", false), 1, "独立详情只在标题标记插件来源");
         assert!(visible(&output, "关于", true));
         assert!(visible(&output, "打开功能页", false));
         assert!(visible(&output, "启用金价测试", false));
         assert!(visible(&output, "金价测试专用参数", false));
-        assert!(visible(&output, "在岛上常驻显示", false));
-        assert!(visible(&output, "保存设置", false));
         assert!(!visible(&output, "便签测试专用参数", false));
     }
+    let tall = render_settings(&mut h, egui::vec2(690.0, 720.0));
+    assert!(visible(&tall, "在岛上常驻显示", false));
+    assert!(visible(&tall, "保存设置", false));
     h.app.plugins.set_status_page_enabled(standalone[1].0, false).unwrap();
     let output = render_settings(&mut h, size);
     assert!(!visible(&output, "打开功能页", false));
@@ -370,12 +371,12 @@ function refresh() {
     assert_outputs(&mut h);
     h.app.show_status_page(id);
     let detail = h.app.page;
-    assert!(detail >= crate::app::PAGE_NAMES.len());
+    assert!(detail >= crate::app::BUILTIN_PAGE_COUNT);
 
     h.app.set_page_visible(task, false);
     assert!(h.app.module_on(calendar));
     let fallback = h.app.page;
-    assert!(fallback < crate::app::PAGE_NAMES.len());
+    assert!(fallback < crate::app::BUILTIN_PAGE_COUNT);
     assert!(!h.app.plugins.has_card());
     assert_eq!(h.app.plugins.calendar_annotation(day), None);
     assert!(h.app.plugins.pinned_displays(false).0.is_empty());
@@ -449,8 +450,8 @@ fn plugin_page_order_drag_persists_across_restart_and_visibility() {
         assert!(music < plugin && plugin < focus, "左栏应与页面管理使用同一顺序");
     };
     let original = render_settings(&mut h, size, vec![]);
-    let music = position(&original, "播放控制与同步歌词");
-    let focus = position(&original, "番茄钟与休息计时");
+    let music = position(&original, "音乐播放控制、封面流光与同步歌词");
+    let focus = position(&original, "番茄钟专注与休息计时");
     let plugin = position(&original, name);
     assert!(focus.y < plugin.y, "新插件默认排在内置页之后");
     assert!(sidebar_y(&original, "设备").unwrap() < sidebar_y(&original, name).unwrap(),
@@ -464,8 +465,8 @@ fn plugin_page_order_drag_persists_across_restart_and_visibility() {
     render_settings(&mut h, size, vec![button(focus, false)]);
     let sorted = render_settings(&mut h, size, vec![]);
     let plugin = position(&sorted, name);
-    assert!(position(&sorted, "播放控制与同步歌词").y < plugin.y);
-    assert!(plugin.y < position(&sorted, "番茄钟与休息计时").y);
+    assert!(position(&sorted, "音乐播放控制、封面流光与同步歌词").y < plugin.y);
+    assert!(plugin.y < position(&sorted, "番茄钟专注与休息计时").y);
     assert_sidebar_sorted(&sorted);
 
     h.app = App::new(&h.ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
@@ -767,9 +768,15 @@ fn plugin_canvas_demo_renders_with_mixed_layout() {
     h.hover(cursor, 0.8);
     assert!(has_text(&h, "这行是与画布混排的标准状态组件。"));
     assert!(has_text(&h, "画布"));
+    let bg = h.app.island_overlay_fill();
     assert!(h.shapes.iter().any(|shape| matches!(&shape.shape,
         egui::Shape::Text(text) if text.galley.text() == "图元"
-            && text.fallback_color == egui::Color32::from_rgb(0x34, 0x7f, 0x69))));
+            && text.fallback_color.g() > text.fallback_color.r()
+            && text.fallback_color.g() >= text.fallback_color.b()
+            && crate::glass::contrast(
+                [text.fallback_color.r(), text.fallback_color.g(), text.fallback_color.b()].map(|v| f32::from(v) / 255.0),
+                [bg.r(), bg.g(), bg.b()].map(|v| f32::from(v) / 255.0),
+            ) >= 3.0)));
 }
 
 #[test]

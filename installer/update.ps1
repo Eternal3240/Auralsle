@@ -6,8 +6,12 @@ $workRoot = [IO.Path]::GetFullPath($WorkPath).TrimEnd('\')
 $target = [IO.Path]::GetFullPath($TargetExe)
 $targetDir = Split-Path $target -Parent
 $stagedInWork = $null
+$stagedAuraInWork = $null
+$tempInTarget = $null
+$auraTempInTarget = $null
 $workChecked = $false
 $replaced = $false
+$auraReplaced = $false
 $exited = $false
 
 function Test-LinkedPath([string]$PathToCheck) {
@@ -81,11 +85,16 @@ try {
     if (-not (Test-Path -LiteralPath $workRoot -PathType Container)) { throw '更新缓存目录不存在。' }
     $targetDir = Resolve-UpdateRoot $targetDir
     $target = Join-Path $targetDir ([IO.Path]::GetFileName($target))
+    $auraTarget = Join-Path $targetDir 'aura.exe'
     Assert-PlainPath $target
+    Assert-PlainPath $auraTarget
     if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { throw "找不到当前程序：$target" }
 
     $stagedInWork = Join-Path $workRoot 'staged.exe'
+    $stagedAuraInWork = Join-Path $workRoot 'staged-aura.exe'
     $backup = Join-Path $workRoot 'previous.exe'
+    $auraBackup = Join-Path $workRoot 'previous-aura.exe'
+    $hasAura = $false
 
     $version = (Get-Content -LiteralPath (Join-Path $workRoot 'version.txt') -Raw).Trim()
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "更新版本号无效：$version" }
@@ -123,26 +132,43 @@ try {
         }
         if (Test-Path -LiteralPath $stagedInWork) { Remove-Item -LiteralPath $stagedInWork -Force }
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $stagedInWork, $true)
+        $auraEntries = @($zip.Entries | Where-Object {
+            $leaf = [IO.Path]::GetFileName($_.FullName.Replace('\', '/'))
+            $_.Length -gt 0 -and $_.Length -le 200MB -and
+            [string]::Equals($leaf, 'aura.exe', [StringComparison]::OrdinalIgnoreCase)
+        })
+        if ($auraEntries.Count -gt 1) {
+            throw "更新包中存在多个 aura.exe（匹配数量：$($auraEntries.Count)）。"
+        }
+        if ($auraEntries.Count -eq 1) {
+            if (Test-Path -LiteralPath $stagedAuraInWork) { Remove-Item -LiteralPath $stagedAuraInWork -Force }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($auraEntries[0], $stagedAuraInWork, $true)
+            $hasAura = $true
+        }
     } finally {
         $zip.Dispose()
     }
 
     # 2) 校验版本号（兼容 FileVersion 与 ProductVersion，容忍 .0 后缀）
-    $verOk = $false
-    $actualVer = ''
-    for ($tryVer = 0; $tryVer -lt 6 -and -not $verOk; $tryVer++) {
-        $vi = [Diagnostics.FileVersionInfo]::GetVersionInfo($stagedInWork)
-        $fv = if ($vi.FileVersion) { $vi.FileVersion.Trim() } else { '' }
-        $pv = if ($vi.ProductVersion) { $vi.ProductVersion.Trim() } else { '' }
-        $actualVer = if ($fv) { $fv } else { $pv }
-        if ($fv -eq $version -or $fv -eq "$version.0" -or $pv -eq $version -or $pv -eq "$version.0") {
-            $verOk = $true
-        } else {
-            Start-Sleep -Milliseconds 150
+    $toVerify = @($stagedInWork)
+    if ($hasAura) { $toVerify += $stagedAuraInWork }
+    foreach ($candidateExe in $toVerify) {
+        $verOk = $false
+        $actualVer = ''
+        for ($tryVer = 0; $tryVer -lt 6 -and -not $verOk; $tryVer++) {
+            $vi = [Diagnostics.FileVersionInfo]::GetVersionInfo($candidateExe)
+            $fv = if ($vi.FileVersion) { $vi.FileVersion.Trim() } else { '' }
+            $pv = if ($vi.ProductVersion) { $vi.ProductVersion.Trim() } else { '' }
+            $actualVer = if ($fv) { $fv } else { $pv }
+            if ($fv -eq $version -or $fv -eq "$version.0" -or $pv -eq $version -or $pv -eq "$version.0") {
+                $verOk = $true
+            } else {
+                Start-Sleep -Milliseconds 150
+            }
         }
-    }
-    if (-not $verOk -and $actualVer) {
-        throw "安装包版本不匹配（期望 $version，实际 $actualVer）。"
+        if (-not $verOk -and $actualVer) {
+            throw "安装包版本不匹配（期望 $version，实际 $actualVer）。"
+        }
     }
 
     # 3) 预检查目标目录是否可写（若安装在 Program Files 等受保护目录，则后续提权替换）
@@ -161,19 +187,37 @@ try {
 
     if ($needsElevation) {
         $elevScript = Join-Path $workRoot 'elevated-replace.ps1'
+        $auraSrcLit = if ($hasAura) { $stagedAuraInWork.Replace("'", "''") } else { '' }
+        $auraDstLit = $auraTarget.Replace("'", "''")
         $elevBody = @"
 `$ErrorActionPreference = 'Stop'
-`$src = '$($stagedInWork.Replace("'", "''"))'
-`$dst = '$($target.Replace("'", "''"))'
-for (`$i = 0; `$i -lt 15; `$i++) {
+function Replace-FileAtomically([string]`$src, [string]`$dst) {
+    `$dir = Split-Path `$dst -Parent
+    `$tmp = Join-Path `$dir ('.auraisle-update-' + [Guid]::NewGuid().ToString('N') + '.tmp')
     try {
-        [IO.File]::Copy(`$src, `$dst, `$true)
-        exit 0
-    } catch {
-        Start-Sleep -Milliseconds 300
+        [IO.File]::Copy(`$src, `$tmp, `$true)
+        for (`$i = 0; `$i -lt 15; `$i++) {
+            try {
+                if (Test-Path -LiteralPath `$dst -PathType Leaf) {
+                    [IO.File]::Replace(`$tmp, `$dst, [NullString]::Value)
+                } else {
+                    [IO.File]::Move(`$tmp, `$dst)
+                }
+                return
+            } catch {
+                Start-Sleep -Milliseconds 300
+            }
+        }
+        throw "无法覆盖受保护目录中的程序文件：`$dst"
+    } finally {
+        if (Test-Path -LiteralPath `$tmp) { Remove-Item -LiteralPath `$tmp -Force -ErrorAction SilentlyContinue }
     }
 }
-throw '无法覆盖受保护目录中的主程序文件。'
+Replace-FileAtomically '$($stagedInWork.Replace("'", "''"))' '$($target.Replace("'", "''"))'
+if ('$auraSrcLit' -ne '') {
+    Replace-FileAtomically '$auraSrcLit' '$auraDstLit'
+}
+exit 0
 "@
         [IO.File]::WriteAllText($elevScript, $elevBody, [Text.UTF8Encoding]::new($true))
         $proc = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -PassThru -Wait -WindowStyle Hidden -ArgumentList @(
@@ -183,14 +227,17 @@ throw '无法覆盖受保护目录中的主程序文件。'
             throw '管理员提权覆盖失败或已取消。'
         }
         $replaced = $true
+        if ($hasAura) { $auraReplaced = $true }
     } else {
-        # 缓存可能启用 EFS；先复制备份再覆盖目标，避免跨加密边界移动旧程序。
+        # 缓存可能启用 EFS；先在缓存中备份旧程序，再于目标目录内暂存并使用 File.Replace 原子替换。
         [IO.File]::Copy($target, $backup, $true)
+        $tempInTarget = Join-Path $targetDir ('.auraisle-update-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+        [IO.File]::Copy($stagedInWork, $tempInTarget, $true)
         $copied = $false
         $lastErr = ''
         for ($attempt = 0; $attempt -lt 15 -and -not $copied; $attempt++) {
             try {
-                [IO.File]::Copy($stagedInWork, $target, $true)
+                [IO.File]::Replace($tempInTarget, $target, [NullString]::Value)
                 $copied = $true
             } catch {
                 $lastErr = $_.Exception.Message
@@ -199,6 +246,30 @@ throw '无法覆盖受保护目录中的主程序文件。'
         }
         if (-not $copied) { throw "无法覆盖主程序：$lastErr" }
         $replaced = $true
+
+        if ($hasAura) {
+            $auraExisted = Test-Path -LiteralPath $auraTarget -PathType Leaf
+            if ($auraExisted) { [IO.File]::Copy($auraTarget, $auraBackup, $true) }
+            $auraTempInTarget = Join-Path $targetDir ('.auraisle-aura-update-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+            [IO.File]::Copy($stagedAuraInWork, $auraTempInTarget, $true)
+            $auraCopied = $false
+            $auraLastErr = ''
+            for ($attempt = 0; $attempt -lt 15 -and -not $auraCopied; $attempt++) {
+                try {
+                    if ($auraExisted) {
+                        [IO.File]::Replace($auraTempInTarget, $auraTarget, [NullString]::Value)
+                    } else {
+                        [IO.File]::Move($auraTempInTarget, $auraTarget)
+                    }
+                    $auraCopied = $true
+                } catch {
+                    $auraLastErr = $_.Exception.Message
+                    Start-Sleep -Milliseconds 300
+                }
+            }
+            if (-not $auraCopied) { throw "无法覆盖 aura.exe：$auraLastErr" }
+            $auraReplaced = $true
+        }
     }
 
     if (-not $NoRestart) { Start-Process -FilePath $target -WorkingDirectory $targetDir -WindowStyle Hidden }
@@ -213,7 +284,7 @@ throw '无法覆盖受保护目录中的主程序文件。'
         if ($registeredDir -and [string]::Equals($registeredDir, $targetDir, [StringComparison]::OrdinalIgnoreCase)) {
             Set-ItemProperty -LiteralPath $key -Name DisplayVersion -Value $version -ErrorAction SilentlyContinue
             # 只统计灵屿 AuraIsle 自己的文件，不把共享目录里的其他软件算进来。
-            $own = @('AuraIsle.exe','auralsle.exe','Uninstall.exe','LICENSE','THIRD_PARTY_NOTICES.txt') | ForEach-Object { Join-Path $targetDir $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+            $own = @('AuraIsle.exe','aura.exe','auralsle.exe','Uninstall.exe','LICENSE','THIRD_PARTY_NOTICES.txt') | ForEach-Object { Join-Path $targetDir $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
             $sizeKb = [int][Math]::Ceiling((($own | ForEach-Object { (Get-Item -LiteralPath $_).Length }) | Measure-Object -Sum).Sum / 1KB)
             if ($sizeKb -gt 0) { Set-ItemProperty -LiteralPath $key -Name EstimatedSize -Value $sizeKb -Type DWord -ErrorAction SilentlyContinue }
         }
@@ -225,8 +296,17 @@ throw '无法覆盖受保护目录中的主程序文件。'
     if ($replaced -and (Test-Path -LiteralPath $backup)) {
         try { [IO.File]::Copy($backup, $target, $true) } catch { }
     }
-    if ($stagedInWork -and (Test-Path -LiteralPath $stagedInWork)) {
-        Remove-Item -LiteralPath $stagedInWork -Force -ErrorAction SilentlyContinue
+    if ($auraReplaced) {
+        if (Test-Path -LiteralPath $auraBackup) {
+            try { [IO.File]::Copy($auraBackup, $auraTarget, $true) } catch { }
+        } elseif (Test-Path -LiteralPath $auraTarget) {
+            try { Remove-Item -LiteralPath $auraTarget -Force -ErrorAction SilentlyContinue } catch { }
+        }
+    }
+    foreach ($tmpFile in @($tempInTarget, $auraTempInTarget, $stagedInWork, $stagedAuraInWork)) {
+        if ($tmpFile -and (Test-Path -LiteralPath $tmpFile)) {
+            Remove-Item -LiteralPath $tmpFile -Force -ErrorAction SilentlyContinue
+        }
     }
     if (-not $exited -or $NoRestart) {
         if ($workChecked) {

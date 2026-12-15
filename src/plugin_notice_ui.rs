@@ -28,6 +28,17 @@ impl NoticeUi {
         self.unread.len() + self.status.len()
     }
 
+    pub(crate) fn unread_count(&self) -> usize {
+        self.unread.len()
+    }
+
+    pub(crate) fn status_card_id(&self, source: &str) -> Option<&str> {
+        self.status
+            .iter()
+            .find(|card| card.source == source)
+            .map(|card| card.id.as_str())
+    }
+
     fn entries(&self) -> impl Iterator<Item = (&Completion, bool)> {
         self.unread.iter().map(|notice| (notice, false))
             .chain(self.status.iter().map(|card| (card, true)))
@@ -119,6 +130,7 @@ impl App {
                     verification_copied: false,
                     expanded_detail: false,
                     detail_copied: false,
+                    revealed_in_capsule: false,
                     icon_png: None,
                     dedupe_key: None,
                 };
@@ -223,10 +235,14 @@ impl App {
         }
         if self.plugin_notice_detail_open() && (env.screen_locked || env.fullscreen_hidden
             || ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))) {
-            self.plugin_notice_ui.detail = None;
-            self.plugin_notice_ui.answers.clear();
-            self.plugin_notice_ui.submitted = false;
+            self.close_plugin_notice_detail();
         }
+    }
+
+    pub(crate) fn close_plugin_notice_detail(&mut self) {
+        self.plugin_notice_ui.detail = None;
+        self.plugin_notice_ui.answers.clear();
+        self.plugin_notice_ui.submitted = false;
     }
 
     fn show_plugin_notice_detail(&mut self, source: &str, id: &str) {

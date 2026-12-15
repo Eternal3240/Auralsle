@@ -96,31 +96,31 @@ fn marquee(
     let clock = c.ui.input(|i| i.time) as f32;
     let cycle = tw + 36.0;
     let offset = (clock * 26.0) % cycle;
+    let fade_w = (w * 0.16).clamp(18.0, 32.0);
+    let right_edge = x + w;
     for k in 0..2 {
-        spaced_text(
-            &clip,
-            x - offset + k as f32 * cycle,
-            base,
-            text,
-            size,
-            weight,
-            color,
-            H::Left,
-            spacing,
-        );
+        let mut cx = x - offset + k as f32 * cycle;
+        for ch in text.chars() {
+            let s = ch.to_string();
+            let cw = clip.text_w(&s, size, weight);
+            if cx + cw > x && cx < right_edge {
+                let char_cx = cx + cw * 0.5;
+                let dist_edge = (char_cx - x).min(right_edge - char_cx).max(0.0);
+                let t = (dist_edge / fade_w).clamp(0.0, 1.0);
+                let edge_a = t * t * (3.0 - 2.0 * t);
+                if edge_a > 0.02 {
+                    let glyph_card = if edge_a < 0.995 {
+                        clip.faded(edge_a)
+                    } else {
+                        clip.clone()
+                    };
+                    glyph_card.text(cx, base, &s, size, weight, color, H::Left);
+                }
+            }
+            cx += cw + spacing;
+        }
     }
     c.ui.ctx().request_repaint();
-}
-
-fn phase_color(p: state::Phase) -> Color32 {
-    match p {
-        state::Phase::Working => theme::BLUE,
-        state::Phase::Tool => theme::CYAN,
-        state::Phase::Waiting => theme::YELLOW,
-        state::Phase::Error => theme::RED,
-        state::Phase::Running => theme::SOFT_GREEN,
-        state::Phase::Done => theme::GREEN,
-    }
 }
 
 /// 打开 AI 工具：像微信的未读消息图标一样，**优先回到本机应用**。
@@ -554,12 +554,88 @@ pub(crate) fn icon_bytes(key: &str) -> Option<&'static [u8]> {
     Some(bytes)
 }
 
+fn local_agent_app_for_key(k: &str) -> Option<(&'static str, &'static str)> {
+    if k.contains("antigravity") || k == "agy" {
+        Some(("Antigravity.exe", "Antigravity"))
+    } else if k.contains("workbuddy") {
+        Some(("WorkBuddy.exe", "WorkBuddy"))
+    } else if k.contains("doubao") || k.contains("豆包") {
+        Some(("Doubao.exe", "豆包"))
+    } else if k.contains("deepseek") || k == "dsh" {
+        Some(("DeepSeek.exe", "DeepSeek"))
+    } else if k.contains("claude") || k.contains("anthropic") {
+        Some(("Claude.exe", "Claude"))
+    } else if k.contains("codex") {
+        Some(("Codex.exe", "Codex"))
+    } else if k.contains("cursor") {
+        Some(("Cursor.exe", "Cursor"))
+    } else if k.contains("windsurf") {
+        Some(("Windsurf.exe", "Windsurf"))
+    } else if k.contains("trae") {
+        Some(("Trae.exe", "Trae"))
+    } else if k.contains("qoder") {
+        Some(("Qoder.exe", "Qoder"))
+    } else if k.contains("kiro") {
+        Some(("Kiro.exe", "Kiro"))
+    } else if k.contains("kimi") {
+        Some(("Kimi.exe", "Kimi"))
+    } else if k.contains("zed") {
+        Some(("Zed.exe", "Zed"))
+    } else {
+        None
+    }
+}
+
 pub(crate) fn icon_texture(ctx: &egui::Context, key: &str, px: u32) -> Option<egui::TextureHandle> {
+    let k = key.to_ascii_lowercase();
+    // 统一所有 AI 工具图标与 Agent 设置页一致（AUMID -> CLI exe -> 内置 BrimDeck PNG）
+    if !cfg!(test) {
+        let unified_id = if k.contains("claude") || k.contains("anthropic") {
+            Some("claude")
+        } else if k.contains("codex") {
+            Some("codex")
+        } else if k.contains("antigravity") || k == "agy" {
+            Some("antigravity")
+        } else if k.contains("workbuddy") || k.contains("codebuddy") {
+            Some("workbuddy")
+        } else if k.contains("deepseek") || k == "dsh" {
+            Some("dsh")
+        } else if k.contains("opencode") {
+            Some("opencode")
+        } else if k.contains("cursor") {
+            Some("cursor")
+        } else if k.contains("kimi") {
+            Some("kimi")
+        } else if k.contains("qoder-cn") || k.contains("qodercn") {
+            Some("qoder-cn")
+        } else if k.contains("qoder") {
+            Some("qoder")
+        } else if k.contains("trae-cn") || k.contains("traecn") {
+            Some("trae-cn")
+        } else if k.contains("trae") {
+            Some("trae")
+        } else if k.contains("zcode") {
+            Some("zcode")
+        } else if k.contains("doubao") || key.contains("豆包") {
+            Some("doubao")
+        } else {
+            None
+        };
+        if let Some(uid) = unified_id {
+            if let Some(tex) = crate::icons::extract_agent_harness_icon(ctx, uid) {
+                return Some(tex);
+            }
+        }
+        if let Some((exe, name)) = local_agent_app_for_key(&k) {
+            if let Some(tex) = crate::icons::extract_app_icon_texture(ctx, exe, name) {
+                return Some(tex);
+            }
+        }
+    }
     let id = egui::Id::new(("ai-status-mod-icon-v44", key, px));
     if let Some(t) = ctx.data_mut(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return Some(t);
     }
-    let k = key.to_ascii_lowercase();
     let render_px = px.max(32);
     let mut image = if !cfg!(test) && (k.contains("antigravity") || k == "agy") {
         if let Some(real_img) = crate::icons::load_antigravity_software_icon_image(render_px) {
@@ -672,81 +748,25 @@ fn draw_icon(c: &Card, key: &str, cx: f32, cy: f32, side: f32, color: Color32) {
 /// `left` 是整块的左端（`compact_x` 给出），`alpha` 与收起动画同步。
 /// 仅绘制主岛同款 AI 客户端矢量/品牌图标 + 右上角呼吸状态灯（用于收起态歌词岛，与主岛图标完全一致）。
 pub fn draw_compact_icon_only(c: &Card, cx: f32, cy: f32, alpha: f32) {
-    let cfg = config::get();
-    if !cfg.enabled {
-        return;
-    }
-    let Some(s) = auralsle_ai_status::shown() else {
-        return;
-    };
-    if alpha <= 0.004 {
-        return;
-    }
-    let c = c.faded(alpha.clamp(0.0, 1.0));
-    let color = phase_color(s.agent.phase);
-    let icon_side = 19.5_f32;
-    draw_icon(&c, &s.agent.key, cx, cy, icon_side, color);
-    if !cfg!(test) && cfg.agent_status_lamp {
-        let t_sec = c.ui.input(|i| i.time) as f32;
-        let pulse = match s.agent.phase {
-            state::Phase::Waiting => ((t_sec * 8.0).sin() * 0.5 + 0.5),
-            state::Phase::Working | state::Phase::Tool | state::Phase::Running => ((t_sec * 3.8).sin() * 0.5 + 0.5),
-            _ => 0.85,
-        };
-        let lamp_x = cx + ICON * 0.5 - 1.0;
-        let lamp_y = cy - 6.2;
-        c.circle(lamp_x, lamp_y, 3.8 + pulse * 1.4, color.gamma_multiply(0.32 * pulse));
-        c.circle(lamp_x, lamp_y, 2.3, color);
-    }
+    crate::agent::ui::draw_compact_icon_only(c, cx, cy, alpha, c.ui.input(|i| i.time));
 }
 
 pub fn draw_compact(c: &Card, left: f32, alpha: f32) {
-    let cfg = config::get();
-    if !cfg.enabled || !cfg.compact {
-        return;
-    }
-    let items = auralsle_ai_status::shown_list();
-    if items.is_empty() || alpha <= 0.004 {
+    let strip_agents = cfg!(test) || crate::notice_general::strip_agents_enabled();
+    let strip_icons = cfg!(test) || crate::notice_general::strip_icons_enabled();
+    crate::agent::ui::draw_compact_strip(
+        c,
+        left,
+        alpha,
+        strip_agents,
+        strip_icons,
+        c.ui.input(|i| i.time),
+    );
+    let total_w = auralsle_ai_status::compact_list_width();
+    if total_w <= 0.0 || alpha <= 0.004 {
         return;
     }
     let c = c.faded(alpha.clamp(0.0, 1.0));
-    let mut x = left;
-    let total_w = auralsle_ai_status::compact_list_width_for(&items);
-    let icon_side = auralsle_ai_status::COMPACT_ICON;
-    for (idx, s) in items.iter().enumerate() {
-        let color = phase_color(s.agent.phase);
-        // 写入方还写着 working 就照实说「工作中」；静默只在展开页用颜色提示，
-        // 绝不因为超时改口说「已完成」。
-        let label = s.agent.phase.label();
-        draw_icon(&c, &s.agent.key, x + icon_side / 2.0, ICON_CY, icon_side, color);
-        // [Fly-Island AgentAI 状态灯]：根据生命周期阶段在图标右上角渲染呼吸/闪烁状态灯（工作中呼吸蓝、待审批快闪琥珀金、完成翠绿、出错红）
-        if !cfg!(test) && cfg.agent_status_lamp {
-            let t_sec = c.ui.input(|i| i.time) as f32;
-            let pulse = match s.agent.phase {
-                state::Phase::Waiting => ((t_sec * 8.0).sin() * 0.5 + 0.5),
-                state::Phase::Working | state::Phase::Tool | state::Phase::Running => ((t_sec * 3.8).sin() * 0.5 + 0.5),
-                _ => 0.85,
-            };
-            let lamp_x = x + icon_side - 1.5;
-            let lamp_y = ICON_CY - 6.2;
-            c.circle(lamp_x, lamp_y, 3.8 + pulse * 1.4, color.gamma_multiply(0.32 * pulse));
-            c.circle(lamp_x, lamp_y, 2.3, color);
-        }
-        c.text(
-            x + icon_side + auralsle_ai_status::ICON_TEXT_GAP,
-            TEXT_BASE,
-            label,
-            auralsle_ai_status::label_size(),
-            W::Bold,
-            theme::WHITE,
-            H::Left,
-        );
-        x += auralsle_ai_status::compact_width(label);
-        if idx + 1 < items.len() {
-            x += auralsle_ai_status::COMPACT_ITEM_GAP;
-        }
-    }
-    // 课程提示图标（要上课的提醒窗口内才出现）：展开了就从这里滑出去。
     let cw = auralsle_ai_status::course_slot_width();
     if cw > 0.0 {
         let ix = left + total_w + GAP + ICON / 2.0;
@@ -756,7 +776,6 @@ pub fn draw_compact(c: &Card, left: f32, alpha: f32) {
     } else {
         auralsle_ai_status::record_course_icon(None);
     }
-    c.hit(left, 3.0, total_w, 24.0, "ai-status-compact");
 }
 
 /// 岛外课程卡：只绘制课程模块。
@@ -2332,694 +2351,16 @@ fn draw_course_module(
 
 /// 岛上新增的「AI 工作」页：每个助手一行，带「正在做什么」、第几步与进度条。
 /// 点击直接回到本机应用（见 `launch`），不经过 `Cmd` 队列：那样只会开网页。
-/// 实时估算或提取 AI 工具当前任务进度百分比 (0.0..=1.0) 与标签。
-/// 若 AI 工具已上报 `progress` 或 `step_index/step_total`，优先采用精确上报值；
-/// 否则根据当前动作阶段（思考规划 → 检索读取 → 编写代码 → 编译验证 → 完成）与已运行秒数动态推演实时进度。
-fn estimate_agent_progress(a: &state::Agent) -> (f32, String) {
-    if a.progress >= 0.0 {
-        let p = a.progress.clamp(0.0, 1.0);
-        let s = a.step_text();
-        if s.is_empty() {
-            return (p, format!("{:.0}%", p * 100.0));
-        } else {
-            return (p, s);
-        }
-    }
-    match a.phase {
-        state::Phase::Done => (1.0, "100% · 已完成".to_owned()),
-        state::Phase::Error => (1.0, "异常中断".to_owned()),
-        state::Phase::Waiting => (0.90, "90% · 待确认".to_owned()),
-        _ => {
-            let d = a.doing().to_ascii_lowercase();
-            let base = if d.contains("test") || d.contains("verify") || d.contains("build") || d.contains("测试") || d.contains("编译") || d.contains("校验") {
-                0.84
-            } else if d.contains("write") || d.contains("edit") || d.contains("patch") || d.contains("编写") || d.contains("修改") || d.contains("生成") {
-                0.62
-            } else if d.contains("read") || d.contains("search") || d.contains("grep") || d.contains("读取") || d.contains("搜索") || d.contains("分析") || a.phase == state::Phase::Tool {
-                0.42
-            } else {
-                0.22
-            };
-            let creep = ((a.elapsed.max(1) as f32) / 90.0).clamp(0.0, 0.14);
-            let p = (base + creep).clamp(0.08, 0.96);
-            let step = a.step_text();
-            if step.is_empty() {
-                (p, format!("{:.0}%", p * 100.0))
-            } else {
-                (p, format!("{} · {:.0}%", step, p * 100.0))
-            }
-        }
-    }
-}
-
-/// 绘制 fly-island 风格右侧动作小图标：
-/// - `kind == 0`: 桌面窗口图标 `[▢]`
-/// - `kind == 1`: CLI 终端图标 `[>_]`
-/// - `kind == 2`: 归档盒图标 `[box]`
-fn paint_fly_action_icon(c: &Card, cx: f32, cy: f32, kind: u8, col: Color32) {
-    match kind {
-        0 => {
-            // 桌面窗口图标 `[▢]`
-            c.stroke(cx - 5.8, cy - 4.6, 11.6, 9.2, 1.8, 1.1, col);
-            c.seg((cx - 5.2, cy - 2.0), (cx + 5.2, cy - 2.0), 1.0, col);
-            c.seg((cx - 2.2, cy - 2.0), (cx - 2.2, cy + 4.2), 0.95, col);
-        }
-        1 => {
-            // 终端图标 `[>_]`
-            c.stroke(cx - 5.8, cy - 4.6, 11.6, 9.2, 1.8, 1.1, col);
-            c.seg((cx - 3.4, cy - 1.8), (cx - 1.2, cy + 0.2), 1.15, col);
-            c.seg((cx - 1.2, cy + 0.2), (cx - 3.4, cy + 2.2), 1.15, col);
-            c.seg((cx + 0.2, cy + 2.2), (cx + 3.2, cy + 2.2), 1.15, col);
-        }
-        _ => {
-            // 归档盒图标 `[box]`
-            c.stroke(cx - 5.6, cy - 4.5, 11.2, 3.0, 1.0, 1.05, col);
-            c.stroke(cx - 4.8, cy - 1.5, 9.6, 6.0, 1.2, 1.05, col);
-            c.seg((cx - 2.0, cy + 1.2), (cx + 2.0, cy + 1.2), 1.1, col);
-        }
-    }
-}
-
-/// 绘制 fly-island 会话行右侧的 AI 厂商徽标（1:1 对应图 1 的 OpenAI 白色圆标与 Claude 赤陶色星芒标）
-fn paint_fly_provider_badge(c: &Card, cx: f32, cy: f32, provider_key: &str) {
-    let pk = provider_key.to_ascii_lowercase();
-    if pk.contains("claude") {
-        // Claude 赤陶色圆角方标 `#D97757` + 白色星芒
-        let bg = Color32::from_rgb(217, 119, 87);
-        c.fill(cx - 6.2, cy - 6.2, 12.4, 12.4, 3.2, bg);
-        let s_col = Color32::WHITE;
-        for deg in [0.0_f32, 45.0, 90.0, 135.0, 30.0, 150.0] {
-            let rad = deg.to_radians();
-            let r = 3.8;
-            c.seg(
-                (cx - r * rad.cos(), cy - r * rad.sin()),
-                (cx + r * rad.cos(), cy + r * rad.sin()),
-                1.05,
-                s_col,
-            );
-        }
-    } else if pk.contains("codex") || pk.contains("openai") || pk.contains("gpt") {
-        // OpenAI / Codex 白色圆底 + 深色六角花结
-        c.circle(cx, cy, 6.2, Color32::from_rgb(240, 244, 248));
-        let ink = Color32::from_rgb(20, 22, 26);
-        c.ring(cx, cy, 2.3, 1.05, ink);
-        for i in 0..6 {
-            let a1 = (i as f32) * std::f32::consts::FRAC_PI_3;
-            let a2 = a1 + 0.85;
-            c.seg(
-                (cx + 2.1 * a1.cos(), cy + 2.1 * a1.sin()),
-                (cx + 4.6 * a2.cos(), cy + 4.6 * a2.sin()),
-                1.0,
-                ink,
-            );
-        }
-    } else if pk.contains("deepseek") || pk.contains("dsh") {
-        c.circle(cx, cy, 6.2, Color32::from_rgb(77, 107, 254));
-        c.centered_text(cx, cy, "D", 7.8, W::Bold, Color32::WHITE, H::Center);
-    } else if pk.contains("doubao") || pk.contains("豆包") {
-        draw_icon(c, "doubao", cx, cy, 13.0, Color32::from_rgb(62, 109, 240));
-    } else if pk.contains("antigravity") || pk == "agy" {
-        draw_icon(c, "antigravity", cx, cy, 13.0, Color32::WHITE);
-    } else if pk.contains("gemini") {
-        draw_icon(c, "gemini", cx, cy, 13.0, Color32::from_rgb(78, 149, 255));
-    } else if pk.contains("workbuddy") || pk.contains("codebuddy") {
-        draw_icon(c, "workbuddy", cx, cy, 13.0, Color32::from_rgb(16, 185, 129));
-    } else if pk.contains("grok") {
-        draw_icon(c, "grokbot", cx, cy, 13.0, Color32::from_rgb(228, 228, 234));
-    } else if pk.contains("cursor") {
-        c.fill(cx - 6.2, cy - 6.2, 12.4, 12.4, 3.2, Color32::from_rgb(38, 42, 52));
-        c.stroke(cx - 6.2, cy - 6.2, 12.4, 12.4, 3.2, 1.0, Color32::from_rgb(180, 190, 210));
-        c.centered_text(cx, cy, "C", 7.8, W::Bold, Color32::WHITE, H::Center);
-    } else if pk.contains("trae") {
-        c.circle(cx, cy, 6.2, Color32::from_rgb(16, 185, 129));
-        c.centered_text(cx, cy, "T", 7.8, W::Bold, Color32::WHITE, H::Center);
-    } else if pk.contains("muse") {
-        c.circle(cx, cy, 6.2, Color32::from_rgb(124, 58, 237));
-        c.centered_text(cx, cy, "M", 7.8, W::Bold, Color32::WHITE, H::Center);
-    } else if pk == "dot" || pk.starts_with("dot-") || pk.contains("dots") {
-        c.circle(cx, cy, 6.2, Color32::from_rgb(240, 244, 248));
-        c.circle(cx, cy, 2.6, Color32::from_rgb(20, 22, 26));
-    } else {
-        c.circle(cx, cy, 6.2, Color32::from_rgb(52, 211, 153));
-        c.centered_text(cx, cy, "A", 7.8, W::Bold, Color32::BLACK, H::Center);
-    }
-}
-
-/// [方案 2 · flyl1u/fly-island 合并视图下半部]：
-/// 1:1 复刻图 1 (`image_f41ce3.png`) 红框 2 的多会话列表（等待确认 / 工作中双行卡片 + 已完成单行紧凑条 + 跳转窗口/终端 + 一键归档）。
 pub fn draw_fly_island_sessions_list(c: &Card, y_top: f32, list_h: f32) {
-    let cfg = config::get();
-    let (agents, _) = state::snapshot();
-    let left_x = 34.0_f32;
-    let row_w = 348.0_f32;
-
-    if !cfg.enabled || !cfg.mod_ai_status_enabled {
-        c.text(left_x + 4.0, y_top + 36.0, "AI 工作状态模块已关闭", size::BODY, W::Semibold, theme::WHITE, H::Left);
-        return;
-    }
-
-    if agents.is_empty() {
-        c.fill(left_x, y_top + 6.0, row_w, 54.0, 9.0, Color32::from_white_alpha(10));
-        c.stroke(left_x, y_top + 6.0, row_w, 54.0, 9.0, 0.85, Color32::from_white_alpha(18));
-        c.circle(left_x + 14.0, y_top + 24.0, 3.5, Color32::from_rgb(110, 118, 129));
-        c.text(left_x + 26.0, y_top + 28.0, "暂无正在进行的 AI 会话", 10.6, W::Bold, theme::WHITE, H::Left);
-        c.text(left_x + 26.0, y_top + 46.0, "在 Claude Code / Codex / WorkBuddy / DSH 中开始任务后自动同步显示", 9.2, W::Regular, theme::GRAY, H::Left);
-        return;
-    }
-
-    let draw_fly_row = |row_c: &Card, a: &state::Agent, row_h: f32| {
-        let is_done = a.phase == state::Phase::Done;
-        let is_waiting = matches!(a.phase, state::Phase::Waiting | state::Phase::Error);
-        let is_working = !is_done && !is_waiting;
-
-        let row_hit = row_c.hit(0.0, 0.0, row_w, row_h, ("fly-sess-row", &a.key));
-        let row_hov = row_hit.hovered();
-
-        // 工作中会话（或悬停时）绘制图 1 同款深灰圆角容器 `#16181D` + `1px` `#2A2E37` 描边
-        if is_working || row_hov {
-            let bg = if is_working {
-                Color32::from_rgb(24, 26, 31)
-            } else {
-                Color32::from_rgba_unmultiplied(28, 31, 38, 195)
-            };
-            let border = if is_working {
-                Color32::from_rgb(46, 50, 59)
-            } else {
-                Color32::from_rgb(38, 42, 50)
-            };
-            row_c.fill(0.0, 1.0, row_w, row_h - 2.0, 9.0, bg);
-            row_c.stroke(0.0, 1.0, row_w, row_h - 2.0, 9.0, 1.0, border);
-        }
-
-        let line1_cy = if is_done { row_h * 0.5 } else { 17.5 };
-        let line1_ty = line1_cy + 4.0;
-
-        // 1) 左侧状态圆点：红 (#F85149 等待确认) / 绿 (#3FB950 工作中) / 灰 (#6E7681 已完成)
-        let dot_col = if is_waiting {
-            Color32::from_rgb(248, 81, 73)
-        } else if is_working {
-            Color32::from_rgb(63, 185, 80)
-        } else {
-            Color32::from_rgb(110, 118, 129)
-        };
-        row_c.circle(12.0, line1_cy, 3.8, dot_col);
-
-        // 2) 右侧操作簇（从右往左：归档盒 [box] -> 厂商图标 -> 窗口/终端跳转 -> 耗时/状态 -> 模型·强度胶囊）
-        let arch_cx = row_w - 13.0;
-        let arch_hit = row_c
-            .hit(arch_cx - 8.0, line1_cy - 8.0, 16.0, 16.0, ("fly-arch", &a.key))
-            .on_hover_text("归档此会话（有新消息时自动恢复显示）");
-        let arch_col = if arch_hit.hovered() {
-            Color32::from_rgb(230, 237, 243)
-        } else {
-            Color32::from_rgb(139, 148, 158)
-        };
-        paint_fly_action_icon(row_c, arch_cx, line1_cy, 2, arch_col);
-        if arch_hit.clicked() {
-            state::archive_agent_session(&a.key, a.updated);
-        }
-
-        let prov_cx = row_w - 31.0;
-        let pk = if !a.provider_key.is_empty() { &a.provider_key } else { &a.key };
-        paint_fly_provider_badge(row_c, prov_cx, line1_cy, pk);
-
-        let jump_cx = row_w - 49.0;
-        let jump_hit = row_c
-            .hit(jump_cx - 8.0, line1_cy - 8.0, 16.0, 16.0, ("fly-jump", &a.key))
-            .on_hover_text(if a.is_cli { "跳转到对应 CLI 终端窗口" } else { "跳转到对应 AI 桌面窗口" });
-        let jump_col = if jump_hit.hovered() {
-            Color32::from_rgb(230, 237, 243)
-        } else {
-            Color32::from_rgb(139, 148, 158)
-        };
-        paint_fly_action_icon(row_c, jump_cx, line1_cy, if a.is_cli { 1 } else { 0 }, jump_col);
-        if jump_hit.clicked() {
-            launch(row_c.ui.ctx(), pk);
-        }
-
-        let mins = (a.elapsed.max(60) / 60).max(1);
-        let status_time_str = if is_waiting {
-            format!("等待确认 · {mins} 分")
-        } else {
-            format!("{mins} 分")
-        };
-        let status_time_col = if is_waiting {
-            Color32::from_rgb(248, 81, 73)
-        } else {
-            Color32::from_rgb(139, 148, 158)
-        };
-        let status_right_x = row_w - 61.0;
-        let st_w = row_c.text_w(&status_time_str, 9.6, if is_waiting { W::Semibold } else { W::Regular });
-        row_c.text(
-            status_right_x,
-            line1_ty,
-            &status_time_str,
-            9.6,
-            if is_waiting { W::Semibold } else { W::Regular },
-            status_time_col,
-            H::Right,
-        );
-
-        let mut left_limit_x = status_right_x - st_w - 8.0;
-
-        // 活跃/等待确认行展示 `[model · effort]` 胶囊徽标（如 `gpt-6-astra · Medium`、`Opus 5.5 · High`）
-        if !is_done && (!a.model.is_empty() || !a.effort.is_empty()) {
-            let badge_txt = if !a.model.is_empty() && !a.effort.is_empty() {
-                format!("{} · {}", a.model, a.effort)
-            } else if !a.model.is_empty() {
-                a.model.clone()
-            } else {
-                a.effort.clone()
-            };
-            let btw = row_c.text_w(&badge_txt, 8.4, W::Regular) + 12.0;
-            let bx = left_limit_x - btw;
-            let by = line1_cy - 8.2;
-            row_c.fill(bx, by, btw, 16.4, 4.8, Color32::from_rgb(38, 41, 48));
-            row_c.text(
-                bx + btw * 0.5,
-                line1_cy + 3.2,
-                &badge_txt,
-                8.4,
-                W::Regular,
-                Color32::from_rgb(175, 184, 196),
-                H::Center,
-            );
-            left_limit_x = bx - 8.0;
-        }
-
-        // 3) 左侧 `<project> · <title>` 标题
-        let proj = if !a.project.trim().is_empty() {
-            a.project.trim()
-        } else {
-            a.name.trim()
-        };
-        let title_part = if !a.title.trim().is_empty() {
-            a.title.trim().to_owned()
-        } else {
-            a.doing()
-        };
-        let full_title = format!("{proj} · {title_part}");
-        let max_title_w = (left_limit_x - 23.0).max(60.0);
-        let fitted_title = row_c.fit(&full_title, 10.6, if is_done { W::Semibold } else { W::Bold }, max_title_w);
-        let title_col = if is_done {
-            Color32::from_rgb(186, 194, 204)
-        } else {
-            theme::WHITE
-        };
-        row_c.text(
-            23.0,
-            line1_ty,
-            &fitted_title,
-            10.6,
-            if is_done { W::Semibold } else { W::Bold },
-            title_col,
-            H::Left,
-        );
-
-        // 4) 第二行：当前消息与待确认快捷允许/拒绝按钮（仅活跃或等待确认行显示）
-        if !is_done {
-            let line2_ty = 38.8;
-            let can_approve = cfg.agent_hook_approval && is_waiting;
-            let msg_max_w = if can_approve { row_w - 118.0 } else { row_w - 34.0 };
-            let msg_str = row_c.fit(&a.doing(), 9.5, W::Regular, msg_max_w.max(80.0));
-            row_c.text(
-                23.0,
-                line2_ty,
-                &msg_str,
-                9.5,
-                W::Regular,
-                Color32::from_rgb(177, 186, 196),
-                H::Left,
-            );
-            if can_approve {
-                let (r_ok, b_ok) = paint::capsule(
-                    row_c,
-                    row_w - 88.0,
-                    27.5,
-                    38.0,
-                    16.5,
-                    &format!("fly-inline-allow-{}", a.key),
-                    Color32::from_rgba_unmultiplied(16, 185, 129, 58),
-                    Color32::from_rgb(16, 185, 129),
-                );
-                b_ok.text(row_w - 69.0, 38.8, "允许", 8.2, W::Bold, Color32::WHITE, H::Center);
-                if r_ok.on_hover_text("允许执行 (Ctrl+Alt+Y)").clicked() {
-                    state::resolve_agent_approval(&a.key, "allow");
-                }
-                let (r_no, b_no) = paint::capsule(
-                    row_c,
-                    row_w - 46.0,
-                    27.5,
-                    38.0,
-                    16.5,
-                    &format!("fly-inline-deny-{}", a.key),
-                    Color32::from_rgba_unmultiplied(239, 68, 68, 54),
-                    Color32::from_rgb(220, 38, 38),
-                );
-                b_no.text(row_w - 27.0, 38.8, "拒绝", 8.2, W::Bold, Color32::WHITE, H::Center);
-                if r_no.on_hover_text("拒绝执行 (Ctrl+Alt+N)").clicked() {
-                    state::resolve_agent_approval(&a.key, "deny");
-                }
-            }
-        }
-
-        if row_hit.clicked() && !arch_hit.hovered() && !jump_hit.hovered() {
-            launch(row_c.ui.ctx(), pk);
-        }
-    };
-
-    let area_rect = c.rect(left_x, y_top, row_w + 6.0, list_h);
-    let mut content = egui::Ui::new(
-        c.ui.ctx().clone(),
-        egui::Id::new(("fly-island-sessions-ui", c.live)),
-        egui::UiBuilder::new()
-            .max_rect(area_rect)
-            .layer_id(c.painter.layer_id())
-            .style(c.ui.style().clone()),
-    );
-    content.set_clip_rect(area_rect.intersect(c.painter.clip_rect()));
-    content.set_opacity(c.painter.opacity());
-    if !c.live {
-        content.disable();
-    }
-    content.spacing_mut().item_spacing.y = 4.0 * c.s;
-    content.spacing_mut().scroll.floating = true;
-    content.spacing_mut().scroll.bar_width = 3.2 * c.s;
-    content.spacing_mut().scroll.bar_inner_margin = 1.5 * c.s;
-    egui::ScrollArea::vertical()
-        .id_salt("fly-island-merged-sessions-scroll")
-        .max_height(list_h * c.s)
-        .auto_shrink([false, false])
-        .show(&mut content, |ui| {
-            for a in &agents {
-                let row_h = if a.phase == state::Phase::Done { 27.0 } else { 49.0 };
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(row_w * c.s, row_h * c.s), egui::Sense::hover());
-                let mut row_c = Card::new(ui, rect.min, ui.clip_rect());
-                row_c.s = c.s;
-                row_c.live = c.live;
-                draw_fly_row(&row_c, a, row_h);
-            }
-        });
+    crate::agent::ui::draw_sessions_panel(c, y_top, list_h);
 }
 
-pub fn draw_page(c: &Card, _cmds: &mut Vec<Cmd>) {
-    let c_shifted = c.shifted(0.0, if cfg!(test) { 0.0 } else { 10.0 });
-    let c = &c_shifted;
-    let cfg = config::get();
-    let (agents, _) = state::snapshot();
-    // 内容左缘统一从 44 起排。上游左上角翻页箭头的点击区是 x 8..34（chevron 中心 21），
-    // 空状态原先从 15 起排，文字正好压在箭头上。
-    const LEFT: f32 = 44.0;
-    const NX: f32 = 60.0;
-    const RIGHT: f32 = 380.0;
-    if !cfg.enabled || !cfg.mod_ai_status_enabled || agents.is_empty() {
-        let title_txt = if !cfg.enabled || !cfg.mod_ai_status_enabled {
-            "AI 工作状态模块已关闭"
-        } else {
-            "没有正在进行的 AI 任务"
-        };
-        if !cfg!(test) {
-            // [fly-island 风格 AgentAI 状态灯与审批面板，紧凑居中且与底部页面点留足呼吸间距]
-            let box_x = LEFT - 6.0;
-            let box_w = RIGHT - LEFT + 12.0;
-            c.fill(box_x, 21.0, box_w, 26.0, 8.0, Color32::from_white_alpha(12));
-            let chips: [(&str, &str, Color32, f32); 6] = [
-                ("doubao", "豆包", Color32::from_rgb(62, 109, 240), 42.0),
-                ("antigravity", "Antigravity", Color32::from_rgb(99, 102, 241), 66.0),
-                ("claude", "Claude", Color32::from_rgb(255, 122, 69), 50.0),
-                ("codex", "Codex", Color32::from_rgb(168, 85, 247), 48.0),
-                ("workbuddy", "WorkBuddy", Color32::from_rgb(52, 211, 153), 64.0),
-                ("gemini", "Gemini", Color32::from_rgb(79, 140, 255), 50.0),
-            ];
-            let gap = 4.0;
-            let inner_w = box_w - 12.0 - gap * (chips.len() as f32 - 1.0);
-            let sum_w: f32 = chips.iter().map(|(_, _, _, w)| *w).sum();
-            let scale_w = (inner_w / sum_w).max(0.8);
-            let mut px = box_x + 6.0;
-            for (k_id, k_name, k_col, base_w) in chips {
-                let chip_w = base_w * scale_w;
-                c.fill(px, 24.0, chip_w, 20.0, 6.0, Color32::from_white_alpha(12));
-                c.circle(px + 6.5, 34.0, 2.5, k_col);
-                c.text(px + 11.5, 37.2, &c.fit(k_name, 7.2, W::Semibold, (chip_w - 14.5).max(18.0)), 7.2, W::Semibold, theme::WHITE, H::Left);
-                if c.hit(px, 24.0, chip_w, 20.0, ("fly-agent-chip", k_id))
-                    .clicked()
-                {
-                    launch_specific_agent(c.ui.ctx(), k_id);
-                }
-                px += chip_w + gap;
-            }
-            c.text(LEFT, 63.0, title_txt, size::BODY, W::Semibold, theme::WHITE, H::Left);
-            c.text(
-                LEFT,
-                78.0,
-                "在 AI 工具里开始工作后，这里会显示它在做什么",
-                size::TINY,
-                W::Regular,
-                theme::GRAY,
-                H::Left,
-            );
-            c.fill(box_x, 88.0, box_w, 37.0, 9.0, Color32::from_white_alpha(11));
-            c.stroke(box_x, 88.0, box_w, 37.0, 9.0, 0.8, Color32::from_white_alpha(20));
-            c.circle(box_x + 11.0, 99.5, 3.0, theme::SOFT_GREEN);
-            c.text(box_x + 19.0, 103.0, "AI Agent 钩子与实时探测已就绪", 8.4, W::Semibold, theme::WHITE, H::Left);
-            c.text(box_x + 19.0, 117.5, "快捷键：Ctrl+Alt+Y 允许 · Ctrl+Alt+N 拒绝 · Ctrl+Alt+T 终端", 7.8, W::Regular, theme::GRAY, H::Left);
-            let (r_sim, b_sim) = paint::capsule(c, RIGHT - 64.0, 91.5, 62.0, 17.0, "fly-sim-approve", Color32::from_rgb(37, 99, 235), theme::BTN_HOVER);
-            b_sim.text(RIGHT - 33.0, 103.2, "模拟待审批", 7.8, W::Bold, Color32::WHITE, H::Center);
-            if r_sim.clicked() {
-                let demo = serde_json::json!({
-                    "agent": "workbuddy",
-                    "name": "WorkBuddy",
-                    "state": "waiting",
-                    "message": "请求执行命令: cargo check --workspace 并修改 src/app.rs",
-                    "step": "等待权限审批",
-                    "updated": chrono::Utc::now().timestamp()
-                });
-                let payload = serde_json::to_string_pretty(&demo).unwrap_or_default();
-                let mut dirs = config::get().all_status_dirs();
-                if dirs.is_empty() {
-                    dirs.push(config::get().status_dir());
-                }
-                for dir in dirs {
-                    let _ = std::fs::create_dir_all(&dir);
-                    let _ = std::fs::write(dir.join("workbuddy.json"), &payload);
-                }
-            }
-        } else {
-            c.text(LEFT, 75.0, title_txt, size::BODY, W::Semibold, theme::WHITE, H::Left);
-            c.text(
-                LEFT,
-                92.0,
-                "在 AI 工具里开始工作后，这里会显示它在做什么",
-                size::TINY,
-                W::Regular,
-                theme::GRAY,
-                H::Left,
-            );
-        }
-        return;
-    }
-
-    let draw_agent_row = |row_c: &Card, x_base: f32, y: f32, a: &state::Agent, show_divider: bool| {
-        let can_approve = !cfg!(test) && cfg.agent_hook_approval && a.phase == state::Phase::Waiting;
-        let color = phase_color(a.phase);
-        let nx = if cfg!(test) {
-            draw_icon(row_c, &a.key, x_base, y + 9.5, ICON, color);
-            x_base + (NX - LEFT)
-        } else {
-            row_c.fill(x_base - 2.0, y + 2.0, 32.0, 32.0, 8.0, Color32::from_white_alpha(14));
-            row_c.stroke(x_base - 2.0, y + 2.0, 32.0, 32.0, 8.0, 0.9, Color32::from_white_alpha(26));
-            draw_icon(row_c, &a.key, x_base + 14.0, y + 18.0, 20.0, color);
-            x_base + (82.0 - LEFT)
-        };
-        let r_edge = x_base + (RIGHT - LEFT);
-        let name = row_c.fit(&a.name, size::BODY, W::Semibold, 150.0);
-        let name_w = row_c.text(nx, y + 13.5, &name, size::BODY, W::Semibold, theme::WHITE, H::Left);
-        let label = a.phase.label();
-        let label_color = if a.quiet { theme::GRAY } else { color };
-        row_c.text(nx + name_w + 7.0, y + 13.5, label, size::TINY, W::Semibold, label_color, H::Left);
-        let show_btn = !can_approve && cfg.return_button && auralsle_ai_status::needs_return(a.phase);
-        let time_right = if show_btn { r_edge - 74.0 } else { r_edge };
-        let time = if a.phase.active() { elapsed_text(a.elapsed) } else { format!("{} 秒前", a.age_secs) };
-        row_c.text(time_right, y + 13.5, &time, size::TINY, W::Regular, theme::GRAY, H::Right);
-
-        let (est_prog, prog_badge) = if cfg!(test) {
-            let st = a.step_text();
-            (a.progress, st)
-        } else {
-            estimate_agent_progress(a)
-        };
-        let step_w = if prog_badge.is_empty() { 0.0 } else { row_c.text_w(&prog_badge, size::TINY, W::Semibold) + 12.0 };
-        let doing = row_c.fit(&a.doing(), size::TINY, W::Regular, time_right - nx - step_w);
-        row_c.text(nx, y + 28.0, &doing, size::TINY, W::Regular, theme::GRAY, H::Left);
-        if !prog_badge.is_empty() {
-            row_c.text(time_right, y + 28.0, &prog_badge, size::TINY, W::Semibold, color, H::Right);
-        }
-
-        let draw_bar = if cfg!(test) { a.progress >= 0.0 } else { est_prog >= 0.0 };
-        if draw_bar {
-            let w = r_edge - nx;
-            let bar_h = if cfg!(test) { 2.0 } else { 3.5 };
-            row_c.fill(nx, y + 35.0, w, bar_h, bar_h * 0.5, Color32::from_white_alpha(20));
-            let filled = (w * est_prog.clamp(0.0, 1.0)).max(2.0);
-            row_c.fill(nx, y + 35.0, filled, bar_h, bar_h * 0.5, color);
-        } else if show_divider {
-            row_c.seg((nx, y + 36.0), (r_edge, y + 36.0), 1.0, Color32::from_white_alpha(12));
-        }
-
-        let row = row_c
-            .hit(x_base - 2.0, y, 340.0, 36.0, format!("ai-status-row-{}", a.key))
-            .on_hover_text(format!("打开 {}\n{}", a.name, a.doing()));
-        if row.clicked() {
-            launch(row_c.ui.ctx(), &a.key);
-        }
-
-        if can_approve {
-            let ctx = row_c.ui.ctx();
-            let mut decision: Option<&'static str> = None;
-            ctx.input(|i| {
-                if i.modifiers.ctrl && i.modifiers.alt {
-                    if i.key_pressed(egui::Key::Y) {
-                        decision = Some("allow");
-                    } else if i.key_pressed(egui::Key::N) {
-                        decision = Some("deny");
-                    } else if i.key_pressed(egui::Key::T) {
-                        decision = Some("terminal");
-                    }
-                }
-            });
-
-            let btn_y = y + 42.5;
-            let btn_h = 21.0;
-            let btn_w = 94.0;
-            let gap = 7.0;
-            let is_waiting = a.phase == state::Phase::Waiting;
-            let allow_bg = if is_waiting { Color32::from_rgb(16, 185, 129) } else { Color32::from_rgba_unmultiplied(16, 185, 129, 48) };
-            let deny_bg = if is_waiting { Color32::from_rgb(220, 38, 38) } else { Color32::from_rgba_unmultiplied(239, 68, 68, 44) };
-            let term_bg = Color32::from_rgba_unmultiplied(59, 130, 246, 52);
-
-            let x1 = nx;
-            let (r_allow, b_allow) = paint::capsule(row_c, x1, btn_y, btn_w, btn_h, &format!("ai-approve-allow-{}", a.key), allow_bg, Color32::from_rgb(16, 185, 129));
-            b_allow.stroke(x1, btn_y, btn_w, btn_h, btn_h * 0.5, 0.85, Color32::from_rgba_unmultiplied(52, 211, 153, 120));
-            paint::check(&b_allow, x1 + 17.0, btn_y + btn_h * 0.5, 6.5, 1.0, 1.4, Color32::WHITE);
-            b_allow.text(x1 + btn_w * 0.5 + 5.0, btn_y + 14.5, "允许 (Y)", 9.0, W::Bold, Color32::WHITE, H::Center);
-            if r_allow.clicked() {
-                decision = Some("allow");
-            }
-
-            let x2 = nx + btn_w + gap;
-            let (r_deny, b_deny) = paint::capsule(row_c, x2, btn_y, btn_w, btn_h, &format!("ai-approve-deny-{}", a.key), deny_bg, Color32::from_rgb(220, 38, 38));
-            b_deny.stroke(x2, btn_y, btn_w, btn_h, btn_h * 0.5, 0.85, Color32::from_rgba_unmultiplied(248, 113, 113, 120));
-            paint::close(&b_deny, x2 + 17.0, btn_y + btn_h * 0.5, 2.7, Color32::WHITE);
-            b_deny.text(x2 + btn_w * 0.5 + 5.0, btn_y + 14.5, "拒绝 (N)", 9.0, W::Bold, Color32::WHITE, H::Center);
-            if r_deny.clicked() {
-                decision = Some("deny");
-            }
-
-            let x3 = nx + (btn_w + gap) * 2.0;
-            let (r_term, b_term) = paint::capsule(row_c, x3, btn_y, btn_w, btn_h, &format!("ai-approve-term-{}", a.key), term_bg, Color32::from_rgb(59, 130, 246));
-            b_term.stroke(x3, btn_y, btn_w, btn_h, btn_h * 0.5, 0.85, Color32::from_rgba_unmultiplied(96, 165, 250, 130));
-            let tx_ic = x3 + 13.0;
-            let ty_ic = btn_y + btn_h * 0.5;
-            b_term.seg((tx_ic, ty_ic - 2.6), (tx_ic + 3.0, ty_ic), 1.3, Color32::WHITE);
-            b_term.seg((tx_ic + 3.0, ty_ic), (tx_ic, ty_ic + 2.6), 1.3, Color32::WHITE);
-            b_term.seg((tx_ic + 4.5, ty_ic + 2.6), (tx_ic + 8.5, ty_ic + 2.6), 1.3, Color32::WHITE);
-            b_term.text(x3 + btn_w * 0.5 + 6.0, btn_y + 14.5, "交回终端", 9.0, W::Bold, Color32::WHITE, H::Center);
-            if r_term.clicked() {
-                decision = Some("terminal");
-                launch(row_c.ui.ctx(), &a.key);
-            }
-
-            if let Some(dec) = decision {
-                state::resolve_agent_approval(&a.key, dec);
-            }
-        } else if show_btn {
-            let (r, b) = paint::capsule(
-                row_c,
-                r_edge - 66.0,
-                y + 1.0,
-                64.0,
-                20.0,
-                &format!("ai-status-page-return-{}", a.key),
-                theme::BTN,
-                theme::BTN_HOVER,
-            );
-            b.text(r_edge - 34.0, y + 14.5, "回到 AI", size::TINY, W::Semibold, theme::WHITE, H::Center);
-            if r.on_hover_text(format!("回到 {}", a.name)).clicked() {
-                launch(row_c.ui.ctx(), &a.key);
-            }
-        }
-    };
-
-    if !cfg!(test) && agents.len() >= 3 {
-        let list_x = LEFT - 6.0;
-        let list_y = 38.0;
-        let list_w = (RIGHT - LEFT) + 16.0;
-        let list_h = 200.0;
-        let area_rect = c.rect(list_x, list_y, list_w, list_h);
-        let mut content = egui::Ui::new(
-            c.ui.ctx().clone(),
-            egui::Id::new(("ai-agents-list", c.live)),
-            egui::UiBuilder::new()
-                .max_rect(area_rect)
-                .layer_id(c.painter.layer_id())
-                .style(c.ui.style().clone()),
-        );
-        content.set_clip_rect(area_rect.intersect(c.painter.clip_rect()));
-        content.set_opacity(c.painter.opacity());
-        if !c.live {
-            content.disable();
-        }
-        content.spacing_mut().item_spacing.y = 4.0;
-        content.spacing_mut().scroll.floating = true;
-        content.spacing_mut().scroll.bar_width = 3.5 * c.s;
-        content.spacing_mut().scroll.bar_inner_margin = 2.0 * c.s;
-        egui::ScrollArea::vertical()
-            .id_salt("ai-status-agents-scroll")
-            .max_height(list_h * c.s)
-            .auto_shrink([false, false])
-            .show(&mut content, |ui| {
-                for (idx, a) in agents.iter().enumerate() {
-                    let can_approve = cfg.agent_hook_approval && a.phase == state::Phase::Waiting;
-                    let row_h = if can_approve { 68.0 } else { 44.0 };
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2((RIGHT - LEFT + 8.0) * c.s, row_h * c.s), egui::Sense::hover());
-                    let mut row_c = Card::new(ui, rect.min, ui.clip_rect());
-                    row_c.s = c.s;
-                    row_c.live = c.live;
-                    draw_agent_row(&row_c, 6.0, 0.0, a, idx + 1 < agents.len());
-                }
-            });
-        return;
-    }
-
-    let any_waiting = !cfg!(test) && cfg.agent_hook_approval && agents.iter().any(|a| a.phase == state::Phase::Waiting);
-    let rows = if any_waiting { agents.len().min(2) } else { agents.len().min(3) };
-    let mut y_cursor = 42.0_f32;
-    for (index, a) in agents.iter().take(rows).enumerate() {
-        let can_approve = !cfg!(test) && cfg.agent_hook_approval && a.phase == state::Phase::Waiting;
-        draw_agent_row(c, LEFT, y_cursor, a, index + 1 < rows);
-        y_cursor += if can_approve { 68.0 } else { 44.0 };
-    }
-    if cfg!(test) && agents.len() > rows {
-        c.text(
-            NX,
-            44.0 + rows as f32 * 42.0 + 2.0,
-            &format!("还有 {} 个助手在忙", agents.len() - rows),
-            size::TINY,
-            W::Regular,
-            theme::GRAY,
-            H::Left,
-        );
-    }
+pub fn draw_fly_island_sessions_list_in(c: &Card, left_x: f32, y_top: f32, row_w: f32, list_h: f32) {
+    crate::agent::ui::draw_sessions_panel_in(c, left_x, y_top, row_w, list_h);
 }
 
-/// 「已 3 分 12 秒」；不足一秒显示「刚刚」。
-fn elapsed_text(secs: i64) -> String {
-    match secs {
-        s if s <= 0 => "刚刚开始".to_owned(),
-        s if s < 60 => format!("已 {s} 秒"),
-        s if s < 3600 => format!("已 {} 分 {:02} 秒", s / 60, s % 60),
-        s => format!("已 {} 小时 {} 分", s / 3600, s % 3600 / 60),
-    }
+pub fn draw_page(c: &Card, cmds: &mut Vec<Cmd>) {
+    crate::agent::ui::draw_page(c, cmds);
 }
 
 // 任务结束提示卡片已按需求移除：任务完成只在岛上显示状态文字（`done_timeout_secs`），
@@ -3383,10 +2724,6 @@ pub fn draw_pill_settings(ui: &mut egui::Ui) {
         crate::extras::settings_control_row_right(ui, "显示位置", |ui| {
             crate::extras::settings_segmented(ui, &mut cfg.pill_placement, &PILL_PLACEMENT_NAMES, 78.0);
         });
-        crate::extras::settings_hint(
-            ui,
-            "底色与圆角自动跟随当前岛体皮肤与实时背景模糊；自动模式下与主岛、课程岛保持统一 8px 间距，空间不足时智能换边。",
-        );
     });
     if cfg != before {
         config::update(|c| *c = cfg);
@@ -3396,347 +2733,7 @@ pub fn draw_pill_settings(ui: &mut egui::Ui) {
 /// 设置页中独立的一项。沿用上游 `settings_label / settings_card / setting_row`，
 /// 配置写入本 mod 自己的 JSON，不碰 `settings.txt`。
 pub fn draw_settings(ui: &mut egui::Ui) {
-    let mut cfg = config::get();
-    let before = cfg.clone();
-    // [全页等宽] 直接采用 ScrollArea 规范可用宽度，不再从包含滚动条排水沟的 clip_rect() 推算。
-    let real_w = crate::extras::layout_avail_w(ui).min(ui.available_width()).max(160.0);
-    ui.set_max_width(real_w);
-
-    settings_label(ui, "显示与 AI 状态灯");
-    settings_card(ui, |ui| {
-        setting_row(ui, "启用 AI 工作状态", "读取状态文件，在主界面与「AI 工作」页显示当前状态", &mut cfg.enabled);
-        crate::extras::twinkle_card_break(ui);
-        setting_row(ui, "主界面常驻", "收起时在时间右侧显示「AI 图标 + 工作状态」，图标大小与间距跟额度图标一致", &mut cfg.compact);
-        crate::extras::twinkle_card_break(ui);
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(egui::RichText::new("主岛同时展示 AI 状态数量").size(13.5).strong());
-                ui.label(
-                    egui::RichText::new("收起态在主岛右侧并排展示最多 N 个活跃或刚完成的 AI 工作状态")
-                        .size(11.5)
-                        .color(theme::GRAY),
-                );
-            });
-        });
-        ui.add_space(6.0);
-        let mut max_n = cfg.compact_max_count.clamp(1, 5);
-        crate::extras::settings_segmented(
-            ui,
-            &mut max_n,
-            &[(1u8, "1 个"), (2u8, "2 个"), (3u8, "3 个"), (4u8, "4 个"), (5u8, "5 个")],
-            58.0,
-        );
-        cfg.compact_max_count = max_n;
-        crate::extras::twinkle_card_break(ui);
-        setting_row(
-            ui,
-            "AgentAI 呼吸状态灯",
-            "通过 Codex / Claude Code / Gemini Antigravity / 豆包 / WorkBuddy / DeepSeek 生命周期与进程检测在岛上显示呼吸状态灯（运行蓝灯 / 待审批闪烁琥珀灯 / 完成绿灯）",
-            &mut cfg.agent_status_lamp,
-        );
-        crate::extras::twinkle_card_break(ui);
-        setting_row(
-            ui,
-            "岛内直接审批 Agent 命令与文件操作 (Ctrl+Alt+Y / N / T)",
-            "当 AI Agent 请求执行命令或修改文件时，在岛上直接点击「允许 / 拒绝 / 终端」或按全局快捷键 Ctrl+Alt+Y（允许）、Ctrl+Alt+N（拒绝）、Ctrl+Alt+T（交回终端）",
-            &mut cfg.agent_hook_approval,
-        );
-    });
-
-    // [第 10 批 · 图八] 标题只留功能名，括注里的四个工具名已在下文说明里出现，删掉避免标题撑成两行。
-    settings_label(ui, "AI 工作状态检测源（两套方案共用）");
-    settings_card(ui, |ui| {
-        setting_row(
-            ui,
-            "Claude Code 多会话实时探测 (~/.claude/projects)",
-            "读取 Claude Code 本机 JSONL 会话流与生命周期 Hook，实时提取项目名、任务标题、模型档位与等待确认状态",
-            &mut cfg.fly_claude_sessions,
-        );
-        crate::extras::twinkle_card_break(ui);
-        setting_row(
-            ui,
-            "OpenAI Codex 多会话实时探测 (~/.codex/sessions)",
-            "读取 Codex CLI 与桌面端本机 JSONL 会话流与生命周期 Hook，同步推理进度与命令确认",
-            &mut cfg.fly_codex_sessions,
-        );
-        crate::extras::twinkle_card_break(ui);
-        setting_row(
-            ui,
-            "DeepSeek Harness (DSH) 会话实时探测 (~/.dsh/sessions)",
-            "读取 DSH 终端会话状态与生命周期 Hook",
-            &mut cfg.fly_dsh_sessions,
-        );
-        crate::extras::twinkle_card_break(ui);
-        setting_row(
-            ui,
-            "豆包 / 豆包工作实时探测 (%LOCALAPPDATA%\\Doubao)",
-            "实时读取豆包与豆包工作桌面端日志流（saman_frontend / agent_infra），精准检测思考、工具执行、命令确认与任务完成状态",
-            &mut cfg.fly_doubao_sessions,
-        );
-        crate::extras::twinkle_card_break(ui);
-        setting_row(
-            ui,
-            "Gemini Antigravity 实时探测 (~/.gemini/antigravity)",
-            "读取 Antigravity 本机对话轨迹（transcript.jsonl），精准检测模型思考、工具调用、等待确认与完成状态",
-            &mut cfg.fly_antigravity_sessions,
-        );
-        crate::extras::twinkle_card_break(ui);
-        setting_row(
-            ui,
-            "WorkBuddy / CodeBuddy 实时探测 (~/.workbuddy/projects)",
-            "读取 WorkBuddy 本机会话 JSONL 流，实时追踪函数调用、思考与任务完成",
-            &mut cfg.fly_workbuddy_sessions,
-        );
-        crate::extras::twinkle_card_break(ui);
-        setting_row(
-            ui,
-            "Cursor Agent 实时探测 (~/.cursor/projects)",
-            "读取 Cursor Agent 轨迹（agent-transcripts/*.jsonl），同步编码、工具调用与完成状态",
-            &mut cfg.fly_cursor_sessions,
-        );
-        crate::extras::twinkle_card_break(ui);
-        setting_row(
-            ui,
-            "Grok Bot 实时探测 (%APPDATA%\\Grok Bot / ~/.grokbot)",
-            "读取 Grok Bot 本机会话与结构化日志流，过滤心跳噪声并检测 Agent 运行与完成",
-            &mut cfg.fly_grokbot_sessions,
-        );
-        crate::extras::twinkle_card_break(ui);
-        setting_row(
-            ui,
-            "Trae / Trae CN 实时探测 (%APPDATA%\\Trae / ~/.trae)",
-            "读取 Trae / Trae CN 的 SOLO 与 Builder 会话及日志流，检测工具执行、等待确认与完成",
-            &mut cfg.fly_trae_sessions,
-        );
-        crate::extras::twinkle_card_break(ui);
-        setting_row(
-            ui,
-            "Muse / MuseWork 实时探测 (~/.muse / %APPDATA%\\Muse)",
-            "读取 Muse / Muse Code 本机会话 JSONL 与运行日志，实时同步 Agent 状态",
-            &mut cfg.fly_muse_sessions,
-        );
-        crate::extras::twinkle_card_break(ui);
-        setting_row(
-            ui,
-            "Dot / Dots 实时探测 (~/.dot / %APPDATA%\\Dot)",
-            "读取 Dot / Dots Agent 本机会话与日志流，实时同步任务状态与命令确认",
-            &mut cfg.fly_dot_sessions,
-        );
-        crate::extras::twinkle_card_break(ui);
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("恢复所有已归档会话").clicked() {
-                state::clear_archived_sessions();
-            }
-        });
-    });
-
-    settings_label(ui, "AI Agent 生命周期钩子管理");
-    settings_card(ui, |ui| {
-        ui.label(
-            egui::RichText::new("一键安装或修复各 AI 编程助手的生命周期与权限审批钩子脚本，实时将任务运行、完成与命令审批同步到灵动岛。")
-                .size(11.5)
-                .color(dim_text(ui)),
-        );
-        ui.horizontal_wrapped(|ui| {
-            let install_btn = egui::Button::new(
-                egui::RichText::new("⚡ 一键安装 / 修复生命周期钩子")
-                    .size(11.5)
-                    .color(Color32::WHITE),
-            )
-            .fill(Color32::from_rgb(10, 132, 255))
-            .corner_radius(6.0);
-            if ui.add(install_btn).clicked() {
-                state::install_or_repair_agent_hooks();
-            }
-
-        });
-        ui.label(
-            egui::RichText::new(state::hook_action_status())
-                .size(11.0)
-                .color(Color32::from_rgb(56, 189, 248)),
-        );
-    });
-
-    settings_label(ui, "吉祥物表情联动");
-    settings_card(ui, |ui| {
-        setting_row(
-            ui,
-            "AI 工作时联动吉祥物表情",
-            "思考、调用工具或生成代码时自动切换「处理中」动态表情",
-            &mut cfg.ai_mascot_link,
-        );
-        if cfg.ai_mascot_link {
-            crate::extras::twinkle_card_break(ui);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("表情切换策略：").size(11.5));
-                for (m_val, m_label) in [
-                    (0u8, "↻ 随机轮播 19 个「处理中」表情"),
-                    (1u8, "按 AI 动作智能匹配 + 随机轮播"),
-                ] {
-                    let sel = cfg.ai_mascot_mode == m_val;
-                    let btn = egui::Button::new(
-                        egui::RichText::new(m_label)
-                            .size(11.0)
-                            .color(if sel { Color32::WHITE } else { Color32::from_gray(195) }),
-                    )
-                    .fill(if sel {
-                        Color32::from_rgb(10, 132, 255)
-                    } else {
-                        Color32::from_rgb(51, 51, 51)
-                    })
-                    .corner_radius(6.0);
-                    if ui.add(btn).clicked() {
-                        cfg.ai_mascot_mode = m_val;
-                    }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("切换间隔：").size(11.5));
-                ui.add(egui::DragValue::new(&mut cfg.ai_mascot_interval).range(2..=15).suffix(" 秒"));
-            });
-        }
-    });
-
-    settings_label(ui, "回到 AI");
-    settings_card(ui, |ui| {
-        if let Some(picked) = take_picked_target_exe() {
-            if !picked.is_empty() {
-                cfg.open_target = picked;
-            }
-        }
-        if picking_target_exe() {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
-        }
-        setting_row(ui, "显示「回到 AI」按钮", "任务完成 / 等待回复 / 出错时，在状态旁提供一键返回对应 AI 工具", &mut cfg.return_button);
-        crate::extras::twinkle_card_break(ui);
-        ui.label(egui::RichText::new("按钮目标：http(s) 网址或本地 exe / lnk 路径").size(12.0).strong());
-        ui.horizontal_wrapped(|ui| {
-            let input_w = (crate::extras::layout_avail_w(ui) - 210.0).min(ui.available_width()).max(120.0);
-            ui.add_sized(
-                egui::vec2(input_w, 24.0),
-                egui::TextEdit::singleline(&mut cfg.open_target)
-                    .hint_text("留空 = 自动探测并唤起本机 AI 客户端，或填入 exe/lnk/网址"),
-            );
-            if ui.button("选择程序…").on_hover_text("从本机选择 .exe 程序或桌面 .lnk 快捷方式").clicked() {
-                pick_target_exe_async();
-            }
-            if ui.button("立即测试").on_hover_text("立即按当前填写的目标执行一次「回到 AI」跳转").clicked() {
-                config::update(|c| c.open_target = cfg.open_target.clone());
-                let active_key = state::snapshot()
-                    .0
-                    .first()
-                    .map(|a| a.key.clone())
-                    .unwrap_or_else(|| "doubao".to_owned());
-                launch(ui.ctx(), &active_key);
-            }
-            if !cfg.open_target.is_empty() && ui.small_button("清空").clicked() {
-                cfg.open_target.clear();
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("快捷填入：").size(11.0).color(dim_text(ui)));
-            for (label, target) in [
-                ("自动探测本机客户端 (默认)", ""),
-                ("Claude 网页", "https://claude.ai/new"),
-                ("ChatGPT 网页", "https://chatgpt.com/"),
-                ("DeepSeek 网页", "https://chat.deepseek.com/"),
-                ("Gemini 网页", "https://gemini.google.com/app"),
-                ("Kimi 网页", "https://kimi.moonshot.cn/"),
-                ("Cursor 编辑器", "cursor://"),
-                ("VS Code", "vscode://"),
-            ] {
-                let active = cfg.open_target.trim() == target;
-                if ui.selectable_label(active, egui::RichText::new(label).size(11.0)).clicked() {
-                    cfg.open_target = target.to_owned();
-                }
-            }
-        });
-        ui.add_space(4.0);
-        let note_frame_w = crate::extras::layout_avail_w(ui).min(ui.available_width()).max(160.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(note_frame_w, 0.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                ui.set_min_width(note_frame_w);
-                ui.set_max_width(note_frame_w);
-                egui::Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(10, 132, 255, 16))
-                    .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(10, 132, 255, 52)))
-                    .corner_radius(8.0)
-                    .inner_margin(egui::Margin::symmetric(12, 9))
-                    .show(ui, |ui| {
-                        let inner_nw = (note_frame_w - 26.0).max(120.0);
-                        ui.set_width(inner_nw);
-                        ui.set_max_width(inner_nw);
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        ui.label(egui::RichText::new("功能作用与使用说明").size(11.5).strong().color(Color32::from_rgb(94, 178, 255)));
-                        for line in [
-                            "1. 触发位置：当岛内「AI 工作」页或任务结束弹窗出现「回到 AI」按钮（或直接点击岛内 AI 任务行）时触发。",
-                            "2. 留空（推荐）：像微信未读消息一样自动在后台匹配当前 AI 客户端进程（如 Claude / Cursor / WorkBuddy / Codex），已运行则直接切到最前台（最小化自动还原），未运行则从本机安装目录或开始菜单启动。",
-                            "3. 指定本地程序：点击上方「选择程序…」选取任意 .exe 或桌面 .lnk 快捷方式（支持带双引号路径与 %LOCALAPPDATA% 环境变量），点击「回到 AI」即固定唤醒该程序。",
-                            "4. 指定网页或协议：填入 https://... 网址或 cursor:// 等协议后，点击「回到 AI」将在浏览器或对应 IDE 中直接打开；可随时点「立即测试」验证效果。",
-                        ] {
-                            ui.label(egui::RichText::new(line).size(11.0).color(dim_text(ui)));
-                        }
-                    });
-            },
-        );
-    });
-
-    settings_label(ui, "状态来源");
-    settings_card(ui, |ui| {
-        ui.label(egui::RichText::new("状态文件目录（留空使用默认位置）").size(12.0));
-        let dir_w = crate::extras::layout_avail_w(ui).min(ui.available_width()).max(140.0);
-        ui.add_sized(egui::vec2(dir_w, 24.0), egui::TextEdit::singleline(&mut cfg.status_dir));
-        let default_status = config::install_dir().join("ai-status");
-        ui.label(
-            egui::RichText::new(format!("默认 {}（软件安装目录）；旧位置 %LOCALAPPDATA%\\ZenDesktop\\ai-status 自动兼容", default_status.display()))
-                .size(11.0)
-                .color(dim_text(ui)),
-        );
-        ui.label(
-            egui::RichText::new("「AI 工作」页第二行按 step → message → detail → project 取；文件里带 step_index / step_total / progress 时还会显示「第几步」与进度条")
-                .size(11.0)
-                .color(dim_text(ui)),
-        );
-        ui.horizontal(|ui| {
-            let dir = config::tools_dir();
-            ui.label(
-                egui::RichText::new("MCP 模板与钩子脚本保存在软件安装目录")
-                    .size(11.0)
-                    .color(dim_text(ui)),
-            ).on_hover_text(dir.display().to_string());
-            if ui.small_button("打开").on_hover_text(dir.display().to_string()).clicked() {
-                let _ = std::process::Command::new("explorer").arg(&dir).spawn();
-            }
-        });
-        crate::extras::twinkle_card_break(ui);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("静默多久算掉线").size(12.0));
-            ui.add(egui::DragValue::new(&mut cfg.active_timeout_secs).range(0..=86400).speed(30.0).suffix(" 秒"));
-        });
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("「已完成」保留").size(12.0));
-            ui.add(egui::DragValue::new(&mut cfg.done_timeout_secs).range(5..=600).speed(5.0).suffix(" 秒"));
-        });
-        ui.label(
-            egui::RichText::new("超过这个时间没有新上报，只把状态文字颜色调暗（仍然显示「工作中」），不会再误报「已完成」；0 = 不标记")
-                .size(11.0)
-                .color(dim_text(ui)),
-        );
-        ui.label(
-            egui::RichText::new("「已完成」只在 AI 工具自己上报 done 时出现")
-                .size(11.0)
-                .color(dim_text(ui)),
-        );
-    });
-
-
-
-    if cfg != before {
-        config::update(|c| *c = cfg);
-    }
-    // [ai-status-mod] 表情设置页已删除，默认使用 islo 表情。
+    crate::agent::ui::draw_settings(ui);
 }
 
 // ---------------------------------------------------------------
@@ -4136,593 +3133,6 @@ fn metric_card(
         });
 }
 
-
-// ---------------------------------------------------------------
-// [venu] 灵动岛边框光效与 Appearance / Border effects 设置面板
-// 移植自 https://github.com/imnakul/venu---Dynamic-Notch-for-Windows
-// ---------------------------------------------------------------
-
-pub const BORDER_EFFECT_NAMES: [(u8, &str, &str); 9] = [
-    (0, "关闭 (Off)", "Off"),
-    (1, "彩虹流光 (Rainbow border)", "Rainbow border"),
-    (2, "玻璃反光 (Glass reflection)", "Glass reflection"),
-    (3, "色彩扫光 · 左→右 (Colour sweep, left to right)", "Colour sweep, left to right"),
-    (4, "色彩扫光 · 右→左 (Colour sweep, right to left)", "Colour sweep, right to left"),
-    (5, "色彩往返扫光 (Colour sweep, there and back)", "Colour sweep, there and back"),
-    (6, "霓虹灯牌 (Neon sign)", "Neon sign"),
-    (7, "极光律动 (Aurora)", "Aurora"),
-    (8, "烈焰流火 (Fire)", "Fire"),
-];
-
-fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
-    let h = h.rem_euclid(1.0) * 6.0;
-    let i = h.floor() as i32;
-    let f = h - h.floor();
-    let p = v * (1.0 - s);
-    let q = v * (1.0 - s * f);
-    let t = v * (1.0 - s * (1.0 - f));
-    let (r, g, b) = match i.rem_euclid(6) {
-        0 => (v, t, p),
-        1 => (q, v, p),
-        2 => (p, v, t),
-        3 => (p, q, v),
-        4 => (t, p, v),
-        _ => (v, p, q),
-    };
-    (
-        (r.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (g.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (b.clamp(0.0, 1.0) * 255.0).round() as u8,
-    )
-}
-
-/// 判断当前时刻边框光效是否应当激活（遵循 Plays on 与 Plays 间隔设置，预览时强制激活）。
-pub fn border_effect_active(open_progress: f32, now: f64, force_preview: bool) -> Option<(u8, f32)> {
-    let cfg = config::get();
-    if cfg.border_effect == 0 {
-        return None;
-    }
-    if !force_preview && !auralsle_ai_status::border_preview_active() {
-        match cfg.border_plays_on {
-            1 if open_progress > 0.35 => return None, // Pill only
-            2 if open_progress < 0.15 => return None, // Open panel only
-            _ => {}
-        }
-        let period = match cfg.border_interval {
-            1 => 15.0,
-            2 => 30.0,
-            3 => 60.0,
-            _ => 0.0,
-        };
-        if period > 0.0 {
-            let cycle_pos = now.rem_euclid(period);
-            let run_dur = 3.6;
-            if cycle_pos > run_dur {
-                return None;
-            }
-            let env_fade = ((cycle_pos / 0.45).min(1.0) * ((run_dur - cycle_pos) / 0.55).min(1.0)) as f32;
-            return Some((cfg.border_effect, env_fade.clamp(0.0, 1.0)));
-        }
-    }
-    Some((cfg.border_effect, 1.0))
-}
-
-/// 计算边框光效在归一化位置 `u ∈ [0, 1]`（0 = 左肩顶，0.5 = 底部中心，1 = 右肩顶）与横坐标 `nx ∈ [0, 1]` 处的颜色。
-pub fn evaluate_border_effect_color(effect: u8, u: f32, nx: f32, idx: usize, t: f32, fade: f32) -> Color32 {
-    let alpha_scale = fade.clamp(0.0, 1.0);
-    match effect {
-        // 1. Rainbow border（彩虹流光）
-        1 => {
-            let hue = (nx * 0.85 + u * 0.35 - t * 0.38).rem_euclid(1.0);
-            let (r, g, b) = hsv_to_rgb(hue, 0.88, 1.0);
-            Color32::from_rgba_unmultiplied(r, g, b, (235.0 * alpha_scale) as u8)
-        }
-        // 2. Glass reflection（玻璃反光）
-        2 => {
-            let pos = (t * 0.52).rem_euclid(1.4) - 0.2;
-            let d1 = ((nx - pos).abs() / 0.18).min(1.0);
-            let d2 = ((nx - (pos - 0.22)).abs() / 0.10).min(1.0);
-            let glint = (1.0 - d1 * d1).powi(2) * 0.85 + (1.0 - d2 * d2).powi(2) * 0.45;
-            let base_a = (38.0 + glint * 210.0).clamp(0.0, 255.0) * alpha_scale;
-            Color32::from_rgba_unmultiplied(225, 242, 255, base_a as u8)
-        }
-        // 3. Colour sweep, left to right（左→右色彩扫光）
-        3 => {
-            let center = (t * 0.55).rem_euclid(1.5) - 0.25;
-            let dist = ((nx - center).abs() / 0.28).min(1.0);
-            let wave = (1.0 - dist * dist).powi(2);
-            let hue = (0.52 + (nx - center) * 0.9 + t * 0.12).rem_euclid(1.0);
-            let (r, g, b) = hsv_to_rgb(hue, 0.82, 1.0);
-            let a = (24.0 + wave * 225.0).clamp(0.0, 255.0) * alpha_scale;
-            Color32::from_rgba_unmultiplied(r, g, b, a as u8)
-        }
-        // 4. Colour sweep, right to left（右→左色彩扫光）
-        4 => {
-            let center = 1.25 - (t * 0.55).rem_euclid(1.5);
-            let dist = ((nx - center).abs() / 0.28).min(1.0);
-            let wave = (1.0 - dist * dist).powi(2);
-            let hue = (0.82 + (center - nx) * 0.9 + t * 0.12).rem_euclid(1.0);
-            let (r, g, b) = hsv_to_rgb(hue, 0.82, 1.0);
-            let a = (24.0 + wave * 225.0).clamp(0.0, 255.0) * alpha_scale;
-            Color32::from_rgba_unmultiplied(r, g, b, a as u8)
-        }
-        // 5. Colour sweep, there and back（色彩往返扫光）
-        5 => {
-            let center = 0.5 + 0.58 * (t * 1.65).sin();
-            let dist = ((nx - center).abs() / 0.30).min(1.0);
-            let wave = (1.0 - dist * dist).powi(2);
-            let hue = (0.58 + 0.35 * (t * 0.8).cos() + (nx - 0.5) * 0.45).rem_euclid(1.0);
-            let (r, g, b) = hsv_to_rgb(hue, 0.85, 1.0);
-            let a = (28.0 + wave * 222.0).clamp(0.0, 255.0) * alpha_scale;
-            Color32::from_rgba_unmultiplied(r, g, b, a as u8)
-        }
-        // 6. Neon sign（霓虹灯牌 — 复刻图六右侧电光青霓虹灯管 + 脉冲灯丝）
-        6 => {
-            let flicker = 0.88 + 0.12 * (t * 6.0 + u * 8.0).sin();
-            let tick = if idx % 2 == 0 { 1.0 } else { 0.72 };
-            let a = (238.0 * flicker * tick * alpha_scale).clamp(0.0, 255.0) as u8;
-            Color32::from_rgba_unmultiplied(18, 242, 255, a)
-        }
-        // 7. Aurora（极光律动）
-        7 => {
-            let w = ((u * 4.5 - t * 1.4).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
-            let hue = 0.38 + 0.34 * w;
-            let (r, g, b) = hsv_to_rgb(hue, 0.84, 0.98);
-            let a = (155.0 + 90.0 * ((u * 3.0 + t * 1.9).cos() * 0.5 + 0.5)) * alpha_scale;
-            Color32::from_rgba_unmultiplied(r, g, b, a.clamp(0.0, 255.0) as u8)
-        }
-        // 8. Fire（烈焰流火）
-        8 => {
-            let flame = ((nx * 9.0 + t * 5.2).sin() * 0.5 + (u * 6.0 - t * 3.8).cos() * 0.5) * 0.5 + 0.5;
-            let hue = (0.015 + 0.095 * flame).clamp(0.0, 0.12);
-            let (r, g, b) = hsv_to_rgb(hue, 0.95, 1.0);
-            let a = (175.0 + 75.0 * flame) * alpha_scale;
-            Color32::from_rgba_unmultiplied(r, g, b, a.clamp(0.0, 255.0) as u8)
-        }
-        _ => Color32::TRANSPARENT,
-    }
-}
-
-/// 沿任意轮廓点列绘制 Venu 流光边框（含外层柔和辉光带 + 核心亮边 + Neon sign 刻度灯丝）。
-pub fn paint_contour_border_effect(
-    painter: &egui::Painter,
-    pts: &[egui::Pos2],
-    top_y: Option<f32>,
-    flare_h: f32,
-    effect: u8,
-    t: f32,
-    fade: f32,
-) {
-    if effect == 0 || pts.len() < 3 || fade <= 0.01 {
-        return;
-    }
-    let bounds = egui::Rect::from_points(pts);
-    let span_x = bounds.width().max(1.0);
-    let n = pts.len();
-
-    let normal_at = |i: usize| -> egui::Vec2 {
-        let seg_n = |a: egui::Pos2, b: egui::Pos2| {
-            let d = (b - a).normalized();
-            egui::vec2(d.y, -d.x)
-        };
-        if i == 0 {
-            seg_n(pts[0], pts[1])
-        } else if i == n - 1 {
-            seg_n(pts[n - 2], pts[n - 1])
-        } else {
-            let p = seg_n(pts[i - 1], pts[i]);
-            let nx = seg_n(pts[i], pts[i + 1]);
-            let denom = (1.0 + p.dot(nx)).max(0.25);
-            (p + nx) / denom
-        }
-    };
-
-    let mut mesh = egui::Mesh::default();
-    let glow_out = if effect == 6 { 4.2 } else { 3.2 };
-    let core_in = 1.45;
-
-    for i in 0..n {
-        let p = pts[i];
-        // pts 顺序是 右肩顶(0) -> 右下 -> 左下 -> 左肩顶(n-1)，归一化 u 使左肩顶=0, 底部=0.5, 右肩顶=1.0
-        let u = 1.0 - (i as f32 / (n.saturating_sub(1).max(1) as f32));
-        let nx = ((p.x - bounds.left()) / span_x).clamp(0.0, 1.0);
-        let top_k = if let Some(ty) = top_y {
-            let dy = ((p.y - ty) / flare_h.max(4.0)).clamp(0.0, 1.0);
-            dy * dy * (3.0 - 2.0 * dy)
-        } else {
-            1.0
-        };
-        let col = evaluate_border_effect_color(effect, u, nx, i, t, fade * top_k);
-        let clear = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 0);
-        let glow_mid = Color32::from_rgba_unmultiplied(
-            col.r(),
-            col.g(),
-            col.b(),
-            (col.a() as f32 * if effect == 6 { 0.45 } else { 0.32 }) as u8,
-        );
-        let norm = normal_at(i);
-
-        let p_out = p + norm * glow_out;
-        let p_mid = p + norm * 0.9;
-        let p_edge = p;
-        let p_in = p - norm * core_in;
-
-        mesh.colored_vertex(p_out, clear);
-        mesh.colored_vertex(p_mid, glow_mid);
-        mesh.colored_vertex(p_edge, col);
-        mesh.colored_vertex(p_in, clear);
-
-        if i > 0 {
-            let b0 = ((i - 1) * 4) as u32;
-            let b1 = (i * 4) as u32;
-            for r in 0..3u32 {
-                mesh.add_triangle(b0 + r, b0 + r + 1, b1 + r + 1);
-                mesh.add_triangle(b0 + r, b1 + r + 1, b1 + r);
-            }
-        }
-    }
-    painter.add(egui::Shape::mesh(mesh));
-
-    // Neon sign（图六右侧）：在底部与圆角内侧绘制霓虹灯丝刻度短线
-    if effect == 6 {
-        let mut tick_Acc = 0.0f32;
-        for i in 0..n - 1 {
-            let a = pts[i];
-            let b = pts[i + 1];
-            let len = a.distance(b);
-            tick_Acc += len;
-            if tick_Acc >= 3.2 {
-                tick_Acc = 0.0;
-                let mid = a + (b - a) * 0.5;
-                if top_y.map_or(true, |ty| mid.y > ty + flare_h * 0.55) {
-                    let d = (b - a).normalized();
-                    let inward = egui::vec2(-d.y, d.x);
-                    painter.line_segment(
-                        [mid - inward * 0.4, mid + inward * 2.4],
-                        egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(165, 250, 255, (185.0 * fade) as u8)),
-                    );
-                }
-            }
-        }
-    }
-}
-
-/// 在设置页渲染 Venu 风格的 `LIVE PREVIEW`（支持 `Pill | Open panel` 切换）与 `BORDER EFFECTS` 完整控制面板。
-pub fn draw_venu_border_effects_panel(ui: &mut egui::Ui, skin_fill: Color32, is_pill_shape: bool) {
-    let mut cfg = config::get();
-    let before = cfg.clone();
-    let now = ui.input(|i| i.time);
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-
-    let preview_mode_id = egui::Id::new("venu_live_preview_open_mode");
-    let mut preview_open = ui.data(|d| d.get_temp::<bool>(preview_mode_id)).unwrap_or(false);
-
-    let dark = ui.visuals().dark_mode;
-    let accent = crate::auralsle_ai_status::plugins::active_accent_color();
-    let accent_luma = accent.r() as u32 * 299 + accent.g() as u32 * 587 + accent.b() as u32 * 114;
-    let accent_text = if accent_luma >= 165_000 { Color32::from_rgb(20, 22, 28) } else { Color32::WHITE };
-    let btn_idle = if dark { Color32::from_rgb(56, 58, 66) } else { Color32::from_rgb(228, 232, 240) };
-    let btn_idle_text = if dark { Color32::from_gray(210) } else { Color32::from_rgb(48, 52, 62) };
-    let btn_disabled_fill = if dark { Color32::from_rgb(42, 44, 50) } else { Color32::from_rgb(236, 238, 243) };
-    let btn_disabled_text = if dark { Color32::from_gray(110) } else { Color32::from_rgb(156, 162, 174) };
-    let subtitle_col = if dark { Color32::from_gray(150) } else { Color32::from_rgb(108, 114, 128) };
-
-    ui.add_space(4.0);
-    ui.label(
-        egui::RichText::new("LIVE PREVIEW · 实时预览")
-            .size(10.5)
-            .color(subtitle_col),
-    );
-    ui.add_space(2.0);
-
-    // [Pill | Open panel] 切换胶囊
-    ui.horizontal(|ui| {
-        for (is_open, label) in [(false, "Pill · 收起态"), (true, "Open panel · 展开态")] {
-            let selected = preview_open == is_open;
-            let btn = egui::Button::new(
-                egui::RichText::new(label)
-                    .size(11.5)
-                    .color(if selected { accent_text } else { btn_idle_text }),
-            )
-            .fill(if selected { accent } else { btn_idle })
-            .stroke(egui::Stroke::NONE)
-            .corner_radius(6.0);
-            if ui
-                .add_sized([112.0, 24.0], btn)
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                preview_open = is_open;
-                ui.data_mut(|d| d.insert_temp(preview_mode_id, preview_open));
-            }
-        }
-    });
-
-    ui.add_space(4.0);
-
-    // 预览舞台（复刻图六深蓝夜空桌面背景 + 贴顶灵动岛 + 实时流光边缘）
-    let avail_w = ui.available_width().max(260.0);
-    let stage_h = if preview_open { 132.0 } else { 108.0 };
-    let (stage_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, stage_h), egui::Sense::hover());
-    let sp = ui.painter_at(stage_rect);
-
-    // 渐变夜空桌面壁纸底
-    let mut bg_mesh = egui::Mesh::default();
-    let top_bg = Color32::from_rgb(43, 43, 43);
-    let bot_bg = Color32::from_rgb(12, 14, 24);
-    bg_mesh.colored_vertex(stage_rect.left_top(), top_bg);
-    bg_mesh.colored_vertex(stage_rect.right_top(), top_bg);
-    bg_mesh.colored_vertex(stage_rect.right_bottom(), bot_bg);
-    bg_mesh.colored_vertex(stage_rect.left_bottom(), bot_bg);
-    bg_mesh.add_triangle(0, 1, 2);
-    bg_mesh.add_triangle(0, 2, 3);
-    sp.add(egui::Shape::mesh(bg_mesh));
-    sp.rect_stroke(
-        stage_rect,
-        8.0,
-        egui::Stroke::new(1.0, Color32::from_white_alpha(20)),
-        egui::StrokeKind::Inside,
-    );
-
-    // 在舞台顶部居中画出模拟灵动岛（Pill 或 Open panel）
-    let notch_w = if preview_open {
-        (avail_w * 0.58).clamp(180.0, 250.0)
-    } else {
-        (avail_w * 0.34).clamp(116.0, 148.0)
-    };
-    let notch_h = if preview_open { 74.0 } else { 28.0 };
-    let top_gap = if is_pill_shape { 10.0 } else { 0.0 };
-    let notch_rect = egui::Rect::from_min_size(
-        egui::pos2(stage_rect.center().x - notch_w * 0.5, stage_rect.top() + top_gap),
-        egui::vec2(notch_w, notch_h),
-    );
-    let r0 = if is_pill_shape {
-        if preview_open { 16.0 } else { 14.0 }
-    } else if preview_open {
-        14.0
-    } else {
-        11.0
-    };
-    let flare = if is_pill_shape { 0.0 } else if preview_open { 10.0 } else { 5.0 };
-    let flare_h = if preview_open { 11.0 } else { 7.0 };
-
-    let rows = crate::shape::sections(notch_rect, flare, flare_h, r0);
-    let pts: Vec<egui::Pos2> = if is_pill_shape {
-        let mut v = Vec::with_capacity(64);
-        let c_r = r0.min(notch_h * 0.5);
-        let corners = [
-            (notch_rect.right() - c_r, notch_rect.top() + c_r, -std::f32::consts::FRAC_PI_2, 0.0),
-            (notch_rect.right() - c_r, notch_rect.bottom() - c_r, 0.0, std::f32::consts::FRAC_PI_2),
-            (notch_rect.left() + c_r, notch_rect.bottom() - c_r, std::f32::consts::FRAC_PI_2, std::f32::consts::PI),
-            (notch_rect.left() + c_r, notch_rect.top() + c_r, std::f32::consts::PI, std::f32::consts::PI * 1.5),
-        ];
-        for (cx0, cy0, a0, a1) in corners {
-            for k in 0..=12 {
-                let a = a0 + (a1 - a0) * (k as f32 / 12.0);
-                v.push(egui::pos2(cx0 + a.cos() * c_r, cy0 + a.sin() * c_r));
-            }
-        }
-        if let Some(&first) = v.first() {
-            v.push(first);
-        }
-        v
-    } else {
-        rows.iter()
-            .map(|&(y, _, r)| egui::pos2(r, y))
-            .chain(rows.iter().rev().map(|&(y, l, _)| egui::pos2(l, y)))
-            .collect()
-    };
-
-    if is_pill_shape {
-        sp.rect_filled(notch_rect, r0, skin_fill);
-    } else {
-        crate::shape::fill(&sp, notch_rect, flare, flare_h, r0, skin_fill, 1.0);
-    }
-
-    // 舞台上实时绘制当前选中的边框光效
-    let effect_to_preview = cfg.border_effect;
-    if effect_to_preview > 0 {
-        paint_contour_border_effect(
-            &sp,
-            &pts,
-            (!is_pill_shape).then_some(notch_rect.top()),
-            flare_h,
-            effect_to_preview,
-            now as f32,
-            1.0,
-        );
-    } else {
-        sp.add(egui::Shape::line(
-            pts,
-            egui::Stroke::new(1.0, Color32::from_white_alpha(48)),
-        ));
-    }
-
-    // 舞台内灵动岛状态内容（复刻图六：左侧橙色状态点 + 右侧 9:41，展开态显示 CPU / RAM / GPU 指标）
-    if !preview_open {
-        sp.circle_filled(
-            egui::pos2(notch_rect.left() + 14.0, notch_rect.center().y),
-            2.6,
-            Color32::from_rgb(255, 142, 36),
-        );
-        sp.text(
-            egui::pos2(notch_rect.right() - 14.0, notch_rect.center().y),
-            egui::Align2::RIGHT_CENTER,
-            "9:41",
-            egui::FontId::proportional(11.0),
-            Color32::WHITE,
-        );
-    } else {
-        sp.circle_filled(
-            egui::pos2(notch_rect.left() + 16.0, notch_rect.top() + 14.0),
-            2.6,
-            Color32::from_rgb(255, 142, 36),
-        );
-        sp.text(
-            egui::pos2(notch_rect.right() - 16.0, notch_rect.top() + 14.0),
-            egui::Align2::RIGHT_CENTER,
-            "9:41",
-            egui::FontId::proportional(11.0),
-            Color32::WHITE,
-        );
-        for (i, (k, v)) in [("CPU", "9%"), ("RAM", "78%"), ("GPU", "3%")].iter().enumerate() {
-            let x = notch_rect.left() + notch_w * (0.22 + i as f32 * 0.28);
-            sp.text(
-                egui::pos2(x, notch_rect.top() + 38.0),
-                egui::Align2::CENTER_CENTER,
-                *k,
-                egui::FontId::proportional(9.0),
-                Color32::from_gray(155),
-            );
-            sp.text(
-                egui::pos2(x, notch_rect.top() + 54.0),
-                egui::Align2::CENTER_CENTER,
-                *v,
-                egui::FontId::proportional(12.5),
-                Color32::WHITE,
-            );
-        }
-    }
-
-    ui.add_space(10.0);
-    ui.label(
-        egui::RichText::new("BORDER EFFECTS · 边框光效")
-            .size(10.5)
-            .color(Color32::from_gray(148)),
-    );
-    ui.add_space(4.0);
-
-    // Effect 行：左侧标签 + 右侧 Preview 按钮 + 光效下拉框
-    ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new("光效样式 (Effect)").size(12.5));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let cur_name = BORDER_EFFECT_NAMES
-                .iter()
-                .find(|(id, _, _)| *id == cfg.border_effect)
-                .map(|(_, zh, _)| *zh)
-                .unwrap_or("关闭 (Off)");
-            let opts: Vec<(u8, &str)> = BORDER_EFFECT_NAMES.iter().map(|(id, zh, _)| (*id, *zh)).collect();
-            crate::extras::react_bits_combo(
-                ui,
-                "venu-border-effect-combo",
-                cur_name,
-                185.0_f32.min((ui.available_width() - 72.0).max(110.0)),
-                &mut cfg.border_effect,
-                &opts,
-            );
-            let prev_btn = egui::Button::new(
-                egui::RichText::new("预览 (Preview)").size(11.5).color(btn_idle_text),
-            )
-            .fill(btn_idle)
-            .corner_radius(6.0);
-            if ui
-                .add_sized([84.0, 26.0], prev_btn)
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                if cfg.border_effect == 0 {
-                    cfg.border_effect = 1;
-                }
-                auralsle_ai_status::trigger_border_preview();
-            }
-        });
-    });
-
-    ui.add_space(6.0);
-    crate::extras::twinkle_card_break(ui);
-    ui.add_space(4.0);
-
-    let effect_enabled = cfg.border_effect != 0;
-    ui.add_enabled_ui(effect_enabled, |ui| {
-        let label_col = if effect_enabled {
-            ui.visuals().text_color()
-        } else {
-            btn_disabled_text
-        };
-        let sub_col = if effect_enabled { subtitle_col } else { btn_disabled_text };
-
-        // Plays on 行
-        ui.label(egui::RichText::new("生效范围 (Plays on)").size(12.5).color(label_col));
-        ui.label(
-            egui::RichText::new("让展开面板保持沉静，或仅在收起胶囊态展示流光。")
-                .size(11.0)
-                .color(sub_col),
-        );
-        ui.add_space(2.0);
-        ui.horizontal_wrapped(|ui| {
-            for (val, label) in [
-                (0u8, "始终 (Always)"),
-                (1u8, "仅收起态 (Pill only)"),
-                (2u8, "仅展开态 (Open panel only)"),
-            ] {
-                let selected = cfg.border_plays_on == val;
-                let (fill, txt) = if !effect_enabled {
-                    (btn_disabled_fill, btn_disabled_text)
-                } else if selected {
-                    (accent, accent_text)
-                } else {
-                    (btn_idle, btn_idle_text)
-                };
-                let btn = egui::Button::new(egui::RichText::new(label).size(11.5).color(txt))
-                    .fill(fill)
-                    .stroke(egui::Stroke::NONE)
-                    .corner_radius(6.0);
-                let mut resp = ui.add(btn);
-                if effect_enabled {
-                    resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                }
-                if resp.clicked() {
-                    cfg.border_plays_on = val;
-                }
-            }
-        });
-
-        ui.add_space(6.0);
-        crate::extras::twinkle_card_break(ui);
-        ui.add_space(4.0);
-
-        // Plays 间隔行
-        ui.label(egui::RichText::new("播放频率 (Plays)").size(12.5).color(label_col));
-        ui.label(
-            egui::RichText::new("按周期触发一次或持续流转；未触发时完全不占用绘制。")
-                .size(11.0)
-                .color(sub_col),
-        );
-        ui.add_space(2.0);
-        ui.horizontal_wrapped(|ui| {
-            for (val, label) in [
-                (0u8, "持续常亮"),
-                (1u8, "每 15 秒"),
-                (2u8, "每 30 秒"),
-                (3u8, "每 60 秒"),
-            ] {
-                let selected = cfg.border_interval == val;
-                let (fill, txt) = if !effect_enabled {
-                    (btn_disabled_fill, btn_disabled_text)
-                } else if selected {
-                    (accent, accent_text)
-                } else {
-                    (btn_idle, btn_idle_text)
-                };
-                let btn = egui::Button::new(egui::RichText::new(label).size(11.5).color(txt))
-                    .fill(fill)
-                    .stroke(egui::Stroke::NONE)
-                    .corner_radius(6.0);
-                let mut resp = ui.add(btn);
-                if effect_enabled {
-                    resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                }
-                if resp.clicked() {
-                    cfg.border_interval = val;
-                }
-            }
-        });
-    });
-
-    if cfg != before {
-        config::update(|c| *c = cfg);
-    }
-}
 
 /// 预热 AI 工作状态常用缓存（消除首次切页卡顿）。
 pub fn prewarm_icons(_ctx: &egui::Context) {

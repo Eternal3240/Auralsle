@@ -91,7 +91,8 @@ pub(crate) fn hidden_icons_action(ui: &mut egui::Ui) {
         Action::Failed(HiddenIconsError::ButtonUnavailable) => crate::tr!("找不到隐藏图标按钮。可能没有隐藏图标，或 Windows 已关闭此菜单。", "The hidden icons button could not be found. There may be no hidden icons, or Windows may have disabled the menu."),
         Action::Failed(HiddenIconsError::PanelUnavailable) => crate::tr!("未能打开面板。可按 Win+B，焦点移到隐藏图标箭头后按 Enter。", "Could not open the panel. Press Win+B, then press Enter when the hidden icons arrow has focus."),
     };
-    crate::extras::settings_hint(ui, message);
+    let problem = matches!(action, Action::Failed(_));
+    crate::extras::settings_status(ui, message, problem);
 }
 
 const MIN_SIZE:Vec2=egui::vec2(1024.0,720.0);

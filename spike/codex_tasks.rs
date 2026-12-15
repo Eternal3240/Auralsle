@@ -126,15 +126,25 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn directory() -> PathBuf {
-    let root = if std::env::var_os("DAOZAI_DATA_DIR").is_some() {
-        crate::model::config_dir()
+pub fn directory() -> PathBuf {
+    let root = if let Some(root) = std::env::var_os("AURALSLE_DATA_DIR").filter(|v| !v.is_empty()) {
+        PathBuf::from(root)
     } else {
         std::env::var_os("LOCALAPPDATA")
-            .map(|local| PathBuf::from(local).join("Daozai"))
+            .filter(|v| !v.is_empty())
+            .map(|local| PathBuf::from(local).join("Auralsle"))
             .unwrap_or_else(crate::model::config_dir)
     };
     root.join("codex-task-hooks")
+}
+
+pub fn daozai_directory() -> Option<PathBuf> {
+    if let Some(root) = std::env::var_os("DAOZAI_DATA_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(root).join("codex-task-hooks"));
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(|local| PathBuf::from(local).join("Daozai").join("codex-task-hooks"))
 }
 
 fn valid_thread(value: &str) -> bool {
@@ -334,8 +344,69 @@ fn snapshot_at(root: &Path, now: i64) -> Snapshot {
     }
 }
 
+pub fn snapshot_from(root: &Path) -> Snapshot {
+    snapshot_at(root, now())
+}
+
+pub fn capture_hook_json_at(root: &Path, raw: &[u8]) -> io::Result<()> {
+    let Some(hook) = read_json(raw, HOOK_LIMIT) else {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid hook payload"));
+    };
+    capture(root, hook, now())
+}
+
+pub fn snapshot_with_fallback_at(primary: &Path, fallback: Option<&Path>, now: i64) -> Snapshot {
+    if record_files(primary).is_ok_and(|entries| !entries.is_empty()) {
+        return snapshot_at(primary, now);
+    }
+    if let Some(fallback) = fallback.filter(|dir| *dir != primary && dir.is_dir()) {
+        return snapshot_at(fallback, now);
+    }
+    Snapshot::default()
+}
+
+pub fn import_daozai_hooks_from(primary: &Path, source_dir: &Path) -> io::Result<usize> {
+    if primary == source_dir || !source_dir.is_dir() {
+        return Ok(0);
+    }
+    if record_files(primary).is_ok_and(|entries| !entries.is_empty()) {
+        return Ok(0);
+    }
+    let Ok(entries) = record_files(source_dir) else {
+        return Ok(0);
+    };
+    if entries.is_empty() {
+        return Ok(0);
+    }
+    fs::create_dir_all(primary)?;
+    let mut imported = 0usize;
+    for (_, path, thread) in entries.into_iter().take(MAX_RECORDS) {
+        let Some(record) = read_record(&path) else {
+            continue;
+        };
+        let dest = record_path(primary, &thread);
+        if dest.exists() {
+            continue;
+        }
+        if let Ok(bytes) = serde_json::to_vec(&record) {
+            if crate::model::atomic_write(&dest, &bytes).is_ok() {
+                imported += 1;
+            }
+        }
+    }
+    Ok(imported)
+}
+
 pub fn snapshot() -> Snapshot {
-    snapshot_at(&directory(), now())
+    let primary = directory();
+    let allow_fallback = std::env::var_os("DAOZAI_DATA_DIR").is_some()
+        || std::env::var_os("AURALSLE_DATA_DIR").is_none();
+    let fallback = if allow_fallback {
+        daozai_directory().filter(|dir| dir != &primary)
+    } else {
+        None
+    };
+    snapshot_with_fallback_at(&primary, fallback.as_deref(), now())
 }
 
 /// 命令钩子始终中立返回，Codex 自己继续处理原流程。
@@ -351,7 +422,7 @@ pub fn run_hook() {
     };
     if let Some(hook) = read_json(io::stdin().lock(), HOOK_LIMIT) {
         let at = now();
-        if let Ok(lock) = unsafe { CreateMutexW(None, false, w!("Local\\Daozai.CodexTaskHooks")) } {
+        if let Ok(lock) = unsafe { CreateMutexW(None, false, w!("Local\\AuraIsle.CodexTaskHooks")) } {
             // 同一会话的多个 Hook 进程共享状态文件，串行更新与清理。
             if matches!(
                 unsafe { WaitForSingleObject(lock, 400) },
@@ -545,5 +616,27 @@ mod tests {
         put(&mut watcher, Snapshot::default());
         assert_eq!(watcher.poll(false), None);
         assert!(watcher.last.is_none() && watcher.pending.is_none());
+    }
+
+    #[test]
+    fn codex_tasks_reads_daozai_fallback_without_modifying_source() {
+        let primary = TempDir::new();
+        let daozai = TempDir::new();
+        let at = now();
+        daozai.capture(FIRST, "turn_1", "UserPromptSubmit", at);
+        let fallback_snap = snapshot_with_fallback_at(&primary.0, Some(&daozai.0), at);
+        assert!(fallback_snap.connected);
+        assert_eq!(fallback_snap.tasks.len(), 1);
+        assert_eq!(fallback_snap.tasks[0].thread, FIRST);
+        assert!(!primary.0.exists(), "read-only fallback must not mutate primary");
+
+        let imported = import_daozai_hooks_from(&primary.0, &daozai.0).unwrap();
+        assert_eq!(imported, 1);
+        assert!(record_path(&daozai.0, FIRST).exists(), "source Daozai file must remain intact");
+        assert!(record_path(&primary.0, FIRST).exists());
+
+        primary.capture(SECOND, "turn_2", "Stop", at + 10);
+        let primary_snap = snapshot_with_fallback_at(&primary.0, Some(&daozai.0), at + 10);
+        assert_eq!(primary_snap.tasks[0].thread, SECOND);
     }
 }

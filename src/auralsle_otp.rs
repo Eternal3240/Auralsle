@@ -163,7 +163,77 @@ pub fn copy_code(code: &str) -> Result<(), String> {
     if !valid_code(code) {
         return Err("验证码无效".into());
     }
+    // 尝试写入系统剪贴板并附加隐私标记，阻止 Win+V 历史与云同步记录验证码；失败时回退常规复制。
+    if copy_code_private_win(code).is_ok() {
+        return Ok(());
+    }
     clipboard_win::set_clipboard_string(code).map_err(|_| "剪贴板正忙，请重试".to_owned())
+}
+
+#[cfg(windows)]
+fn copy_code_private_win(code: &str) -> Result<(), ()> {
+    use windows::core::w;
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    const CF_UNICODETEXT_VAL: u32 = 13;
+
+    let wide: Vec<u16> = code.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes_len = wide.len() * std::mem::size_of::<u16>();
+
+    unsafe fn alloc_global_bytes(data: &[u8]) -> Option<HGLOBAL> {
+        let h = GlobalAlloc(GMEM_MOVEABLE, data.len()).ok()?;
+        let ptr = GlobalLock(h) as *mut u8;
+        if ptr.is_null() {
+            let _ = GlobalFree(h);
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
+        let _ = GlobalUnlock(h);
+        Some(h)
+    }
+
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return Err(());
+        }
+        if EmptyClipboard().is_err() {
+            let _ = CloseClipboard();
+            return Err(());
+        }
+        let text_bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, bytes_len);
+        let Some(h_text) = alloc_global_bytes(text_bytes) else {
+            let _ = CloseClipboard();
+            return Err(());
+        };
+        if SetClipboardData(CF_UNICODETEXT_VAL, HANDLE(h_text.0)).is_err() {
+            let _ = GlobalFree(h_text);
+            let _ = CloseClipboard();
+            return Err(());
+        }
+
+        let zero_dword = 0u32.to_le_bytes();
+        let fmt_exclude = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
+        if fmt_exclude != 0 {
+            if let Some(h) = alloc_global_bytes(&zero_dword) {
+                if SetClipboardData(fmt_exclude, HANDLE(h.0)).is_err() {
+                    let _ = GlobalFree(h);
+                }
+            }
+        }
+        let fmt_hist = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
+        if fmt_hist != 0 {
+            if let Some(h) = alloc_global_bytes(&zero_dword) {
+                if SetClipboardData(fmt_hist, HANDLE(h.0)).is_err() {
+                    let _ = GlobalFree(h);
+                }
+            }
+        }
+        let _ = CloseClipboard();
+    }
+    Ok(())
 }
 
 #[cfg(not(windows))]
@@ -257,7 +327,7 @@ pub fn capsule_theme_for(skin: crate::model::Skin, glass_fill: Color32, glass_ri
             btn_bg: Color32::from_rgba_unmultiplied(255, 255, 255, 26),
             btn_hover: Color32::from_rgba_unmultiplied(255, 255, 255, 48),
         },
-        Skin::Lumen | Skin::Acrylic | Skin::GlassDark | Skin::Fluid => CapsuleTheme {
+        Skin::GlassDark | Skin::Fluid => CapsuleTheme {
             bg: Color32::from_rgba_unmultiplied(glass_fill.r(), glass_fill.g(), glass_fill.b(), 74),
             rim: glass_rim,
             ink: Color32::from_rgb(245, 247, 250),
@@ -267,7 +337,6 @@ pub fn capsule_theme_for(skin: crate::model::Skin, glass_fill: Color32, glass_ri
             btn_bg: Color32::from_rgba_unmultiplied(255, 255, 255, 24),
             btn_hover: Color32::from_rgba_unmultiplied(255, 255, 255, 42),
         },
-        Skin::Classic => CapsuleTheme::default(),
     }
 }
 

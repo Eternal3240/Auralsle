@@ -22,6 +22,16 @@ pub(super) fn parse_status(bytes: &[u8]) -> Option<LevelStatus> {
     Some(LevelStatus { present: power & 1 != 0, level, charging })
 }
 
+/// 解析标准 BLE BAS Battery Power State (0x2A1A)：bits 4..=5 为充电状态（3=充电中，1/2=未充电）。
+pub(super) fn parse_power_state(bytes: &[u8]) -> Option<bool> {
+    let &[state] = bytes else { return None };
+    match (state >> 4) & 3 {
+        3 => Some(true),
+        1 | 2 => Some(false),
+        _ => None,
+    }
+}
+
 pub(super) fn service_level(level: Option<u8>, status: Option<LevelStatus>) -> Option<(u8, Option<bool>)> {
     match status {
         Some(s) if s.present => Some((s.level.or(level)?, s.charging)),

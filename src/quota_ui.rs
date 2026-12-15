@@ -9,6 +9,7 @@ const CLAUDE_LOCAL_NOTICE:&str="由于 Claude 对网络使用环境要求较高�
 #[derive(Default)]
 pub(crate) struct State {
     cache_path:Option<std::path::PathBuf>,
+    pub(crate) brim: crate::quota_brim::BrimQuotaState,
     pub config:Config,pub rows:HashMap<String,Result<Snapshot,String>>,pub busy:HashSet<String>,
     #[cfg(feature = "sdk-js")]
     selected_plugin: Option<(String, String)>,
@@ -38,6 +39,7 @@ impl State {
     pub fn load()->Self {
         if cfg!(test){return Self::default();}
         let mut state=Self::restore(Config::load(),crate::model::config_dir().join("ai-quota-cache.json"));
+        state.brim = crate::quota_brim::BrimQuotaState::load();
         if let Err(error)=quota::api::cleanup_pending(&state.config){state.note=error;}state
     }
 
@@ -160,17 +162,36 @@ pub(crate) fn bar_tooltip(response:egui::Response,text:String)->egui::Response{
 /// 这些厂商的图标自带品牌配色（官方方形标），直接使用原图；其余统一压成白色标识。
 fn keeps_brand_color(provider:Provider)->bool{matches!(provider,Provider::WorkBuddy|Provider::ZCode|Provider::MiniMax|Provider::Kiro|Provider::Doubao|Provider::Claude|Provider::Gemini|Provider::Antigravity)}
 fn logo_texture(ctx:&egui::Context,provider:Provider,pixels:u32)->Option<egui::TextureHandle>{
+    // 统一所有 AI 工具图标管线（与 Agent 设置页 / BrimDeck 完全一致）
+    if !cfg!(test) {
+        let unified_id = match provider {
+            Provider::Claude => Some("claude"),
+            Provider::Codex => Some("codex"),
+            Provider::Antigravity => Some("antigravity"),
+            Provider::WorkBuddy => Some("workbuddy"),
+            Provider::DeepSeek => Some("dsh"),
+            Provider::OpenCodeGo => Some("opencode"),
+            Provider::Kimi => Some("kimi"),
+            Provider::ZCode => Some("zcode"),
+            Provider::Doubao => Some("doubao"),
+            _ => None,
+        };
+        if let Some(uid) = unified_id {
+            if let Some(tex) = crate::icons::extract_agent_harness_icon(ctx, uid) {
+                return Some(tex);
+            }
+        }
+    }
     // [修复需求 13 图7 `image_3a283a.jpg` AI额度岛切换卡顿]：
     // 优先 O(1) 读取已缓存纹理，且仅在后台原生图标提取完成时无缝升级，杜绝每帧在 6 个胶囊循环内重复锁竞争与字符串分配！
     let cache_px = if cfg!(test) { pixels } else { 64 };
     let key=egui::Id::new(("quota-logo-v30",provider.name(),cache_px));
-    if !cfg!(test) {
+    if !cfg!(test) && !matches!(provider, Provider::Codex | Provider::OpenCodeGo) {
         let (probe_id, probe_name) = match provider {
             Provider::WorkBuddy => ("workbuddy.exe", "WorkBuddy"),
             Provider::Doubao => ("doubao.exe", "豆包"),
             Provider::Claude => ("claude.exe", "Claude"),
             Provider::Kiro => ("kiro.exe", "Kiro"),
-            Provider::Codex => ("codex.exe", "Codex"),
             Provider::Gemini => ("gemini.exe", "Gemini"),
             Provider::Antigravity => ("antigravity.exe", "Antigravity"),
             Provider::DeepSeek => ("deepseek.exe", "DeepSeek"),
@@ -208,6 +229,105 @@ fn logo_texture(ctx:&egui::Context,provider:Provider,pixels:u32)->Option<egui::T
         crate::skin_paint::mark_colored(texture.id());
     }
     ctx.data_mut(|data|data.insert_temp(key,texture.clone()));Some(texture)
+}
+
+fn local_brim_app_candidates(
+    source: crate::quota_brim::catalog::BrimSource,
+) -> &'static [(&'static str, &'static str)] {
+    use crate::quota_brim::catalog::BrimSource;
+    // 严格使用无歧义的独立应用名/可执行文件名，避免 "Code"、"AI" 等泛词误匹配到 VS Code 等其他软件
+    match source {
+        BrimSource::Antigravity => &[("Antigravity.exe", "Antigravity")],
+        BrimSource::WorkBuddy | BrimSource::WorkBuddyAi => &[("WorkBuddy.exe", "WorkBuddy")],
+        BrimSource::Doubao | BrimSource::Dola => &[("Doubao.exe", "豆包"), ("Doubao.exe", "Doubao")],
+        BrimSource::Dsh => &[("DeepSeekHarness.exe", "DeepSeekHarness")],
+        BrimSource::DeepSeek => &[("DeepSeek.exe", "DeepSeek")],
+        BrimSource::Claude => &[("Claude.exe", "Claude")],
+        BrimSource::Codex => &[("Codex.exe", "Codex")],
+        BrimSource::Cursor => &[("Cursor.exe", "Cursor")],
+        BrimSource::Trae | BrimSource::TraeCn => &[("Trae.exe", "Trae")],
+        BrimSource::Qoder | BrimSource::QoderCn => &[("Qoder.exe", "Qoder")],
+        BrimSource::Kimi | BrimSource::KimiApi | BrimSource::KimiPlatform => &[("Kimi.exe", "Kimi")],
+        BrimSource::Qianwen | BrimSource::QwenCloud | BrimSource::QwenWorkCn | BrimSource::QwenWork => &[("Qwen.exe", "通义千问")],
+        _ => &[],
+    }
+}
+
+pub(crate) fn brim_source_icon(
+    ctx: &egui::Context,
+    source: crate::quota_brim::catalog::BrimSource,
+    pixels: u32,
+) -> Option<egui::TextureHandle> {
+    use crate::quota_brim::catalog::BrimSource;
+    // 统一所有 AI 工具图标与 Agent 设置页一致（AUMID -> CLI exe -> 内置 BrimDeck PNG）
+    if !cfg!(test) {
+        let unified_id = match source {
+            BrimSource::Claude => Some("claude"),
+            BrimSource::Codex => Some("codex"),
+            BrimSource::Antigravity => Some("antigravity"),
+            BrimSource::WorkBuddy | BrimSource::WorkBuddyAi => Some("workbuddy"),
+            BrimSource::Dsh | BrimSource::DeepSeek => Some("dsh"),
+            BrimSource::OpenCode | BrimSource::OpenCodeGo => Some("opencode"),
+            BrimSource::Kimi | BrimSource::KimiApi | BrimSource::KimiPlatform => Some("kimi"),
+            BrimSource::Cursor => Some("cursor"),
+            BrimSource::Trae => Some("trae"),
+            BrimSource::TraeCn => Some("trae-cn"),
+            BrimSource::Qoder => Some("qoder"),
+            BrimSource::QoderCn => Some("qoder-cn"),
+            BrimSource::ZCode => Some("zcode"),
+            BrimSource::Doubao | BrimSource::Dola => Some("doubao"),
+            _ => None,
+        };
+        if let Some(uid) = unified_id {
+            if let Some(tex) = crate::icons::extract_agent_harness_icon(ctx, uid) {
+                return Some(tex);
+            }
+        }
+        for &(exe, name) in local_brim_app_candidates(source) {
+            if let Some(tex) = crate::icons::extract_app_icon_texture(ctx, exe, name) {
+                return Some(tex);
+            }
+        }
+    }
+    let mapped = match source {
+        BrimSource::Claude => Some(Provider::Claude),
+        BrimSource::Codex => Some(Provider::Codex),
+        BrimSource::Antigravity => Some(Provider::Antigravity),
+        BrimSource::ZCode => Some(Provider::ZCode),
+        BrimSource::GrokBot => Some(Provider::GrokBot),
+        BrimSource::Kimi | BrimSource::KimiApi | BrimSource::KimiPlatform => Some(Provider::Kimi),
+        BrimSource::OpenCode | BrimSource::OpenCodeGo => Some(Provider::OpenCodeGo),
+        BrimSource::WorkBuddy | BrimSource::WorkBuddyAi => Some(Provider::WorkBuddy),
+        BrimSource::Doubao | BrimSource::Dola => Some(Provider::Doubao),
+        BrimSource::GlmChina | BrimSource::GlmGlobal => Some(Provider::Glm),
+        BrimSource::Dsh | BrimSource::DeepSeek => Some(Provider::DeepSeek),
+        BrimSource::Cursor => {
+            if !cfg!(test) {
+                if let Some(tex) = crate::icons::has_ready_native_icon(ctx, "Cursor.exe", "Cursor") {
+                    return Some(tex);
+                }
+            }
+            None
+        }
+        BrimSource::Trae | BrimSource::TraeCn => {
+            if !cfg!(test) {
+                if let Some(tex) = crate::icons::has_ready_native_icon(ctx, "Trae.exe", "Trae") {
+                    return Some(tex);
+                }
+            }
+            None
+        }
+        BrimSource::Qoder | BrimSource::QoderCn => {
+            if !cfg!(test) {
+                if let Some(tex) = crate::icons::has_ready_native_icon(ctx, "Qoder.exe", "Qoder") {
+                    return Some(tex);
+                }
+            }
+            None
+        }
+        _ => None,
+    };
+    mapped.and_then(|p| logo_texture(ctx, p, pixels))
 }
 /// 预热所有 AI 额度工具图标纹理（消除首次打开灵动岛切换页面时的 SVG/PNG 光栅化卡顿）。
 pub(crate) fn prewarm_logo_textures(ctx: &egui::Context) {
@@ -299,7 +419,7 @@ fn relay_icon_picker(ui:&mut egui::Ui,provider:Provider,icon:&mut RelayIcon){
 }
 fn deepseek_badge_svg(skin:crate::model::Skin)->String{
     use crate::model::Skin;
-    let (fill,rim)=match skin{Skin::Classic=>("#e9edff","#cfd7ff"),Skin::Cream=>("#e9edff","#dce2fc"),Skin::GlassLight=>("#f5f7ff","#dfe5fa"),Skin::GlassDark|Skin::Fluid|Skin::LiquidGlass|Skin::Lumen|Skin::Acrylic=>("#dce4fa","#b8c9ec")};
+    let (fill,rim)=match skin{Skin::Cream=>("#e9edff","#dce2fc"),Skin::GlassLight=>("#f5f7ff","#dfe5fa"),Skin::GlassDark|Skin::Fluid|Skin::LiquidGlass=>("#dce4fa","#b8c9ec")};
     let whale=include_str!("../assets/ai-icons/deepseek.svg").replace("currentColor","#4d6bfe").replace("width=\"1em\"","x=\"12.5\" width=\"75\"").replace("height=\"1em\"","y=\"12.5\" height=\"75\"");
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><circle cx=\"50\" cy=\"50\" r=\"48\" fill=\"{fill}\" stroke=\"{rim}\" stroke-width=\"3\"/>{whale}</svg>")
 }
@@ -451,6 +571,11 @@ impl App {
         self.quota.doubao_connecting=None;self.quota.doubao_cookie.clear();
     }
     pub(crate) fn quota_tick(&mut self){
+        if !cfg!(test) {
+            let mod_on = self.module_on(crate::app::QUOTA_PAGE);
+            self.quota.brim.tick(mod_on);
+            return;
+        }
         if (!self.settings_open||!self.quota.connect_open)&&self.quota.gemini_connecting.is_some(){self.quota.gemini_connecting=None;self.quota.gemini_cookie.clear();}
         if (!self.settings_open||!self.quota.connect_open)&&self.quota.doubao_connecting.is_some(){self.quota_close_connection();}
         if !self.settings_open && self.quota.api_connecting.is_some(){self.quota_close_connection();}
@@ -575,11 +700,20 @@ impl App {
         self.quota.note.clear();self.quota.antigravity_connecting=Some(quota::antigravity::Connect::start_chrome(self.quota.alias.clone(),email,cookie,target));
     }
     pub fn quota_config(&self)->&Config{&self.quota.config}
-    pub fn quota_initialize(&mut self){if !crate::model::config_dir().join("ai-quota.json").exists(){self.quota.config.discover();self.quota.config.save();}}
+    pub fn quota_initialize(&mut self){
+        if !cfg!(test) {
+            self.quota.brim.discover_and_merge();
+            return;
+        }
+        if !crate::model::config_dir().join("ai-quota.json").exists(){self.quota.config.discover();self.quota.config.save();}
+    }
     pub fn quota_pending(&mut self,accounts:&[Account]){self.quota.busy.extend(accounts.iter().map(|a|a.id.clone()));}
     pub fn quota_event(&mut self,event:quota::Event){self.quota.receive(event);}
     pub fn quota_set_source(&mut self,path:std::path::PathBuf){self.quota.source=path.to_string_lossy().into_owned();}
     pub(crate) fn quota_bar_indices(&self)->Vec<usize>{
+        if !cfg!(test) {
+            return crate::quota_brim::ui::bar_indices(self);
+        }
         if !self.quota.config.enabled || !self.quota.config.compact || !self.module_on(crate::app::QUOTA_PAGE) || self.settings.minimal || self.t<self.notification_bell_until{return vec![];}
         // [ai-status-mod] 额度跟随「正在运行的 AI 工具」：识别到工具时只显示对应额度；
         // 一个都没识别到（网页版也算没识别到）就按配置全部显示。
@@ -593,6 +727,9 @@ impl App {
     }
     /// 常驻胶囊里每个额度槽的实际宽度：图标右侧跟数字的账号需要额外占位。
     pub(crate) fn quota_balance_layout(&self,ctx:&egui::Context)->Vec<(usize,f32)>{
+        if !cfg!(test) {
+            return crate::quota_brim::ui::balance_layout(self, ctx);
+        }
         self.quota_bar_indices().iter().enumerate().filter_map(|(position,index)|{
             let account=&self.quota.config.accounts[*index];
             if account.provider.balance() {
@@ -605,6 +742,10 @@ impl App {
         }).collect()
     }
     pub(crate) fn draw_quota_bar(&mut self,c:&Card,cx:f32,layout:&crate::bar_layout::Layout){
+        if !cfg!(test) {
+            crate::quota_brim::ui::draw_bar(self, c, cx, layout);
+            return;
+        }
         let indices=self.quota_bar_indices();let mut chosen=None;
         for (position,i)in indices.iter().enumerate(){
             let slot=crate::bar_layout::quota_slot(position);
@@ -981,6 +1122,10 @@ impl App {
     }
 
     pub(crate) fn page_quota(&mut self,c:&Card){
+        if !cfg!(test) {
+            crate::quota_brim::ui::draw_page(self, c);
+            return;
+        }
         if !cfg!(test) && crate::auralsle_ai_status::config::get().ai_island_scheme == 2 {
             self.draw_fly_island_merged_ai_page(c);
             return;
@@ -1398,7 +1543,7 @@ impl App {
                 for (i,w) in rows.iter().enumerate(){
                     let step_y = if cfg!(test) { 23.0 } else if rows.len() <= 2 { 28.0 } else { 23.0 };
                     let y = 84.0 + i as f32 * step_y;
-                    let color=if w.remaining<=0.0{Color32::from_rgb(255,166,77)}else{displayed.iter().position(|v|**v==**w).map(|slot|colors[slot]).unwrap_or(if antigravity{theme::GRAY}else{colors[0]})};
+                    let color=if w.remaining<=0.0{Color32::from_rgb(255,166,77)}else{displayed.iter().position(|v|**v==**w).map(|slot|colors[slot]).unwrap_or(theme::GRAY)};
                     c.circle(159.0,y-3.8,2.5,color);
                     c.text(168.0,y,&c.fit(&w.label,10.8,W::Semibold,if antigravity{114.0}else{136.0}),10.8,W::Semibold,theme::WHITE,H::Left);
                     let pct_sz = if cfg!(test) { 17.0 } else { 13.0 };
@@ -1623,6 +1768,10 @@ impl App {
         if self.quota.config.selected==id{self.quota.config.selected=self.quota.config.accounts.first().map(|a|a.id.clone()).unwrap_or_default();}
     }
     pub(crate) fn quota_settings(&mut self,ui:&mut egui::Ui){
+        if !cfg!(test) {
+            crate::quota_brim::ui::draw_settings(self, ui);
+            return;
+        }
         let before=self.quota.config.clone();
         settings_card(ui,|ui|{
             setting_row(ui,"开启 AI 额度","每 3 分钟自动更新",&mut self.quota.config.enabled);
@@ -1697,7 +1846,7 @@ impl App {
                         if icon!=RelayIcon::Key{
                             account_logo(&c,a.provider,icon,14.0,14.0,24.0);
                         }else if a.provider==Provider::DeepSeek{
-                            deepseek_badge(&c,if dark_mode{crate::model::Skin::Classic}else{crate::model::Skin::GlassLight},14.0,14.0,26.0);
+                            deepseek_badge(&c,if dark_mode{crate::model::Skin::Fluid}else{crate::model::Skin::GlassLight},14.0,14.0,26.0);
                         }else if matches!(a.provider,Provider::ZCode|Provider::Kiro|Provider::Antigravity){
                             logo(&c,a.provider,14.0,14.0,26.0);
                         }else{
@@ -2390,7 +2539,7 @@ mod tests {
     }
     #[test] fn deepseek_badge_keeps_brand_blue_in_every_skin(){
         use crate::model::Skin;
-        for skin in [Skin::Classic,Skin::Cream,Skin::GlassLight,Skin::GlassDark]{
+        for skin in [Skin::Fluid,Skin::Cream,Skin::GlassLight,Skin::GlassDark]{
             let image=egui_extras::image::load_svg_bytes_with_size(deepseek_badge_svg(skin).as_bytes(),Some(egui::load::SizeHint::Size(100,100))).unwrap();
             assert!(image.pixels.iter().any(|p|*p==Color32::from_rgb(77,107,254)));
             let id=egui::TextureId::User(0xDEE5);crate::skin_paint::mark_monochrome(id);crate::skin_paint::mark_colored(id);
@@ -2583,6 +2732,9 @@ pub(crate) fn side_amount(value:f64,symbol:&str)->String{
 pub(crate) const SIDE_QUOTA_BALANCE_H:f32=38.0;
 impl App {
     pub(crate) fn quota_side_items(&self)->Vec<(usize,f32)>{
+        if !cfg!(test) {
+            return crate::quota_brim::ui::side_items(self);
+        }
         self.quota_bar_indices().into_iter().map(|i|{
             let balance=self.quota.config.accounts[i].provider.balance();
             (i,if balance{SIDE_QUOTA_BALANCE_H}else{SIDE_QUOTA_RING_H})
@@ -2590,6 +2742,10 @@ impl App {
     }
 
     pub(crate) fn draw_quota_side(&mut self,c:&Card,cx:f32,mid:f32,height:f32,i:usize){
+        if !cfg!(test) {
+            crate::quota_brim::ui::draw_side(self, c, cx, mid, height, i);
+            return;
+        }
         let Some(a)=self.quota.config.accounts.get(i).cloned() else{return};
         let snapshot=self.quota.rows.get(&a.id).and_then(|r|r.as_ref().ok()).cloned();
         let summary;

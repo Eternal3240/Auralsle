@@ -6,6 +6,7 @@ const REPOSITORY: &str = "https://github.com/Eternal3240/Auralsle";
 const API: &str = "https://api.github.com/repos/Eternal3240/Auralsle/releases/latest";
 const RELEASES: &str = "https://github.com/Eternal3240/Auralsle/releases/latest";
 const BACKUP_DOWNLOAD: &str = "https://github.com/Eternal3240/Auralsle/releases";
+const MAX_METADATA: usize = 256 * 1024;
 const STARTUP_WINDOW: Duration = Duration::from_secs(10);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 3600);
 const RETRY_INTERVAL: Duration = Duration::from_secs(3600);
@@ -319,11 +320,25 @@ impl State {
             ctx.load_texture("update-logo", egui::ColorImage::from_rgba_unmultiplied([icon.width as usize,icon.height as usize],&icon.rgba),egui::TextureOptions::LINEAR)
         }).id();
         let installing = self.rx.is_some() && self.cancel.is_none();
+        let dialog_size = [520.0_f32, 416.0_f32];
+        let centered_pos = update_dialog_center_pos(ctx.pixels_per_point(), dialog_size);
+        let mut builder = egui::ViewportBuilder::default()
+            .with_title("灵屿 AuraIsle 更新")
+            .with_icon(theme::app_icon())
+            .with_inner_size(dialog_size)
+            .with_resizable(false)
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_active(true);
+        if let Some(pos) = centered_pos {
+            builder = builder.with_position(pos);
+        }
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("auralsle-update"),
-            egui::ViewportBuilder::default().with_title("灵屿 AuraIsle 更新").with_icon(theme::app_icon())
-                .with_inner_size([520.0, 416.0]).with_resizable(false).with_decorations(false)
-                .with_transparent(true).with_active(true), |ctx, _| {
+            builder, |ctx, _| {
                 if focus {
+                    if let Some(pos) = update_dialog_center_pos(ctx.pixels_per_point(), dialog_size) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+                    }
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
@@ -440,7 +455,7 @@ impl State {
 // Windows 的 GL 透明窗口可能仍显示黑底，按绘制轮廓裁掉窗口外沿。
 /// 只统计灵屿 AuraIsle 自己的文件（KB）。共享安装文件夹里的其他软件不算在内。
 fn own_files_kb(dir: &std::path::Path) -> u32 {
-    let bytes: u64 = ["AuraIsle.exe", "auralsle.exe", "Uninstall.exe", "LICENSE", "THIRD_PARTY_NOTICES.txt"].iter()
+    let bytes: u64 = ["AuraIsle.exe", "aura.exe", "auralsle.exe", "Uninstall.exe", "LICENSE", "THIRD_PARTY_NOTICES.txt"].iter()
         .filter_map(|name| std::fs::metadata(dir.join(name)).ok()).filter(|meta| meta.is_file()).map(|meta| meta.len()).sum();
     bytes.div_ceil(1024).min(u64::from(u32::MAX)) as u32
 }
@@ -529,13 +544,19 @@ fn check_error(error: ureq::Error) -> String {
     }.to_owned()
 }
 
+fn metadata(response: ureq::Response) -> Result<serde_json::Value, String> {
+    let invalid = || "更新信息格式异常，请稍后重试".to_owned();
+    let mut bytes = Vec::new();
+    response.into_reader().take((MAX_METADATA + 1) as u64).read_to_end(&mut bytes).map_err(|_| invalid())?;
+    if bytes.len() > MAX_METADATA { return Err(invalid()); }
+    serde_json::from_slice(&bytes).map_err(|_| invalid())
+}
+
 fn check() -> Result<Option<Release>, String> {
-    let response = http_agent_builder()?.build()
+    let response = http_agent_builder()?.timeout(Duration::from_secs(5)).build()
         .get(API).set("User-Agent", concat!("AuraIsle/", env!("CARGO_PKG_VERSION")))
         .set("Accept", "application/vnd.github+json").call().map_err(check_error)?;
-    let value: serde_json::Value = serde_json::from_reader(response.into_reader())
-        .map_err(|_| "更新信息格式异常，请稍后重试".to_owned())?;
-    release_info(&value, env!("CARGO_PKG_VERSION"))
+    release_info(&metadata(response)?, env!("CARGO_PKG_VERSION"))
 }
 
 fn release_info(value: &serde_json::Value, current: &str) -> Result<Option<Release>, String> {
@@ -595,6 +616,11 @@ fn clean_interrupted_downloads(root: &std::path::Path, now: u128) {
     }
 }
 
+fn https_host(url: &url::Url, host: &str) -> bool {
+    url.scheme() == "https" && url.host_str() == Some(host) && url.port().is_none()
+        && url.username().is_empty() && url.password().is_none() && url.fragment().is_none()
+}
+
 fn download(release: &Release, tx: &mpsc::Sender<Event>, cancel: &AtomicBool) -> Result<PathBuf, String> {
     let package = release.package.as_ref().ok_or(crate::tr!("请通过浏览器下载此版本", "Download this version in your browser"))?;
     let root = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).ok_or(crate::tr!("无法找到更新缓存目录", "Could not find the update cache folder"))?.join("Auralsle/Updates");
@@ -605,7 +631,11 @@ fn download(release: &Release, tx: &mpsc::Sender<Event>, cancel: &AtomicBool) ->
     let result = (|| {
         let response = http_agent_builder()?.build()
             .get(&package.url).call().map_err(|_| "连接下载服务器失败，请检查网络或代理，或使用网盘下载")?;
-        if !response.get_url().starts_with("https://") { return Err("更新下载未使用安全连接".into()); }
+        let final_url = url::Url::parse(response.get_url()).map_err(|_| "下载地址发生非预期跳转")?;
+        if !["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]
+            .iter().any(|host| https_host(&final_url, host)) {
+            return Err("下载地址发生非预期跳转".into());
+        }
         let mut input = response.into_reader();
         let mut output = std::fs::File::create(work.join("update.zip")).map_err(|_| "无法保存更新包")?;
         transfer(&mut input, &mut output, package, cancel, |progress| { let _ = tx.send(Event::Progress(progress)); })?;
@@ -715,13 +745,56 @@ fn parse_release(value: &serde_json::Value, current: &str) -> Result<Option<Stri
     Ok((latest > current).then(|| tag.to_owned()))
 }
 
+
+fn update_dialog_center_pos(ppp: f32, size_pt: [f32; 2]) -> Option<egui::Pos2> {
+    let ppp = ppp.max(0.5);
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
+        let mut wa = RECT::default();
+        let has_wa = unsafe {
+            SystemParametersInfoW(
+                SPI_GETWORKAREA,
+                0,
+                Some(&mut wa as *mut RECT as *mut std::ffi::c_void),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            ).is_ok()
+        };
+        let target = crate::extras::active_settings_outer_rect().or_else(|| {
+            if has_wa && wa.right > wa.left && wa.bottom > wa.top {
+                Some([wa.left, wa.top, wa.right, wa.bottom])
+            } else {
+                None
+            }
+        })?;
+        let dlg_w = size_pt[0] * ppp;
+        let dlg_h = size_pt[1] * ppp;
+        let mut px = (target[0] as f32) + ((target[2] - target[0]) as f32 - dlg_w) * 0.5;
+        let mut py = (target[1] as f32) + ((target[3] - target[1]) as f32 - dlg_h) * 0.5;
+        if has_wa && wa.right > wa.left && wa.bottom > wa.top {
+            let max_x = (wa.right as f32 - dlg_w).max(wa.left as f32);
+            let max_y = (wa.bottom as f32 - dlg_h).max(wa.top as f32);
+            px = px.clamp(wa.left as f32, max_x);
+            py = py.clamp(wa.top as f32, max_y);
+        }
+        return Some(egui::pos2(px / ppp, py / ppp));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (ppp, size_pt);
+        None
+    }
+}
+
 #[cfg(test)]
 mod install_size_tests {
     #[test]
     fn install_size_counts_only_auralsle_files() {
         let dir = std::env::temp_dir().join(format!("auralsle-size-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Other App")).unwrap();
-        std::fs::write(dir.join("auralsle.exe"), vec![0u8; 3000]).unwrap();
+        std::fs::write(dir.join("AuraIsle.exe"), vec![0u8; 2000]).unwrap();
+        std::fs::write(dir.join("aura.exe"), vec![0u8; 1000]).unwrap();
         std::fs::write(dir.join("LICENSE"), vec![0u8; 100]).unwrap();
         std::fs::write(dir.join("Other App").join("big.bin"), vec![0u8; 5 * 1024 * 1024]).unwrap();
         std::fs::write(dir.join("other.exe"), vec![0u8; 2 * 1024 * 1024]).unwrap();

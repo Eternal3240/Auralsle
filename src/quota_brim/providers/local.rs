@@ -678,6 +678,7 @@ pub fn parse_codex_usage(root: &serde_json::Value, now_secs: i64) -> Vec<UsageMe
 // Antigravity (Win32 GetExtendedTcpTable + hub_*.json RPC + agy.exe CLI fallback)
 // ============================================================================
 
+#[cfg(windows)]
 #[repr(C)]
 #[allow(non_snake_case)]
 struct MibTcpRowOwnerPid {
@@ -689,6 +690,7 @@ struct MibTcpRowOwnerPid {
     dwOwningPid: u32,
 }
 
+#[cfg(windows)]
 #[repr(C)]
 #[allow(non_snake_case)]
 struct MibTcp6RowOwnerPid {
@@ -702,6 +704,7 @@ struct MibTcp6RowOwnerPid {
     dwOwningPid: u32,
 }
 
+#[cfg(windows)]
 #[link(name = "iphlpapi")]
 extern "system" {
     fn GetExtendedTcpTable(
@@ -714,6 +717,7 @@ extern "system" {
     ) -> u32;
 }
 
+#[cfg(windows)]
 #[link(name = "winhttp")]
 extern "system" {
     fn WinHttpOpen(
@@ -792,6 +796,7 @@ fn to_wide_z(s: &str) -> Vec<u16> {
 }
 
 /// BrimDeck `AntigravityClient` 等价实现：仅对 `127.0.0.1` 环回端口放行自签名 HTTPS 证书。
+#[cfg(windows)]
 fn send_loopback_json_post(
     https: bool,
     port: u16,
@@ -930,6 +935,19 @@ fn send_loopback_json_post(
     }
 }
 
+/// 非 Windows：没有 WinHTTP / iphlpapi，环回探测直接返回不可用。
+#[cfg(not(windows))]
+fn send_loopback_json_post(
+    _https: bool,
+    _port: u16,
+    _path: &str,
+    _headers: &[(&str, &str)],
+    _body: &str,
+) -> Result<(u16, String), String> {
+    Err("当前平台不支持环回 HTTPS 探测".into())
+}
+
+#[cfg(windows)]
 fn read_tcp_listeners() -> HashMap<u32, Vec<u16>> {
     let mut map: HashMap<u32, Vec<u16>> = HashMap::new();
     // IPv4 listeners (AF_INET = 2, TCP_TABLE_OWNER_PID_LISTENER = 3)
@@ -987,6 +1005,11 @@ fn read_tcp_listeners() -> HashMap<u32, Vec<u16>> {
         }
     }
     map
+}
+
+#[cfg(not(windows))]
+fn read_tcp_listeners() -> HashMap<u32, Vec<u16>> {
+    HashMap::new()
 }
 
 fn find_antigravity_process_endpoints(

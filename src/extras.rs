@@ -2085,6 +2085,7 @@ impl App {
                     .unwrap_or(Color32::from_rgb(111, 160, 242));
                 Some([c.r(), c.g(), c.b()])
             }
+            #[cfg(windows)]
             AlertSource::Plugin { .. } => Some([168, 141, 238]),
             AlertSource::Internal => {
                 if a.page == crate::app::MAIL_PAGE {

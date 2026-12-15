@@ -11757,10 +11757,13 @@ impl App {
     fn top_drawer_style(&self) -> TopDrawerStyle {
         let glassy = !cfg!(test) && self.glassy();
         let effective = self.effective_skin();
+        #[cfg(windows)]
+        let material_light = self.material_appearance.ready && self.material_appearance.light;
+        #[cfg(not(windows))]
+        let material_light = false;
         let lg_light = !cfg!(test)
             && (glassy || effective == model::Skin::LiquidGlass)
-            && self.material_appearance.ready
-            && self.material_appearance.light;
+            && material_light;
         if glassy || effective == model::Skin::LiquidGlass {
             return if lg_light {
                 TopDrawerStyle::light(

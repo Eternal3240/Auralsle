@@ -3070,10 +3070,14 @@ impl LocalPlugins {
                     return Err("划词事件已过期".into());
                 }
                 let package = r.package.as_ref().unwrap();
+                #[cfg(windows)]
+                let offline_source = matches!(&source, SourceInput::Offline | SourceInput::OfflineWithReason { .. });
+                #[cfg(not(windows))]
+                let offline_source = matches!(&source, SourceInput::Offline);
                 if matches!(&call, Call::Refresh)
                     && package.manifest.is_status_page()
                     && package.manifest.requires_ready_source()
-                    && matches!(&source, SourceInput::Offline | SourceInput::OfflineWithReason { .. })
+                    && offline_source
                 {
                     return Ok(Rendered::StatusOffline);
                 }

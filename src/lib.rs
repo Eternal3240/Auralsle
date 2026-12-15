@@ -96,6 +96,14 @@ mod avoidance;
 mod focus_bar;
 #[cfg(windows)]
 pub mod backdrop;
+/// 非 Windows 平台的后备背景采样：没有 DWM 实时模糊网格，返回中性深色常量，
+/// 让液态玻璃渲染管线在 Linux/macOS 上仍然可以编译并以静态底色出图。
+#[cfg(not(windows))]
+pub mod backdrop {
+    pub fn spatial_at(_u: f32, _v: f32) -> [f32; 3] {
+        [0.10, 0.115, 0.145]
+    }
+}
 #[cfg(windows)]
 pub mod composition;
 #[cfg(windows)]

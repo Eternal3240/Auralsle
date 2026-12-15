@@ -182,8 +182,15 @@ try {
         if ($parent -and -not $parent.WaitForExit(60000)) { throw '灵屿 AuraIsle 尚未退出，请稍后重试。' }
     }
     $exited = $true
-    # 留出短暂缓冲，等待 Windows / 杀毒软件释放旧 exe 文件句柄
-    Start-Sleep -Milliseconds 250
+    # 先免 UAC 通知高权限 PawnIO 后台采集助手优雅退出并释放旧 exe 文件句柄
+    foreach ($evName in @('Global\AuraIsle.PawnIoStop', 'Local\AuraIsle.PawnIoStop')) {
+        try {
+            $ev = [System.Threading.EventWaitHandle]::OpenExisting($evName)
+            try { $ev.Set() | Out-Null } finally { $ev.Dispose() }
+        } catch { }
+    }
+    # 留出短暂缓冲，等待 Windows / 杀毒软件与后台采集助手释放旧 exe 文件句柄
+    Start-Sleep -Milliseconds 350
 
     if ($needsElevation) {
         $elevScript = Join-Path $workRoot 'elevated-replace.ps1'
@@ -272,6 +279,13 @@ exit 0
         }
     }
 
+    # 若已配置免管理员 PawnIO 后台采集计划任务，更新后自动静默拉起，避免重新授权
+    try {
+        $q = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\schtasks.exe') -ArgumentList @('/Query', '/TN', 'AuraIsleSensorHelper') -WindowStyle Hidden -Wait -PassThru -ErrorAction SilentlyContinue
+        if ($q -and $q.ExitCode -eq 0) {
+            Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\schtasks.exe') -ArgumentList @('/Run', '/TN', 'AuraIsleSensorHelper') -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue | Out-Null
+        }
+    } catch { }
     if (-not $NoRestart) { Start-Process -FilePath $target -WorkingDirectory $targetDir -WindowStyle Hidden }
 
     foreach ($key in @(

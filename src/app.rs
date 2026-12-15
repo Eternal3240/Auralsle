@@ -3684,7 +3684,7 @@ impl App {
     }
 
     pub(crate) fn latched_expanded_hit_height(&self) -> f32 {
-        if self.open && (self.long_to_short_latched || self.t < self.page_switch_grace_until) {
+        if self.open && !self.hold_open && (self.long_to_short_latched || self.t < self.page_switch_grace_until) {
             self.expanded_height().max(self.h.pos).max(self.latched_long_h).max(286.0) + 10.0
         } else {
             self.expanded_height().max(self.h.pos) + 4.0
@@ -4900,9 +4900,11 @@ impl App {
             self.network_online = online;
         }
         let mcfg_pill = if cfg!(test) { None } else { Some(crate::auralsle_ai_status::config::get()) };
+        let sys_power_wanted = self.settings.show_performance
+            && (self.settings.performance_metrics & crate::performance::Metric::SystemPower.bit() != 0);
         let nb_st = mcfg_pill
             .as_ref()
-            .filter(|c| c.notebook_battery_enabled)
+            .filter(|c| c.notebook_battery_enabled || sys_power_wanted)
             .map(crate::notebook_battery::tick_and_snapshot);
         let nb_readout = mcfg_pill
             .as_ref()
@@ -6610,9 +6612,19 @@ impl App {
         // 是相对整个画布的窗口坐标（native.update 直接消费），只能减视口原点。
         // 若减 win.min，系统毛玻璃 / 可见区域 / 命中区会整体左移 LEFT_PAD。
         let rel = |r: Rect| r.translate(-ui.max_rect().min.to_vec2());
+        let expanded_settled = !cfg!(test)
+            && self.open
+            && p > 0.99
+            && (self.w.pos - self.w.target).abs() <= 0.6
+            && (self.h.pos - self.h.target).abs() <= 0.6
+            && self.open_t.vel.abs() <= 0.01
+            && !(self.page_from != self.page && self.page_e() < 0.56);
         let mut region = if side {
             // 侧边：面板从边缘滑出，区域包含肩部（沿边缘上下）与外侧阴影，并一直延伸到屏幕边缘。
-            let r=if p > 0.02 || self.open {
+            let r = if expanded_settled {
+                let pad = if suppress_outer_shadow { 2.0 } else { 6.0 };
+                panel.expand(pad)
+            } else if p > 0.02 || self.open {
                 let height=self.expanded_height().max(self.h.pos)*1.08+FLARE*2.0+24.0;
                 self.island_rect(win,PW+20.0,height).union(panel.expand(20.0))
             } else {
@@ -6631,6 +6643,21 @@ impl App {
             if cfg!(test) {
                 let height=self.expanded_height().max(self.h.pos)*1.08+16.0;
                 orient(Rect::from_center_size(Pos2::new(cx, top + height/2.0), Vec2::new(PW + FLARE * 2.0 + 56.0, height)))
+            } else if expanded_settled {
+                // 展开静止态（尤其是图钉常驻展开时）紧贴真实面板轮廓，避免 SetWindowRgn 在左右和底部留出透明死区遮挡下层窗口点击
+                let pad = if suppress_outer_shadow { 2.0 } else { 6.0 };
+                let top_pad = if bottom { pad } else { 1.5 };
+                let bot_pad = if bottom { 1.5 } else { pad };
+                let mut tight_r = Rect::from_min_max(
+                    Pos2::new(panel.left() - pad, panel.top() - top_pad),
+                    Pos2::new(panel.right() + pad, panel.bottom() + bot_pad),
+                );
+                if !self.hold_open {
+                    if let Some(area) = self.page_scroll_area {
+                        tight_r = tight_r.union(area);
+                    }
+                }
+                tight_r
             } else {
                 // 展开与收起动画全过程（直到 w/h 完全收敛至收起态尺寸并完成清屏重绘）保持恒定包容窗口区，
                 // 防止动画中途缩小 SetWindowRgn 导致旧帧残影留在桌面，同时包容系统性能等更高页面的底边圆角与指示点
@@ -6683,6 +6710,11 @@ impl App {
         if let Some(r)=course_card {
             let pad = if cfg!(test) || self.open || p > 0.005 { 6.0 } else { 1.0 };
             region=region.union(r.expand(pad));
+        }
+        for pill_item in &pill_layout {
+            if pill_item.fade > 0.01 {
+                region = region.union(pill_item.rect.expand(4.0));
+            }
         }
         if let Some((orb_r, label_r)) = oppo_orb_geom {
             let pad = if self.oppo_drag_hot { 24.0 } else { 12.0 };
@@ -7103,7 +7135,9 @@ impl App {
         {
             crate::plugin_status_ui::clear_sensitive_reveal(&ctx);
         }
-        if page_before != self.page && self.open {
+        if self.hold_open {
+            self.page_scroll_area = None;
+        } else if page_before != self.page && self.open {
             let previous = self.page_scroll_area.map_or(hit, |area| hit.union(area));
             // 保留缩短一侧原有的整段宽度。和新页重叠一点，避免在边缘来回挪动时误收起。
             self.page_scroll_area = env.cursor.filter(|&c| previous.contains(c)).and_then(|c| {

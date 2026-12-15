@@ -22,13 +22,13 @@ pub(crate) const NATIVE_CPU_AVAILABLE: bool = false;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Metric {
-    Cpu, Gpu, Ram, Vram, GpuTemp, Download, Upload, Read, Write, CpuTemp, CpuPower, GpuPower,
+    Cpu, Gpu, Ram, Vram, GpuTemp, Download, Upload, Read, Write, CpuTemp, CpuPower, GpuPower, SystemPower,
 }
 
 impl Metric {
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Cpu, Self::Gpu, Self::Ram, Self::Vram, Self::GpuTemp, Self::CpuTemp,
-        Self::Upload, Self::Download, Self::Read, Self::Write, Self::CpuPower, Self::GpuPower,
+        Self::Upload, Self::Download, Self::Read, Self::Write, Self::CpuPower, Self::GpuPower, Self::SystemPower,
     ];
     pub(crate) const RATE_PAIRS: [[Self; 2]; 2] = [
         [Self::Upload, Self::Download],
@@ -48,9 +48,10 @@ impl Metric {
             Self::CpuTemp => "CPU 温度",
             Self::CpuPower => "CPU 功耗",
             Self::GpuPower => "显卡功耗",
+            Self::SystemPower => "整机功率",
         }
     }
-    pub(crate) const POWER_MASK: u16 = Self::CpuPower.bit() | Self::GpuPower.bit();
+    pub(crate) const POWER_MASK: u16 = Self::CpuPower.bit() | Self::GpuPower.bit() | Self::SystemPower.bit();
     pub(crate) const TEMPERATURE_MASK: u16 = Self::CpuTemp.bit() | Self::GpuTemp.bit();
     pub(crate) const NETWORK_MASK: u16 = Self::Download.bit() | Self::Upload.bit();
     pub(crate) const fn bit(self) -> u16 { 1 << self as u16 }
@@ -70,6 +71,7 @@ impl Metric {
         match self {
             Self::Cpu | Self::Gpu | Self::Ram => 50.,
             Self::CpuPower | Self::GpuPower => 82.,
+            Self::SystemPower => 48.,
             Self::Vram => 64.,
             Self::GpuTemp | Self::CpuTemp => 70.,
             Self::Read | Self::Write => 60.,
@@ -114,16 +116,19 @@ impl BarStyle {
     }
     fn group_custom_metrics(mask: u16, order: &[Metric], pair_all: bool) -> impl Iterator<Item = CustomColumn> + '_ {
         let is_rate = |m: Metric| Metric::RATE_PAIRS.iter().any(|pair| pair.contains(&m));
+        let is_standalone = |m: Metric| matches!(m, Metric::SystemPower);
         let same_rate_pair = |a: Metric, b: Metric| {
             Metric::RATE_PAIRS.iter().any(|pair| pair.contains(&a) && pair.contains(&b))
         };
         let mut metrics = Metric::ordered(order).filter(move |m| mask & m.bit() != 0).peekable();
         std::iter::from_fn(move || {
             let first = metrics.next()?;
-            let second = if is_rate(first) {
+            let second = if is_standalone(first) {
+                None
+            } else if is_rate(first) {
                 metrics.next_if(|m| same_rate_pair(first, *m))
             } else if pair_all {
-                metrics.next_if(|m| !is_rate(*m))
+                metrics.next_if(|m| !is_rate(*m) && !is_standalone(*m))
             } else {
                 None
             };

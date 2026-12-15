@@ -431,6 +431,15 @@ Section "安装"
     File /oname=$PLUGINSDIR\PawnIO_setup.exe "${PROJECT_DIR}\installer\PawnIO_setup.exe"
     ExecShellWait "runas" "$PLUGINSDIR\PawnIO_setup.exe" "-install -silent" SW_HIDE
   ${EndIf}
+  ; 若用户此前已配置免管理员 PawnIO 后台采集计划任务，升级覆盖完成后自动免 UAC 拉起，避免每次更新后重新授权
+  nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /Query /TN "AuraIsleSensorHelper"'
+  Pop $0
+  Pop $1
+  ${If} $0 == 0
+    nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /Run /TN "AuraIsleSensorHelper"'
+    Pop $0
+    Pop $1
+  ${EndIf}
 SectionEnd
 
 Function un.onInit

@@ -120,6 +120,7 @@ fn embedded_module_bytes(vendor: CpuVendor) -> Option<&'static [u8]> {
 
 static LAST_PAWNIO_ERROR: std::sync::Mutex<Option<PawnIoInitError>> = std::sync::Mutex::new(None);
 static FORCE_RETRY_PAWNIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static AUTO_START_HELPER_TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn record_last_error(err: Option<PawnIoInitError>) {
     if let Ok(mut g) = LAST_PAWNIO_ERROR.lock() {
@@ -129,6 +130,7 @@ pub(crate) fn record_last_error(err: Option<PawnIoInitError>) {
 
 pub(crate) fn request_reconnect() {
     FORCE_RETRY_PAWNIO.store(true, std::sync::atomic::Ordering::SeqCst);
+    AUTO_START_HELPER_TRIED.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
 pub(crate) fn relaunch_as_admin() -> Result<(), &'static str> {
@@ -570,6 +572,7 @@ impl PawnIoReader {
                 record_last_error(None);
                 return shared;
             }
+            maybe_auto_start_helper_task();
         }
         self.poll_direct(now, need_temp, need_power, need_detail)
     }
@@ -881,6 +884,29 @@ pub(crate) fn is_helper_task_installed() -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// 若已配置免管理员计划任务但后台采集助手当前未运行（例如更新后刚重启），
+/// 静默尝试免 UAC 唤醒计划任务（每个会话 / 手动重连仅触发一次）。
+fn maybe_auto_start_helper_task() {
+    if AUTO_START_HELPER_TRIED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("pawnio-helper-wake".into())
+        .spawn(|| {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            if !is_helper_task_installed() {
+                return;
+            }
+            let _ = std::process::Command::new("schtasks.exe")
+                .args(["/Run", "/TN", HELPER_TASK_NAME])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        });
+}
+
 /// 一次性弹出 UAC，注册开机自动启动的最高权限计划任务并立即拉起后台采集助手。
 /// 配置完成后，日常直接普通权限启动 AuraIsle 即可自动读取 PawnIO 传感器，无需每次以管理员身份运行。
 pub(crate) fn install_helper_task() -> Result<(), &'static str> {
@@ -892,7 +918,7 @@ pub(crate) fn install_helper_task() -> Result<(), &'static str> {
     let exe = std::env::current_exe().map_err(|_| "无法获取当前程序路径")?;
     let exe_ps = exe.to_string_lossy().replace('\'', "''");
     let ps_script = format!(
-        "$tr = '\"{exe_ps}\" --pawnio-helper'; & schtasks.exe /Create /TN '{HELPER_TASK_NAME}' /SC ONLOGON /RL HIGHEST /F /TR $tr; if ($LASTEXITCODE -eq 0) {{ & schtasks.exe /Run /TN '{HELPER_TASK_NAME}' }}"
+        r#"$tr = '"{exe_ps}" --pawnio-helper'; & schtasks.exe /Create /TN '{HELPER_TASK_NAME}' /SC ONLOGON /RL HIGHEST /F /TR $tr; if ($LASTEXITCODE -eq 0) {{ $tf = Join-Path $env:SystemRoot 'System32\Tasks\{HELPER_TASK_NAME}'; if (Test-Path -LiteralPath $tf) {{ & icacls.exe $tf /grant '*S-1-5-11:(RX)' /Q | Out-Null }}; & schtasks.exe /Run /TN '{HELPER_TASK_NAME}' }}"#
     );
     let utf16_bytes: Vec<u8> = ps_script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let encoded = base64::engine::general_purpose::STANDARD.encode(&utf16_bytes);

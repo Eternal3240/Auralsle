@@ -189,6 +189,44 @@ fn speed(value: Option<f32>) -> String {
     }
     format!("{n:.0} B/s")
 }
+/// 网速专用格式化：最小单位固定为 MB/s（>= 1 GB/s 时显示 GB/s）。
+fn net_speed(value: Option<f32>) -> String {
+    let Some(n) = value else {
+        return "—".into();
+    };
+    if n >= 1e9 {
+        let v = n / 1e9;
+        if v >= 100. { format!("{v:.0} GB/s") } else { format!("{v:.1} GB/s") }
+    } else {
+        let v = (n / 1e6).max(0.0);
+        if v >= 100. { format!("{v:.0} MB/s") } else if v >= 10. { format!("{v:.1} MB/s") } else { format!("{v:.2} MB/s") }
+    }
+}
+fn system_power_watts(r: &Reading) -> Option<f32> {
+    if !cfg!(test) {
+        let nb = crate::notebook_battery::cached_snapshot();
+        if let Some(mw) = nb.snapshot.system_power_mw.filter(|&v| v > 0) {
+            return Some(mw as f32 / 1000.0);
+        }
+        if let Some(mw) = nb.estimate.rate_mw.filter(|&v| v > 0) {
+            return Some(mw as f32 / 1000.0);
+        }
+        if let Some(mw) = nb
+            .snapshot
+            .charge_rate_mw
+            .and_then(|v| (v < 0).then(|| v.unsigned_abs()))
+            .filter(|&v| v > 0)
+        {
+            return Some(mw as f32 / 1000.0);
+        }
+    }
+    match (r.cpu_watts, r.gpu_watts) {
+        (Some(c), Some(g)) => Some(c + g),
+        (Some(c), None) => Some(c),
+        (None, Some(g)) => Some(g),
+        (None, None) => None,
+    }
+}
 /// 速率拆成数字和单位，大环中心分两行排。
 fn speed_parts(value: Option<f32>) -> (String, String) {
     let text = speed(value);
@@ -263,13 +301,14 @@ fn resident_value(m: Metric, r: &Reading) -> String {
         Metric::Cpu => percent(r.cpu),
         Metric::CpuPower => r.cpu_watts.map_or_else(|| "—".into(), |w| format!("{w:.1} W")),
         Metric::GpuPower => r.gpu_watts.map_or_else(|| "—".into(), |w| format!("{w:.1} W")),
+        Metric::SystemPower => system_power_watts(r).map_or_else(|| "—".into(), |w| format!("{w:.1} W")),
         Metric::CpuTemp => r.cpu_temp.map_or_else(|| "—".into(), |t| format!("{t:.0}°C")),
         Metric::Gpu => percent(r.gpu),
         Metric::Ram => percent(r.ram()),
         Metric::Vram => r.video_memory.map_or_else(|| "—".into(), |(used, _)| format!("{:.1} GB", used as f64 / GB)),
         Metric::GpuTemp => r.gpu_temp.map_or_else(|| "—".into(), |t| format!("{t:.0}°C")),
-        Metric::Download => speed(r.network[0]),
-        Metric::Upload => speed(r.network[1]),
+        Metric::Download => net_speed(r.network[0]),
+        Metric::Upload => net_speed(r.network[1]),
         Metric::Read => speed(r.disk[0]),
         Metric::Write => speed(r.disk[1]),
     }
@@ -296,6 +335,7 @@ fn metric_color(m: Metric) -> Color32 {
         Metric::Upload => secondary(NET),
         Metric::Read => DISK,
         Metric::Write => secondary(DISK),
+        Metric::SystemPower => Color32::from_rgb(143, 217, 168),
     }
 }
 
@@ -934,7 +974,6 @@ impl App {
                     let width = column.width();
                     let box_x = left + 2.0;
                     let box_w = (width - 4.0).max(8.0);
-                    c.fill(box_x, 3.0, box_w, 24.0, 6.5, Color32::from_white_alpha(15));
                     let CustomColumn(first, second) = column;
                     if let Some(second) = second {
                         let pairs = [(first, 9.5), (second, 21.)];
@@ -1853,43 +1892,49 @@ impl App {
         const CHIP_HEIGHT: f32 = 38.;
         let mut order: Vec<_> = Metric::ordered(&self.settings.performance_metric_order).collect();
 
-        // 将关联指标合并为直观的功能块（内存+显存、上传+下载、磁盘读+写），
+        // 将关联速率指标合并为直观的功能块（上传+下载、磁盘读+写），其余指标独立展示；
         // 按当前自定义顺序排列各功能块，点击整块开关并支持拖动排序。
         #[derive(Clone, Copy, PartialEq, Eq)]
         enum MetricGroup {
             Cpu,
             Gpu,
-            Memory,
+            Ram,
+            Vram,
             Network,
             Disk,
             CpuTemp,
             GpuTemp,
             CpuPower,
             GpuPower,
+            SystemPower,
         }
         impl MetricGroup {
-            const ALL: [Self; 9] = [
+            const ALL: [Self; 11] = [
                 Self::Cpu,
                 Self::Gpu,
-                Self::Memory,
+                Self::Ram,
+                Self::Vram,
                 Self::Network,
                 Self::Disk,
                 Self::CpuTemp,
                 Self::GpuTemp,
                 Self::CpuPower,
                 Self::GpuPower,
+                Self::SystemPower,
             ];
             fn metrics(self) -> &'static [Metric] {
                 match self {
                     Self::Cpu => &[Metric::Cpu],
                     Self::Gpu => &[Metric::Gpu],
-                    Self::Memory => &[Metric::Ram, Metric::Vram],
+                    Self::Ram => &[Metric::Ram],
+                    Self::Vram => &[Metric::Vram],
                     Self::Network => &[Metric::Upload, Metric::Download],
                     Self::Disk => &[Metric::Read, Metric::Write],
                     Self::CpuTemp => &[Metric::CpuTemp],
                     Self::GpuTemp => &[Metric::GpuTemp],
                     Self::CpuPower => &[Metric::CpuPower],
                     Self::GpuPower => &[Metric::GpuPower],
+                    Self::SystemPower => &[Metric::SystemPower],
                 }
             }
             fn mask(self) -> u16 {
@@ -1908,13 +1953,15 @@ impl App {
                 match self {
                     Self::Cpu => "CPU",
                     Self::Gpu => "GPU",
-                    Self::Memory => "内存 / 显存",
+                    Self::Ram => "内存",
+                    Self::Vram => "显存",
                     Self::Network => "网速",
                     Self::Disk => "磁盘",
                     Self::CpuTemp => "CPU 温度",
                     Self::GpuTemp => "显卡温度",
                     Self::CpuPower => "CPU 功耗",
                     Self::GpuPower => "显卡功耗",
+                    Self::SystemPower => "整机功率",
                 }
             }
         }
@@ -2039,11 +2086,16 @@ impl App {
                     painter.text(egui::pos2(rect.left() + 33., cy), egui::Align2::LEFT_CENTER, &percent(reading.gpu), egui::FontId::proportional(13.0), value_ink);
                     painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, "GPU", egui::FontId::proportional(10.5), muted_ink);
                 }
-                MetricGroup::Memory => {
+                MetricGroup::Ram => {
                     draw_mini_ring(rect.left() + 18., cy, "M", reading.ram(), RAM);
-                    painter.text(egui::pos2(rect.left() + 33., cy - 6.5), egui::Align2::LEFT_CENTER, format!("内存 {}", percent(reading.ram())), egui::FontId::proportional(10.5), value_ink);
+                    painter.text(egui::pos2(rect.left() + 33., cy), egui::Align2::LEFT_CENTER, &percent(reading.ram()), egui::FontId::proportional(13.0), value_ink);
+                    painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, "内存", egui::FontId::proportional(10.5), muted_ink);
+                }
+                MetricGroup::Vram => {
                     let vram_str = resident_value(Metric::Vram, &reading);
-                    painter.text(egui::pos2(rect.left() + 33., cy + 6.5), egui::Align2::LEFT_CENTER, format!("显存 {vram_str}"), egui::FontId::proportional(9.5), muted_ink);
+                    painter.circle_filled(egui::pos2(rect.left() + 14., cy), 3.2, if on { GPU } else { alpha(GPU, 0.65) });
+                    painter.text(egui::pos2(rect.left() + 23., cy), egui::Align2::LEFT_CENTER, "显存", egui::FontId::proportional(11.0), muted_ink);
+                    painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, &vram_str, egui::FontId::proportional(12.0), value_ink);
                 }
                 MetricGroup::Network => {
                     let up = resident_value(Metric::Upload, &reading);
@@ -2063,7 +2115,7 @@ impl App {
                     painter.text(egui::pos2(rect.left() + 26., cy + 6.5), egui::Align2::LEFT_CENTER, &wr, egui::FontId::proportional(10.5), value_ink);
                     painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, "磁盘", egui::FontId::proportional(10.0), muted_ink);
                 }
-                MetricGroup::CpuTemp | MetricGroup::GpuTemp | MetricGroup::CpuPower | MetricGroup::GpuPower => {
+                MetricGroup::CpuTemp | MetricGroup::GpuTemp | MetricGroup::CpuPower | MetricGroup::GpuPower | MetricGroup::SystemPower => {
                     let m = g.metrics()[0];
                     let val = resident_value(m, &reading);
                     painter.circle_filled(egui::pos2(rect.left() + 14., cy), 3.2, if on { accent } else { alpha(accent, 0.65) });
@@ -2114,7 +2166,7 @@ impl App {
         let hint = if self.settings.performance_visible_metrics() == 0 {
             "点击上方实时元素即可勾选显示在岛上。"
         } else {
-            "点击开关常驻元素，拖动调整顺序（已合并内存/显存、网速与磁盘读写）。"
+            "点击开关常驻元素，拖动调整顺序（已合并网速与磁盘读写；整机功率固定双行显示）。"
         };
         let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
         ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {

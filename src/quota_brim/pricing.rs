@@ -136,7 +136,7 @@ impl PricingTable {
         let agent = crate::quota_brim::providers::http_agent_short(12);
         let Ok(resp) = agent
             .get("https://openrouter.ai/api/v1/models")
-            .set("User-Agent", "AuraIsle/4.7.2")
+            .set("User-Agent", "AuraIsle/4.7.3")
             .call()
         else {
             return false;

@@ -10917,156 +10917,167 @@ impl App {
             };
                                 let total_enabled = (0..crate::app::BUILTIN_PAGE_COUNT).filter(|&p| self.is_page_currently_visible(p)).count();
 
-                                for index in 0..unified_order.len() {
-                                    let row_id = unified_order[index].dnd_id();
-                                    let is_being_dragged = dragged_id == Some(row_id);
-                                    let target_slot_y = index as f32 * 52.0;
-                                    let anim_slot_y = ctx.animate_value_with_time(
-                                        egui::Id::new(("rb-page-slot-y", row_id)),
-                                        target_slot_y,
-                                        0.18,
-                                    );
-                                    let dy_anim = (anim_slot_y - target_slot_y).clamp(-42.0, 42.0);
-                                    if dy_anim.abs() > 0.25 {
-                                        ctx.request_repaint();
+                                let col_gap = 10.0_f32;
+                                let col_count = if row_w >= 460.0 { 2usize } else { 1usize };
+                                let col_w = if col_count == 2 {
+                                    ((row_w - col_gap) * 0.5).floor().max(200.0)
+                                } else {
+                                    row_w.max(200.0)
+                                };
+                                let row_pairs = unified_order.len().div_ceil(col_count);
+                                for pair_idx in 0..row_pairs {
+                                    if pair_idx > 0 {
+                                        ui.add_space(6.0);
                                     }
-
-                                    let row_hover = ui.rect_contains_pointer(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(row_w, 50.0)));
-                                    let row_fill = if is_being_dragged {
-                                        settings_color(ctx, Color32::from_rgb(32, 36, 48), Color32::from_rgb(228, 234, 248))
-                                    } else if row_hover {
-                                        settings_color(ctx, Color32::from_rgba_unmultiplied(255, 255, 255, 6), Color32::from_rgba_unmultiplied(0, 0, 0, 4))
-                                    } else {
-                                        Color32::TRANSPARENT
-                                    };
-                                    let row_frame = egui::Frame::new()
-                                        .fill(row_fill)
-                                        .corner_radius(4.0)
-                                        .inner_margin(egui::Margin::symmetric(4, 6))
-                                        .show(ui, |ui| {
-                                            let inner_rw = (row_w - 8.0).max(150.0);
-                                            ui.set_width(inner_rw);
-                                            ui.set_max_width(inner_rw);
-                                            ui.spacing_mut().item_spacing.y = 0.0;
-                                            let row_content = ui.horizontal(|ui| {
-                                                ui.set_width(inner_rw);
-                                                ui.spacing_mut().item_spacing.x = 10.0;
-                                                let (slot_r, handle) = ui.allocate_exact_size(egui::vec2(20.0, 44.0), egui::Sense::click_and_drag());
-                                                match &unified_order[index] {
-                                                    UnifiedRow::Builtin(page) => {
-                                                        let page = *page;
-                                                        let (page_title, page_desc) = match page {
-                                                            9 => ("系统性能", "CPU、GPU、内存、磁盘与网络实时监控"),
-                                                            10 => ("天气", "街道级实况气象、逐时趋势与多日预报"),
-                                                            11 => ("翻译", "多语种互译与剪贴板自动识别"),
-                                                            12 => ("剪贴板", "图文剪贴板历史、搜索备注与一键粘贴"),
-                                                            13 => ("无线设备", "蓝牙、星闪、2.4G 接收器与无线外设电量"),
-                                                            14 => ("亮度", "外接显示器 DDC/CI 与内置屏幕亮度快速调节"),
-                                                            15 => ("笔记本电池", "收起态续航/电量、健康度、容量与 24h 曲线"),
-                                                            p if p < 10 => (PAGE_NAMES[p], descriptions[p]),
-                                                            _ => ("扩展页面", ""),
-                                                        };
-                                                        let mod_on = cfg!(test) || Self::module_master_enabled_for(&mcfg, page);
-                                                        let mut visible = if !mod_on {
-                                                            false
-                                                        } else {
-                                                            match page {
-                                                                10 => mcfg.weather_page_visible,
-                                                                11 => mcfg.translate_page_visible,
-                                                                12 => mcfg.clipboard_page_visible && self.settings.clipboard_history,
-                                                                13 => mcfg.device_page_visible && mcfg.show_bt_battery_on_island && (!mcfg.device_auto_hide_when_empty || self.has_connected_wireless_devices()),
-                                                                14 => mcfg.brightness_page_visible,
-                                                                15 => mcfg.notebook_battery_page_visible,
-                                                                p if p < 10 => self.settings.visible_pages[p],
-                                                                _ => true,
-                                                            }
-                                                        };
-                                                        let can_change = mod_on && (!visible || total_enabled > 1);
-                                                        let shown_desc = if mod_on {
-                                                            page_desc.to_owned()
-                                                        } else {
-                                                            format!("{page_desc}（已在「功能模块」中关闭）")
-                                                        };
-                                                        if setting_row_with_clickable_title(ui, page_title, &shown_desc, &mut visible, can_change) {
-                                                            jump = Some(page_jump_target(page));
-                                                        }
-                                                        if mod_on {
-                                                            match page {
-                                                                10 => mcfg.weather_page_visible = visible,
-                                                                11 => mcfg.translate_page_visible = visible,
-                                                                12 => {
-                                                                    mcfg.clipboard_page_visible = visible;
-                                                                    if visible {
-                                                                        self.settings.clipboard_history = true;
-                                                                        self.clipboard.set_enabled(true);
-                                                                    }
-                                                                }
-                                                                13 => {
-                                                                    mcfg.device_page_visible = visible;
-                                                                    if visible {
-                                                                        mcfg.show_bt_battery_on_island = true;
-                                                                    }
-                                                                }
-                                                                14 => mcfg.brightness_page_visible = visible,
-                                                                15 => mcfg.notebook_battery_page_visible = visible,
-                                                                p if p < 10 => {
-                                                                    if visible != self.settings.visible_pages[p] {
-                                                                        self.set_page_visible(p, visible);
-                                                                    }
-                                                                }
-                                                                _ => {}
-                                                            }
-                                                        }
-                                                    }
-                                                    UnifiedRow::Plugin(id) => {
-                                                        #[cfg(feature = "sdk-js")]
-                                                        if let Some(route) = self.plugins.status_page_settings(ui, id) {
-                                                            plugin_route = Some(route);
-                                                        }
-                                                        #[cfg(not(feature = "sdk-js"))]
-                                                        let _ = id;
-                                                    }
-                                                }
-                                                (slot_r, handle)
-                                            });
-                                            let (slot_r, handle) = row_content.inner;
-                                            let row_mid_y = row_content.response.rect.center().y;
-                                            let dot_col = if is_being_dragged || handle.hovered() {
-                                                acc
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = col_gap;
+                                        for c_idx in 0..col_count {
+                                            let index = pair_idx * col_count + c_idx;
+                                            if index >= unified_order.len() {
+                                                break;
+                                            }
+                                            let row_id = unified_order[index].dnd_id();
+                                            let is_being_dragged = dragged_id == Some(row_id);
+                                            let row_hover = ui.rect_contains_pointer(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(col_w, 46.0)));
+                                            let row_fill = if is_being_dragged {
+                                                settings_color(ctx, Color32::from_rgb(32, 36, 48), Color32::from_rgb(228, 234, 248))
+                                            } else if row_hover {
+                                                settings_color(ctx, Color32::from_rgba_unmultiplied(255, 255, 255, 10), Color32::from_rgba_unmultiplied(0, 0, 0, 7))
                                             } else {
-                                                settings_color(ctx, Color32::from_gray(145), Color32::from_gray(115))
+                                                settings_color(ctx, Color32::from_rgba_unmultiplied(255, 255, 255, 4), Color32::from_rgba_unmultiplied(0, 0, 0, 3))
                                             };
-                                            let cx = slot_r.center().x;
-                                            let cy = row_mid_y + dy_anim * 0.18;
-                                            for gx in [-4.0_f32, 0.0, 4.0] {
-                                                for gy in [-4.0_f32, 0.0, 4.0] {
-                                                    ui.painter().circle_filled(egui::pos2(cx + gx, cy + gy), 1.25, dot_col);
+                                            let row_stroke = egui::Stroke::new(
+                                                1.0_f32,
+                                                if is_being_dragged {
+                                                    acc
+                                                } else {
+                                                    settings_color(ctx, Color32::from_white_alpha(14), Color32::from_black_alpha(14))
+                                                },
+                                            );
+                                            let row_frame = egui::Frame::new()
+                                                .fill(row_fill)
+                                                .stroke(row_stroke)
+                                                .corner_radius(8.0)
+                                                .inner_margin(egui::Margin::symmetric(8, 5))
+                                                .show(ui, |ui| {
+                                                    let inner_rw = (col_w - 16.0).max(140.0);
+                                                    ui.set_width(inner_rw);
+                                                    ui.set_max_width(inner_rw);
+                                                    ui.spacing_mut().item_spacing.y = 0.0;
+                                                    let row_content = ui.horizontal(|ui| {
+                                                        ui.set_width(inner_rw);
+                                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                                        let (slot_r, handle) = ui.allocate_exact_size(egui::vec2(18.0, 36.0), egui::Sense::click_and_drag());
+                                                        match &unified_order[index] {
+                                                            UnifiedRow::Builtin(page) => {
+                                                                let page = *page;
+                                                                let (page_title, page_desc) = match page {
+                                                                    9 => ("系统性能", "CPU、GPU、内存、磁盘与网络实时监控"),
+                                                                    10 => ("天气", "街道级实况气象、逐时趋势与多日预报"),
+                                                                    11 => ("翻译", "多语种互译与剪贴板自动识别"),
+                                                                    12 => ("剪贴板", "图文剪贴板历史、搜索备注与一键粘贴"),
+                                                                    13 => ("无线设备", "蓝牙、星闪、2.4G 接收器与无线外设电量"),
+                                                                    14 => ("亮度", "外接显示器 DDC/CI 与内置屏幕亮度快速调节"),
+                                                                    15 => ("笔记本电池", "收起态续航/电量、健康度、容量与 24h 曲线"),
+                                                                    p if p < 10 => (PAGE_NAMES[p], descriptions[p]),
+                                                                    _ => ("扩展页面", ""),
+                                                                };
+                                                                let mod_on = cfg!(test) || Self::module_master_enabled_for(&mcfg, page);
+                                                                let mut visible = if !mod_on {
+                                                                    false
+                                                                } else {
+                                                                    match page {
+                                                                        10 => mcfg.weather_page_visible,
+                                                                        11 => mcfg.translate_page_visible,
+                                                                        12 => mcfg.clipboard_page_visible && self.settings.clipboard_history,
+                                                                        13 => mcfg.device_page_visible && mcfg.show_bt_battery_on_island && (!mcfg.device_auto_hide_when_empty || self.has_connected_wireless_devices()),
+                                                                        14 => mcfg.brightness_page_visible,
+                                                                        15 => mcfg.notebook_battery_page_visible,
+                                                                        p if p < 10 => self.settings.visible_pages[p],
+                                                                        _ => true,
+                                                                    }
+                                                                };
+                                                                let can_change = mod_on && (!visible || total_enabled > 1);
+                                                                let shown_desc = if mod_on {
+                                                                    page_desc.to_owned()
+                                                                } else {
+                                                                    format!("{page_desc}（已在「功能模块」中关闭）")
+                                                                };
+                                                                if setting_row_with_clickable_title(ui, page_title, &shown_desc, &mut visible, can_change) {
+                                                                    jump = Some(page_jump_target(page));
+                                                                }
+                                                                if mod_on {
+                                                                    match page {
+                                                                        10 => mcfg.weather_page_visible = visible,
+                                                                        11 => mcfg.translate_page_visible = visible,
+                                                                        12 => {
+                                                                            mcfg.clipboard_page_visible = visible;
+                                                                            if visible {
+                                                                                self.settings.clipboard_history = true;
+                                                                                self.clipboard.set_enabled(true);
+                                                                            }
+                                                                        }
+                                                                        13 => {
+                                                                            mcfg.device_page_visible = visible;
+                                                                            if visible {
+                                                                                mcfg.show_bt_battery_on_island = true;
+                                                                            }
+                                                                        }
+                                                                        14 => mcfg.brightness_page_visible = visible,
+                                                                        15 => mcfg.notebook_battery_page_visible = visible,
+                                                                        p if p < 10 => {
+                                                                            if visible != self.settings.visible_pages[p] {
+                                                                                self.set_page_visible(p, visible);
+                                                                            }
+                                                                        }
+                                                                        _ => {}
+                                                                    }
+                                                                }
+                                                            }
+                                                            UnifiedRow::Plugin(id) => {
+                                                                #[cfg(feature = "sdk-js")]
+                                                                if let Some(route) = self.plugins.status_page_settings(ui, id) {
+                                                                    plugin_route = Some(route);
+                                                                }
+                                                                #[cfg(not(feature = "sdk-js"))]
+                                                                let _ = id;
+                                                            }
+                                                        }
+                                                        (slot_r, handle)
+                                                    });
+                                                    let (slot_r, handle) = row_content.inner;
+                                                    let row_mid_y = row_content.response.rect.center().y;
+                                                    let dot_col = if is_being_dragged || handle.hovered() {
+                                                        acc
+                                                    } else {
+                                                        settings_color(ctx, Color32::from_gray(145), Color32::from_gray(115))
+                                                    };
+                                                    let cx = slot_r.center().x;
+                                                    let cy = row_mid_y;
+                                                    for gx in [-3.5_f32, 0.0, 3.5] {
+                                                        for gy in [-3.5_f32, 0.0, 3.5] {
+                                                            ui.painter().circle_filled(egui::pos2(cx + gx, cy + gy), 1.2, dot_col);
+                                                        }
+                                                    }
+                                                    handle.on_hover_cursor(egui::CursorIcon::Grab).dnd_set_drag_payload(UnifiedPageDrag(row_id));
+                                                });
+
+                                            let r_rect = row_frame.response.rect;
+                                            if let (Some(from_i), Some(p)) = (drag_from_idx, ptr_pos) {
+                                                if from_i != index && r_rect.contains(p) && ui.input(|i| i.pointer.primary_down()) {
+                                                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                                                    swap_req = Some((from_i, index));
                                                 }
                                             }
-                                            handle.on_hover_cursor(egui::CursorIcon::Grab).dnd_set_drag_payload(UnifiedPageDrag(row_id));
-                                        });
-                                    if index > 0 {
-                                        let r = row_frame.response.rect;
-                                        ui.painter().line_segment(
-                                            [egui::pos2(r.left() + 4.0, r.top()), egui::pos2(r.right() - 4.0, r.top())],
-                                            egui::Stroke::new(1.0_f32, settings_color(ctx, Color32::from_white_alpha(14), Color32::from_black_alpha(12))),
-                                        );
-                                    }
-
-                                    let r_rect = row_frame.response.rect;
-                                    if let (Some(from_i), Some(p)) = (drag_from_idx, ptr_pos) {
-                                        if from_i != index && r_rect.contains(p) && ui.input(|i| i.pointer.primary_down()) {
-                                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                                            swap_req = Some((from_i, index));
-                                        }
-                                    }
-                                    if let Some(payload) = row_frame.response.dnd_release_payload::<UnifiedPageDrag>() {
-                                        if let Some(from_i) = unified_order.iter().position(|x| x.dnd_id() == payload.0) {
-                                            if from_i != index {
-                                                swap_req = Some((from_i, index));
+                                            if let Some(payload) = row_frame.response.dnd_release_payload::<UnifiedPageDrag>() {
+                                                if let Some(from_i) = unified_order.iter().position(|x| x.dnd_id() == payload.0) {
+                                                    if from_i != index {
+                                                        swap_req = Some((from_i, index));
+                                                    }
+                                                }
                                             }
                                         }
-                                    }
+                                    });
                                 }
 
                                 if let Some((from_i, to_i)) = swap_req {

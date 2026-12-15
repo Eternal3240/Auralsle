@@ -198,7 +198,7 @@ fn auralsle_pill_tabs(ui: &mut egui::Ui, labels: &[&str], active: &mut usize) {
             };
             ui.painter().rect_filled(r, 8.0, bg);
             if on && enabled {
-                ui.painter().rect_stroke(r, 8.0, Stroke::new(1.0, stroke_col), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(r, 8.0, Stroke::new(1.0_f32, stroke_col), egui::StrokeKind::Inside);
             }
             ui.painter().text(
                 r.center(),
@@ -274,11 +274,11 @@ fn draw_wireframe_layout_cards(ui: &mut egui::Ui, selected: &mut String) -> bool
                 Color32::from_rgb(245, 246, 249)
             };
             let border = if on {
-                Stroke::new(2.0, blue)
+                Stroke::new(2.0_f32, blue)
             } else if resp.hovered() {
-                Stroke::new(1.0, Color32::from_gray(if dark { 90 } else { 185 }))
+                Stroke::new(1.0_f32, Color32::from_gray(if dark { 90 } else { 185 }))
             } else {
-                Stroke::new(1.0, Color32::from_gray(if dark { 56 } else { 218 }))
+                Stroke::new(1.0_f32, Color32::from_gray(if dark { 56 } else { 218 }))
             };
             ui.painter().rect_filled(rect, 14.0, bg);
             ui.painter().rect_stroke(rect, 14.0, border, egui::StrokeKind::Inside);
@@ -466,7 +466,7 @@ fn draw_inspector_chip(ui: &mut egui::Ui, w: f32, h: f32, label: &str, selected:
         } else {
             Color32::from_rgb(184, 190, 200)
         };
-        ui.painter().rect_stroke(rect, (h * 0.45).min(14.0), Stroke::new(1.2, stroke_col), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, (h * 0.45).min(14.0), Stroke::new(1.2_f32, stroke_col), egui::StrokeKind::Inside);
     }
     let text_col = if !enabled {
         if dark { Color32::from_gray(110) } else { Color32::from_gray(152) }
@@ -900,7 +900,7 @@ pub(crate) fn show_music_bar_and_transport_settings(
                     ui.painter().rect_stroke(
                         r,
                         12.0,
-                        if on { Stroke::new(2.0, blue) } else { Stroke::new(1.0, Color32::from_gray(if dark { 58 } else { 215 })) },
+                        if on { Stroke::new(2.0_f32, blue) } else { Stroke::new(1.0_f32, Color32::from_gray(if dark { 58 } else { 215 })) },
                         egui::StrokeKind::Inside,
                     );
                     let card = Card::new(ui, r.min, r);
@@ -1034,7 +1034,7 @@ fn show_tab_layout_editor(
             let border = if dark { Color32::from_rgb(56, 56, 56) } else { Color32::from_rgb(225, 225, 225) };
             egui::Frame::new()
                 .fill(card_bg)
-                .stroke(Stroke::new(1.0, border))
+                .stroke(Stroke::new(1.0_f32, border))
                 .corner_radius(14.0)
                 .inner_margin(12.0)
                 .show(ui, |ui| {
@@ -1061,12 +1061,12 @@ fn show_tab_layout_editor(
                     let grid_col = if dark { Color32::from_white_alpha(12) } else { Color32::from_black_alpha(12) };
                     let mut gx = canvas_rect.left() + 16.0;
                     while gx < canvas_rect.right() - 2.0 {
-                        ui.painter().line_segment([Pos2::new(gx, canvas_rect.top()), Pos2::new(gx, canvas_rect.bottom())], Stroke::new(1.0, grid_col));
+                        ui.painter().line_segment([Pos2::new(gx, canvas_rect.top()), Pos2::new(gx, canvas_rect.bottom())], Stroke::new(1.0_f32, grid_col));
                         gx += 16.0;
                     }
                     let mut gy = canvas_rect.top() + 16.0;
                     while gy < canvas_rect.bottom() - 2.0 {
-                        ui.painter().line_segment([Pos2::new(canvas_rect.left(), gy), Pos2::new(canvas_rect.right(), gy)], Stroke::new(1.0, grid_col));
+                        ui.painter().line_segment([Pos2::new(canvas_rect.left(), gy), Pos2::new(canvas_rect.right(), gy)], Stroke::new(1.0_f32, grid_col));
                         gy += 16.0;
                     }
 
@@ -1225,7 +1225,7 @@ fn show_tab_layout_editor(
             let border = if dark { Color32::from_rgb(56, 56, 56) } else { Color32::from_rgb(225, 225, 225) };
             egui::Frame::new()
                 .fill(card_bg)
-                .stroke(Stroke::new(1.0, border))
+                .stroke(Stroke::new(1.0_f32, border))
                 .corner_radius(14.0)
                 .inner_margin(12.0)
                 .show(ui, |ui| {

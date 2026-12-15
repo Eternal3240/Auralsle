@@ -2057,7 +2057,7 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
             ui.painter().rect_stroke(
                 island_r,
                 22.0 * scale_k,
-                Stroke::new(1.0, Color32::from_white_alpha(38)),
+                Stroke::new(1.0_f32, Color32::from_white_alpha(38)),
                 egui::StrokeKind::Inside,
             );
 
@@ -2242,7 +2242,7 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
                         resp.clone().on_hover_cursor(egui::CursorIcon::Grab).dnd_set_drag_payload(WidgetDrag(idx));
                         if let Some(dragged) = resp.dnd_hover_payload::<WidgetDrag>() {
                             if dragged.0 != idx {
-                                ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.8, acc), egui::StrokeKind::Inside);
+                                ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.8_f32, acc), egui::StrokeKind::Inside);
                             }
                         }
                         if let Some(dragged) = resp.dnd_release_payload::<WidgetDrag>() {
@@ -2254,7 +2254,7 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
                         ui.painter().rect_stroke(
                             rect,
                             8.0,
-                            Stroke::new(1.0, wcol.gamma_multiply(0.55)),
+                            Stroke::new(1.0_f32, wcol.gamma_multiply(0.55)),
                             egui::StrokeKind::Inside,
                         );
                         ui.painter().text(
@@ -2506,7 +2506,7 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
                     ui.set_clip_rect(frame_clip);
                     egui::Frame::new()
                         .fill(row_bg)
-                        .stroke(Stroke::new(1.0, border_col))
+                        .stroke(Stroke::new(1.0_f32, border_col))
                         .corner_radius(8.0)
                         .inner_margin(egui::Margin::symmetric(10, 8))
                         .show(ui, |ui| {

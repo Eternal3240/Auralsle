@@ -1935,11 +1935,19 @@ pub fn draw_island_page(c: &Card, env: &crate::app::Env, cfg: &Config) {
                 }
             }
             if smooth.len() >= 2 {
-                let mut area: Vec<(f32, f32)> = Vec::with_capacity(smooth.len() + 2);
-                area.extend_from_slice(&smooth);
-                area.push((smooth.last().unwrap().0, base_y));
-                area.push((smooth.first().unwrap().0, base_y));
-                c.poly(&area, alpha(ACCENT, 0.13));
+                // 使用三角带 Mesh 逐段填充曲线下方至底线，避免凹凸折线被 convex_polygon 跨弦误填
+                let fill_col = alpha(ACCENT, 0.13);
+                let mut mesh = egui::Mesh::default();
+                for (idx, &(px, py)) in smooth.iter().enumerate() {
+                    mesh.colored_vertex(c.pos(px, py), fill_col);
+                    mesh.colored_vertex(c.pos(px, base_y), fill_col);
+                    if idx > 0 {
+                        let base_i = ((idx - 1) * 2) as u32;
+                        mesh.add_triangle(base_i, base_i + 2, base_i + 3);
+                        mesh.add_triangle(base_i, base_i + 3, base_i + 1);
+                    }
+                }
+                c.painter.add(egui::Shape::mesh(mesh));
                 c.path(&smooth, 1.9, ACCENT);
             }
         } else if let Some(&(sx, sy)) = seg.first() {
@@ -2108,7 +2116,7 @@ pub fn draw_settings_section(ui: &mut egui::Ui) {
                 crate::paint::mix(pill_tone, Color32::from_rgb(16, 24, 40), 0.35)
             };
             ui.painter().rect_filled(rect, 12.0, fill);
-            ui.painter().rect_stroke(rect, 12.0, Stroke::new(1.0, stroke_col), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, 12.0, Stroke::new(1.0_f32, stroke_col), egui::StrokeKind::Inside);
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,

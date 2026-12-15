@@ -107,6 +107,19 @@ pub fn config_dir() -> PathBuf {
     if let Ok(root) = std::env::var("AURALSLE_DATA_DIR") {
         return PathBuf::from(root);
     }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+            if !xdg.trim().is_empty() {
+                return PathBuf::from(xdg).join("AuraIsle");
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.trim().is_empty() {
+                return PathBuf::from(home).join(".config").join("AuraIsle");
+            }
+        }
+    }
     env_dir("APPDATA").join("Auralsle")
 }
 

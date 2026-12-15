@@ -299,12 +299,18 @@ fn metric_color(m: Metric) -> Color32 {
     }
 }
 
-fn paint_rate_column(c: &Card, left: f32, rates: [Metric; 2], r: &Reading) {
-    c.seg((left - 4., 8.), (left - 4., 22.), 1., GRID);
+fn paint_rate_column(c: &Card, left: f32, col_w: f32, rates: [Metric; 2], r: &Reading) {
+    c.seg((left - 2., 8.), (left - 2., 22.), 1., GRID);
+    let inner_right = left + col_w - 3.;
     for (i, m) in rates.into_iter().enumerate() {
         let y = 9.5 + i as f32 * 11.0;
-        c.centered_text(left + 2., y, m.rate_label().unwrap(), 8.5, W::Bold, metric_color(m), H::Left);
-        c.centered_text(left + 59., y, &resident_value(m, r), 9.5, W::Bold, INK, H::Right);
+        let lbl = m.rate_label().unwrap();
+        let val = resident_value(m, r);
+        let lw = c.text_w(lbl, 8.5, W::Bold);
+        let avail = (inner_right - (left + 2. + lw + 3.)).max(14.);
+        let size = 9.5 * (avail / c.text_w(&val, 9.5, W::Bold).max(1.)).min(1.);
+        c.centered_text(left + 2., y, lbl, 8.5, W::Bold, metric_color(m), H::Left);
+        c.centered_text(inner_right, y, &val, size, W::Bold, INK, H::Right);
     }
 }
 
@@ -926,36 +932,54 @@ impl App {
                 let mut left = x - style.width_for(mask, order, network_online) / 2.;
                 for column in BarStyle::custom_columns(mask, order) {
                     let width = column.width();
+                    let box_x = left + 2.0;
+                    let box_w = (width - 4.0).max(8.0);
+                    c.fill(box_x, 3.0, box_w, 24.0, 6.5, Color32::from_white_alpha(15));
                     let CustomColumn(first, second) = column;
                     if let Some(second) = second {
                         let pairs = [(first, 9.5), (second, 21.)];
+                        let gap = 4.0_f32;
+                        let inner_w = (box_w - 8.0).max(16.0);
                         let mut max_lbl = 0.0_f32;
-                        let mut max_val = 0.0_f32;
-                        let mut rows = Vec::with_capacity(2);
+                        let mut raw_rows = Vec::with_capacity(2);
                         for (m, y) in pairs {
                             let label = m.rate_label().unwrap_or_else(|| resident_metric_label(m, r));
                             let value = resident_value(m, r);
                             let lw = c.text_w(label, 8.5, W::Semibold);
-                            let avail = (width - 8. - lw).max(20.);
-                            let size = 9. * (avail / c.text_w(&value, 9., W::Bold).max(1.)).min(1.);
-                            let vw = c.text_w(&value, size, W::Bold);
                             max_lbl = max_lbl.max(lw);
+                            raw_rows.push((m, y, label, value));
+                        }
+                        let lbl_scale = if max_lbl > inner_w * 0.56 {
+                            (inner_w * 0.56 / max_lbl.max(1.0)).clamp(0.72, 1.0)
+                        } else {
+                            1.0
+                        };
+                        let lbl_size = 8.5 * lbl_scale;
+                        let actual_max_lbl = max_lbl * lbl_scale;
+                        let val_avail = (inner_w - actual_max_lbl - gap).max(12.0);
+                        let mut max_val = 0.0_f32;
+                        let mut rows = Vec::with_capacity(2);
+                        for (m, y, label, value) in raw_rows {
+                            let size = 9.0 * (val_avail / c.text_w(&value, 9.0, W::Bold).max(1.0)).min(1.0);
+                            let vw = c.text_w(&value, size, W::Bold);
                             max_val = max_val.max(vw);
                             rows.push((m, y, label, value, size));
                         }
-                        let gap = 4.0_f32;
-                        let group_w = (max_lbl + gap + max_val).min(width - 4.);
-                        let group_left = left + (width - group_w) * 0.5;
+                        let group_w = (actual_max_lbl + gap + max_val).min(inner_w);
+                        let group_left = box_x + (box_w - group_w) * 0.5;
                         for (m, y, label, value, size) in rows {
-                            c.centered_text(group_left, y, label, 8.5, W::Semibold, metric_color(m), H::Left);
+                            c.centered_text(group_left, y, label, lbl_size, W::Semibold, metric_color(m), H::Left);
                             c.centered_text(group_left + group_w, y, &value, size, W::Bold, INK, H::Right);
                         }
                     } else {
-                        let cx = left + width / 2.;
+                        let cx = box_x + box_w / 2.;
+                        let label = resident_metric_label(first, r);
                         let value = resident_value(first, r);
-                        let size = 12. * ((width - 8.) / c.text_w(&value, 12., W::Bold)).min(1.);
-                        c.centered_text(cx, 8.5, resident_metric_label(first, r), 8., W::Semibold, metric_color(first), H::Center);
-                        c.centered_text(cx, 20.5, &value, size, W::Bold, INK, H::Center);
+                        let inner_w = (box_w - 8.0).max(12.0);
+                        let lbl_size = 8.0 * (inner_w / c.text_w(label, 8.0, W::Semibold).max(1.0)).min(1.0);
+                        let val_size = 11.5 * (inner_w / c.text_w(&value, 11.5, W::Bold).max(1.0)).min(1.0);
+                        c.centered_text(cx, 8.5, label, lbl_size, W::Semibold, metric_color(first), H::Center);
+                        c.centered_text(cx, 20.5, &value, val_size, W::Bold, INK, H::Center);
                     }
                     left += width;
                 }
@@ -965,13 +989,14 @@ impl App {
                 let left_edge = x - style.width_for(self.settings.performance_visible_metrics(), order, network_online) / 2.;
                 if dashboard {
                     self.plot(c, |s| s.cpu, [left_edge, 8., 26., 14.], 16., 100., CPU_COLOR, 1.4, 0.35, false, false);
+                    let rate_col_w = 64.0_f32;
                     if network_online {
                         for (j, rates) in Metric::RATE_PAIRS.into_iter().enumerate() {
-                            let left = left_edge + 178. + j as f32 * BarStyle::RATE_WIDTH;
-                            paint_rate_column(c, left, rates, r);
+                            let left = left_edge + 178. + j as f32 * rate_col_w;
+                            paint_rate_column(c, left, rate_col_w, rates, r);
                         }
                     } else {
-                        paint_rate_column(c, left_edge + 178., Metric::RATE_PAIRS[1], r);
+                        paint_rate_column(c, left_edge + 178., rate_col_w, Metric::RATE_PAIRS[1], r);
                     }
                 }
                 for i in 0..3 {
@@ -979,18 +1004,24 @@ impl App {
                     let value = metric(r, i);
                     gauge(c, left + 8., 15., 7., 2.2, value, COLORS[i], false);
                     c.centered_text(left + 8., 15., LETTERS[i], 7.5, W::Bold, COLORS[i], H::Center);
-                    c.centered_text(left + 19., 15., &percent(value), 11., W::Bold, INK, H::Left);
+                    let text = percent(value);
+                    let size = 11. * (27. / c.text_w(&text, 11., W::Bold).max(1.)).min(1.);
+                    c.centered_text(left + 19., 15., &text, size, W::Bold, INK, H::Left);
                 }
             }
             BarStyle::Cores => {
                 let left = x - BarStyle::Cores.width(0, &[]) / 2.;
                 c.centered_text(left + 2., 8.5, "CPU", 8., W::Semibold, CPU_COLOR, H::Left);
-                c.centered_text(left + 2., 20.5, &percent(r.cpu), 12., W::Bold, INK, H::Left);
+                let text = percent(r.cpu);
+                let size = 12. * (35. / c.text_w(&text, 12., W::Bold).max(1.)).min(1.);
+                c.centered_text(left + 2., 20.5, &text, size, W::Bold, INK, H::Left);
                 self.core_bars(c, [left + 40., 6., 64., 18.], 16, None);
             }
             BarStyle::Pulse => {
                 c.centered_text(x - 38., 8.5, "CPU", 8., W::Semibold, CPU_COLOR, H::Left);
-                c.centered_text(x - 38., 20.5, &percent(r.cpu), 12., W::Bold, INK, H::Left);
+                let text = percent(r.cpu);
+                let size = 12. * (32. / c.text_w(&text, 12., W::Bold).max(1.)).min(1.);
+                c.centered_text(x - 38., 20.5, &text, size, W::Bold, INK, H::Left);
                 c.seg((x - 3., 22.5), (x + 37., 22.5), 1., GRID);
                 if let Some(p) = self.plot(c, |s| s.cpu, [x - 3., 7., 40., 15.], 16., 100., CPU_COLOR, 1.5, 0.4, false, false) {
                     c.circle(p.0, p.1, 1.8, CPU_COLOR);
@@ -1000,23 +1031,28 @@ impl App {
                 if !network_online {
                     return;
                 }
-                // 上行在顶、下行在底，按实际文本宽度紧凑居中排布箭头与速率
-                let vals: Vec<(Metric, String)> = Metric::RATE_PAIRS[0]
+                // 上行在顶、下行在底，按实际文本宽度紧凑居中排布箭头与速率，绝不重叠
+                let arrow_w = Metric::RATE_PAIRS[0]
                     .into_iter()
-                    .map(|m| (m, resident_value(m, r)))
-                    .collect();
-                let max_vw = vals
-                    .iter()
-                    .map(|(_, v)| c.text_w(v, 9.5, W::Bold))
-                    .fold(0.0_f32, f32::max);
-                let arrow_w = 8.0_f32;
+                    .map(|m| c.text_w(m.rate_label().unwrap(), 9.5, W::Bold))
+                    .fold(8.0_f32, f32::max);
                 let gap = 3.5_f32;
-                let group_w = (arrow_w + gap + max_vw).min(50.0);
+                let max_group_w = 50.0_f32;
+                let val_avail = (max_group_w - arrow_w - gap).max(16.0);
+                let mut max_vw = 0.0_f32;
+                let mut vals = Vec::with_capacity(2);
+                for m in Metric::RATE_PAIRS[0] {
+                    let val = resident_value(m, r);
+                    let size = 9.5 * (val_avail / c.text_w(&val, 9.5, W::Bold).max(1.0)).min(1.0);
+                    max_vw = max_vw.max(c.text_w(&val, size, W::Bold));
+                    vals.push((m, val, size));
+                }
+                let group_w = (arrow_w + gap + max_vw).min(max_group_w);
                 let group_left = x - group_w * 0.5;
-                for (i, (metric, val)) in vals.into_iter().enumerate() {
+                for (i, (metric, val, size)) in vals.into_iter().enumerate() {
                     let cy = 9.5 + i as f32 * 11.0;
                     c.centered_text(group_left, cy, metric.rate_label().unwrap(), 9.5, W::Bold, metric_color(metric), H::Left);
-                    c.centered_text(group_left + group_w, cy, &val, 9.5, W::Bold, INK, H::Right);
+                    c.centered_text(group_left + group_w, cy, &val, size, W::Bold, INK, H::Right);
                 }
             }
         }
@@ -1056,9 +1092,12 @@ impl App {
         let pair = |c: &Card, cy: f32, rates: [Metric; 2]| {
             for (i, m) in rates.into_iter().enumerate() {
                 let row = cy + i as f32 * 11.;
+                let lbl = m.rate_label().unwrap();
+                let lw = c.text_w(lbl, 7.5, W::Bold);
                 let value = resident_value(m, &r).replace("B/s", "").replace(' ', "");
-                let size = 8.5 * (22. / c.text_w(&value, 8.5, W::Bold)).min(1.);
-                c.centered_text(x - 15., row, m.rate_label().unwrap(), 7.5, W::Bold, metric_color(m), H::Left);
+                let avail = (31. - lw - 2.).max(12.);
+                let size = 8.5 * (avail / c.text_w(&value, 8.5, W::Bold).max(1.)).min(1.);
+                c.centered_text(x - 15., row, lbl, 7.5, W::Bold, metric_color(m), H::Left);
                 c.centered_text(x + 16., row, &value, size, W::Bold, INK, H::Right);
             }
         };
@@ -1074,9 +1113,11 @@ impl App {
                     if let Some(second) = second {
                         pair(c, top + 6., [first, second]);
                     } else {
+                        let label = resident_metric_label(first, &r);
                         let value = resident_value(first, &r).replace(' ', "");
-                        let size = 10. * (30. / c.text_w(&value, 10., W::Bold)).min(1.);
-                        c.centered_text(x, top + 6., resident_metric_label(first, &r), 7.5, W::Semibold, metric_color(first), H::Center);
+                        let lbl_size = 7.5 * (30. / c.text_w(label, 7.5, W::Semibold).max(1.)).min(1.);
+                        let size = 10. * (30. / c.text_w(&value, 10., W::Bold).max(1.)).min(1.);
+                        c.centered_text(x, top + 6., label, lbl_size, W::Semibold, metric_color(first), H::Center);
                         c.centered_text(x, top + 16., &value, size, W::Bold, INK, H::Center);
                     }
                     top += 23.;
@@ -1281,8 +1322,8 @@ impl App {
                 (["↓", "↑"], r.link_speed.map(link), 64e3)
             };
             let max = self.throughput_scale(read, floor);
-            let chart = c.clipped(x + 1., y + 1., w - 2., h - 2.);
-            self.plot(&chart, move |s| sum2(read(s)), [x + 1., y + 18., w - 2., h - 19.], 60., max * 2., alpha(color, 0.35 + 0.3 * hover), 1., 0.12, false, false);
+            let chart = c.clipped(x + 6., y + 1., w - 12., h - 3.);
+            self.plot(&chart, move |s| sum2(read(s)), [x + 6., y + 18., w - 12., h - 21.], 60., max * 2., alpha(color, 0.35 + 0.3 * hover), 1., 0.12, false, false);
             c.circle(x + 12., y + 14., 2.4, color);
             c.centered_text(x + 19., y + 14., view.label(), 10., W::Regular, mix(MUTED, INK, hover), H::Left);
             if let Some(note) = note {
@@ -1799,7 +1840,7 @@ impl App {
         let body = egui::Rect::from_center_size(rect.center(), egui::vec2(body_w * scale, 30. * scale));
         ui.painter().rect_filled(body, 15. * scale, Color32::BLACK);
         if style == BarStyle::Custom && mask == 0 {
-            ui.painter().circle_stroke(body.center(), 5., egui::Stroke::new(1.4, FAINT));
+            ui.painter().circle_stroke(body.center(), 5., egui::Stroke::new(1.4_f32, FAINT));
             return;
         }
         let mut card = Card::new(ui, Pos2::new(body.left(), body.top()), body);
@@ -1970,7 +2011,7 @@ impl App {
             let draw_mini_ring = |cx: f32, cy: f32, letter: &str, pct: Option<f32>, col: Color32| {
                 let r = 8.0;
                 let center = egui::pos2(cx, cy);
-                painter.circle_stroke(center, r, egui::Stroke::new(2.2, alpha(col, if on { 0.24 } else { 0.16 })));
+                painter.circle_stroke(center, r, egui::Stroke::new(2.2_f32, alpha(col, if on { 0.24 } else { 0.16 })));
                 let frac = (pct.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0);
                 if frac > 0.01 {
                     let segs = ((frac * 24.0).ceil() as usize).max(2);
@@ -1981,7 +2022,7 @@ impl App {
                             egui::pos2(cx + r * a.cos(), cy + r * a.sin())
                         })
                         .collect();
-                    painter.add(egui::Shape::line(pts, egui::Stroke::new(2.2, if on { col } else { alpha(col, 0.72) })));
+                    painter.add(egui::Shape::line(pts, egui::Stroke::new(2.2_f32, if on { col } else { alpha(col, 0.72) })));
                 }
                 painter.text(center, egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(8.0), if on { col } else { alpha(col, 0.85) });
             };
@@ -2061,11 +2102,11 @@ impl App {
             if let Some((_, ghost)) = floating.filter(|(g, _)| *g == group) {
                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
                 ui.painter().rect_filled(rect, 12., alpha(drag_edge, 0.16));
-                ui.painter().rect_stroke(rect, 12., egui::Stroke::new(1.5, drag_edge), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(rect, 12., egui::Stroke::new(1.5_f32, drag_edge), egui::StrokeKind::Inside);
                 let layer = egui::LayerId::new(egui::Order::Tooltip, group.id());
                 let painter = ctx.layer_painter(layer);
                 paint_group_widget(&painter, ghost, group, on, true);
-                painter.rect_stroke(ghost, 12., egui::Stroke::new(1.5, drag_edge), egui::StrokeKind::Inside);
+                painter.rect_stroke(ghost, 12., egui::Stroke::new(1.5_f32, drag_edge), egui::StrokeKind::Inside);
             } else {
                 paint_group_widget(ui.painter(), rect, group, on, response.hovered());
             }
@@ -2111,7 +2152,7 @@ impl App {
             let before = self.settings.performance_temperature;
             let native_available = crate::performance::NATIVE_CPU_AVAILABLE;
             let hint = if native_available {
-                "支持直接通过 PawnIO 驱动读取 CPU 封装温度、封装/核心/内存功耗、核心电压与核显功耗（需安装 PawnIO 并将 IntelMSR.bin / AMDFamily17.bin 放入数据目录 pawnio 文件夹），也可回退读取已运行的 Core Temp。"
+                "内置官方签名 PawnIO CPU 模块，支持直读 CPU 封装温度、封装/核心/内存功耗、核心电压与核显功耗；配置一次免管理员后台采集后，日常普通权限运行即可自动读取，无需每次提权。"
             } else {
                 "CPU 温度需要 Core Temp 在后台运行并能显示温度。若这里显示「—」，请先在 Core Temp 里确认能读到温度，单独以管理员身份运行 AuraIsle 不会提供读数。显卡温度取决于驱动支持。"
             };
@@ -2131,7 +2172,11 @@ impl App {
                 let (dot_col, status_text, action_kind) = if sampling {
                     (
                         Color32::from_rgb(74, 210, 130),
-                        "PawnIO 驱动已就绪 · 正在采集 CPU 温度、功耗与核心电压",
+                        if status.helper_active {
+                            "PawnIO 免管理员后台服务已就绪 · 正在采集 CPU 温度、功耗与核心电压"
+                        } else {
+                            "PawnIO 驱动已就绪 · 正在采集 CPU 温度、功耗与核心电压"
+                        },
                         0u8,
                     )
                 } else if !status.driver_installed {
@@ -2231,7 +2276,28 @@ impl App {
                             }
                         }
                         4 => {
-                            if crate::settings_theme::settings_button(ui, "以管理员身份重启").clicked() {
+                            if crate::settings_theme::settings_button(ui, "一键配置免管理员后台采集（仅需授权一次）").clicked() {
+                                if !self.settings.performance_temperature {
+                                    self.settings.performance_temperature = true;
+                                    self.settings.save();
+                                }
+                                match crate::performance::pawnio_install_helper_task() {
+                                    Ok(()) => {
+                                        ui.data_mut(|d| {
+                                            d.insert_temp(
+                                                fb_id,
+                                                "已请求授权注册开机后台采集服务；点击「是」后将自动采集，之后无需再以管理员身份启动。".to_owned(),
+                                            );
+                                        });
+                                    }
+                                    Err(message) => {
+                                        ui.data_mut(|d| d.insert_temp(fb_id, message.to_owned()));
+                                    }
+                                }
+                                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                                ctx.request_repaint();
+                            }
+                            if crate::settings_theme::settings_button(ui, "临时以管理员身份重启").clicked() {
                                 if !self.settings.performance_temperature {
                                     self.settings.performance_temperature = true;
                                     self.settings.save();
@@ -2282,7 +2348,7 @@ impl App {
                         ui.painter().rect_stroke(
                             rect,
                             9.,
-                            egui::Stroke::new(1.2, theme_color(&ctx, Color32::from_rgb(92, 160, 240), Color32::from_rgb(62, 132, 230))),
+                            egui::Stroke::new(1.2_f32, theme_color(&ctx, Color32::from_rgb(92, 160, 240), Color32::from_rgb(62, 132, 230))),
                             egui::StrokeKind::Inside,
                         );
                     }

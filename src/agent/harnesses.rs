@@ -227,7 +227,8 @@ impl PluginTemplate {
                     .replace("__AURA__", &exe_json)
                     .replace("\r\n", "\n");
                 format!("{COMMANDCODE_MOD_MARKER}\n{body}")
-            }            PluginTemplate::DeepSeekHarness => {
+            }
+            PluginTemplate::DeepSeekHarness => {
                 let body = DSH_TEMPLATE
                     .replace("__BRIM__", &exe_json)
                     .replace("\r\n", "\n");

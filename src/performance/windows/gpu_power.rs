@@ -26,6 +26,7 @@ type FnNvmlInit = unsafe extern "system" fn() -> i32;
 type FnNvmlShutdown = unsafe extern "system" fn() -> i32;
 type FnNvmlDeviceByPci =
     unsafe extern "system" fn(*const std::ffi::c_char, *mut usize) -> i32;
+type FnNvmlDeviceByIndex = unsafe extern "system" fn(u32, *mut usize) -> i32;
 type FnNvmlDevicePower = unsafe extern "system" fn(usize, *mut u32) -> i32;
 type FnNvmlDeviceTemp = unsafe extern "system" fn(usize, u32, *mut u32) -> i32;
 
@@ -53,7 +54,7 @@ impl Drop for NvmlSession {
 }
 
 impl NvmlSession {
-    fn open(address: [u32; 3]) -> Option<Self> {
+    fn open(address: Option<[u32; 3]>) -> Option<Self> {
         let mut candidates: Vec<PathBuf> = Vec::new();
         let mut sys_buf = [0u16; 512];
         let len = unsafe { GetSystemDirectoryW(Some(&mut sys_buf)) } as usize;
@@ -85,13 +86,28 @@ impl NvmlSession {
                             PCSTR(c"nvmlDeviceGetHandleByPciBusId".as_ptr().cast()),
                         )
                     });
-            let (Some(init_ptr), Some(by_pci_ptr)) = (init_ptr, by_pci_ptr) else {
+            let by_idx_ptr =
+                GetProcAddress(module, PCSTR(c"nvmlDeviceGetHandleByIndex_v2".as_ptr().cast()))
+                    .or_else(|| {
+                        GetProcAddress(
+                            module,
+                            PCSTR(c"nvmlDeviceGetHandleByIndex".as_ptr().cast()),
+                        )
+                    });
+            let Some(init_ptr) = init_ptr else {
                 let _ = FreeLibrary(module);
                 return None;
             };
+            if by_pci_ptr.is_none() && by_idx_ptr.is_none() {
+                let _ = FreeLibrary(module);
+                return None;
+            }
 
             let fn_init: FnNvmlInit = std::mem::transmute(init_ptr);
-            let fn_by_pci: FnNvmlDeviceByPci = std::mem::transmute(by_pci_ptr);
+            let fn_by_pci: Option<FnNvmlDeviceByPci> =
+                by_pci_ptr.map(|p| std::mem::transmute(p));
+            let fn_by_idx: Option<FnNvmlDeviceByIndex> =
+                by_idx_ptr.map(|p| std::mem::transmute(p));
             let fn_shutdown: Option<FnNvmlShutdown> =
                 GetProcAddress(module, PCSTR(c"nvmlShutdown".as_ptr().cast()))
                     .map(|p| std::mem::transmute(p));
@@ -107,10 +123,22 @@ impl NvmlSession {
                 return None;
             }
 
-            let [bus, device, function] = address;
-            let pci = CString::new(format!("00000000:{bus:02X}:{device:02X}.{function}")).ok()?;
             let mut dev_handle = 0usize;
-            if fn_by_pci(pci.as_ptr(), &mut dev_handle) != NVML_SUCCESS || dev_handle == 0 {
+            if let (Some([bus, device, function]), Some(f_pci)) = (address, fn_by_pci) {
+                if let Ok(pci) = CString::new(format!("00000000:{bus:02X}:{device:02X}.{function}")) {
+                    if f_pci(pci.as_ptr(), &mut dev_handle) != NVML_SUCCESS {
+                        dev_handle = 0;
+                    }
+                }
+            }
+            if dev_handle == 0 {
+                if let Some(f_idx) = fn_by_idx {
+                    if f_idx(0, &mut dev_handle) != NVML_SUCCESS {
+                        dev_handle = 0;
+                    }
+                }
+            }
+            if dev_handle == 0 {
                 if let Some(shutdown) = fn_shutdown {
                     let _ = shutdown();
                 }
@@ -151,7 +179,7 @@ impl NvmlSession {
 }
 
 pub(super) struct NvidiaPower {
-    address: [u32; 3],
+    address: Option<[u32; 3]>,
     nvml: Option<NvmlSession>,
     nvml_retry_at: Option<Instant>,
     executable: Option<PathBuf>,
@@ -163,9 +191,9 @@ pub(super) struct NvidiaPower {
 impl NvidiaPower {
     pub(super) fn new(address: [u32; 3]) -> Option<Self> {
         if !valid_pci_address(address) {
-            return None;
+            return Self::new_any();
         }
-        let nvml = NvmlSession::open(address);
+        let nvml = NvmlSession::open(Some(address));
         let executable = if nvml.is_some() {
             None
         } else {
@@ -175,10 +203,23 @@ impl NvidiaPower {
             return None;
         }
         Some(Self {
-            address,
+            address: Some(address),
             nvml,
             nvml_retry_at: None,
             executable,
+            in_flight: None,
+            retry_at: None,
+            recent: None,
+        })
+    }
+
+    pub(super) fn new_any() -> Option<Self> {
+        let nvml = NvmlSession::open(None)?;
+        Some(Self {
+            address: None,
+            nvml: Some(nvml),
+            nvml_retry_at: None,
+            executable: None,
             in_flight: None,
             retry_at: None,
             recent: None,
@@ -220,6 +261,9 @@ impl NvidiaPower {
         }
 
         // 2. 回退 nvidia-smi.exe 子进程异步轮询
+        let Some(address) = self.address else {
+            return None;
+        };
         let executable = self
             .executable
             .get_or_insert_with(|| find_nvidia_smi().unwrap_or_default())
@@ -229,7 +273,6 @@ impl NvidiaPower {
         }
 
         let mut stale = false;
-
         if let Some((started, child)) = &mut self.in_flight {
             match child.try_wait() {
                 Ok(Some(status)) => {
@@ -239,7 +282,7 @@ impl NvidiaPower {
                             if stdout.take(512).read_to_string(&mut data).is_ok()
                                 && data.len() < 512
                             {
-                                self.recent = parse_power(&data, self.address).map(|w| (now, w));
+                                self.recent = parse_power(&data, address).map(|w| (now, w));
                             } else {
                                 self.recent = None;
                             }
@@ -263,7 +306,7 @@ impl NvidiaPower {
             self.retry_at = Some(now + Duration::from_secs(30));
         }
         if self.in_flight.is_none() && self.retry_at.is_none_or(|at| now >= at) {
-            let [bus, device, function] = self.address;
+            let [bus, device, function] = address;
             let pci = format!("00000000:{bus:02X}:{device:02X}.{function}");
             let child = Command::new(&executable)
                 .args([
@@ -343,5 +386,121 @@ mod tests {
         assert_eq!(parse_power("0000:01:00.0, 15\n0000:02:00.0, 20\n", card), None);
         assert_eq!(parse_power("0000:01:00.0, NaN\n", card), None);
         assert!(!valid_pci_address([0, 0, 0]));
+    }
+}
+
+
+// ── AMD Radeon ADL (atiadlxx.dll) 显卡温度直读（免管理员） ──────────────────────
+
+#[repr(C)]
+struct AdlTemperature {
+    i_size: i32,
+    i_temperature: i32,
+}
+
+type FnAdlAlloc = unsafe extern "C" fn(i32) -> *mut std::ffi::c_void;
+type FnAdlCreate = unsafe extern "C" fn(FnAdlAlloc, i32) -> i32;
+type FnAdlDestroy = unsafe extern "C" fn() -> i32;
+type FnAdlNumAdapters = unsafe extern "C" fn(*mut i32) -> i32;
+type FnAdlOd5Temp = unsafe extern "C" fn(i32, i32, *mut AdlTemperature) -> i32;
+
+unsafe extern "C" fn adl_main_memory_alloc(size: i32) -> *mut std::ffi::c_void {
+    use ::windows::Win32::System::Memory::{GetProcessHeap, HeapAlloc, HEAP_ZERO_MEMORY};
+    if size <= 0 {
+        return std::ptr::null_mut();
+    }
+    let Ok(heap) = GetProcessHeap() else {
+        return std::ptr::null_mut();
+    };
+    HeapAlloc(heap, HEAP_ZERO_MEMORY, size as usize)
+}
+
+pub(super) struct AmdAdlTemp {
+    module: HMODULE,
+    adapter_count: i32,
+    fn_od5_temp: FnAdlOd5Temp,
+    fn_destroy: Option<FnAdlDestroy>,
+}
+
+unsafe impl Send for AmdAdlTemp {}
+
+impl Drop for AmdAdlTemp {
+    fn drop(&mut self) {
+        unsafe {
+            if let Some(destroy) = self.fn_destroy {
+                let _ = destroy();
+            }
+            if !self.module.is_invalid() {
+                let _ = FreeLibrary(self.module);
+            }
+        }
+    }
+}
+
+impl AmdAdlTemp {
+    pub(super) fn open() -> Option<Self> {
+        let mut sys_buf = [0u16; 512];
+        let len = unsafe { GetSystemDirectoryW(Some(&mut sys_buf)) } as usize;
+        let mut candidates = Vec::new();
+        if len > 0 && len < sys_buf.len() {
+            let sys_dir = PathBuf::from(std::ffi::OsString::from_wide(&sys_buf[..len]));
+            candidates.push(sys_dir.join("atiadlxx.dll"));
+            candidates.push(sys_dir.join("atiadlxy.dll"));
+        }
+        let dll_path = candidates.into_iter().find(|p| p.is_file())?;
+        let wide: Vec<u16> = dll_path.as_os_str().encode_wide().chain([0]).collect();
+        let module = unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }.ok()?;
+
+        unsafe {
+            let create_ptr = GetProcAddress(module, PCSTR(c"ADL_Main_Control_Create".as_ptr().cast()));
+            let num_ptr = GetProcAddress(module, PCSTR(c"ADL_Adapter_NumberOfAdapters_Get".as_ptr().cast()));
+            let temp_ptr = GetProcAddress(module, PCSTR(c"ADL_Overdrive5_Temperature_Get".as_ptr().cast()));
+            let (Some(create_ptr), Some(num_ptr), Some(temp_ptr)) = (create_ptr, num_ptr, temp_ptr) else {
+                let _ = FreeLibrary(module);
+                return None;
+            };
+            let fn_create: FnAdlCreate = std::mem::transmute(create_ptr);
+            let fn_num: FnAdlNumAdapters = std::mem::transmute(num_ptr);
+            let fn_od5_temp: FnAdlOd5Temp = std::mem::transmute(temp_ptr);
+            let fn_destroy: Option<FnAdlDestroy> =
+                GetProcAddress(module, PCSTR(c"ADL_Main_Control_Destroy".as_ptr().cast()))
+                    .map(|p| std::mem::transmute(p));
+
+            if fn_create(adl_main_memory_alloc, 1) != 0 {
+                let _ = FreeLibrary(module);
+                return None;
+            }
+            let mut count = 0i32;
+            if fn_num(&mut count) != 0 || count <= 0 {
+                if let Some(destroy) = fn_destroy {
+                    let _ = destroy();
+                }
+                let _ = FreeLibrary(module);
+                return None;
+            }
+            Some(Self {
+                module,
+                adapter_count: count.min(32),
+                fn_od5_temp,
+                fn_destroy,
+            })
+        }
+    }
+
+    pub(super) fn temperature(&self) -> Option<f32> {
+        let mut best: Option<f32> = None;
+        for idx in 0..self.adapter_count {
+            let mut temp = AdlTemperature {
+                i_size: std::mem::size_of::<AdlTemperature>() as i32,
+                i_temperature: 0,
+            };
+            if unsafe { (self.fn_od5_temp)(idx, 0, &mut temp) } == 0 {
+                let c = temp.i_temperature as f32 / 1000.0;
+                if (1.0..=130.0).contains(&c) {
+                    best = Some(best.map_or(c, |prev| prev.max(c)));
+                }
+            }
+        }
+        best
     }
 }

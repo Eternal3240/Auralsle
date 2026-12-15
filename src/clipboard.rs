@@ -230,11 +230,20 @@ pub fn preview(text: &str) -> String {
 pub struct Watcher {
     #[cfg(windows)]
     stop: Arc<win::Stop>,
+    #[cfg(target_os = "linux")]
+    stop: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(windows)]
 impl Drop for Watcher {
     fn drop(&mut self) { self.stop.request(); }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+    }
 }
 
 #[cfg(windows)]
@@ -248,7 +257,58 @@ pub fn watch(shared: Shared, repaint: impl Fn() + Send + 'static) -> Option<Watc
     Some(Watcher { stop })
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn read_linux_clipboard() -> Option<String> {
+    use std::process::{Command, Stdio};
+    let try_cmd = |bin: &str, args: &[&str]| -> Option<String> {
+        let out = Command::new(bin)
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8(out.stdout).ok()?;
+        (!text.is_empty() && text.len() <= 64 * 1024).then_some(text)
+    };
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        if let Some(t) = try_cmd("wl-paste", &["--no-newline"]) {
+            return Some(t);
+        }
+    }
+    try_cmd("xclip", &["-o", "-selection", "clipboard"])
+        .or_else(|| try_cmd("xsel", &["--clipboard", "--output"]))
+}
+
+#[cfg(target_os = "linux")]
+pub fn watch(shared: Shared, repaint: impl Fn() + Send + 'static) -> Option<Watcher> {
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let thread_stop = Arc::clone(&stop);
+    std::thread::Builder::new()
+        .name("auralsle-clipboard-linux".into())
+        .spawn(move || {
+            let mut last = read_linux_clipboard().unwrap_or_default();
+            while !thread_stop.load(std::sync::atomic::Ordering::Acquire) {
+                std::thread::sleep(std::time::Duration::from_millis(1200));
+                if thread_stop.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                if let Some(cur) = read_linux_clipboard() {
+                    if cur != last {
+                        last = cur.clone();
+                        shared.record(&cur);
+                        repaint();
+                    }
+                }
+            }
+        })
+        .ok()?;
+    Some(Watcher { stop })
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn watch(_shared: Shared, _repaint: impl Fn() + Send + 'static) -> Option<Watcher> { Some(Watcher {}) }
 
 #[cfg(windows)]

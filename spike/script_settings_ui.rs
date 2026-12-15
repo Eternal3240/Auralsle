@@ -159,7 +159,7 @@ fn editor(ui: &mut egui::Ui, plugin: &str, field: &Field, value: &mut String) {
                     ui.painter().circle_filled(rect.center(), 8.0, egui::Color32::from_rgb(r, g, b));
                     if active || response.hovered() || response.has_focus() {
                         ui.painter().circle_stroke(rect.center(), 11.0,
-                            egui::Stroke::new(1.5, ui.visuals().text_color()));
+                            egui::Stroke::new(1.5_f32, ui.visuals().text_color()));
                     }
                     if response.on_hover_text(color.label).clicked() {
                         *value = color.name.to_owned();
@@ -504,7 +504,7 @@ fn list_field(ui: &mut egui::Ui, plugin: &str, field: &Field, value: &mut String
                     let row = item.response.rect;
                     if let Some(drag) = item.response.dnd_hover_payload::<CityDrag>().filter(|drag| drag.0 == list_id && drag.1 != i) {
                         let y = if drag.1 < i { row.bottom() } else { row.top() };
-                        ui.painter().hline(row.x_range(), y, egui::Stroke::new(2.0, plugin_accent(ui)));
+                        ui.painter().hline(row.x_range(), y, egui::Stroke::new(2.0_f32, plugin_accent(ui)));
                         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                         if item.response.dnd_release_payload::<CityDrag>().is_some() {
                             city_move = Some((drag.1, i));

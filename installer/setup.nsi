@@ -165,10 +165,21 @@ Function RefreshRunningState
 FunctionEnd
 
 Function CloseRunningApp
+  ; 先免 UAC 通知后台高权限 PawnIO 采集助手优雅退出
+  System::Call 'kernel32::OpenEventW(i 0x0002, i 0, w "Global\AuraIsle.PawnIoStop") p .r0'
+  ${If} $0 != 0
+    System::Call 'kernel32::SetEvent(p r0)'
+    System::Call 'kernel32::CloseHandle(p r0)'
+  ${EndIf}
+  System::Call 'kernel32::OpenEventW(i 0x0002, i 0, w "Local\AuraIsle.PawnIoStop") p .r0'
+  ${If} $0 != 0
+    System::Call 'kernel32::SetEvent(p r0)'
+    System::Call 'kernel32::CloseHandle(p r0)'
+  ${EndIf}
   nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM AuraIsle.exe /IM aura.exe /IM auralsle.exe /IM daozai.exe /T'
   Pop $0
   Pop $1
-  Sleep 300
+  Sleep 350
   Call RefreshRunningState
   ${NSD_SetText} $RunningNoticeLabel "已关闭运行中的程序，可以点击「一键安装」"
   ShowWindow $RunningNoticeLabel ${SW_SHOW}
@@ -280,8 +291,23 @@ FunctionEnd
 
 !macro ClosedCheck Prefix
 Function ${Prefix}CheckClosed
+  ; 先免 UAC 通知高权限后台采集助手（--pawnio-helper）优雅退出并释放 AuraIsle.exe 文件锁
+  System::Call 'kernel32::OpenEventW(i 0x0002, i 0, w "Global\AuraIsle.PawnIoStop") p .r0'
+  ${If} $0 != 0
+    System::Call 'kernel32::SetEvent(p r0)'
+    System::Call 'kernel32::CloseHandle(p r0)'
+    Sleep 250
+  ${EndIf}
+  System::Call 'kernel32::OpenEventW(i 0x0002, i 0, w "Local\AuraIsle.PawnIoStop") p .r0'
+  ${If} $0 != 0
+    System::Call 'kernel32::SetEvent(p r0)'
+    System::Call 'kernel32::CloseHandle(p r0)'
+    Sleep 250
+  ${EndIf}
+
   StrCpy $R9 0
   retry:
+  StrCpy $R8 0
   System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\${APP_ID}.SingleInstance") p .r0'
 !if "${APP_ID}" == "AuraIsle"
   ${If} $0 == 0
@@ -290,16 +316,36 @@ Function ${Prefix}CheckClosed
 !endif
   ${If} $0 != 0
     System::Call 'kernel32::CloseHandle(p r0)'
+    StrCpy $R8 1
+  ${EndIf}
+
+  ; 额外探测目标 AuraIsle.exe 是否仍被占用（例如旧版管理员进程或旧版 --pawnio-helper）
+  ${If} $R8 == 0
+  ${AndIf} ${FileExists} "$INSTDIR\AuraIsle.exe"
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\AuraIsle.exe", i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p .r0'
+    ${If} $0 == -1
+      StrCpy $R8 1
+    ${Else}
+      System::Call 'kernel32::CloseHandle(p r0)'
+    ${EndIf}
+  ${EndIf}
+
+  ${If} $R8 != 0
     ${If} ${Silent}
       SetErrorLevel 2
       Abort
     ${EndIf}
-    ; 无感升级：首次检测到运行中实例时静默自动关闭，不再弹窗打断安装流程
+    ; 第 1 次：普通权限静默结束进程
     ${If} $R9 == 0
       StrCpy $R9 1
       Goto kill_app
     ${EndIf}
-    MessageBox MB_YESNOCANCEL|MB_ICONQUESTION "检测到${APP_NAME}正在运行且未能自动关闭。$\r$\n点击「是」再次尝试关闭，点击「否」重试检测，点击「取消」退出。" IDYES kill_app IDNO retry
+    ; 第 2 次：若仍被占用（通常是高权限采集助手或管理员实例），自动提权结束计划任务与进程
+    ${If} $R9 == 1
+      StrCpy $R9 2
+      Goto kill_elevated
+    ${EndIf}
+    MessageBox MB_YESNOCANCEL|MB_ICONQUESTION "检测到${APP_NAME}或其后台采集服务正在运行并占用文件。$\r$\n点击「是」以管理员权限强制关闭，点击「否」重试检测，点击「取消」退出。" IDYES kill_elevated IDNO retry
     SetErrorLevel 2
     Abort
     kill_app:
@@ -307,6 +353,10 @@ Function ${Prefix}CheckClosed
     Pop $1
     Pop $2
     Sleep 450
+    Goto retry
+    kill_elevated:
+    ExecShellWait "runas" "$SYSDIR\cmd.exe" '/C schtasks /End /TN "AuraIsleSensorHelper" & taskkill /F /IM AuraIsle.exe /IM aura.exe /IM auralsle.exe /IM daozai.exe /T' SW_HIDE
+    Sleep 600
     Goto retry
   ${EndIf}
 FunctionEnd

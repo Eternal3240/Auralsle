@@ -2789,7 +2789,8 @@ impl App {
             return;
         }
         if let Some(source)=a.messenger(){
-            let nc = nc.shifted(3.5, 0.0);
+            let cy = (panel.height() * 0.5).max(22.0);
+            let nc = nc.shifted(6.0, 0.0);
             let oppo_native_tex = if !cfg!(test) && a.oppo_badge {
                 a.icon_png
                     .as_deref()
@@ -2800,18 +2801,18 @@ impl App {
                 None
             };
             if let Some(tex) = oppo_native_tex {
-                let icon_rect = nc.rect(10.0, 10.0, 24.0, 24.0);
+                let icon_rect = nc.rect(10.0, cy - 12.0, 24.0, 24.0);
                 nc.painter.add(
                     egui::epaint::RectShape::filled(icon_rect, egui::CornerRadius::same(6), Color32::WHITE)
                         .with_texture(tex.id(), Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0))),
                 );
-                nc.circle(32.5, 12.5, 2.6, Color32::from_rgb(255, 72, 72));
-                oppo_corner_badge(&nc, 32.5, 31.5, 4.8);
+                nc.circle(32.5, cy - 9.5, 2.6, Color32::from_rgb(255, 72, 72));
+                oppo_corner_badge(&nc, 32.5, cy + 9.5, 4.8);
             } else {
-                messenger_icon(&nc,22.0,22.0,source);
-                nc.circle(31.0,14.0,2.6,Color32::from_rgb(255,72,72));
+                messenger_icon(&nc, 22.0, cy, source);
+                nc.circle(31.0, cy - 8.0, 2.6, Color32::from_rgb(255, 72, 72));
                 if !cfg!(test) && (a.oppo_badge || (a.unread.is_none() && self.has_oppo_messenger(source))) {
-                    oppo_corner_badge(&nc, 29.5, 29.0, 4.8);
+                    oppo_corner_badge(&nc, 29.5, cy + 7.0, 4.8);
                 }
             }
             let allow_wx_ram = !a.oppo_badge && source == crate::app::Messenger::Wechat;
@@ -2823,20 +2824,20 @@ impl App {
                 a.title.as_str()
             };
             let title_w = if right_hint.is_some() { 104.0 } else { 154.0 };
-            nc.centered_text(44.0, 14.0, &nc.fit(title_str, 11.0, W::Semibold, title_w), 11.0, W::Semibold, theme::WHITE, H::Left);
+            nc.centered_text(44.0, cy - 8.0, &nc.fit(title_str, 11.0, W::Semibold, title_w), 11.0, W::Semibold, theme::WHITE, H::Left);
             if let Some(ref hint) = right_hint {
-                nc.centered_text(198.0, 14.0, hint.as_str(), 8.0, W::Regular, Color32::from_white_alpha(130), H::Right);
+                nc.centered_text(198.0, cy - 8.0, hint.as_str(), 8.0, W::Regular, Color32::from_white_alpha(130), H::Right);
             }
-            nc.centered_text(44.0, 30.0, &nc.fit(&shown_body, 10.2, W::Regular, 154.0), 10.2, W::Regular, body_col, H::Left);
+            nc.centered_text(44.0, cy + 8.0, &nc.fit(&shown_body, 10.2, W::Regular, 154.0), 10.2, W::Regular, body_col, H::Left);
             if !cfg!(test) && right_hint.is_none() && body_col == Color32::from_rgb(125, 211, 252)
-                && nc.hit(42.0, 20.0, 158.0, 20.0, "messenger-reveal-inline").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                && nc.hit(42.0, cy - 2.0, 158.0, 20.0, "messenger-reveal-inline").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
             {
                 trigger_local_fingerprint_verify();
                 if let Some(ref mut cur_n) = self.notice {
                     cur_n.duration = (self.t - cur_n.at) + 8.0;
                 }
             }
-            if notice_button(&nc, 206.0, 12.0, 52.0, "查看", "messenger-view") {
+            if notice_button(&nc, 206.0, cy - 10.0, 52.0, "查看", "messenger-view") {
                 reset_wechat_fingerprint_lock();
                 let mut has_real_content = !is_placeholder_notice_body(&Self::notice_detail_text(a));
                 if !has_real_content
@@ -2873,7 +2874,7 @@ impl App {
                     _cmds.push(Cmd::ViewMessenger(self.resolved_messenger_unread(a, source)));
                 }
             }
-            if notice_button(&nc, 265.0, 12.0, 52.0, "关闭", "messenger-dismiss") {
+            if notice_button(&nc, 265.0, cy - 10.0, 52.0, "关闭", "messenger-dismiss") {
                 reset_wechat_fingerprint_lock();
                 if source.adapter().dismiss_unread || a.oppo_badge {
                     if let Some(unread) = a.unread {
@@ -2889,7 +2890,8 @@ impl App {
             return;
         }
         if a.source!=AlertSource::Internal {
-            let nc = nc.shifted(3.5, 0.0);
+            let cy = (panel.height() * 0.5).max(22.0);
+            let nc = nc.shifted(6.0, 0.0);
             let clean_t = if cfg!(test) {
                 a.title.clone()
             } else {
@@ -2923,28 +2925,28 @@ impl App {
                     .or_else(|| crate::icons::extract_app_icon_texture(nc.ui.ctx(), ext_id, &clean_t))
             };
             if let Some(tex) = tex {
-                let icon_rect = nc.rect(10.0, 10.0, 24.0, 24.0);
+                let icon_rect = nc.rect(10.0, cy - 12.0, 24.0, 24.0);
                 nc.painter.add(
                     egui::epaint::RectShape::filled(icon_rect, egui::CornerRadius::same(6), Color32::WHITE)
                         .with_texture(tex.id(), Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0))),
                 );
-                nc.circle(32.5, 12.5, 2.6, Color32::from_rgb(255, 72, 72));
+                nc.circle(32.5, cy - 9.5, 2.6, Color32::from_rgb(255, 72, 72));
                 if a.oppo_badge {
-                    oppo_corner_badge(&nc, 32.5, 31.5, 4.8);
+                    oppo_corner_badge(&nc, 32.5, cy + 9.5, 4.8);
                 }
             } else {
-                let icon_rect = nc.rect(10.0, 10.0, 24.0, 24.0);
+                let icon_rect = nc.rect(10.0, cy - 12.0, 24.0, 24.0);
                 if let Some((letter, bg)) = fallback_badge_info(ext_id, "", &clean_t, Color32::from_rgb(64, 132, 244)) {
                     let r = ((6.0 * nc.s).round()).max(3.0) as u8;
                     nc.painter.rect_filled(icon_rect, egui::CornerRadius::same(r), bg);
                     let badge_card = nc.shifted(0.0, 0.0);
-                    badge_card.centered_text(22.0, 22.0, &letter, 12.5, W::Bold, Color32::WHITE, H::Center);
+                    badge_card.centered_text(22.0, cy, &letter, 12.5, W::Bold, Color32::WHITE, H::Center);
                 } else {
-                    crate::paint::bell(&nc, 22.0, 22.0, theme::WHITE, crate::paint::bell_swing(self.t - a.at));
+                    crate::paint::bell(&nc, 22.0, cy, theme::WHITE, crate::paint::bell_swing(self.t - a.at));
                 }
-                nc.circle(31.0, 14.0, 2.6, Color32::from_rgb(255, 72, 72));
+                nc.circle(31.0, cy - 8.0, 2.6, Color32::from_rgb(255, 72, 72));
                 if a.oppo_badge {
-                    oppo_corner_badge(&nc, 29.5, 29.0, 4.8);
+                    oppo_corner_badge(&nc, 29.5, cy + 7.0, 4.8);
                 }
             }
             let can_expand = !is_placeholder_notice_body(&Self::notice_detail_text(a))
@@ -2952,24 +2954,24 @@ impl App {
                 || a.page < 6;
             let text_max_w: f32 = if can_expand { 154.0 } else { 210.0 };
             let title_w = if right_hint.is_some() { (text_max_w - 50.0).max(96.0) } else { text_max_w };
-            nc.centered_text(44.0, 14.0, &nc.fit(&clean_t, 11.0, W::Semibold, title_w), 11.0, W::Semibold, theme::WHITE, H::Left);
+            nc.centered_text(44.0, cy - 8.0, &nc.fit(&clean_t, 11.0, W::Semibold, title_w), 11.0, W::Semibold, theme::WHITE, H::Left);
             if let Some(ref hint) = right_hint {
-                nc.centered_text(44.0 + text_max_w, 14.0, hint.as_str(), 8.0, W::Regular, Color32::from_white_alpha(130), H::Right);
+                nc.centered_text(44.0 + text_max_w, cy - 8.0, hint.as_str(), 8.0, W::Regular, Color32::from_white_alpha(130), H::Right);
             }
-            nc.centered_text(44.0, 30.0, &nc.fit(&clean_b, 10.2, W::Regular, text_max_w), 10.2, W::Regular, body_col, H::Left);
+            nc.centered_text(44.0, cy + 8.0, &nc.fit(&clean_b, 10.2, W::Regular, text_max_w), 10.2, W::Regular, body_col, H::Left);
             if !cfg!(test) && right_hint.is_none() && body_col == Color32::from_rgb(125, 211, 252)
-                && nc.hit(42.0, 20.0, text_max_w + 4.0, 20.0, "external-reveal-inline").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                && nc.hit(42.0, cy - 2.0, text_max_w + 4.0, 20.0, "external-reveal-inline").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
             {
                 trigger_local_fingerprint_verify();
                 if let Some(ref mut cur_n) = self.notice {
                     cur_n.duration = (self.t - cur_n.at) + 8.0;
                 }
             }
-            if can_expand && notice_button(&nc, 206.0, 12.0, 52.0, "查看", "external-view") {
+            if can_expand && notice_button(&nc, 206.0, cy - 10.0, 52.0, "查看", "external-view") {
                 reset_wechat_fingerprint_lock();
                 self.expand_current_notice_detail(true);
             }
-            if notice_button(&nc, 265.0, 12.0, 52.0, "关闭", "external-dismiss") {
+            if notice_button(&nc, 265.0, cy - 10.0, 52.0, "关闭", "external-dismiss") {
                 reset_wechat_fingerprint_lock();
                 if let Some(ref pkg) = oppo_pkg {
                     self.dismiss_oppo_orb(pkg);
@@ -3365,8 +3367,7 @@ impl App {
                             .color(settings_color(&ctx, Color32::from_gray(232), Color32::from_gray(36))),
                     )
                     .fill(settings_color(&ctx, Color32::from_rgb(46, 48, 54), Color32::from_rgb(238, 240, 245)))
-                    .stroke(egui::Stroke::new(
-                        1.0,
+                    .stroke(egui::Stroke::new(1.0_f32,
                         settings_color(&ctx, Color32::from_white_alpha(22), Color32::from_black_alpha(20)),
                     ))
                     .corner_radius(7.0)
@@ -3450,7 +3451,7 @@ impl App {
                                         ui.painter().circle_stroke(
                                             c,
                                             8.2,
-                                            egui::Stroke::new(1.0, Color32::from_gray(140)),
+                                            egui::Stroke::new(1.0_f32, Color32::from_gray(140)),
                                         );
                                     }
                                 }
@@ -3460,7 +3461,7 @@ impl App {
                                     } else {
                                         crate::auralsle_ai_status::plugins::active_accent_color()
                                     };
-                                    ui.painter().circle_stroke(c, 10.4, egui::Stroke::new(2.0, ring_col));
+                                    ui.painter().circle_stroke(c, 10.4, egui::Stroke::new(2.0_f32, ring_col));
                                 }
                                 if resp.on_hover_text(tip).clicked() {
                                     color = val.to_string();
@@ -3593,8 +3594,7 @@ impl App {
                         .color(settings_color(&ctx, Color32::from_gray(232), Color32::from_gray(36))),
                 )
                 .fill(settings_color(&ctx, Color32::from_rgb(46, 48, 54), Color32::from_rgb(238, 240, 245)))
-                .stroke(egui::Stroke::new(
-                    1.0,
+                .stroke(egui::Stroke::new(1.0_f32,
                     settings_color(&ctx, Color32::from_white_alpha(22), Color32::from_black_alpha(20)),
                 ))
                 .corner_radius(7.0)
@@ -3687,8 +3687,7 @@ impl App {
                 } else {
                     settings_color(&ctx, Color32::from_rgb(40, 42, 46), Color32::from_rgb(238, 240, 245))
                 })
-                .stroke(egui::Stroke::new(
-                    1.0,
+                .stroke(egui::Stroke::new(1.0_f32,
                     if count > 0 {
                         Color32::from_rgba_unmultiplied(239, 68, 68, 64)
                     } else {
@@ -3922,11 +3921,11 @@ impl App {
                             settings_color(&ctx, Color32::from_rgb(34, 38, 48), Color32::from_rgb(236, 240, 248))
                         };
                         let border = if is_dragged {
-                            egui::Stroke::new(1.5, acc)
+                            egui::Stroke::new(1.5_f32, acc)
                         } else if resp.hovered() {
-                            egui::Stroke::new(1.0, acc.gamma_multiply(0.65))
+                            egui::Stroke::new(1.0_f32, acc.gamma_multiply(0.65))
                         } else {
-                            egui::Stroke::new(1.0, settings_color(&ctx, Color32::from_white_alpha(18), Color32::from_black_alpha(14)))
+                            egui::Stroke::new(1.0_f32, settings_color(&ctx, Color32::from_white_alpha(18), Color32::from_black_alpha(14)))
                         };
                         ui.painter().rect_filled(draw_rect, 8.0, fill);
                         ui.painter().rect_stroke(draw_rect, 8.0, border, egui::StrokeKind::Inside);
@@ -4649,11 +4648,11 @@ fn draw_auralsle_appearance_cards(
                     skin_t.bg_ctrl
                 };
                 let border = if on {
-                    egui::Stroke::new(2.0, blue)
+                    egui::Stroke::new(2.0_f32, blue)
                 } else if resp.hovered() {
-                    egui::Stroke::new(1.2, Color32::from_gray(if dark_ui { 95 } else { 175 }))
+                    egui::Stroke::new(1.2_f32, Color32::from_gray(if dark_ui { 95 } else { 175 }))
                 } else {
-                    egui::Stroke::new(1.0, skin_t.border)
+                    egui::Stroke::new(1.0_f32, skin_t.border)
                 };
                 ui.painter().rect_filled(rect, 12.0, card_bg);
                 ui.painter().rect_stroke(rect, 12.0, border, egui::StrokeKind::Inside);
@@ -4730,7 +4729,7 @@ fn draw_auralsle_appearance_cards(
             ui.painter().rect_stroke(
                 prev,
                 10.0,
-                egui::Stroke::new(2.0, card_bg),
+                egui::Stroke::new(2.0_f32, card_bg),
                 egui::StrokeKind::Outside,
             );
 
@@ -4856,8 +4855,7 @@ pub(crate) fn page_visibility_action(ui: &mut egui::Ui, on: bool, hidden: bool, 
 
 pub(crate) fn settings_apply_style(ui: &mut egui::Ui) {
     let ctx = &ui.ctx().clone();
-    ui.visuals_mut().widgets.noninteractive.bg_stroke = egui::Stroke::new(
-        1.0,
+    ui.visuals_mut().widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32,
         settings_color(ctx, Color32::from_rgb(52, 52, 57), Color32::from_rgb(233, 235, 240)),
     );
     ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
@@ -4893,8 +4891,7 @@ pub(crate) fn settings_modal_frame(ctx: &egui::Context) -> egui::Frame {
         .fill(settings_color(ctx, Color32::from_rgb(36, 36, 40), Color32::WHITE))
         .corner_radius(14.0)
         .inner_margin(egui::Margin::same(20))
-        .stroke(egui::Stroke::new(
-            1.0,
+        .stroke(egui::Stroke::new(1.0_f32,
             settings_color(ctx, Color32::from_rgb(58, 58, 64), Color32::from_rgb(222, 225, 231)),
         ))
         .shadow(egui::Shadow {
@@ -5324,7 +5321,7 @@ fn draw_pressable_twinkle_btn(
     p.rect_stroke(
         draw_rect,
         corner_r,
-        egui::Stroke::new(1.0, stroke_col),
+        egui::Stroke::new(1.0_f32, stroke_col),
         egui::StrokeKind::Inside,
     );
     let label_galley = p.layout_no_wrap(label.to_owned(), egui::FontId::proportional(font_size), fg);
@@ -5720,7 +5717,7 @@ pub(crate) fn react_bits_combo<T: PartialEq + Clone, S: AsRef<str>>(
             rect,
             5.0,
             fill,
-            egui::Stroke::new(1.5, stroke_col),
+            egui::Stroke::new(1.5_f32, stroke_col),
             egui::StrokeKind::Inside,
         );
         let text_clip = egui::Rect::from_min_max(
@@ -5740,7 +5737,7 @@ pub(crate) fn react_bits_combo<T: PartialEq + Clone, S: AsRef<str>>(
         let cy = rect.center().y;
         let flip = 1.0 - 2.0 * ease;
         let chev_col = crate::paint::mix(txt_col, acc, open_t * 0.55);
-        let chev_stroke = egui::Stroke::new(1.35, chev_col);
+        let chev_stroke = egui::Stroke::new(1.35_f32, chev_col);
         ui.painter().line_segment(
             [egui::pos2(cx - 4.0, cy - 2.0 * flip), egui::pos2(cx, cy + 2.2 * flip)],
             chev_stroke,
@@ -5805,7 +5802,7 @@ pub(crate) fn react_bits_combo<T: PartialEq + Clone, S: AsRef<str>>(
                     alloc_rect,
                     6.0,
                     popup_bg,
-                    egui::Stroke::new(1.0, ctrl_border),
+                    egui::Stroke::new(1.0_f32, ctrl_border),
                     egui::StrokeKind::Inside,
                 );
 
@@ -6058,7 +6055,7 @@ pub(crate) fn settings_card(ui:&mut egui::Ui,add:impl FnOnce(&mut egui::Ui)){
             ui.set_clip_rect(card_clip);
             let _inner = egui::Frame::new()
                 .fill(fill)
-                .stroke(egui::Stroke::new(1.0, border))
+                .stroke(egui::Stroke::new(1.0_f32, border))
                 .corner_radius(TW_CARD_RADIUS)
                 .inner_margin(egui::Margin::symmetric(TW_CARD_PAD as i8, TW_CARD_PAD_V as i8))
                 .show(ui, |ui| {
@@ -6068,8 +6065,7 @@ pub(crate) fn settings_card(ui:&mut egui::Ui,add:impl FnOnce(&mut egui::Ui)){
                     inner_clip.max.x = inner_clip.max.x.min(ui.cursor().left() + inner_w);
                     ui.set_clip_rect(inner_clip);
                     push_layout_width(ui, CARD_W_STACK, inner_w);
-                    ui.visuals_mut().widgets.noninteractive.bg_stroke = egui::Stroke::new(
-                        1.0,
+                    ui.visuals_mut().widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32,
                         border,
                     );
                     add(ui);
@@ -6096,7 +6092,7 @@ pub(crate) fn twinkle_card_break(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(avail_w, 1.0), egui::Sense::hover());
     ui.painter().line_segment(
         [egui::pos2(r.left() - TW_CARD_PAD, r.top()), egui::pos2(r.right() + TW_CARD_PAD, r.top())],
-        egui::Stroke::new(1.0, line_col),
+        egui::Stroke::new(1.0_f32, line_col),
     );
     ui.add_space(8.0);
 }
@@ -6146,7 +6142,7 @@ pub(crate) fn settings_expand_header(
     let p0 = rot(pts[0]);
     let p1 = rot(pts[1]);
     let p2 = rot(pts[2]);
-    let stroke = egui::Stroke::new(1.35, title_col);
+    let stroke = egui::Stroke::new(1.35_f32, title_col);
     ui.painter().line_segment([p0, p1], stroke);
     ui.painter().line_segment([p1, p2], stroke);
     resp.clicked()
@@ -6212,7 +6208,7 @@ pub(crate) fn settings_subpanel(
             egui::pos2(ui.cursor().left() - TW_CARD_PAD, sep_y),
             egui::pos2(ui.cursor().left() + avail_w + TW_CARD_PAD, sep_y),
         ],
-        egui::Stroke::new(1.0, border_col.gamma_multiply(alpha)),
+        egui::Stroke::new(1.0_f32, border_col.gamma_multiply(alpha)),
     );
     ui.add_space(10.0 * h_ease);
 
@@ -6563,7 +6559,7 @@ fn number_stepper<N:egui::emath::Numeric>(ui:&mut egui::Ui,value:&mut N,min:N,ma
         let btn_fg = if enabled { settings_color(ctx,Color32::WHITE,Color32::from_rgb(30,34,41)) } else { settings_color(ctx,Color32::from_gray(116),Color32::from_gray(152)) };
         let btn_bg = if enabled { settings_color(ctx,Color32::from_rgb(0x33,0x33,0x33),Color32::from_rgb(0xfb,0xfb,0xfb)) } else { settings_color(ctx,Color32::from_rgb(0x2a,0x2a,0x2c),Color32::from_rgb(0xeb,0xed,0xf1)) };
         let button=|text|egui::Button::new(egui::RichText::new(text).size(16.0).color(btn_fg))
-            .fill(btn_bg).stroke(egui::Stroke::new(1.0, settings_color(ctx,Color32::from_rgb(0x38,0x38,0x38),Color32::from_rgb(0xd4,0xd4,0xd4)))).corner_radius(4.0);
+            .fill(btn_bg).stroke(egui::Stroke::new(1.0_f32, settings_color(ctx,Color32::from_rgb(0x38,0x38,0x38),Color32::from_rgb(0xd4,0xd4,0xd4)))).corner_radius(4.0);
         let dec_en = enabled && *value > min;
         let mut decrease=ui.add_enabled(dec_en,button("−").min_size(egui::vec2(26.0,26.0)));
         if dec_en { decrease = decrease.on_hover_cursor(egui::CursorIcon::PointingHand); }
@@ -6593,7 +6589,7 @@ pub(crate) fn time_stepper(ui:&mut egui::Ui,value:&mut u32,id:&str)->bool{
         let btn_fg = if enabled { settings_color(ctx,Color32::WHITE,Color32::from_rgb(30,34,41)) } else { settings_color(ctx,Color32::from_gray(116),Color32::from_gray(152)) };
         let btn_bg = if enabled { settings_color(ctx,Color32::from_rgb(0x33,0x33,0x33),Color32::from_rgb(0xfb,0xfb,0xfb)) } else { settings_color(ctx,Color32::from_rgb(0x2a,0x2a,0x2c),Color32::from_rgb(0xeb,0xed,0xf1)) };
         let button=|text|egui::Button::new(egui::RichText::new(text).size(16.0).color(btn_fg))
-            .fill(btn_bg).stroke(egui::Stroke::new(1.0, settings_color(ctx,Color32::from_rgb(0x38,0x38,0x38),Color32::from_rgb(0xd4,0xd4,0xd4)))).corner_radius(4.0);
+            .fill(btn_bg).stroke(egui::Stroke::new(1.0_f32, settings_color(ctx,Color32::from_rgb(0x38,0x38,0x38),Color32::from_rgb(0xd4,0xd4,0xd4)))).corner_radius(4.0);
         let mut dec = ui.add(button("−").min_size(egui::vec2(26.0,26.0)));
         if enabled { dec = dec.on_hover_cursor(egui::CursorIcon::PointingHand); }
         if dec.on_hover_text("提前 15 分钟").clicked(){*value=(*value+1440-15)%1440;changed=true;}
@@ -7870,7 +7866,7 @@ impl App {
             style.visuals=if dark{egui::Visuals::dark()}else{egui::Visuals::light()};
             style.visuals.panel_fill = skin_theme.bg_main;
             style.visuals.window_fill = skin_theme.bg_card;
-            style.visuals.window_stroke = egui::Stroke::new(1.0, skin_theme.border);
+            style.visuals.window_stroke = egui::Stroke::new(1.0_f32, skin_theme.border);
             let style_accent = if cfg!(test) {
                 Color32::from_rgb(56, 189, 248)
             } else {
@@ -7881,10 +7877,10 @@ impl App {
             style.interaction.selectable_labels = false;
             style.visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
             style.visuals.hyperlink_color = style_accent;
-            style.visuals.selection.stroke = egui::Stroke::new(1.5, style_accent);
+            style.visuals.selection.stroke = egui::Stroke::new(1.5_f32, style_accent);
             style.visuals.selection.bg_fill = style_accent.gamma_multiply(0.35);
             style.visuals.text_cursor.blink = true;
-            style.visuals.text_cursor.stroke = egui::Stroke::new(1.8, pop_fg);
+            style.visuals.text_cursor.stroke = egui::Stroke::new(1.8_f32, pop_fg);
             let text_focused = ctx.wants_keyboard_input() || ctx.memory(|m| m.focused().is_some());
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("auralsle_settings_text_focused"), text_focused));
             if !cfg!(test) && text_focused {
@@ -7944,7 +7940,7 @@ impl App {
                 || ctx.style().spacing.scroll.handle_min_length != 44.0
                 || ctx.style().visuals.interact_cursor != Some(egui::CursorIcon::PointingHand)
                 || !ctx.style().visuals.text_cursor.blink
-                || ctx.style().visuals.text_cursor.stroke != egui::Stroke::new(1.8, pop_fg)
+                || ctx.style().visuals.text_cursor.stroke != egui::Stroke::new(1.8_f32, pop_fg)
                 || ctx.style().visuals.selection.stroke.color != style_accent
                 || ctx.style().visuals.widgets.inactive.corner_radius != egui::CornerRadius::same(6);
             if opening || style_drifted || style_key_prev != Some(style_key) {
@@ -8056,7 +8052,7 @@ impl App {
                     let c_min = if min_resp.hovered() { icon_hover } else { icon_idle };
                     ui.painter().line_segment(
                         [egui::pos2(min_r.center().x - 5.0, min_r.center().y), egui::pos2(min_r.center().x + 5.0, min_r.center().y)],
-                        egui::Stroke::new(1.1, c_min),
+                        egui::Stroke::new(1.1_f32, c_min),
                     );
                     if min_resp.clicked() {
                         #[cfg(windows)]
@@ -8094,12 +8090,12 @@ impl App {
                     if is_max_now {
                         let c = max_r.center();
                         let front = egui::Rect::from_center_size(egui::pos2(c.x - 1.0, c.y + 1.0), egui::vec2(8.0, 8.0));
-                        ui.painter().rect_stroke(front, 1.0, egui::Stroke::new(1.1, c_max), egui::StrokeKind::Inside);
-                        ui.painter().line_segment([egui::pos2(front.left() + 2.0, front.top() - 2.0), egui::pos2(front.right() + 2.0, front.top() - 2.0)], egui::Stroke::new(1.1, c_max));
-                        ui.painter().line_segment([egui::pos2(front.right() + 2.0, front.top() - 2.0), egui::pos2(front.right() + 2.0, front.bottom() - 2.0)], egui::Stroke::new(1.1, c_max));
+                        ui.painter().rect_stroke(front, 1.0, egui::Stroke::new(1.1_f32, c_max), egui::StrokeKind::Inside);
+                        ui.painter().line_segment([egui::pos2(front.left() + 2.0, front.top() - 2.0), egui::pos2(front.right() + 2.0, front.top() - 2.0)], egui::Stroke::new(1.1_f32, c_max));
+                        ui.painter().line_segment([egui::pos2(front.right() + 2.0, front.top() - 2.0), egui::pos2(front.right() + 2.0, front.bottom() - 2.0)], egui::Stroke::new(1.1_f32, c_max));
                     } else {
                         let box_r = egui::Rect::from_center_size(max_r.center(), egui::vec2(9.5, 9.5));
-                        ui.painter().rect_stroke(box_r, 1.0, egui::Stroke::new(1.1, c_max), egui::StrokeKind::Inside);
+                        ui.painter().rect_stroke(box_r, 1.0, egui::Stroke::new(1.1_f32, c_max), egui::StrokeKind::Inside);
                     }
                     if max_resp.clicked() {
                         #[cfg(windows)]
@@ -8147,8 +8143,8 @@ impl App {
                     }
                     let c_cls = if cls_resp.hovered() { Color32::WHITE } else { icon_idle };
                     let cc = cls_r.center();
-                    ui.painter().line_segment([egui::pos2(cc.x - 4.8, cc.y - 4.8), egui::pos2(cc.x + 4.8, cc.y + 4.8)], egui::Stroke::new(1.2, c_cls));
-                    ui.painter().line_segment([egui::pos2(cc.x + 4.8, cc.y - 4.8), egui::pos2(cc.x - 4.8, cc.y + 4.8)], egui::Stroke::new(1.2, c_cls));
+                    ui.painter().line_segment([egui::pos2(cc.x - 4.8, cc.y - 4.8), egui::pos2(cc.x + 4.8, cc.y + 4.8)], egui::Stroke::new(1.2_f32, c_cls));
+                    ui.painter().line_segment([egui::pos2(cc.x + 4.8, cc.y - 4.8), egui::pos2(cc.x - 4.8, cc.y + 4.8)], egui::Stroke::new(1.2_f32, c_cls));
                     if cls_resp.clicked() {
                         self.settings_open = false;
                         self.quota_close_connection();
@@ -8258,11 +8254,11 @@ impl App {
                         let ic_rect = egui::Rect::from_center_size(toggle_rect.center(), egui::vec2(15.5, 11.5));
                         let ic_col = title_col.gamma_multiply(if t_resp.hovered() { 0.98 } else { 0.80 });
                         let p = ui.painter();
-                        p.rect_stroke(ic_rect, 2.5, egui::Stroke::new(1.3, ic_col), egui::StrokeKind::Inside);
+                        p.rect_stroke(ic_rect, 2.5, egui::Stroke::new(1.3_f32, ic_col), egui::StrokeKind::Inside);
                         let bar_x = ic_rect.left() + 5.2;
                         p.line_segment(
                             [egui::pos2(bar_x, ic_rect.top() + 1.2), egui::pos2(bar_x, ic_rect.bottom() - 1.2)],
-                            egui::Stroke::new(1.2, ic_col),
+                            egui::Stroke::new(1.2_f32, ic_col),
                         );
                         if !side_collapsed {
                             let pane_rect = egui::Rect::from_min_max(
@@ -9498,7 +9494,7 @@ impl App {
                                         ui.set_clip_rect(tile_clip);
                                         let frame = egui::Frame::new()
                                             .fill(tile_fill)
-                                            .stroke(egui::Stroke::new(1.0, tile_stroke))
+                                            .stroke(egui::Stroke::new(1.0_f32, tile_stroke))
                                             .corner_radius(egui::CornerRadius::same(4))
                                             .inner_margin(egui::Margin::symmetric(10, 9));
                                         frame.show(ui, |ui| {
@@ -10002,7 +9998,7 @@ impl App {
                                         .color(settings_color(ctx, Color32::WHITE, Color32::from_rgb(30, 34, 41))),
                                 )
                                 .fill(settings_color(ctx, Color32::from_rgba_unmultiplied(255, 255, 255, 22), Color32::from_rgb(224, 226, 232)))
-                                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(18)))
+                                .stroke(egui::Stroke::new(1.0_f32, Color32::from_white_alpha(18)))
                                 .corner_radius(6.0);
                                 if ui.add_sized([76.0, 28.0], clear_btn).clicked() {
                                     self.notification_log.clear();
@@ -10020,7 +10016,7 @@ impl App {
                                 } else {
                                     settings_color(ctx, Color32::from_rgba_unmultiplied(255, 255, 255, 22), Color32::from_rgb(224, 226, 232))
                                 })
-                                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(18)))
+                                .stroke(egui::Stroke::new(1.0_f32, Color32::from_white_alpha(18)))
                                 .corner_radius(6.0);
                                 if ui
                                     .add_sized([if is_dnd { 96.0 } else { 62.0 }, 28.0], dnd_btn)
@@ -10593,7 +10589,7 @@ impl App {
                                                 ui.painter().rect_stroke(
                                                     pr,
                                                     6.5,
-                                                    egui::Stroke::new(0.8, Color32::from_rgba_unmultiplied(c_rgb.r(), c_rgb.g(), c_rgb.b(), 190)),
+                                                    egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(c_rgb.r(), c_rgb.g(), c_rgb.b(), 190)),
                                                     egui::StrokeKind::Inside,
                                                 );
                                             }
@@ -10639,7 +10635,7 @@ impl App {
                                                     ui.painter().rect_stroke(
                                                         dr.expand(1.1),
                                                         (h + 2.2) * 0.5,
-                                                        egui::Stroke::new(1.1, Color32::from_rgba_unmultiplied(c_rgb.r(), c_rgb.g(), c_rgb.b(), 120)),
+                                                        egui::Stroke::new(1.1_f32, Color32::from_rgba_unmultiplied(c_rgb.r(), c_rgb.g(), c_rgb.b(), 120)),
                                                         egui::StrokeKind::Outside,
                                                     );
                                                 }
@@ -10816,7 +10812,7 @@ impl App {
                                     {
                                         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                                         let y = if from < index { row.rect.bottom() } else { row.rect.top() };
-                                        ui.painter().line_segment([egui::pos2(row.rect.left(), y), egui::pos2(row.rect.right(), y)], egui::Stroke::new(2.0, Color32::from_rgb(70, 150, 255)));
+                                        ui.painter().line_segment([egui::pos2(row.rect.left(), y), egui::pos2(row.rect.right(), y)], egui::Stroke::new(2.0_f32, Color32::from_rgb(70, 150, 255)));
                                     }
                                     if let Some(from) = row.dnd_release_payload::<PageDrag>().and_then(|payload| drag_index(&payload)) {
                                         movement = Some((from, index));
@@ -11053,7 +11049,7 @@ impl App {
                                         let r = row_frame.response.rect;
                                         ui.painter().line_segment(
                                             [egui::pos2(r.left() + 4.0, r.top()), egui::pos2(r.right() - 4.0, r.top())],
-                                            egui::Stroke::new(1.0, settings_color(ctx, Color32::from_white_alpha(14), Color32::from_black_alpha(12))),
+                                            egui::Stroke::new(1.0_f32, settings_color(ctx, Color32::from_white_alpha(14), Color32::from_black_alpha(12))),
                                         );
                                     }
 
@@ -11551,7 +11547,7 @@ impl App {
                                                     let (sr, sresp) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
                                                     ui.painter().rect_filled(sr, 5.0, Color32::from_rgb(r, g, b));
                                                     if mcfg.custom_accent.eq_ignore_ascii_case(hex) {
-                                                        ui.painter().rect_stroke(sr, 5.0, egui::Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Inside);
+                                                        ui.painter().rect_stroke(sr, 5.0, egui::Stroke::new(2.0_f32, Color32::WHITE), egui::StrokeKind::Inside);
                                                     }
                                                     if sresp.on_hover_text(format!("{name} ({hex})")).clicked() {
                                                         mcfg.custom_accent = hex.to_owned();

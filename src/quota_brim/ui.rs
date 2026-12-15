@@ -2052,7 +2052,7 @@ fn draw_chevron_icon(ui: &mut egui::Ui, expand_t: f32, color: Color32) -> egui::
     let c = rect.center();
     let dx = 4.2;
     let dy = 2.4 * (1.0 - 2.0 * expand_t.clamp(0.0, 1.0));
-    let stroke = egui::Stroke::new(1.6, color);
+    let stroke = egui::Stroke::new(1.6_f32, color);
     ui.painter().line_segment([egui::pos2(c.x - dx, c.y - dy), egui::pos2(c.x, c.y + dy)], stroke);
     ui.painter().line_segment([egui::pos2(c.x, c.y + dy), egui::pos2(c.x + dx, c.y - dy)], stroke);
     resp
@@ -2150,8 +2150,7 @@ pub fn draw_settings(app: &mut App, ui: &mut egui::Ui) {
             Color32::from_rgb(46, 48, 54),
             Color32::from_rgb(238, 240, 245),
         );
-        let btn_stroke = egui::Stroke::new(
-            1.0,
+        let btn_stroke = egui::Stroke::new(1.0_f32,
             crate::settings_theme::color(
                 ui.ctx(),
                 Color32::from_white_alpha(22),

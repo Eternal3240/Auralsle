@@ -1011,7 +1011,7 @@ impl Package {
 
     #[cfg(windows)]
     fn wireless_table(&self) -> Result<crate::bt::compat::Package> {
-        let table = crate::bt::compat::Package::parse(self.source.as_bytes()).map_err(fail)?;
+        let table = crate::bt::compat::Package::parse(self.source.as_bytes()).map_err(|e| fail(&e))?;
         if table.version() != self.manifest.version {
             return Err(fail("无线设备兼容数据与插件清单版本不一致"));
         }

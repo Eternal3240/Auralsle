@@ -3636,7 +3636,7 @@ impl App {
                             let del_r = Rect::from_min_max(Pos2::new(text_right - 20.0, row_rect.top() + 4.0), Pos2::new(text_right, row_rect.top() + 22.0));
                             let sh = ui.interact(seen_r, ui.id().with(("bm-seen", disp.uid, &disp.account)), egui::Sense::click()).on_hover_text(if seen == Some(true) { "标为未读" } else { "标为已读" }).on_hover_cursor(egui::CursorIcon::PointingHand);
                             let dh = ui.interact(del_r, ui.id().with(("bm-del", disp.uid, &disp.account)), egui::Sense::click()).on_hover_text("删除").on_hover_cursor(egui::CursorIcon::PointingHand);
-                            ui.painter().circle_stroke(seen_r.center(), 4.5, egui::Stroke::new(1.1, secondary_ink));
+                            ui.painter().circle_stroke(seen_r.center(), 4.5, egui::Stroke::new(1.1_f32, secondary_ink));
                             let sg = ui.painter().layout_no_wrap(if seen == Some(true) { "✓" } else { "" }.into(), theme::font(8.0, W::Bold), secondary_ink);
                             ui.painter().galley(seen_r.center() - sg.size() * 0.5, sg, secondary_ink);
                             let dg = ui.painter().layout_no_wrap("✕".into(), theme::font(9.5, W::Semibold), if dh.hovered() { Color32::from_rgb(248, 113, 113) } else { secondary_ink });
@@ -4779,7 +4779,7 @@ impl App {
             sui.set_clip_rect(srect.expand2(egui::vec2(2.0, 2.0)).intersect(c.painter.clip_rect()));
             sui.set_opacity(c.painter.opacity());
             sui.visuals_mut().text_cursor.blink = true;
-            sui.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.6, theme::WHITE);
+            sui.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.6_f32, theme::WHITE);
             let resp = sui.add(
                 egui::TextEdit::singleline(&mut q)
                     .id(egui::Id::new("bd-clip-search-in"))
@@ -5124,6 +5124,12 @@ impl App {
         } else {
             self.say("已复制到剪贴板");
         }
+        if self.hold_open {
+            self.clip_paste_pin_outside = false;
+            self.forced_open_until = -10.0;
+            self.clip_timed_close_at = -10.0;
+            return;
+        }
         match cfg.clipboard_close_mode {
             0 => {
                 // 方案 1：鼠标离开就收起
@@ -5222,7 +5228,7 @@ impl App {
             search_ui.set_clip_rect(search_rect.expand2(egui::vec2(2.0, 2.0)).intersect(c.painter.clip_rect()));
             search_ui.set_opacity(c.painter.opacity());
             search_ui.visuals_mut().text_cursor.blink = true;
-            search_ui.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.6, theme::WHITE);
+            search_ui.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.6_f32, theme::WHITE);
             let te = egui::TextEdit::singleline(&mut q)
                 .id(egui::Id::new("fly-clip-search-input"))
                 .frame(false)
@@ -5542,7 +5548,7 @@ impl App {
             input_ui.set_clip_rect(input_rect.expand2(egui::vec2(2.0, 2.0)).intersect(c.painter.clip_rect()));
             input_ui.set_opacity(c.painter.opacity());
             input_ui.visuals_mut().text_cursor.blink = true;
-            input_ui.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.6, theme::WHITE);
+            input_ui.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.6_f32, theme::WHITE);
             let mut buf = std::mem::take(&mut self.buf);
             let te = egui::TextEdit::singleline(&mut buf)
                 .id(egui::Id::new("fly-todo-inline-input"))

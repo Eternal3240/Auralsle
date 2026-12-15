@@ -1,5 +1,8 @@
 //! 动态加载 Windows 系统自带的 `winsqlite3.dll`（只读查询 Cursor / OpenCode / MiMo / QwenWork / ZCode / Antigravity 等本地 SQLite 库）。
 
+
+#[cfg(windows)]
+mod imp {
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -371,3 +374,32 @@ fn copy_snapshot(path: &Path) -> Result<PathBuf, String> {
     }
     Ok(temp_dir)
 }
+
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use std::path::Path;
+
+    pub struct SqliteDb;
+
+    impl SqliteDb {
+        pub fn open_readonly_live(_path: &Path) -> Result<Self, String> {
+            Err("winsqlite3 仅在 Windows 可用".into())
+        }
+
+        pub fn open_readonly(_path: &Path) -> Result<Self, String> {
+            Err("winsqlite3 仅在 Windows 可用".into())
+        }
+
+        pub fn query_rows(&self, _sql: &str, _params: &[&str]) -> Result<Vec<Vec<Option<String>>>, String> {
+            Err("winsqlite3 仅在 Windows 可用".into())
+        }
+
+        pub fn query_blobs(&self, _sql: &str, _params: &[&str]) -> Result<Vec<Vec<Option<Vec<u8>>>>, String> {
+            Err("winsqlite3 仅在 Windows 可用".into())
+        }
+    }
+}
+
+pub use imp::SqliteDb;

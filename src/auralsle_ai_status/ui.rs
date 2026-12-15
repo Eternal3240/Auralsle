@@ -1379,7 +1379,7 @@ pub fn draw_course_preview(ui: &mut egui::Ui, cfg: &config::Config) {
     let (stage_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, h + 24.0), egui::Sense::hover());
     let painter = ui.painter_at(stage_rect);
     painter.rect_filled(stage_rect, 12.0, Color32::from_rgb(14, 16, 22));
-    painter.rect_stroke(stage_rect, 12.0, egui::Stroke::new(1.0, Color32::from_white_alpha(20)), egui::StrokeKind::Inside);
+    painter.rect_stroke(stage_rect, 12.0, egui::Stroke::new(1.0_f32, Color32::from_white_alpha(20)), egui::StrokeKind::Inside);
     let inner = egui::Rect::from_center_size(stage_rect.center(), egui::vec2(w, h));
     let card = Card::new(ui, inner.min, inner).ghost();
     let r_corner = cfg.course_corner_r.clamp(4.0, 22.0);
@@ -1793,7 +1793,7 @@ fn draw_spark_list(painter: &egui::Painter, list: &mut Vec<ClickSparkItem>, now:
             let dir = egui::vec2(angle.cos(), angle.sin());
             let p1 = s.pos + dir * radius;
             let p2 = s.pos + dir * (radius + line_len);
-            painter.line_segment([p1, p2], egui::Stroke::new(1.6, col));
+            painter.line_segment([p1, p2], egui::Stroke::new(1.6_f32, col));
         }
     }
 }
@@ -2774,7 +2774,7 @@ fn spark_line(ui: &mut egui::Ui, values: &[f32], max: f32, color: Color32) {
             egui::pos2(rect.left() + i as f32 * step, y)
         })
         .collect();
-    p.add(egui::Shape::line(pts, egui::Stroke::new(1.4, color)));
+    p.add(egui::Shape::line(pts, egui::Stroke::new(1.4_f32, color)));
 }
 
 /// 设置页「系统监控」：LiteMonitor 风格的卡片网格。
@@ -3008,7 +3008,7 @@ pub fn draw_face_settings(ui: &mut egui::Ui) {
                 };
                 p.rect_filled(rect, 7.0, bg);
                 if selected {
-                    p.rect_stroke(rect, 7.0, egui::Stroke::new(1.2, theme::BLUE), egui::StrokeKind::Inside);
+                    p.rect_stroke(rect, 7.0, egui::Stroke::new(1.2_f32, theme::BLUE), egui::StrokeKind::Inside);
                 }
                 let card = Card::new(ui, egui::pos2(rect.center().x, rect.min.y + 20.0), rect);
                 islo_face::draw_mini(&card, 0.0, 0.0, 0.72, *face, t + i as f32 * 0.7);

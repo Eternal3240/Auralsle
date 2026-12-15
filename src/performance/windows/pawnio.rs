@@ -84,7 +84,7 @@ impl PawnIoInitError {
                 "Missing PawnIO module (.bin) in pawnio folder"
             ),
             Self::AccessDenied => crate::tr!(
-                "打开 PawnIO 驱动权限不足，请以管理员身份运行 AuraIsle",
+                "打开 PawnIO 驱动需要管理员权限（可一键配置免管理员后台采集）",
                 "Administrator privileges required for PawnIO"
             ),
             Self::UnsupportedCpu => crate::tr!("当前处理器暂不支持 PawnIO 直读", "CPU not supported by PawnIO reader"),
@@ -100,6 +100,8 @@ pub(crate) struct PawnIoStatus {
     pub(crate) driver_installed: bool,
     pub(crate) library_found: bool,
     pub(crate) module_found: bool,
+    pub(crate) helper_active: bool,
+    pub(crate) helper_task_installed: bool,
     pub(crate) last_error: Option<PawnIoInitError>,
     pub(crate) modules_dir: PathBuf,
 }
@@ -164,12 +166,20 @@ pub(crate) fn probe_status() -> PawnIoStatus {
     };
     let module_found = (!module_names.is_empty() && find_file_in_dirs(&dirs, module_names).is_some())
         || embedded_module_bytes(cpu_vendor).is_some();
-    let last_error = LAST_PAWNIO_ERROR.lock().ok().and_then(|g| *g);
+    let helper_active = read_shared_sample().is_some();
+    let helper_task_installed = helper_active || is_helper_task_installed();
+    let last_error = if helper_active {
+        None
+    } else {
+        LAST_PAWNIO_ERROR.lock().ok().and_then(|g| *g)
+    };
     PawnIoStatus {
         cpu_vendor,
         driver_installed,
         library_found,
         module_found,
+        helper_active,
+        helper_task_installed,
         last_error,
         modules_dir: crate::model::config_dir().join("pawnio"),
     }
@@ -440,7 +450,7 @@ impl PawnIoSession {
 
     fn exec_u64(&self, fn_name: &std::ffi::CStr, arg: u64) -> Option<u64> {
         let input = [arg];
-        let mut output = [0u64; 2];
+        let mut output = [0u64; 1];
         let mut returned = 0usize;
         let hr = unsafe {
             (self.execute)(
@@ -556,6 +566,16 @@ impl PawnIoReader {
             return PawnIoReading::default();
         }
         if self.session.is_none() {
+            if let Some(shared) = read_shared_sample() {
+                record_last_error(None);
+                return shared;
+            }
+        }
+        self.poll_direct(now, need_temp, need_power, need_detail)
+    }
+
+    fn poll_direct(&mut self, now: Instant, need_temp: bool, need_power: bool, need_detail: bool) -> PawnIoReading {
+        if self.session.is_none() {
             let forced = FORCE_RETRY_PAWNIO.swap(false, std::sync::atomic::Ordering::SeqCst);
             let can_retry = forced
                 || self
@@ -645,6 +665,11 @@ impl PawnIoReader {
 }
 
 pub(crate) fn probe_connection() -> Result<(), &'static str> {
+    if read_shared_sample().is_some() {
+        record_last_error(None);
+        request_reconnect();
+        return Ok(());
+    }
     let vendor = detect_cpu_vendor();
     match PawnIoSession::open(vendor) {
         Ok(_) => {
@@ -719,6 +744,318 @@ fn amd_pstate_mhz_vcore(pstate_msr: u64) -> (Option<f32>, Option<f32>) {
         None
     };
     (mhz, vcore)
+}
+
+
+// ── 免管理员后台采集助手（Task Scheduler + 共享内存） ────────────────────────────
+
+const HELPER_TASK_NAME: &str = "AuraIsleSensorHelper";
+const SHARED_MAPPING_VERSION: u32 = 1;
+
+#[repr(C)]
+struct SharedPawnIoSample {
+    sequence: u32,
+    version: u32,
+    tick: u64,
+    cpu_temp: f32,
+    cpu_package_temp: u32,
+    cpu_watts: f32,
+    cpu_core_watts: f32,
+    dram_watts: f32,
+    igpu_watts: f32,
+    cpu_voltage: f32,
+    cpu_mhz: f32,
+}
+
+fn read_shared_sample() -> Option<PawnIoReading> {
+    use std::sync::atomic::{fence, AtomicU32, Ordering};
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Memory::{
+        MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, FILE_MAP_READ,
+    };
+    use windows::Win32::System::SystemInformation::GetTickCount64;
+
+    let names = [
+        w!("Global\\AuraIsle.PawnIoShared"),
+        w!("Local\\AuraIsle.PawnIoShared"),
+    ];
+    for name in names {
+        unsafe {
+            let Ok(mapping) = OpenFileMappingW(FILE_MAP_READ.0, false, name) else {
+                continue;
+            };
+            let view = MapViewOfFile(
+                mapping,
+                FILE_MAP_READ,
+                0,
+                0,
+                std::mem::size_of::<SharedPawnIoSample>(),
+            );
+            let _ = CloseHandle(mapping);
+            let ptr = view.Value.cast::<SharedPawnIoSample>();
+            if ptr.is_null() {
+                continue;
+            }
+            let seq = &*ptr.cast::<AtomicU32>();
+            let before = seq.load(Ordering::Acquire);
+            let s = ptr.read_volatile();
+            fence(Ordering::AcqRel);
+            let after = seq.load(Ordering::Acquire);
+            let _ = UnmapViewOfFile(view);
+
+            if before != after || before != s.sequence || (before & 1) != 0 {
+                continue;
+            }
+            if s.version != SHARED_MAPPING_VERSION || s.tick == 0 {
+                continue;
+            }
+            let now = GetTickCount64();
+            if now.saturating_sub(s.tick) > 6_000 {
+                continue;
+            }
+            let opt_temp = (s.cpu_temp > 0.0 && s.cpu_temp <= 150.0).then_some(s.cpu_temp);
+            let opt_pos = |v: f32, max: f32| (v > 0.0 && v <= max).then_some(v);
+            return Some(PawnIoReading {
+                cpu_temp: opt_temp,
+                cpu_package_temp: s.cpu_package_temp != 0,
+                cpu_watts: opt_pos(s.cpu_watts, 1000.0),
+                cpu_core_watts: opt_pos(s.cpu_core_watts, 1000.0),
+                dram_watts: opt_pos(s.dram_watts, 500.0),
+                igpu_watts: opt_pos(s.igpu_watts, 500.0),
+                cpu_voltage: (0.3..=2.0).contains(&s.cpu_voltage).then_some(s.cpu_voltage),
+                cpu_mhz: (400.0..=8000.0).contains(&s.cpu_mhz).then_some(s.cpu_mhz),
+                active: true,
+            });
+        }
+    }
+    None
+}
+
+fn build_sddl_security(sddl: PCWSTR) -> Option<(windows::Win32::Security::SECURITY_ATTRIBUTES, usize)> {
+    use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            string_security_descriptor: PCWSTR,
+            string_sd_revision: u32,
+            security_descriptor: *mut PSECURITY_DESCRIPTOR,
+            security_descriptor_size: *mut u32,
+        ) -> i32;
+    }
+
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    let ok = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, &mut sd, std::ptr::null_mut())
+    };
+    if ok == 0 || sd.0.is_null() {
+        return None;
+    }
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd.0,
+        bInheritHandle: false.into(),
+    };
+    Some((sa, sd.0 as usize))
+}
+
+fn build_shared_read_security() -> Option<(windows::Win32::Security::SECURITY_ATTRIBUTES, usize)> {
+    // Everyone (WD) 只读，Administrators (BA) 与 SYSTEM (SY) 完全控制，确保普通权限 AuraIsle 无需提权即可读取。
+    build_sddl_security(w!("D:(A;;GR;;;WD)(A;;GA;;;BA)(A;;GA;;;SY)"))
+}
+
+fn build_stop_event_security() -> Option<(windows::Win32::Security::SECURITY_ATTRIBUTES, usize)> {
+    // 已登录用户 (AU) 可触发停止事件，确保非管理员安装/卸载程序能免 UAC 优雅停止后台采集助手。
+    build_sddl_security(w!("D:(A;;GA;;;AU)(A;;GA;;;BA)(A;;GA;;;SY)"))
+}
+
+pub(crate) fn is_helper_task_installed() -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new("schtasks.exe")
+        .args(["/Query", "/TN", HELPER_TASK_NAME])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// 一次性弹出 UAC，注册开机自动启动的最高权限计划任务并立即拉起后台采集助手。
+/// 配置完成后，日常直接普通权限启动 AuraIsle 即可自动读取 PawnIO 传感器，无需每次以管理员身份运行。
+pub(crate) fn install_helper_task() -> Result<(), &'static str> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+    use base64::Engine as _;
+
+    let exe = std::env::current_exe().map_err(|_| "无法获取当前程序路径")?;
+    let exe_ps = exe.to_string_lossy().replace('\'', "''");
+    let ps_script = format!(
+        "$tr = '\"{exe_ps}\" --pawnio-helper'; & schtasks.exe /Create /TN '{HELPER_TASK_NAME}' /SC ONLOGON /RL HIGHEST /F /TR $tr; if ($LASTEXITCODE -eq 0) {{ & schtasks.exe /Run /TN '{HELPER_TASK_NAME}' }}"
+    );
+    let utf16_bytes: Vec<u8> = ps_script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&utf16_bytes);
+    let cmd_args = format!("-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}");
+    let args_w: Vec<u16> = cmd_args.encode_utf16().chain([0]).collect();
+    let res = unsafe {
+        ShellExecuteW(
+            None,
+            w!("runas"),
+            w!("powershell.exe"),
+            PCWSTR(args_w.as_ptr()),
+            PCWSTR::null(),
+            SW_HIDE,
+        )
+    };
+    if res.0 as isize > 32 {
+        request_reconnect();
+        Ok(())
+    } else {
+        Err("已取消管理员权限授权，未配置后台采集服务")
+    }
+}
+
+/// `AuraIsle.exe --pawnio-helper` 无窗口后台采集循环：
+/// 以高权限在后台静默运行，每秒通过 PawnIO 采集一次传感器并写入只读共享内存，
+/// 供普通权限的 AuraIsle 主进程免 UAC 直接读取。
+pub(crate) fn run_helper_loop() -> std::process::ExitCode {
+    use std::sync::atomic::{fence, AtomicU32, Ordering};
+    use windows::Win32::Foundation::{
+        CloseHandle, GetLastError, LocalFree, ERROR_ALREADY_EXISTS, HLOCAL, INVALID_HANDLE_VALUE,
+        WAIT_OBJECT_0,
+    };
+    use windows::Win32::System::Memory::{
+        CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, FILE_MAP_WRITE, PAGE_READWRITE,
+    };
+    use windows::Win32::System::SystemInformation::GetTickCount64;
+    use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, WaitForSingleObject};
+
+    unsafe {
+        // 单实例互斥量，避免重复启动多个采集助手
+        let mutex = CreateMutexW(None, false, w!("Global\\AuraIsle.PawnIoHelper"))
+            .or_else(|_| CreateMutexW(None, false, w!("Local\\AuraIsle.PawnIoHelper")));
+        let Ok(_mutex_guard) = mutex else {
+            return std::process::ExitCode::FAILURE;
+        };
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(_mutex_guard);
+            return std::process::ExitCode::SUCCESS;
+        }
+
+        let sec = build_shared_read_security();
+        let sa_ptr = sec.as_ref().map(|(sa, _)| sa as *const _);
+        let size = std::mem::size_of::<SharedPawnIoSample>() as u32;
+        let mapping = CreateFileMappingW(
+            INVALID_HANDLE_VALUE,
+            sa_ptr,
+            PAGE_READWRITE,
+            0,
+            size,
+            w!("Global\\AuraIsle.PawnIoShared"),
+        )
+        .or_else(|_| {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                sa_ptr,
+                PAGE_READWRITE,
+                0,
+                size,
+                w!("Local\\AuraIsle.PawnIoShared"),
+            )
+        });
+        if let Some((_, sd_raw)) = sec {
+            if sd_raw != 0 {
+                let _ = LocalFree(HLOCAL(sd_raw as *mut std::ffi::c_void));
+            }
+        }
+        let Ok(mapping) = mapping else {
+            let _ = CloseHandle(_mutex_guard);
+            return std::process::ExitCode::FAILURE;
+        };
+        let view = MapViewOfFile(
+            mapping,
+            FILE_MAP_WRITE,
+            0,
+            0,
+            std::mem::size_of::<SharedPawnIoSample>(),
+        );
+        let ptr = view.Value.cast::<SharedPawnIoSample>();
+        if ptr.is_null() {
+            let _ = CloseHandle(mapping);
+            let _ = CloseHandle(_mutex_guard);
+            return std::process::ExitCode::FAILURE;
+        }
+
+        // 优雅停止事件：安装程序覆盖 AuraIsle.exe 前触发此事件，助手立即退出释放文件句柄。
+        let stop_sec = build_stop_event_security();
+        let stop_sa_ptr = stop_sec.as_ref().map(|(sa, _)| sa as *const _);
+        let stop_event = CreateEventW(
+            stop_sa_ptr,
+            true,
+            false,
+            w!("Global\\AuraIsle.PawnIoStop"),
+        )
+        .or_else(|_| {
+            CreateEventW(
+                stop_sa_ptr,
+                true,
+                false,
+                w!("Local\\AuraIsle.PawnIoStop"),
+            )
+        })
+        .ok();
+        if let Some((_, sd_raw)) = stop_sec {
+            if sd_raw != 0 {
+                let _ = LocalFree(HLOCAL(sd_raw as *mut std::ffi::c_void));
+            }
+        }
+
+        let mut reader = PawnIoReader::default();
+        let mut seq_val = 0u32;
+        loop {
+            let reading = reader.poll_direct(Instant::now(), true, true, true);
+            if reading.active {
+                let seq = &*ptr.cast::<AtomicU32>();
+                seq_val = seq_val.wrapping_add(1) | 1; // 奇数：写入中
+                seq.store(seq_val, Ordering::Release);
+                fence(Ordering::AcqRel);
+
+                let sample = SharedPawnIoSample {
+                    sequence: seq_val,
+                    version: SHARED_MAPPING_VERSION,
+                    tick: GetTickCount64(),
+                    cpu_temp: reading.cpu_temp.unwrap_or(0.0),
+                    cpu_package_temp: u32::from(reading.cpu_package_temp),
+                    cpu_watts: reading.cpu_watts.unwrap_or(0.0),
+                    cpu_core_watts: reading.cpu_core_watts.unwrap_or(0.0),
+                    dram_watts: reading.dram_watts.unwrap_or(0.0),
+                    igpu_watts: reading.igpu_watts.unwrap_or(0.0),
+                    cpu_voltage: reading.cpu_voltage.unwrap_or(0.0),
+                    cpu_mhz: reading.cpu_mhz.unwrap_or(0.0),
+                };
+                ptr.write_volatile(sample);
+                fence(Ordering::Release);
+                seq_val = seq_val.wrapping_add(1); // 偶数：发布完成
+                seq.store(seq_val, Ordering::Release);
+            }
+            if let Some(ev) = stop_event {
+                if WaitForSingleObject(ev, 1000) == WAIT_OBJECT_0 {
+                    break;
+                }
+            } else {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+
+        if let Some(ev) = stop_event {
+            let _ = CloseHandle(ev);
+        }
+        let _ = UnmapViewOfFile(view);
+        let _ = CloseHandle(mapping);
+        let _ = CloseHandle(_mutex_guard);
+        std::process::ExitCode::SUCCESS
+    }
 }
 
 #[cfg(test)]

@@ -56,12 +56,12 @@ pub(super) fn search_field(
             response.rect,
             8.0,
             fill,
-            egui::Stroke::new(1.0, border),
+            egui::Stroke::new(1.0_f32, border),
             egui::StrokeKind::Inside,
         ),
     );
     let lens = egui::pos2(response.rect.left() + 15.0, response.rect.center().y - 1.0);
-    let icon_stroke = egui::Stroke::new(1.4, muted);
+    let icon_stroke = egui::Stroke::new(1.4_f32, muted);
     painter.circle_stroke(lens, 4.5, icon_stroke);
     painter.line_segment(
         [lens + egui::vec2(3.3, 3.3), lens + egui::vec2(7.0, 7.0)],

@@ -22,8 +22,8 @@ pub fn read_secret(provider_id: &str) -> Result<Option<String>, String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = provider_id;
-        Ok(None)
+        let map = load_linux_secrets();
+        Ok(map.get(provider_id).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
     }
 }
 
@@ -42,7 +42,9 @@ pub fn save_secret(provider_id: &str, secret: &str) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = (provider_id, trimmed);
+        let mut map = load_linux_secrets();
+        map.insert(provider_id.to_owned(), trimmed.to_owned());
+        save_linux_secrets(&map)?;
     }
     Ok(())
 }
@@ -59,9 +61,41 @@ pub fn delete_secret(provider_id: &str) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = provider_id;
+        let mut map = load_linux_secrets();
+        if map.remove(provider_id).is_some() {
+            save_linux_secrets(&map)?;
+        }
         Ok(())
     }
+}
+
+#[cfg(not(windows))]
+fn linux_secrets_path() -> std::path::PathBuf {
+    crate::model::config_dir().join("translation_secrets.json")
+}
+
+#[cfg(not(windows))]
+fn load_linux_secrets() -> std::collections::BTreeMap<String, String> {
+    std::fs::read_to_string(linux_secrets_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+#[cfg(not(windows))]
+fn save_linux_secrets(map: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+    let path = linux_secrets_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("无法创建配置目录：{e}"))?;
+    }
+    let json = serde_json::to_string_pretty(map).map_err(|e| format!("序列化密钥失败：{e}"))?;
+    std::fs::write(&path, json).map_err(|e| format!("写入密钥文件失败：{e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 pub fn has_secret(provider_id: &str) -> bool {

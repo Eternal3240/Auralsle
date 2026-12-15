@@ -77,6 +77,8 @@ try {
                 if ($originalCL) { $clParts += $originalCL }
                 $clParts += $trimFlags
                 $env:CL = $clParts -join ' '
+                cargo +stable-x86_64-pc-windows-msvc check --locked --offline --all-targets --features sdk-js,sdk-material --target x86_64-pc-windows-msvc
+                if ($LASTEXITCODE -ne 0) { throw 'cargo check failed, aborting package' }
                 cargo +stable-x86_64-pc-windows-msvc build --locked --offline --release --features sdk-js,sdk-material --bin AuraIsle --bin aura --target x86_64-pc-windows-msvc
                 if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
             } finally {

@@ -3,7 +3,7 @@
 //! - **启动 (Boot)**：16px 圆点淡入 → 轻蹲弹跳两次（带挤压拉伸与腾空弧线）→ 落地回弹后平滑舒展为收起态岛体。
 //! - **退出 (PowerOff)**：岛体收缩回 16px 圆点 → 轻蹲弹跳两次 → 第二次落地时水面发丝线展开，圆点平滑融入水面后收拢消失。
 
-use eframe::egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, Color32, Painter, Pos2, Rect, Stroke, Vec2};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const DOT_SIZE: f32 = 16.0;
@@ -242,7 +242,7 @@ pub fn paint_dot(
     let corner = w.min(h) * 0.5;
     painter.rect_filled(rect, corner, f);
     if r.a() > 2 {
-        painter.rect_stroke(rect, corner, Stroke::new(0.8, r), eframe::egui::StrokeKind::Inside);
+        painter.rect_stroke(rect, corner, Stroke::new(0.8_f32, r), egui::StrokeKind::Inside);
     }
 }
 

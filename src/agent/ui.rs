@@ -1143,7 +1143,7 @@ fn draw_approval_detail_ui(ui: &mut egui::Ui, ask: &PendingAsk) {
         ui.add_space(6.0);
         egui::Frame::NONE
             .fill(Color32::from_white_alpha(14))
-            .stroke(Stroke::new(1.0, Color32::from_white_alpha(26)))
+            .stroke(Stroke::new(1.0_f32, Color32::from_white_alpha(26)))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
@@ -1220,7 +1220,7 @@ fn draw_question_form_ui(ui: &mut egui::Ui, ask: &PendingAsk) {
                             ui.painter().rect_stroke(
                                 Rect::from_center_size(mc, Vec2::splat(11.0)),
                                 3.0,
-                                Stroke::new(1.3, col),
+                                Stroke::new(1.3_f32, col),
                                 StrokeKind::Inside,
                             );
                             if picked {
@@ -1231,7 +1231,7 @@ fn draw_question_form_ui(ui: &mut egui::Ui, ask: &PendingAsk) {
                                 );
                             }
                         } else {
-                            ui.painter().circle_stroke(mc, 5.5, Stroke::new(1.3, col));
+                            ui.painter().circle_stroke(mc, 5.5, Stroke::new(1.3_f32, col));
                             if picked {
                                 ui.painter().circle_filled(mc, 3.2, col);
                             }
@@ -1897,7 +1897,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                         );
                         let b_resp = ui.interact(badge_rect, ui.id().with("agent-hdr-q-help"), egui::Sense::hover());
                         let col = if b_resp.hovered() { settings_text_primary(ui) } else { theme::GRAY };
-                        ui.painter().circle_stroke(badge_rect.center(), 5.8, egui::Stroke::new(1.0, col));
+                        ui.painter().circle_stroke(badge_rect.center(), 5.8, egui::Stroke::new(1.0_f32, col));
                         ui.painter().text(
                             badge_rect.center(),
                             egui::Align2::CENTER_CENTER,
@@ -2170,7 +2170,7 @@ fn draw_agent_help_badge_i(ui: &mut egui::Ui, tip: &str) {
     } else {
         Color32::from_gray(135)
     };
-    ui.painter().circle_stroke(c, 5.8, egui::Stroke::new(1.1, col));
+    ui.painter().circle_stroke(c, 5.8, egui::Stroke::new(1.1_f32, col));
     ui.painter().text(
         c + Vec2::new(0.0, 0.2),
         egui::Align2::CENTER_CENTER,
@@ -2368,7 +2368,7 @@ fn draw_answer_cell(
         if filled {
             ui.painter().circle_filled(dc, 3.5, dot_col);
         } else {
-            ui.painter().circle_stroke(dc, 3.2, egui::Stroke::new(1.4, dot_col));
+            ui.painter().circle_stroke(dc, 3.2, egui::Stroke::new(1.4_f32, dot_col));
         }
         x += dot_w;
     }
@@ -2383,7 +2383,7 @@ fn draw_answer_cell(
             Pos2::new(cx, cy + 1.8),
             Pos2::new(cx + 3.2, cy - 1.5),
         ];
-        ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.3, text_col)));
+        ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.3_f32, text_col)));
     }
 
     if let Some(tip) = note {
@@ -2413,7 +2413,7 @@ fn draw_answer_cell(
                 .show(&ctx, |ui| {
                     egui::Frame::NONE
                         .fill(bg)
-                        .stroke(egui::Stroke::new(1.0, border))
+                        .stroke(egui::Stroke::new(1.0_f32, border))
                         .corner_radius(egui::CornerRadius::same(8))
                         .inner_margin(egui::Margin::same(5))
                         .show(ui, |ui| {
@@ -2553,7 +2553,7 @@ fn draw_harness_card_if_open(
 
     egui::Frame::NONE
         .fill(Color32::from_white_alpha(12))
-        .stroke(Stroke::new(1.0, Color32::from_white_alpha(26)))
+        .stroke(Stroke::new(1.0_f32, Color32::from_white_alpha(26)))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
@@ -2925,10 +2925,10 @@ fn draw_styles_section(
                                                 let (rect, resp) = ui.allocate_exact_size(Vec2::splat(24.0), egui::Sense::click());
                                                 ui.painter().circle_filled(rect.center(), 7.8, col);
                                                 if sw.is_empty() {
-                                                    ui.painter().circle_stroke(rect.center(), 7.8, Stroke::new(1.0, Color32::from_gray(140)));
+                                                    ui.painter().circle_stroke(rect.center(), 7.8, Stroke::new(1.0_f32, Color32::from_gray(140)));
                                                 }
                                                 if sel {
-                                                    ui.painter().circle_stroke(rect.center(), 10.2, Stroke::new(1.8, Color32::WHITE));
+                                                    ui.painter().circle_stroke(rect.center(), 10.2, Stroke::new(1.8_f32, Color32::WHITE));
                                                 }
                                                 if resp.on_hover_text(label).clicked() {
                                                     look.look.color = sw.to_string();
@@ -3165,7 +3165,7 @@ fn draw_play_sample_button(ui: &mut egui::Ui, id_salt: impl std::hash::Hash) -> 
     };
     let _ = ui.make_persistent_id(id_salt);
     ui.painter().rect_filled(rect, 7.0, fill);
-    ui.painter().rect_stroke(rect, 7.0, Stroke::new(1.0, stroke), StrokeKind::Inside);
+    ui.painter().rect_stroke(rect, 7.0, Stroke::new(1.0_f32, stroke), StrokeKind::Inside);
     // 三角重心略偏右，视觉居中有 +0.8px 光学补偿，上下完全对称
     let c = rect.center();
     let tri = vec![

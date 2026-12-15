@@ -3935,14 +3935,18 @@ impl App {
     pub fn sync_fullscreen_avoid(&mut self, fs_on_island: bool, cfg_fs_avoid: bool) {
         let want_fs = fs_on_island && cfg_fs_avoid;
         if want_fs && !self.fullscreen_avoid_active {
-            self.open = false;
-            self.hover_open_area = None;
-            self.minimal_stage1 = false;
-            self.hover_lock = true;
-            self.hover_since = None;
-            self.leave_since = None;
-            self.forced_open_until = 0.0;
-            self.fullscreen_avoid_dismissed = false;
+            if self.hold_open {
+                self.fullscreen_avoid_dismissed = true;
+            } else {
+                self.open = false;
+                self.hover_open_area = None;
+                self.minimal_stage1 = false;
+                self.hover_lock = true;
+                self.hover_since = None;
+                self.leave_since = None;
+                self.forced_open_until = 0.0;
+                self.fullscreen_avoid_dismissed = false;
+            }
         } else if !want_fs {
             self.fullscreen_avoid_dismissed = false;
         }
@@ -4621,7 +4625,7 @@ impl App {
                     let rect = Rect::from_min_size(Pos2::new(cx - cw * 0.5, cy_top), Vec2::new(cw, ch));
                     let r = (cw.min(ch) * 0.5).max(8.0);
                     painter.rect_filled(rect, r, fill);
-                    painter.rect_stroke(rect, r, egui::Stroke::new(0.8, rim), egui::StrokeKind::Inside);
+                    painter.rect_stroke(rect, r, egui::Stroke::new(0.8_f32, rim), egui::StrokeKind::Inside);
                 } else if next_ms < crate::dot_motion::POWEROFF_TOUCHDOWN_MS {
                     let pose = crate::dot_motion::power_off_pose(next_ms - crate::dot_motion::POWEROFF_SHRINK_MS);
                     crate::dot_motion::paint_dot(&painter, cx, floor_y, pose, fill, rim);
@@ -4677,7 +4681,7 @@ impl App {
                             let rect = Rect::from_min_size(Pos2::new(cx - cw * 0.5, cy_top), Vec2::new(cw, ch));
                             let r = (cw.min(ch) * 0.5).min(lerp(crate::dot_motion::DOT_SIZE * 0.5, if pill { ch * 0.5 } else { 12.5 }, k.clamp(0.0, 1.0)));
                             painter.rect_filled(rect, r, fill);
-                            painter.rect_stroke(rect, r, egui::Stroke::new(0.8, rim), egui::StrokeKind::Inside);
+                            painter.rect_stroke(rect, r, egui::Stroke::new(0.8_f32, rim), egui::StrokeKind::Inside);
                         }
                         self.w.snap(bw);
                         self.h.snap(bh);
@@ -4913,15 +4917,19 @@ impl App {
         let mut layout=Layout::new(show_bar_battery,show_quota_n,show_music_pill,show_focus_pill,bell,self.pet_enabled(),self.weather_pill().is_some());
         let performance_bar = self.performance_on_bar();
         let performance_requested = self.performance_bar_enabled() && self.settings.performance_bar == crate::performance::BarStyle::Custom;
-        let performance_visible = !env.fullscreen_hidden
-            && !env.screen_locked
-            && (if self.open {
-                self.page == PERFORMANCE_PAGE
-            } else {
-                (performance_bar || performance_requested) && self.notice.is_none() && !self.island_lyrics_active()
-            });
+        let performance_settings_open = !cfg!(test) && self.settings_open && self.settings_tab == 13;
+        let performance_visible = performance_settings_open
+            || (!env.fullscreen_hidden
+                && !env.screen_locked
+                && (if self.open {
+                    self.page == PERFORMANCE_PAGE
+                } else {
+                    (performance_bar || performance_requested) && self.notice.is_none() && !self.island_lyrics_active()
+                }));
         let performance_detail = performance_visible && self.open && self.page == PERFORMANCE_PAGE;
-        let resident_power = if performance_requested && performance_visible && !self.open {
+        let resident_power = if performance_settings_open {
+            crate::performance::Metric::POWER_MASK
+        } else if performance_requested && performance_visible && !self.open {
             self.settings.performance_visible_metrics() & crate::performance::Metric::POWER_MASK
         } else {
             0
@@ -5658,7 +5666,10 @@ impl App {
                 let outside_clicked = !inside_all
                     && (os_just_pressed || ctx.input(|i| i.pointer.any_pressed()));
                 let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-                if outside_clicked || esc_pressed {
+                if self.hold_open {
+                    self.clip_paste_pin_outside = false;
+                    self.clip_outside_btn_was_down = false;
+                } else if outside_clicked || esc_pressed {
                     self.clip_paste_pin_outside = false;
                     self.clip_outside_btn_was_down = false;
                     self.forced_open_until = -10.0;
@@ -5677,7 +5688,9 @@ impl App {
                 }
             }
             if self.clip_timed_close_at > 0.0 {
-                if self.t < self.clip_timed_close_at {
+                if self.hold_open {
+                    self.clip_timed_close_at = -10.0;
+                } else if self.t < self.clip_timed_close_at {
                     ctx.request_repaint_after(std::time::Duration::from_millis(70));
                 } else {
                     self.clip_timed_close_at = -10.0;
@@ -6134,7 +6147,7 @@ impl App {
             };
             let strength=self.seam_guide.max(arrival);
             let length=lerp(6.0,20.0,strength)*(1.0-0.45*arrival);
-            painter.line_segment([center-along*length,center+along*length],egui::Stroke::new(2.5,Color32::from_white_alpha((210.0*strength) as u8)));
+            painter.line_segment([center-along*length,center+along*length],egui::Stroke::new(2.5_f32,Color32::from_white_alpha((210.0*strength) as u8)));
         }
         let center_guide=self.paint_center_rim(&painter, body, panel, flare, flare_h, radius, env.screen);
         if !cfg!(test) {
@@ -6506,11 +6519,16 @@ impl App {
                 } else {
                     1.0
                 };
+                let pet_x = if banner {
+                    (cx - origin.x) - w * 0.5 + 24.0
+                } else {
+                    cx - origin.x + self.resident.position(bar::PET)
+                };
                 let pet_card = base
                     .shifted(0.0, (h - BAR_H).max(0.0) * 0.5)
                     .scaled(cx - origin.x, BAR_H * 0.5, fit * main_hover_s)
                     .faded(pet_alpha);
-                self.pet.draw(&pet_card, cx - origin.x + self.resident.position(bar::PET), self.t, self.skin_palette());
+                self.pet.draw(&pet_card, pet_x, self.t, self.skin_palette());
             }
             if crate::auralsle_ai_status::config::get().islo_face && (!cfg!(test) || (self.pet.state!=PetState::Music && self.pet.expressions.current().is_none())) {
                 keep_colors.push((pet_from,crate::skin_paint::shape_count(&ctx,layer)));
@@ -6766,7 +6784,7 @@ impl App {
                 painter.circle_stroke(
                     center,
                     ring_radius,
-                    egui::Stroke::new(2.8, paint::alpha(Color32::WHITE, 0.18 * oa)),
+                    egui::Stroke::new(2.8_f32, paint::alpha(Color32::WHITE, 0.18 * oa)),
                 );
                 let frac = self.oppo_progress_vis.clamp(0.02, 1.0);
                 let segs = ((frac * 56.0).ceil() as usize).max(6);
@@ -6780,7 +6798,7 @@ impl App {
                     .collect();
                 painter.add(egui::Shape::line(
                     pts,
-                    egui::Stroke::new(3.0, paint::alpha(ring_col, 0.96 * oa)),
+                    egui::Stroke::new(3.0_f32, paint::alpha(ring_col, 0.96 * oa)),
                 ));
             }
 
@@ -9223,7 +9241,7 @@ impl App {
         if self.settings.island_shape == model::IslandShape::Pill {
             let pts = Self::rounded_rect_contour(rect.shrink(0.4), (r0 - 0.4).max(0.5));
             self.paint_liquid_glass_contour_strip(painter, &pts, None, 1.0);
-            painter.rect_stroke(rect, r0, egui::Stroke::new(0.85, Color32::from_white_alpha(72)), egui::StrokeKind::Inside);
+            painter.rect_stroke(rect, r0, egui::Stroke::new(0.85_f32, Color32::from_white_alpha(72)), egui::StrokeKind::Inside);
             return;
         }
 
@@ -9259,10 +9277,10 @@ impl App {
             .map(|&(y, l, _)| map.apply(Pos2::new(l, y)))
             .collect();
         if right_hairline.len() > 1 {
-            painter.add(egui::Shape::line(right_hairline, egui::Stroke::new(0.75, Color32::from_white_alpha(46))));
+            painter.add(egui::Shape::line(right_hairline, egui::Stroke::new(0.75_f32, Color32::from_white_alpha(46))));
         }
         if left_hairline.len() > 1 {
-            painter.add(egui::Shape::line(left_hairline, egui::Stroke::new(0.75, Color32::from_white_alpha(52))));
+            painter.add(egui::Shape::line(left_hairline, egui::Stroke::new(0.75_f32, Color32::from_white_alpha(52))));
         }
     }
 
@@ -9277,7 +9295,7 @@ impl App {
         let rim = paint::alpha(self.glass_rim(), fade * 0.7);
         egui::Shape::Vec(vec![
             egui::Shape::rect_filled(rect, corner, fill),
-            egui::Shape::rect_stroke(rect, corner, egui::Stroke::new(0.85, rim), egui::StrokeKind::Inside),
+            egui::Shape::rect_stroke(rect, corner, egui::Stroke::new(0.85_f32, rim), egui::StrokeKind::Inside),
         ])
     }
 
@@ -9384,7 +9402,7 @@ impl App {
             if draw_rim && skin == model::Skin::LiquidGlass {
                 let pts = Self::rounded_rect_contour(rect.shrink(0.4), (r0 - 0.4).max(0.5));
                 self.paint_liquid_glass_contour_strip(painter, &pts, None, fade);
-                painter.rect_stroke(rect, r0, egui::Stroke::new(0.85, paint::alpha(Color32::from_white_alpha(68), fade)), egui::StrokeKind::Inside);
+                painter.rect_stroke(rect, r0, egui::Stroke::new(0.85_f32, paint::alpha(Color32::from_white_alpha(68), fade)), egui::StrokeKind::Inside);
             }
         } else {
             shape::fill_pill(painter, rect, r0, paint::alpha(self.glass_fill(), fade), feather);
@@ -9397,7 +9415,7 @@ impl App {
                 if rim.a() > 0 {
                     let edge = rect.shrink(0.5);
                     let r_edge = (r0 - 0.5).max(0.5);
-                    painter.add(egui::Shape::line(shape::pill_outline(edge, r_edge), egui::Stroke::new(1.0, paint::alpha(rim, fade))));
+                    painter.add(egui::Shape::line(shape::pill_outline(edge, r_edge), egui::Stroke::new(1.0_f32, paint::alpha(rim, fade))));
                 }
             }
         }
@@ -9744,7 +9762,7 @@ impl App {
             // 停在中间时绿边以 1.6 秒为周期缓慢呼吸，持续表明「就在中间」。
             let breathe=0.5+0.5*((self.t*std::f64::consts::TAU/1.6).sin() as f32);
             let strength=vis*lerp(0.32,lerp(0.78,1.0,breathe),lock);
-            if lock>0.01 {painter.add(egui::Shape::line(outline(2.0),egui::Stroke::new(5.0,tint(1.0,0.22*strength*lock))));}
+            if lock>0.01 {painter.add(egui::Shape::line(outline(2.0),egui::Stroke::new(5.0_f32,tint(1.0,0.22*strength*lock))));}
             painter.add(egui::Shape::line(points.clone(),egui::Stroke::new(lerp(1.0,1.6,lock),tint(lock,0.95*strength))));
         }
         let mut bounds=body.expand(8.0);
@@ -9791,8 +9809,8 @@ impl App {
                 let d=(m-mid).dot(along).abs();
                 let g=(-((d-front)/18.0).powi(2)).exp()*fade;
                 if g<0.01 {continue;}
-                painter.line_segment([pair[0],pair[1]],egui::Stroke::new(6.0,tint(1.0,0.30*g)));
-                painter.line_segment([pair[0],pair[1]],egui::Stroke::new(1.8,tint(0.45,0.95*g)));
+                painter.line_segment([pair[0],pair[1]],egui::Stroke::new(6.0_f32,tint(1.0,0.30*g)));
+                painter.line_segment([pair[0],pair[1]],egui::Stroke::new(1.8_f32,tint(0.45,0.95*g)));
             }
         }
         Some(bounds)
@@ -9850,7 +9868,7 @@ impl App {
         } else if want {
             self.leave_since = None;
             let since = *self.hover_since.get_or_insert(t);
-            if self.minimal_time_pill_mode() && !self.open && !self.drag_hot && t >= self.forced_open_until && cfg!(test) && self.hidden_display_mode_test.is_none() {
+            if self.minimal_time_pill_mode() && !self.open && !self.hold_open && !self.drag_hot && t >= self.forced_open_until && cfg!(test) && self.hidden_display_mode_test.is_none() {
                 let _ = since;
                 self.minimal_stage1 = true;
                 let (s1_w, s1_h) = self.base_size();
@@ -9858,7 +9876,7 @@ impl App {
                 self.h.tune(380.0, 0.88);
                 self.w.target = s1_w;
                 self.h.target = s1_h;
-            } else if self.minimal_time_pill_mode() && !self.open && !self.drag_hot && t >= self.forced_open_until {
+            } else if self.minimal_time_pill_mode() && !self.open && !self.hold_open && !self.drag_hot && t >= self.forced_open_until {
                 // DotIsle Mini 形态：悬停不触发空岛一阶展开，保持纯点击 Spring 恢复
                 self.minimal_stage1 = false;
             } else {
@@ -9877,7 +9895,7 @@ impl App {
                         self.notice.as_ref().and_then(|n| n.dedupe_key.as_deref()),
                     )
                 };
-                if !self.open && (self.drag_hot || t < self.forced_open_until || (hover_opens && t - since >= intent)) {
+                if !self.open && (self.hold_open || self.drag_hot || t < self.forced_open_until || (hover_opens && t - since >= intent)) {
                     if !cfg!(test) && self.clip_copy_override && !self.drag_hot {
                         self.page_from = 12;
                         self.page = 12;
@@ -10596,7 +10614,11 @@ impl App {
     // 面板主体：页标题 + 页面（带切页过渡）+ 翻页箭头 + 页码豆
     // ---------------------------------------------------------------
     fn shows_hold_open(&self) -> bool {
-        self.hold_open || matches!(self.page, SHELF_PAGE | MAIL_PAGE | 12) && self.calendar.draft.is_none() && self.task_dialog.is_none()
+        self.hold_open
+            || (self.open
+                && !self.auralsle_music_island_active()
+                && self.calendar.draft.is_none()
+                && self.task_dialog.is_none())
     }
 
     pub(crate) fn right_header_shift(&self) -> f32 {
@@ -11833,7 +11855,7 @@ impl App {
 
         let style = self.top_drawer_style();
         let (trig_x, trig_y, trig_w, trig_h) = if let Some((tx, tx_end)) = title_bounds {
-            ((tx - 4.0).max(8.0), 8.5, (tx_end - tx + 18.0).max(36.0), 21.0)
+            ((tx - 4.0).max(8.0), 8.5, (tx_end - tx + 21.0).max(36.0), 21.0)
         } else {
             (8.0, 5.0, 24.0, 22.0)
         };
@@ -11855,7 +11877,7 @@ impl App {
             c.seg((cx_v - 3.2, cy_v - dy_v), (cx_v, cy_v + dy_v), 1.4, col_v);
             c.seg((cx_v, cy_v + dy_v), (cx_v + 3.2, cy_v - dy_v), 1.4, col_v);
         } else if let Some((_, tx_end)) = title_bounds {
-            let cx_v = tx_end + 7.0;
+            let cx_v = tx_end + 9.5;
             let cy_v = 19.5;
             let dy_v = if self.top_tab_drawer_open { -1.8 } else { 1.8 };
             let col_v = if self.top_tab_drawer_open {
@@ -12091,7 +12113,7 @@ impl App {
             c.shifted(0.0, 22.0)
         };
         let c = &c_body;
-        #[cfg(any(feature="sdk-js",feature="sdk-wasm"))]
+        #[cfg(feature="sdk-js")]
         if page == 4 && crate::sdk_spike::live_card(c) { return; }
         match page {
             0 => self.page_music(c, env, cmds),

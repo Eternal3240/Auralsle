@@ -516,19 +516,39 @@ pub(super) struct HidInfo {
 
 impl HidInfo {
     pub(super) fn supports_report(&self, id: u8, output: bool) -> bool {
-        if output { self.output_ids.contains(&id) } else { self.input_ids.contains(&id) }
+        if output {
+            self.has_report(HidP_Output, id, self.output_len)
+        } else {
+            self.has_report(HidP_Input, id, self.input_len)
+        }
     }
 
     pub(super) fn supports_feature(&self, id: u8) -> bool {
-        self.feature_ids.contains(&id)
+        self.has_report(HidP_Feature, id, self.feature_len)
+    }
+
+    fn has_report(&self, kind: HIDP_REPORT_TYPE, id: u8, size: usize) -> bool {
+        if size == 0 {
+            return false;
+        }
+        let mut report = vec![0; size];
+        let status = unsafe { HidP_InitializeReportForID(kind, id, self.preparsed.0, &mut report) };
+        status == HIDP_STATUS_SUCCESS
     }
 
     pub(super) fn open_read_only(&self) -> Option<Handle> {
         let path_w: Vec<u16> = self.path.encode_utf16().chain([0]).collect();
         let file = open_path(&path_w, GENERIC_READ.0)?;
         let event = unsafe { Owned::new(CreateEventW(None, true, false, PCWSTR::null()).ok()?) };
-        Some(Handle { file, event, input_len: self.input_len, output_len: self.output_len, feature_len: self.feature_len })
+        Some(Handle {
+            file,
+            event,
+            input_len: self.input_len,
+            output_len: self.output_len,
+            feature_len: self.feature_len,
+        })
     }
+
     pub(super) fn has_standard_battery(&self) -> bool {
         !self.battery_fields.is_empty()
             && !self.is_bluetooth

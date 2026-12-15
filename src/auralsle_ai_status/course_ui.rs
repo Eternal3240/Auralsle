@@ -294,7 +294,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                 let bar_w = crate::extras::layout_avail_w(ui);
                 egui::Frame::new()
                     .fill(skin.bg_ctrl)
-                    .stroke(Stroke::new(1.0, skin.border))
+                    .stroke(Stroke::new(1.0_f32, skin.border))
                     .corner_radius(8.0)
                     .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
@@ -324,7 +324,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                             };
                             egui::Frame::new()
                                 .fill(status_col.gamma_multiply(if dark { 0.22 } else { 0.14 }))
-                                .stroke(Stroke::new(0.8, badge_fg))
+                                .stroke(Stroke::new(0.8_f32, badge_fg))
                                 .corner_radius(5.0)
                                 .inner_margin(egui::Margin::symmetric(6, 2))
                                 .show(ui, |ui| {
@@ -354,7 +354,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                                         .color(if active { Color32::WHITE } else { text_pri }),
                                 )
                                 .fill(if active { acc } else { skin.bg_card })
-                                .stroke(Stroke::new(1.0, if active { acc } else { skin.border }))
+                                .stroke(Stroke::new(1.0_f32, if active { acc } else { skin.border }))
                                 .corner_radius(6.0)
                             };
                             if ui.add_sized([64.0, 22.0], nav_btn("‹ 上周", false)).clicked() {
@@ -399,7 +399,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                     ui.add_space(4.0);
                     egui::Frame::new()
                         .fill(skin.bg_ctrl)
-                        .stroke(Stroke::new(1.0, skin.border))
+                        .stroke(Stroke::new(1.0_f32, skin.border))
                         .corner_radius(8.0)
                         .inner_margin(egui::Margin::symmetric(10, 8))
                         .show(ui, |ui| {
@@ -428,7 +428,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                                             .color(if is_cur { Color32::WHITE } else { text_pri }),
                                     )
                                     .fill(fill)
-                                    .stroke(Stroke::new(1.0, stroke))
+                                    .stroke(Stroke::new(1.0_f32, stroke))
                                     .corner_radius(5.0);
                                     if ui.add_sized([54.0, 22.0], btn).clicked() {
                                         set_week(w);
@@ -518,7 +518,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                     };
                     egui::Frame::new()
                         .fill(crate::paint::mix(kpi_skin.bg_ctrl, *col, if kpi_dark { 0.14 } else { 0.10 }))
-                        .stroke(Stroke::new(1.0, crate::paint::mix(kpi_skin.border, *col, 0.42)))
+                        .stroke(Stroke::new(1.0_f32, crate::paint::mix(kpi_skin.border, *col, 0.42)))
                         .corner_radius(8.0)
                         .inner_margin(egui::Margin::symmetric(10, 8))
                         .show(&mut cols[i], |ui| {
@@ -552,7 +552,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                 let card_w = ui.available_width();
                 egui::Frame::new()
                     .fill(crate::paint::mix(skin.bg_ctrl, ccol, if dark { 0.14 } else { 0.11 }))
-                    .stroke(Stroke::new(1.0, crate::paint::mix(skin.border, ccol, if dark { 0.48 } else { 0.42 })))
+                    .stroke(Stroke::new(1.0_f32, crate::paint::mix(skin.border, ccol, if dark { 0.48 } else { 0.42 })))
                     .corner_radius(8.0)
                     .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
@@ -672,7 +672,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                                 } else {
                                     skin.bg_ctrl
                                 })
-                                .stroke(Stroke::new(1.0, if is_td { acc } else { skin.border }))
+                                .stroke(Stroke::new(1.0_f32, if is_td { acc } else { skin.border }))
                                 .corner_radius(8.0)
                                 .inner_margin(egui::Margin::symmetric(8, 6))
                                 .show(&mut cols[c_idx], |ui| {
@@ -1084,7 +1084,7 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
     p.rect_stroke(
         rect,
         8.0,
-        Stroke::new(1.0, skin.border),
+        Stroke::new(1.0_f32, skin.border),
         egui::StrokeKind::Inside,
     );
 
@@ -1101,7 +1101,7 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
     p.rect_stroke(
         month_pill,
         6.0,
-        Stroke::new(0.8, crate::paint::mix(skin.border, acc, 0.35)),
+        Stroke::new(0.8_f32, crate::paint::mix(skin.border, acc, 0.35)),
         egui::StrokeKind::Inside,
     );
     p.text(
@@ -1215,7 +1215,7 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
         let x = rect.left() + GUTTER + i as f32 * col_w;
         p.line_segment(
             [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-            Stroke::new(0.6, line_weak),
+            Stroke::new(0.6_f32, line_weak),
         );
     }
 
@@ -1280,7 +1280,7 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
                 block,
                 corner_r,
                 fill_col,
-                Stroke::new(0.8, card_border),
+                Stroke::new(0.8_f32, card_border),
                 egui::StrokeKind::Inside,
             );
             p.rect_filled(
@@ -1437,7 +1437,7 @@ fn draw_excel_import(ui: &mut egui::Ui, cfg: &mut config::Config) {
         let skin = course_skin(ui);
         egui::Frame::new()
             .fill(skin.bg_ctrl)
-            .stroke(Stroke::new(1.0, skin.border))
+            .stroke(Stroke::new(1.0_f32, skin.border))
             .corner_radius(8.0)
             .inner_margin(egui::Margin::symmetric(10, 8))
             .show(ui, |ui| {

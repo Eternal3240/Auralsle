@@ -113,7 +113,7 @@ fn market_filter(ui: &mut egui::Ui, label: &str, count: usize, selected: bool) -
         egui::Button::new(title)
             .selected(selected)
             .fill(fill)
-            .stroke(egui::Stroke::new(1.0, border))
+            .stroke(egui::Stroke::new(1.0_f32, border))
             .corner_radius(7.0)
             .min_size(egui::vec2(0.0, 25.0)),
     )
@@ -147,8 +147,7 @@ fn market_pagination(
                 widget = widget
                     .selected(true)
                     .fill(paint::mix(card_color(ui), accent, 0.24))
-                    .stroke(egui::Stroke::new(
-                        1.0,
+                    .stroke(egui::Stroke::new(1.0_f32,
                         paint::mix(line_color(ui), accent, 0.6),
                     ));
             }
@@ -240,7 +239,7 @@ fn market_frame(ui: &egui::Ui) -> egui::Frame {
             Color32::from_rgb(35, 35, 38),
             Color32::WHITE,
         ))
-        .stroke(egui::Stroke::new(1.0, line_color(ui)))
+        .stroke(egui::Stroke::new(1.0_f32, line_color(ui)))
         .corner_radius(10.0)
 }
 
@@ -314,7 +313,7 @@ fn download_count(ui: &mut egui::Ui, value: &str) -> egui::Response {
     let size = egui::vec2(17.0 + galley.size().x, galley.size().y.max(15.0));
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
     let c = egui::pos2(rect.left() + 6.0, rect.center().y);
-    let stroke = egui::Stroke::new(1.3, tint);
+    let stroke = egui::Stroke::new(1.3_f32, tint);
     let painter = ui.painter();
     painter.line_segment([c + egui::vec2(0.0, -5.0), c + egui::vec2(0.0, 1.4)], stroke);
     painter.add(egui::Shape::line(
@@ -372,7 +371,7 @@ fn heart(ui: &mut egui::Ui, id: &str, saved: bool) -> egui::Response {
         painter.rect_stroke(
             rect,
             6.0,
-            egui::Stroke::new(1.0, plugin_accent(ui)),
+            egui::Stroke::new(1.0_f32, plugin_accent(ui)),
             egui::StrokeKind::Inside,
         );
     }
@@ -406,7 +405,7 @@ fn refresh_button(ui: &mut egui::Ui, enabled: bool, spinning: bool, failure: Opt
     } else {
         card_color(ui)
     };
-    ui.painter().rect(rect, 7.0, fill, egui::Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+    ui.painter().rect(rect, 7.0, fill, egui::Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
     let icon = if spinning {
         plugin_accent(ui)
     } else if failure.is_some() {
@@ -434,7 +433,7 @@ fn refresh_button(ui: &mut egui::Ui, enabled: bool, spinning: bool, failure: Opt
     let tip = egui::pos2(c.x + r * end.cos(), c.y + r * end.sin());
     let tangent = egui::vec2(-end.sin(), end.cos());
     let normal = egui::vec2(end.cos(), end.sin());
-    ui.painter().add(egui::Shape::line(points, egui::Stroke::new(1.6, icon)));
+    ui.painter().add(egui::Shape::line(points, egui::Stroke::new(1.6_f32, icon)));
     ui.painter().add(egui::Shape::convex_polygon(
         vec![
             tip + tangent * 2.6,
@@ -965,8 +964,7 @@ impl LocalPlugins {
         let t = ui.ctx().animate_bool_with_time(hover_id, was_hovered, 0.15);
         let lift = (2.0 * t).round() as i8;
         let card = market_frame(ui)
-            .stroke(egui::Stroke::new(
-                1.0,
+            .stroke(egui::Stroke::new(1.0_f32,
                 paint::mix(line_color(ui), plugin_accent(ui), 0.55 * t),
             ))
             .shadow(egui::Shadow {

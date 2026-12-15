@@ -62,7 +62,7 @@ pub fn button_stroke(dark: bool) -> egui::Stroke {
     if dark {
         egui::Stroke::NONE
     } else {
-        egui::Stroke::new(1.0, Color32::from_rgb(0xd0, 0xd4, 0xdc))
+        egui::Stroke::new(1.0_f32, Color32::from_rgb(0xd0, 0xd4, 0xdc))
     }
 }
 
@@ -70,7 +70,7 @@ pub fn button_hover_stroke(dark: bool) -> egui::Stroke {
     if dark {
         egui::Stroke::NONE
     } else {
-        egui::Stroke::new(1.0, Color32::from_rgb(0xb8, 0xbe, 0xcc))
+        egui::Stroke::new(1.0_f32, Color32::from_rgb(0xb8, 0xbe, 0xcc))
     }
 }
 
@@ -94,20 +94,20 @@ pub fn apply_button_style(style: &mut egui::Style, dark: bool) {
     style.visuals.widgets.inactive.weak_bg_fill = fill;
     style.visuals.widgets.inactive.bg_fill = fill;
     style.visuals.widgets.inactive.bg_stroke = stroke;
-    style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, fg);
+    style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, fg);
     style.visuals.widgets.inactive.corner_radius = cr;
 
     style.visuals.widgets.hovered.weak_bg_fill = hover_fill;
     style.visuals.widgets.hovered.bg_fill = hover_fill;
     style.visuals.widgets.hovered.bg_stroke = hover_stroke;
-    style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.2, fg);
+    style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.2_f32, fg);
     style.visuals.widgets.hovered.corner_radius = cr;
     style.visuals.widgets.hovered.expansion = 0.0;
 
     style.visuals.widgets.active.weak_bg_fill = active_fill;
     style.visuals.widgets.active.bg_fill = active_fill;
     style.visuals.widgets.active.bg_stroke = hover_stroke;
-    style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.2, fg);
+    style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.2_f32, fg);
     style.visuals.widgets.active.corner_radius = cr;
     style.visuals.widgets.active.expansion = 0.0;
 

@@ -584,10 +584,10 @@ mod tests {
             let ring_col = Color32::from_rgb(248, 92, 108);
             let line_col = Color32::from_rgb(76, 178, 255);
             let dot_col = Color32::from_rgb(250, 196, 62);
-            painter.circle_stroke(egui::pos2(30.0, 20.0), 12.0, egui::Stroke::new(2.0, ring_col));
+            painter.circle_stroke(egui::pos2(30.0, 20.0), 12.0, egui::Stroke::new(2.0_f32, ring_col));
             painter.line_segment(
                 [egui::pos2(50.0, 20.0), egui::pos2(90.0, 20.0)],
-                egui::Stroke::new(2.0, line_col),
+                egui::Stroke::new(2.0_f32, line_col),
             );
             painter.rect_filled(
                 egui::Rect::from_min_size(egui::pos2(100.0, 14.0), egui::vec2(24.0, 4.0)),
@@ -596,7 +596,7 @@ mod tests {
             );
             painter.add(Shape::Path(eframe::epaint::PathShape::line(
                 vec![egui::pos2(130.0, 10.0), egui::pos2(150.0, 24.0)],
-                egui::Stroke::new(1.5, line_col),
+                egui::Stroke::new(1.5_f32, line_col),
             )));
             painter.text(
                 egui::pos2(10.0, 45.0),

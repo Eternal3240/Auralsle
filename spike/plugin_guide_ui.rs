@@ -115,7 +115,7 @@ pub(super) fn guide_banner(ui: &mut egui::Ui) -> bool {
     };
     let r = rect.shrink(0.5);
     let outline = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
-    painter.extend(egui::Shape::dashed_line(&outline, egui::Stroke::new(1.0, border), 5.0, 3.0));
+    painter.extend(egui::Shape::dashed_line(&outline, egui::Stroke::new(1.0_f32, border), 5.0, 3.0));
 
     let icon = egui::Rect::from_min_size(egui::pos2(rect.left() + 14.0, rect.center().y - 18.0), egui::vec2(36.0, 36.0));
     let tag_fg = color(&ctx, Color32::from_rgb(215, 201, 252), Color32::from_rgb(91, 80, 140));
@@ -211,7 +211,7 @@ pub(super) fn side_drawer(
         .show(&ctx, |ui| {
             egui::Frame::new()
                 .fill(color(&ctx, Color32::from_rgb(30, 30, 34), Color32::WHITE))
-                .stroke(egui::Stroke::new(1.0, line_color(ui)))
+                .stroke(egui::Stroke::new(1.0_f32, line_color(ui)))
                 .inner_margin(egui::Margin::same(18))
                 .show(ui, |ui| {
                     ui.set_width(width - 36.0);
@@ -264,7 +264,7 @@ fn sdk_capabilities(ui: &mut egui::Ui) {
     ];
     egui::Frame::new()
         .fill(card_color(ui))
-        .stroke(egui::Stroke::new(1.0, line_color(ui)))
+        .stroke(egui::Stroke::new(1.0_f32, line_color(ui)))
         .corner_radius(10.0)
         .inner_margin(egui::Margin::symmetric(12, 6))
         .show(ui, |ui| {
@@ -335,7 +335,7 @@ fn steps(ui: &mut egui::Ui, items: &[(&str, &str)]) {
     for (index, (title, text)) in items.iter().enumerate() {
         egui::Frame::new()
             .fill(card_color(ui))
-            .stroke(egui::Stroke::new(1.0, line_color(ui)))
+            .stroke(egui::Stroke::new(1.0_f32, line_color(ui)))
             .corner_radius(9.0)
             .inner_margin(egui::Margin::symmetric(12, 11))
             .show(ui, |ui| {
@@ -438,7 +438,7 @@ impl LocalPlugins {
             ui.painter().hline(
                 ui.max_rect().x_range().expand(18.0),
                 top,
-                egui::Stroke::new(1.0, line_color(ui)),
+                egui::Stroke::new(1.0_f32, line_color(ui)),
             );
             ui.add_space(14.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -469,7 +469,7 @@ impl LocalPlugins {
         let accent = plugin_accent(ui);
         egui::Frame::new()
             .fill(paint::mix(card_color(ui), accent, 0.12))
-            .stroke(egui::Stroke::new(1.0, color(&ctx, Color32::from_rgb(74, 65, 96), Color32::from_rgb(205, 196, 238))))
+            .stroke(egui::Stroke::new(1.0_f32, color(&ctx, Color32::from_rgb(74, 65, 96), Color32::from_rgb(205, 196, 238))))
             .corner_radius(10.0)
             .inner_margin(egui::Margin::same(12))
             .show(ui, |ui| {
@@ -502,7 +502,7 @@ impl LocalPlugins {
                 let (text, range) = prompt(state.have, value, template, exe);
                 egui::Frame::new()
                     .fill(color(&ctx, Color32::from_rgb(26, 26, 30), Color32::from_rgb(247, 247, 250)))
-                    .stroke(egui::Stroke::new(1.0, line_color(ui)))
+                    .stroke(egui::Stroke::new(1.0_f32, line_color(ui)))
                     .corner_radius(7.0)
                     .inner_margin(egui::Margin::symmetric(10, 9))
                     .show(ui, |ui| {

@@ -70,14 +70,14 @@ fn paint_monitor_icon(ui: &mut egui::Ui, color: egui::Color32) {
             egui::pos2(ico_r.center().x, ico_r.center().y - 2.0),
             egui::vec2(18.0, 12.0),
         );
-        ui.painter().rect_stroke(scr_r, 1.5, egui::Stroke::new(1.5, color), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(scr_r, 1.5, egui::Stroke::new(1.5_f32, color), egui::StrokeKind::Inside);
         ui.painter().line_segment(
             [egui::pos2(scr_r.center().x, scr_r.bottom()), egui::pos2(scr_r.center().x, scr_r.bottom() + 3.5)],
-            egui::Stroke::new(1.5, color),
+            egui::Stroke::new(1.5_f32, color),
         );
         ui.painter().line_segment(
             [egui::pos2(scr_r.center().x - 4.5, scr_r.bottom() + 3.5), egui::pos2(scr_r.center().x + 4.5, scr_r.bottom() + 3.5)],
-            egui::Stroke::new(1.5, color),
+            egui::Stroke::new(1.5_f32, color),
         );
     }
 }
@@ -159,7 +159,7 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui, displays: &mut Vec<crate::display
                 let (chk_r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
                 ui.painter().rect_filled(chk_r, 2.5, egui::Color32::from_rgb(16, 152, 48));
                 let c = chk_r.center();
-                let s = egui::Stroke::new(1.5, egui::Color32::WHITE);
+                let s = egui::Stroke::new(1.5_f32, egui::Color32::WHITE);
                 ui.painter().line_segment([egui::pos2(c.x - 3.5, c.y + 0.2), egui::pos2(c.x - 0.8, c.y + 3.0)], s);
                 ui.painter().line_segment([egui::pos2(c.x - 0.8, c.y + 3.0), egui::pos2(c.x + 3.8, c.y - 2.6)], s);
             }

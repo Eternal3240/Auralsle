@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=灵屿 AuraIsle
+GenericName=Desktop Dynamic Island
+Comment=桌面顶部智能信息岛：系统性能、音乐歌词、待办日程、AI 状态与快捷工具
+Exec=AuraIsle
+Icon=auraisle
+Terminal=false
+Categories=Utility;System;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true

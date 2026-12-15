@@ -27,7 +27,7 @@ pub(super) use cpu_native::pause_probe;
 pub(crate) use cpu_native::{start_cpu_probe, NATIVE_CPU_AVAILABLE};
 mod gpu_power;
 mod pawnio;
-pub(crate) use pawnio::{probe_status as pawnio_status, relaunch_as_admin as pawnio_relaunch_as_admin, request_reconnect as pawnio_request_reconnect, PawnIoInitError, PawnIoStatus};
+pub(crate) use pawnio::{install_helper_task as pawnio_install_helper_task, probe_status as pawnio_status, relaunch_as_admin as pawnio_relaunch_as_admin, request_reconnect as pawnio_request_reconnect, run_helper_loop as run_pawnio_helper, PawnIoInitError, PawnIoStatus};
 
 type Interfaces = HashMap<u64, [u64; 2]>;
 
@@ -104,6 +104,15 @@ impl Sampler {
         if let Some(gpu) = &mut self.gpu {
             if !gpu.read(now, &mut r, temperature, gpu_power) {
                 self.gpu = None;
+            }
+        }
+        if temperature && r.gpu_temp.is_none() {
+            if self.gpu.as_ref().is_some_and(Gpu::is_integrated) {
+                // 核显（Intel / AMD APU）与 CPU 共享同一封装芯片（Package/SoC Die），
+                // Windows WDDM 通常不为核显暴露独立温度传感器，回退到同封装 CPU Package 温度。
+                if let Some(pkg_t) = pio.cpu_temp.filter(|_| pio.cpu_package_temp).or(native.0) {
+                    r.gpu_temp = Some(pkg_t);
+                }
             }
         }
         if gpu_power && r.gpu_watts.is_none() {
@@ -757,7 +766,9 @@ struct Gpu {
     previous: Option<(Instant, Vec<i64>)>,
     /// 任务管理器同源的引擎计数器，读得到时以它为准（#400）。
     counter: Option<EngineCounter>,
+    vendor_id: u32,
     power: Option<gpu_power::NvidiaPower>,
+    amd_adl: Option<gpu_power::AmdAdlTemp>,
     native_vendor: Option<(u32, u32)>,
 }
 
@@ -802,7 +813,9 @@ impl Gpu {
             name,
             previous: None,
             counter: EngineCounter::open(desc.AdapterLuid),
+            vendor_id: desc.VendorId,
             power: None,
+            amd_adl: None,
             native_vendor: (matches!(desc.VendorId, 0x1002 | 0x8086)
                 && adapters.iter().filter(|(d, _)| d.VendorId == desc.VendorId).count() == 1)
                 .then_some((desc.VendorId, desc.DeviceId)),
@@ -817,14 +830,18 @@ impl Gpu {
         if unsafe { D3DKMTOpenAdapterFromLuid(&mut open) }.is_ok() {
             gpu.handle = Some(open.hAdapter);
             gpu.engines = (0..gpu.nodes).map(|i| gpu.engine(i)).collect();
-            if desc.VendorId == 0x10de && gpu.capacity != 0
-                && adapters.iter().filter(|(d, _)| d.VendorId == 0x10de).count() == 1
-            {
-                gpu.power = adapter_pci_address(open.hAdapter).and_then(gpu_power::NvidiaPower::new);
+            if desc.VendorId == 0x10de && gpu.capacity != 0 {
+                gpu.power = adapter_pci_address(open.hAdapter)
+                    .and_then(gpu_power::NvidiaPower::new)
+                    .or_else(gpu_power::NvidiaPower::new_any);
             }
         }
         // 打开其余非软件适配器句柄，支持多显卡/混合显卡笔记本的温度遍历回退
+        let mut has_amd = desc.VendorId == 0x1002;
         for (d, _) in &adapters {
+            if d.VendorId == 0x1002 {
+                has_amd = true;
+            }
             if d.AdapterLuid.LowPart == gpu.luid.LowPart && d.AdapterLuid.HighPart == gpu.luid.HighPart {
                 continue;
             }
@@ -833,8 +850,16 @@ impl Gpu {
                 hAdapter: 0,
             };
             if unsafe { D3DKMTOpenAdapterFromLuid(&mut extra) }.is_ok() && extra.hAdapter != 0 {
+                if gpu.power.is_none() && d.VendorId == 0x10de {
+                    gpu.power = adapter_pci_address(extra.hAdapter)
+                        .and_then(gpu_power::NvidiaPower::new)
+                        .or_else(gpu_power::NvidiaPower::new_any);
+                }
                 gpu.temp_adapters.push(extra.hAdapter);
             }
+        }
+        if has_amd {
+            gpu.amd_adl = gpu_power::AmdAdlTemp::open();
         }
         Some(gpu)
     }
@@ -951,6 +976,11 @@ impl Gpu {
                 }
             }
             if r.gpu_temp.is_none() {
+                if let Some(adl) = &self.amd_adl {
+                    r.gpu_temp = adl.temperature();
+                }
+            }
+            if r.gpu_temp.is_none() {
                 r.gpu_temp = self
                     .temp_adapters
                     .iter()
@@ -960,6 +990,9 @@ impl Gpu {
             }
         }
         true
+    }
+    fn is_integrated(&self) -> bool {
+        self.capacity <= 512 * 1024 * 1024 && matches!(self.vendor_id, 0x8086 | 0x1002)
     }
 }
 fn adapter_pci_address(handle: u32) -> Option<[u32; 3]> {

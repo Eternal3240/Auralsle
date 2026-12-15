@@ -5,8 +5,18 @@ use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 mod windows;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
-pub(crate) use windows::{pawnio_relaunch_as_admin, pawnio_request_reconnect, pawnio_status, start_cpu_probe, PawnIoInitError, PawnIoStatus, NATIVE_CPU_AVAILABLE};
+pub(crate) use windows::{
+    pawnio_install_helper_task, pawnio_relaunch_as_admin, pawnio_request_reconnect, pawnio_status,
+    start_cpu_probe, PawnIoInitError, PawnIoStatus, NATIVE_CPU_AVAILABLE,
+};
+
+#[cfg(windows)]
+pub fn run_pawnio_helper() -> std::process::ExitCode {
+    windows::run_pawnio_helper()
+}
 #[cfg(not(windows))]
 pub(crate) const NATIVE_CPU_AVAILABLE: bool = false;
 
@@ -58,9 +68,11 @@ impl Metric {
     }
     fn width(self) -> f32 {
         match self {
-            Self::Cpu | Self::Gpu | Self::Ram => 40.,
-            Self::CpuPower | Self::GpuPower => 76.,
-            Self::Vram | Self::GpuTemp | Self::CpuTemp => 60.,
+            Self::Cpu | Self::Gpu | Self::Ram => 50.,
+            Self::CpuPower | Self::GpuPower => 82.,
+            Self::Vram => 64.,
+            Self::GpuTemp | Self::CpuTemp => 70.,
+            Self::Read | Self::Write => 60.,
             _ => BarStyle::RATE_WIDTH,
         }
     }
@@ -71,7 +83,7 @@ pub(crate) struct CustomColumn(pub Metric, pub Option<Metric>);
 impl CustomColumn {
     pub(crate) fn width(&self) -> f32 {
         let first = self.0.width();
-        self.1.map_or(first, |m| first.max(m.width()))
+        first.max(self.1.map_or(0., |m| m.width())) + 8.
     }
 }
 
@@ -86,7 +98,7 @@ pub enum BarStyle {
     Cores,
 }
 impl BarStyle {
-    pub(crate) const RATE_WIDTH: f32 = 54.;
+    pub(crate) const RATE_WIDTH: f32 = 58.;
     pub(crate) const fn effective_mask(mask: u16, network_online: bool) -> u16 {
         if network_online {
             mask
@@ -101,13 +113,19 @@ impl BarStyle {
         Self::group_custom_metrics(mask, order, false)
     }
     fn group_custom_metrics(mask: u16, order: &[Metric], pair_all: bool) -> impl Iterator<Item = CustomColumn> + '_ {
+        let is_rate = |m: Metric| Metric::RATE_PAIRS.iter().any(|pair| pair.contains(&m));
+        let same_rate_pair = |a: Metric, b: Metric| {
+            Metric::RATE_PAIRS.iter().any(|pair| pair.contains(&a) && pair.contains(&b))
+        };
         let mut metrics = Metric::ordered(order).filter(move |m| mask & m.bit() != 0).peekable();
         std::iter::from_fn(move || {
             let first = metrics.next()?;
-            let second = if pair_all {
-                metrics.next()
+            let second = if is_rate(first) {
+                metrics.next_if(|m| same_rate_pair(first, *m))
+            } else if pair_all {
+                metrics.next_if(|m| !is_rate(*m))
             } else {
-                metrics.next_if(|m| Metric::RATE_PAIRS.iter().any(|pair| pair.contains(&first) && pair.contains(m)))
+                None
             };
             Some(CustomColumn(first, second))
         })
@@ -319,7 +337,7 @@ pub(crate) struct Reading {
 pub(crate) const LIST_LEN: usize = 10;
 
 impl Reading {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     fn clear_temperatures(&mut self) {
         self.cpu_temp = None;
         self.cpu_package_temp = false;
@@ -362,11 +380,11 @@ impl Reading {
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 #[derive(Default)]
 struct CpuPowerHold(Option<(Instant, f32)>);
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 impl CpuPowerHold {
     fn observe(&mut self, at: Instant, watts: Option<f32>) {
         if let Some(watts) = watts.filter(|w| w.is_finite() && *w > 0.) {
@@ -391,17 +409,17 @@ pub(crate) struct Monitor {
     /// CPU、内存详情的程序列表滚过了几名；`list_view` 记着是哪一页的，换页时回到顶部。
     pub list_first: usize,
     pub list_view: View,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     worker: Option<Worker>,
     #[cfg(windows)]
     probe_pause: Option<std::os::windows::io::OwnedHandle>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     temperature_since: Option<Instant>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     cpu_power_hold: CpuPowerHold,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 struct Worker {
     stop: std::sync::mpsc::Sender<()>,
     visible: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -410,7 +428,7 @@ struct Worker {
     power: std::sync::Arc<std::sync::atomic::AtomicU16>,
     samples: std::sync::Arc<std::sync::Mutex<VecDeque<(Instant, Reading)>>>,
 }
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 impl Worker {
     fn start(ctx: egui::Context, visible: bool, read_temperature: bool) -> Self {
         use std::sync::{
@@ -429,7 +447,10 @@ impl Worker {
         let power = Arc::new(AtomicU16::new(0));
         let wants_power = Arc::clone(&power);
         std::thread::spawn(move || {
+            #[cfg(windows)]
             let mut sampler = windows::Sampler::default();
+            #[cfg(target_os = "linux")]
+            let mut sampler = linux::Sampler::default();
             loop {
                 let at = Instant::now();
                 let reading = sampler.read_requested(at, wants_detail.load(Ordering::Relaxed), wants_temperature.load(Ordering::Relaxed), wants_power.load(Ordering::Relaxed));
@@ -452,7 +473,7 @@ impl Worker {
         Self { stop, visible, detail, temperature, power, samples }
     }
 }
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 impl Drop for Worker {
     fn drop(&mut self) {
         let _ = self.stop.send(());
@@ -467,12 +488,15 @@ impl Monitor {
     }
 
     pub fn tick_requested(&mut self, enabled: bool, visible: bool, detail: bool, temperature: bool, power: u16, ctx: &egui::Context) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             if !enabled {
                 if self.worker.take().is_some() {
                     // 只暂停采集，不结束已授权的助手，重新开启后无需再次授权。
-                    self.probe_pause = windows::pause_probe();
+                    #[cfg(windows)]
+                    {
+                        self.probe_pause = windows::pause_probe();
+                    }
                     self.latest = Reading::default();
                     self.history.clear();
                 }
@@ -481,7 +505,10 @@ impl Monitor {
                 self.latest.cpu_watts = None;
                 return;
             }
-            self.probe_pause = None;
+            #[cfg(windows)]
+            {
+                self.probe_pause = None;
+            }
             if temperature {
                 self.temperature_since.get_or_insert_with(Instant::now);
             } else if self.temperature_since.take().is_some() {
@@ -522,7 +549,7 @@ impl Monitor {
                 self.history.pop_front();
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         let _ = (enabled, visible, detail, temperature, power, ctx);
     }
 }

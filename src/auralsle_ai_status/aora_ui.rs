@@ -330,7 +330,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             ui.painter().rect_stroke(
                 rect,
                 14.0,
-                egui::Stroke::new(1.0, egui::Color32::from_white_alpha(26)),
+                egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(26)),
                 egui::StrokeKind::Inside,
             );
 
@@ -852,7 +852,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         egui::RichText::new("恢复默认配色").size(10.6).color(title_col),
                     )
                     .fill(skin.bg_ctrl)
-                    .stroke(egui::Stroke::new(1.0, skin.border))
+                    .stroke(egui::Stroke::new(1.0_f32, skin.border))
                     .corner_radius(6.0);
                     if ui.add(rst_btn).clicked() {
                         reset_custom_colors(
@@ -1089,7 +1089,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         cb_rect,
                         4.0,
                         cb_fill,
-                        egui::Stroke::new(1.1, cb_stroke),
+                        egui::Stroke::new(1.1_f32, cb_stroke),
                         egui::StrokeKind::Inside,
                     );
                     if *on_flag {
@@ -1099,8 +1099,8 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                             egui::pos2(c.x - 1.0, c.y + 2.8),
                             egui::pos2(c.x + 3.8, c.y - 2.6),
                         ];
-                        ui.painter().line_segment([ck[0], ck[1]], egui::Stroke::new(1.7, egui::Color32::WHITE));
-                        ui.painter().line_segment([ck[1], ck[2]], egui::Stroke::new(1.7, egui::Color32::WHITE));
+                        ui.painter().line_segment([ck[0], ck[1]], egui::Stroke::new(1.7_f32, egui::Color32::WHITE));
+                        ui.painter().line_segment([ck[1], ck[2]], egui::Stroke::new(1.7_f32, egui::Color32::WHITE));
                     }
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.5;
@@ -1156,7 +1156,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                             sw_rect,
                             5.0,
                             swatch,
-                            egui::Stroke::new(1.0, skin.border),
+                            egui::Stroke::new(1.0_f32, skin.border),
                             egui::StrokeKind::Inside,
                         );
                     });
@@ -1181,7 +1181,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 panel_rect,
                 7.0,
                 skin.bg_ctrl,
-                egui::Stroke::new(1.0, skin.border),
+                egui::Stroke::new(1.0_f32, skin.border),
                 egui::StrokeKind::Inside,
             );
             let inner = panel_rect.shrink2(egui::vec2(10.0, 8.0));
@@ -1214,7 +1214,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                             let badge_bg = crate::paint::mix(skin.bg_card, accent, 0.20);
                             egui::Frame::new()
                                 .fill(badge_bg)
-                                .stroke(egui::Stroke::new(0.8, crate::paint::mix(skin.border, accent, 0.55)))
+                                .stroke(egui::Stroke::new(0.8_f32, crate::paint::mix(skin.border, accent, 0.55)))
                                 .corner_radius(4.0)
                                 .inner_margin(egui::Margin::symmetric(6, 1))
                                 .show(ui, |ui| {
@@ -1287,7 +1287,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         ui.painter().rect_stroke(
                             sv_rect,
                             4.0,
-                            egui::Stroke::new(1.0, skin.border),
+                            egui::Stroke::new(1.0_f32, skin.border),
                             egui::StrokeKind::Inside,
                         );
                         let sv_pt = egui::pos2(
@@ -1298,12 +1298,12 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         sv_reticle_p.circle_stroke(
                             sv_pt,
                             4.8,
-                            egui::Stroke::new(1.8, egui::Color32::BLACK),
+                            egui::Stroke::new(1.8_f32, egui::Color32::BLACK),
                         );
                         sv_reticle_p.circle_stroke(
                             sv_pt,
                             3.6,
-                            egui::Stroke::new(1.4, egui::Color32::WHITE),
+                            egui::Stroke::new(1.4_f32, egui::Color32::WHITE),
                         );
 
                         // 2) 圆角抗锯齿 Hue 色相竖条
@@ -1379,7 +1379,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         ui.painter().rect_stroke(
                             hue_rect,
                             4.0,
-                            egui::Stroke::new(1.0, skin.border),
+                            egui::Stroke::new(1.0_f32, skin.border),
                             egui::StrokeKind::Inside,
                         );
                         let hy = hue_rect.top() + hue * hue_rect.height();
@@ -1390,7 +1390,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                             ),
                             2.5,
                             egui::Color32::WHITE,
-                            egui::Stroke::new(1.0, egui::Color32::BLACK),
+                            egui::Stroke::new(1.0_f32, egui::Color32::BLACK),
                             egui::StrokeKind::Inside,
                         );
 
@@ -1426,7 +1426,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         ui.painter().rect_stroke(
                             a_rect,
                             4.0,
-                            egui::Stroke::new(1.0, skin.border),
+                            egui::Stroke::new(1.0_f32, skin.border),
                             egui::StrokeKind::Inside,
                         );
                         let af = *alpha_val as f32 / 255.0;
@@ -1438,7 +1438,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                             ),
                             2.5,
                             egui::Color32::WHITE,
-                            egui::Stroke::new(1.0, egui::Color32::BLACK),
+                            egui::Stroke::new(1.0_f32, egui::Color32::BLACK),
                             egui::StrokeKind::Inside,
                         );
                     });
@@ -1496,7 +1496,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                             .layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)),
                     );
                     hex_ui.visuals_mut().text_cursor.blink = true;
-                    hex_ui.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.5, ctrl_text);
+                    hex_ui.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.5_f32, ctrl_text);
                     let hex_resp = hex_ui.add(
                         egui::TextEdit::singleline(&mut hex_str)
                             .id(hex_te_id)
@@ -1565,7 +1565,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     alpha_ui.visuals_mut().widgets.hovered.fg_stroke.color = ctrl_text;
                     alpha_ui.visuals_mut().widgets.active.fg_stroke.color = ctrl_text;
                     alpha_ui.visuals_mut().text_cursor.blink = true;
-                    alpha_ui.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.5, ctrl_text);
+                    alpha_ui.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.5_f32, ctrl_text);
                     let alpha_resp = alpha_ui.add(
                         egui::DragValue::new(&mut alpha_pct)
                             .range(0..=100)
@@ -2140,7 +2140,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                                     ui.painter().rect_stroke(
                                         rect,
                                         7.5,
-                                        egui::Stroke::new(1.0, hov_stroke),
+                                        egui::Stroke::new(1.0_f32, hov_stroke),
                                         egui::StrokeKind::Inside,
                                     );
                                 }

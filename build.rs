@@ -42,6 +42,7 @@ fn find_windres() -> Option<PathBuf> {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(daozai_bundled_cpu_probe)");
     println!("cargo:rerun-if-changed=app.rc");
     println!("cargo:rerun-if-changed=assets/auralsle.ico");
     println!("cargo:rerun-if-changed=build.rs");

@@ -1890,7 +1890,47 @@ fn read_power() -> (Option<u8>, bool) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn read_power() -> (Option<u8>, bool) {
+    let mut pct: Option<u8> = None;
+    let mut charging = false;
+    let mut found_battery = false;
+    if let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let kind = std::fs::read_to_string(p.join("type")).unwrap_or_default();
+            let kind = kind.trim();
+            if kind.eq_ignore_ascii_case("Battery") {
+                found_battery = true;
+                if pct.is_none() {
+                    if let Ok(cap) = std::fs::read_to_string(p.join("capacity")) {
+                        if let Ok(v) = cap.trim().parse::<u8>() {
+                            pct = Some(v.min(100));
+                        }
+                    }
+                }
+                if let Ok(st) = std::fs::read_to_string(p.join("status")) {
+                    if matches!(st.trim(), "Charging" | "Full") {
+                        charging = true;
+                    }
+                }
+            } else if kind.eq_ignore_ascii_case("Mains") {
+                if let Ok(on) = std::fs::read_to_string(p.join("online")) {
+                    if on.trim() == "1" {
+                        charging = true;
+                    }
+                }
+            }
+        }
+    }
+    if !found_battery {
+        (None, true)
+    } else {
+        (pct, charging)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn read_power() -> (Option<u8>, bool) {
     (None, true)
 }
@@ -1936,7 +1976,19 @@ fn open_path_result(p:&std::path::Path,result:windows::core::Result<()>,choose:i
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn open_path(p: &std::path::Path) -> Result<(), String> {
+    std::process::Command::new("xdg-open")
+        .arg(p)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("无法通过 xdg-open 打开：{e}"))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn open_path(_p: &std::path::Path)->Result<(),String> {Ok(())}
 
 #[cfg(all(test,windows))]
@@ -2011,6 +2063,10 @@ fn apply_autostart_launch_policy() {
 
 fn main() -> std::process::ExitCode {
     #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--pawnio-helper") {
+        return auralsle::performance::run_pawnio_helper();
+    }
+    #[cfg(windows)]
     if let Some(code) = auralsle::drop_helper::try_run_cli(std::env::args()) {
         return code;
     }
@@ -2032,6 +2088,7 @@ fn main() -> std::process::ExitCode {
         };
     }
     apply_autostart_launch_policy();
+    #[cfg(windows)]
     if std::env::args().any(|a| a == "--autostart-delay") && auralsle::tray::existing_instance_running() {
         return std::process::ExitCode::SUCCESS;
     }
@@ -2228,7 +2285,7 @@ fn run() -> eframe::Result<()> {
         .with_resizable(false)
         .with_taskbar(false)
         .with_always_on_top()
-        .with_visible(false);
+        .with_visible(!cfg!(windows));
     let opts = eframe::NativeOptions { viewport, vsync: !cfg!(windows), ..Default::default() };
     graphics::run(opts, |opts| {
         let result = eframe::run_native("灵屿 AuraIsle", opts, Box::new(|cc| Ok(Box::new(Shell::new(cc)))));

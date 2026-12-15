@@ -672,7 +672,7 @@ fn draw_help_badge_i(ui: &mut eframe::egui::Ui, tip: &str) {
     } else {
         Color32::from_gray(135)
     };
-    ui.painter().circle_stroke(c, 5.8, eframe::egui::Stroke::new(1.1, stroke_col));
+    ui.painter().circle_stroke(c, 5.8, eframe::egui::Stroke::new(1.1_f32, stroke_col));
     ui.painter().text(
         c + eframe::egui::vec2(0.0, 0.2),
         eframe::egui::Align2::CENTER_CENTER,
@@ -755,7 +755,7 @@ fn draw_brim_device_ring(
             p.rect_filled(body, 4.3, ink);
             p.line_segment(
                 [eframe::egui::pos2(c.x, c.y - 4.2), eframe::egui::pos2(c.x, c.y - 1.2)],
-                eframe::egui::Stroke::new(1.3, Color32::from_gray(32)),
+                eframe::egui::Stroke::new(1.3_f32, Color32::from_gray(32)),
             );
         }
         DeviceKind::Earbuds | DeviceKind::EarbudsStem | DeviceKind::EarbudsStemTips | DeviceKind::OpenEar | DeviceKind::Bone => {
@@ -780,7 +780,7 @@ fn draw_brim_device_ring(
                     eframe::egui::pos2(c.x + 5.2 * a.cos(), c.y + 0.5 + 5.2 * a.sin())
                 })
                 .collect();
-            p.add(eframe::egui::Shape::line(pts, eframe::egui::Stroke::new(1.5, ink)));
+            p.add(eframe::egui::Shape::line(pts, eframe::egui::Stroke::new(1.5_f32, ink)));
             p.rect_filled(
                 eframe::egui::Rect::from_center_size(eframe::egui::pos2(c.x - 4.8, c.y + 2.4), eframe::egui::vec2(2.6, 5.2)),
                 1.2,
@@ -794,25 +794,25 @@ fn draw_brim_device_ring(
         }
         DeviceKind::Keyboard => {
             let body = eframe::egui::Rect::from_center_size(c, eframe::egui::vec2(13.0, 8.4));
-            p.rect_stroke(body, 2.0, eframe::egui::Stroke::new(1.3, ink), eframe::egui::StrokeKind::Middle);
+            p.rect_stroke(body, 2.0, eframe::egui::Stroke::new(1.3_f32, ink), eframe::egui::StrokeKind::Middle);
             for dx in [-3.6_f32, -1.2, 1.2, 3.6] {
                 p.circle_filled(eframe::egui::pos2(c.x + dx, c.y - 1.3), 0.9, ink);
             }
             p.line_segment(
                 [eframe::egui::pos2(c.x - 3.2, c.y + 1.8), eframe::egui::pos2(c.x + 3.2, c.y + 1.8)],
-                eframe::egui::Stroke::new(1.3, ink),
+                eframe::egui::Stroke::new(1.3_f32, ink),
             );
         }
         DeviceKind::Gamepad | DeviceKind::JoyCon => {
             let body = eframe::egui::Rect::from_center_size(c, eframe::egui::vec2(13.0, 8.2));
-            p.rect_stroke(body, 3.6, eframe::egui::Stroke::new(1.3, ink), eframe::egui::StrokeKind::Middle);
+            p.rect_stroke(body, 3.6, eframe::egui::Stroke::new(1.3_f32, ink), eframe::egui::StrokeKind::Middle);
             p.circle_filled(eframe::egui::pos2(c.x - 3.2, c.y), 1.3, ink);
             p.circle_filled(eframe::egui::pos2(c.x + 3.0, c.y - 1.1), 1.0, ink);
             p.circle_filled(eframe::egui::pos2(c.x + 3.0, c.y + 1.3), 1.0, ink);
         }
         _ => {
             let body = eframe::egui::Rect::from_center_size(c, eframe::egui::vec2(9.0, 11.0));
-            p.rect_stroke(body, 2.5, eframe::egui::Stroke::new(1.3, ink), eframe::egui::StrokeKind::Middle);
+            p.rect_stroke(body, 2.5, eframe::egui::Stroke::new(1.3_f32, ink), eframe::egui::StrokeKind::Middle);
             p.circle_filled(c, 1.5, ink);
         }
     }
@@ -839,7 +839,7 @@ fn draw_brim_color_swatch(
     } else {
         Color32::from_gray(100)
     };
-    ui.painter().circle_stroke(c, 11.5, eframe::egui::Stroke::new(1.2, ring_stroke));
+    ui.painter().circle_stroke(c, 11.5, eframe::egui::Stroke::new(1.2_f32, ring_stroke));
     ui.painter().circle_filled(c, 8.4, fill);
     let resp = resp
         .on_hover_text(format!("{label}颜色（点击修改）"))
@@ -863,7 +863,7 @@ fn draw_brim_color_swatch(
             .show(&ctx, |ui| {
                 eframe::egui::Frame::NONE
                     .fill(bg)
-                    .stroke(eframe::egui::Stroke::new(1.0, border))
+                    .stroke(eframe::egui::Stroke::new(1.0_f32, border))
                     .corner_radius(eframe::egui::CornerRadius::same(8))
                     .inner_margin(eframe::egui::Margin::same(10))
                     .show(ui, |ui| {
@@ -876,7 +876,7 @@ fn draw_brim_color_swatch(
                                 let (sr, sresp) = ui.allocate_exact_size(eframe::egui::vec2(22.0, 22.0), eframe::egui::Sense::click());
                                 let sc = sr.center();
                                 if rgb == preset {
-                                    ui.painter().circle_stroke(sc, 10.0, eframe::egui::Stroke::new(1.6, Color32::WHITE));
+                                    ui.painter().circle_stroke(sc, 10.0, eframe::egui::Stroke::new(1.6_f32, Color32::WHITE));
                                 }
                                 ui.painter().circle_filled(sc, 7.5, Color32::from_rgb(preset[0], preset[1], preset[2]));
                                 if sresp.on_hover_cursor(eframe::egui::CursorIcon::PointingHand).clicked() {

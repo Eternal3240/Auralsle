@@ -1861,19 +1861,3 @@ mod avoidance_tests {
         if notepad.exists(){assert!(executable_description(notepad.to_str().unwrap()).is_some());}
     }
 }
-
-/// 调用系统默认浏览器打开链接。
-pub(crate) fn open_url(url: &str) -> bool {
-    std::process::Command::new("rundll32.exe")
-        .args(["url.dll,FileProtocolHandler", url])
-        .spawn()
-        .is_ok()
-}
-
-/// 用资源管理器打开本地目录或选中文件。
-pub(crate) fn open_path(path: impl AsRef<std::path::Path>) -> bool {
-    std::process::Command::new("explorer.exe")
-        .arg(path.as_ref())
-        .spawn()
-        .is_ok()
-}

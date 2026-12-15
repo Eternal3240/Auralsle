@@ -965,7 +965,7 @@ pub fn draw_settings_page(ui: &mut egui::Ui) {
             ui.painter().rect_stroke(
                 island_r,
                 22.0 * scale_k,
-                Stroke::new(1.0, Color32::from_white_alpha(32)),
+                Stroke::new(1.0_f32, Color32::from_white_alpha(32)),
                 egui::StrokeKind::Inside,
             );
             let mut pcard =

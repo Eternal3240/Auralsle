@@ -2298,7 +2298,7 @@ pub fn paint_inner_glow(painter: &egui::Painter, rect: Rect, radius: f32, accent
     painter.rect_stroke(
         rect.shrink(0.5),
         (radius - 0.5).max(0.0),
-        Stroke::new(2.0, paint::alpha(accent, 0.42 * strength)),
+        Stroke::new(2.0_f32, paint::alpha(accent, 0.42 * strength)),
         egui::StrokeKind::Inside,
     );
 }

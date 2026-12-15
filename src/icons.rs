@@ -1881,11 +1881,8 @@ pub fn extract_agent_harness_icon(
                                     if exe.exists() {
                                         let img = thumbnail(&exe, 64)
                                             .and_then(|(w, h, rgba)| {
-                                                if w > 0 && h > 0 && rgba.len() == w * h * 4 {
-                                                    Some(egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba))
-                                                } else {
-                                                    None
-                                                }
+                                                (w > 0 && h > 0 && rgba.len() == w * h * 4)
+                                                    .then(|| egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba))
                                             })
                                             .or_else(|| shell_icon(&exe));
                                         if let Some(img) = img {

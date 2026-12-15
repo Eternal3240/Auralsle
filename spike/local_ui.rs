@@ -453,7 +453,7 @@ fn segmented_counts(
     let mut chosen = None;
     egui::Frame::new()
         .fill(color(&ctx, Color32::from_rgb(26, 26, 30), Color32::from_rgb(240, 241, 245)))
-        .stroke(egui::Stroke::new(1.0, color(&ctx, Color32::from_rgb(46, 46, 52), Color32::from_rgb(230, 232, 238))))
+        .stroke(egui::Stroke::new(1.0_f32, color(&ctx, Color32::from_rgb(46, 46, 52), Color32::from_rgb(230, 232, 238))))
         .corner_radius(9.0)
         .inner_margin(egui::Margin::same(3))
         .show(ui, |ui| {
@@ -516,7 +516,7 @@ fn segmented_counts(
                         ui.painter().rect_stroke(
                             rect,
                             7.0,
-                            egui::Stroke::new(1.0, plugin_accent(ui)),
+                            egui::Stroke::new(1.0_f32, plugin_accent(ui)),
                             egui::StrokeKind::Inside,
                         );
                     }
@@ -620,7 +620,7 @@ fn path_button(ui: &mut egui::Ui, text: &str, warn: bool, tip: &str) -> bool {
         ui.painter().rect_stroke(
             rect.expand(2.0),
             3.0,
-            egui::Stroke::new(1.0, plugin_accent(ui)),
+            egui::Stroke::new(1.0_f32, plugin_accent(ui)),
             egui::StrokeKind::Outside,
         );
     }
@@ -641,8 +641,7 @@ fn option_card(ui: &mut egui::Ui, title: &str, detail: &str, danger: bool) -> bo
     let hovered = ctx.read_response(id).is_some_and(|r| r.hovered());
     let frame = egui::Frame::new()
         .fill(card_color(ui))
-        .stroke(egui::Stroke::new(
-            1.0,
+        .stroke(egui::Stroke::new(1.0_f32,
             if hovered { plugin_accent(ui) } else { line_color(ui) },
         ))
         .corner_radius(9.0)
@@ -700,7 +699,7 @@ fn developer_link(ui: &mut egui::Ui) -> bool {
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
     let c = egui::pos2(rect.left() + 6.0, rect.center().y);
-    let stroke = egui::Stroke::new(1.4, tint);
+    let stroke = egui::Stroke::new(1.4_f32, tint);
     let painter = ui.painter();
     painter.line_segment([c + egui::vec2(-1.0, -4.0), c + egui::vec2(-5.0, 0.0)], stroke);
     painter.line_segment([c + egui::vec2(-5.0, 0.0), c + egui::vec2(-1.0, 4.0)], stroke);
@@ -711,10 +710,10 @@ fn developer_link(ui: &mut egui::Ui) -> bool {
     painter.galley(text_pos, galley, tint);
     if hovered {
         let y = text_pos.y + 17.0;
-        painter.hline(text_pos.x..=text_pos.x + text_w, y, egui::Stroke::new(1.0, tint));
+        painter.hline(text_pos.x..=text_pos.x + text_w, y, egui::Stroke::new(1.0_f32, tint));
     }
     if response.has_focus() {
-        painter.rect_stroke(rect.expand(2.0), 4.0, egui::Stroke::new(1.0, plugin_accent(ui)), egui::StrokeKind::Outside);
+        painter.rect_stroke(rect.expand(2.0), 4.0, egui::Stroke::new(1.0_f32, plugin_accent(ui)), egui::StrokeKind::Outside);
     }
     response.clicked()
 }
@@ -791,7 +790,7 @@ fn group_header(ui: &mut egui::Ui, title: &str, note: &str) {
 fn plugin_list(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(card_color(ui))
-        .stroke(egui::Stroke::new(1.0, line_color(ui)))
+        .stroke(egui::Stroke::new(1.0_f32, line_color(ui)))
         .corner_radius(10.0)
         .inner_margin(egui::Margin::symmetric(12, 10))
         .show(ui, |ui| {
@@ -805,7 +804,7 @@ fn row_separator(ui: &mut egui::Ui) {
     let y = ui.cursor().top();
     let line = color(ui.ctx(), Color32::from_rgb(46, 46, 52), Color32::from_rgb(236, 238, 243));
     ui.painter()
-        .hline(ui.max_rect().x_range(), y, egui::Stroke::new(1.0, line));
+        .hline(ui.max_rect().x_range(), y, egui::Stroke::new(1.0_f32, line));
     ui.add_space(5.0);
 }
 
@@ -1089,7 +1088,7 @@ impl LocalPlugins {
         let rect = egui::Rect::from_min_size(viewport.right_bottom() - size - egui::vec2(18.0, 14.0), size);
         let button = egui::Button::new(egui::RichText::new(crate::tr!("↑  回到顶部", "↑  Back to top")).size(12.0))
             .fill(card_color(ui))
-            .stroke(egui::Stroke::new(1.0, plugin_accent(ui)))
+            .stroke(egui::Stroke::new(1.0_f32, plugin_accent(ui)))
             .corner_radius(8.0);
         if ui.put(rect, button).clicked() {
             egui::scroll_area::State::default().store(ui.ctx(), scroll.id);
@@ -1293,7 +1292,7 @@ impl LocalPlugins {
             ui.painter().hline(
                 ui.max_rect().x_range(),
                 top,
-                egui::Stroke::new(1.0, line),
+                egui::Stroke::new(1.0_f32, line),
             );
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -2504,7 +2503,7 @@ impl LocalPlugins {
                         ui.painter().rect_stroke(
                             card.response.rect,
                             10.0,
-                            egui::Stroke::new(2.0, accent.gamma_multiply(strength)),
+                            egui::Stroke::new(2.0_f32, accent.gamma_multiply(strength)),
                             egui::StrokeKind::Outside,
                         );
                         ui.ctx().request_repaint();

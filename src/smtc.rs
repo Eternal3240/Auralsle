@@ -587,7 +587,58 @@ fn read_session(session:&windows::Media::Control::GlobalSystemMediaTransportCont
     Some(NowPlaying { title, artist, album, source, song_id:None, playing, position, sampled_at, event_time_ms, duration, artwork:None, playback_type, volume:None })
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn query(_artwork: &mut ArtworkCache) -> Option<NowPlaying> {
+    let out = std::process::Command::new("playerctl")
+        .args([
+            "metadata",
+            "--format",
+            "{{status}}\t{{playerName}}\t{{title}}\t{{artist}}\t{{album}}\t{{position}}\t{{mpris:length}}",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout);
+    let parts: Vec<&str> = line.trim_end_matches(&['\r', '\n'][..]).split('\t').collect();
+    if parts.len() < 7 {
+        return None;
+    }
+    let status = parts[0].trim();
+    if !matches!(status, "Playing" | "Paused") {
+        return None;
+    }
+    let title = parts[2].trim().to_owned();
+    if title.is_empty() {
+        return None;
+    }
+    let source = parts[1].trim().to_owned();
+    let artist = parts[3].trim().to_owned();
+    let album = parts[4].trim().to_owned();
+    let position = parts[5].trim().parse::<f64>().ok().map(|us| (us / 1_000_000.0).max(0.0)).unwrap_or(0.0);
+    let duration = parts[6].trim().parse::<f64>().ok().map(|us| (us / 1_000_000.0).max(0.0)).unwrap_or(0.0);
+    let playing = status == "Playing";
+    Some(NowPlaying {
+        title,
+        artist,
+        album,
+        source,
+        song_id: None,
+        playing,
+        position,
+        sampled_at: Some(std::time::Instant::now()),
+        event_time_ms: None,
+        duration,
+        artwork: None,
+        playback_type: MediaKind::Music,
+        volume: None,
+    })
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn query(_artwork:&mut ArtworkCache) -> Option<NowPlaying> {
     None
 }
@@ -667,7 +718,34 @@ pub fn control(cmd: Transport,source:&str) {
     });
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn control(cmd: Transport, source: &str) {
+    let mut c = std::process::Command::new("playerctl");
+    if !source.is_empty() {
+        c.args(["-p", source]);
+    }
+    match cmd {
+        Transport::Toggle => { c.arg("play-pause"); }
+        Transport::Next => { c.arg("next"); }
+        Transport::Prev => { c.arg("previous"); }
+        Transport::Seek(secs) => {
+            c.args(["position", &format!("{:.1}", secs.max(0.0))]);
+        }
+        Transport::SetVolume(pct) => {
+            c.args(["volume", &format!("{:.2}", (pct.min(100) as f32) / 100.0)]);
+        }
+        Transport::SetMute(muted) => {
+            c.args(["volume", if muted { "0.0" } else { "0.5" }]);
+        }
+    }
+    let _ = c
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn control(_cmd: Transport,_source:&str) {}
 
 /// QQ 音乐自带的 `/seekto <秒>` 命令：由客户端的单实例通道转交给正在运行的 QQ 音乐，不依赖窗口和界面结构，
@@ -806,8 +884,26 @@ fn seek_apple(session:&windows::Media::Control::GlobalSystemMediaTransportContro
     success
 }
 
-#[cfg(not(windows))]
-pub fn seek(_seconds:f64,_source:&str)->bool {false}
+#[cfg(target_os = "linux")]
+pub fn seek(seconds: f64, source: &str) -> bool {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return false;
+    }
+    let mut c = std::process::Command::new("playerctl");
+    if !source.is_empty() {
+        c.arg("-p").arg(source);
+    }
+    c.arg("position")
+        .arg(format!("{:.2}", seconds.max(0.0)))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn seek(_seconds: f64, _source: &str) -> bool { false }
 
 fn seek_arrived(current:f64,target:f64,elapsed:f64)->bool {
     current.is_finite() && target.is_finite() && current>=target-3.0 && current<=target+elapsed+3.0

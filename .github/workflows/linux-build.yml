@@ -1,0 +1,89 @@
+name: Linux 构建与打包
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Linux GUI 与打包依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config build-essential \
+            libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libgl1-mesa-dev libgtk-3-dev libssl-dev
+
+      - name: 安装 Rust stable
+        run: rustup toolchain install stable --profile minimal
+
+      - name: 检查 Linux 全目标编译
+        run: cargo +stable check --no-default-features --features sdk-js --bin AuraIsle --lib
+
+      - name: 构建 Linux Release 可执行文件
+        run: cargo +stable build --release --no-default-features --features sdk-js --bin AuraIsle
+
+      - name: 打包 tar.gz 与 .deb 安装包
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          DIST="dist-linux"
+          rm -rf "$DIST"
+          mkdir -p "$DIST/tar/AuraIsle-${VERSION}-linux-x86_64"
+
+          cp target/release/AuraIsle "$DIST/tar/AuraIsle-${VERSION}-linux-x86_64/"
+          cp installer/linux/auraisle.desktop "$DIST/tar/AuraIsle-${VERSION}-linux-x86_64/"
+          cp installer/linux/install.sh "$DIST/tar/AuraIsle-${VERSION}-linux-x86_64/"
+          cp installer/linux/uninstall.sh "$DIST/tar/AuraIsle-${VERSION}-linux-x86_64/"
+          chmod +x "$DIST/tar/AuraIsle-${VERSION}-linux-x86_64/AuraIsle" \
+                   "$DIST/tar/AuraIsle-${VERSION}-linux-x86_64/install.sh" \
+                   "$DIST/tar/AuraIsle-${VERSION}-linux-x86_64/uninstall.sh"
+          if [ -f assets/auralsle.png ]; then
+            cp assets/auralsle.png "$DIST/tar/AuraIsle-${VERSION}-linux-x86_64/auraisle.png"
+          fi
+          tar -C "$DIST/tar" -czf "$DIST/AuraIsle-${VERSION}-linux-x86_64.tar.gz" "AuraIsle-${VERSION}-linux-x86_64"
+
+          # 构建 .deb 安装包（Ubuntu / Debian / Mint / Pop!_OS）
+          DEB_ROOT="$DIST/deb"
+          mkdir -p "$DEB_ROOT/DEBIAN" \
+                   "$DEB_ROOT/usr/bin" \
+                   "$DEB_ROOT/usr/share/applications" \
+                   "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps"
+          install -m 755 target/release/AuraIsle "$DEB_ROOT/usr/bin/AuraIsle"
+          sed 's|^Exec=.*|Exec=/usr/bin/AuraIsle|' installer/linux/auraisle.desktop > "$DEB_ROOT/usr/share/applications/auraisle.desktop"
+          chmod 644 "$DEB_ROOT/usr/share/applications/auraisle.desktop"
+          if [ -f assets/auralsle.png ]; then
+            install -m 644 assets/auralsle.png "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps/auraisle.png"
+          fi
+          cat > "$DEB_ROOT/DEBIAN/control" <<EOF
+          Package: auraisle
+          Version: ${VERSION}
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Maintainer: AuraIsle Contributors
+          Recommends: playerctl, xclip, wl-clipboard
+          Description: 灵屿 AuraIsle - Linux 桌面顶部智能信息岛
+           支持系统性能监控、MPRIS2 媒体控制、剪贴板历史、天气、日程、翻译与 AI 工具状态。
+          EOF
+          dpkg-deb --build "$DEB_ROOT" "$DIST/AuraIsle-${VERSION}-linux-amd64.deb"
+
+      - name: 上传 Linux 构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuraIsle-Linux-x86_64
+          path: |
+            dist-linux/*.tar.gz
+            dist-linux/*.deb

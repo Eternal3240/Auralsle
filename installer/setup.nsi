@@ -12,6 +12,11 @@ Unicode true
 !ifndef APP_NAME
   !define APP_NAME "灵屿 AuraIsle"
 !endif
+; aura.exe 是兼容旧快捷方式的副产物；外部调用方（打包脚本、安装器测试）没传时
+; 退回主程序，避免 File "${AURA_EXE}" 变成空路径直接中止编译。
+!ifndef AURA_EXE
+  !define AURA_EXE "${SOURCE_EXE}"
+!endif
 !define LEGACY_APP_ID "Auralsle"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
 !define LEGACY_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${LEGACY_APP_ID}"

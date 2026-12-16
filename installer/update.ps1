@@ -1,5 +1,6 @@
 ﻿param([Parameter(Mandatory=$true)][string]$WorkPath, [Parameter(Mandatory=$true)][string]$TargetExe, [int]$ParentProcessId, [switch]$NoRestart)
 $ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { }
 $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
 $cacheAlias = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Auralsle\Updates')).TrimEnd('\')
 $workRoot = [IO.Path]::GetFullPath($WorkPath).TrimEnd('\')
@@ -32,6 +33,7 @@ function Resolve-UpdateRoot([string]$Directory) {
     if ($path.Length -gt [IO.Path]::GetPathRoot($path).Length) { $path = $path.TrimEnd('\') }
     if (-not (Test-LinkedPath $path)) { return $path }
     # Windows PowerShell 5.1 的 Resolve-Path 不会展开父目录联接，按目录句柄取得最终路径。
+    try {
     if (-not ('AuralsleUpdatePath' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
@@ -62,6 +64,24 @@ public static class AuralsleUpdatePath {
 '@
     }
     return [AuralsleUpdatePath]::Directory($path)
+    } catch {
+        return $path
+    }
+}
+
+function Get-Sha256Hex([string]$FilePath) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($FilePath)
+        try {
+            $hashBytes = $sha.ComputeHash($stream)
+            return ([BitConverter]::ToString($hashBytes) -replace '-', '')
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
 }
 
 function Test-DirWritable([string]$dir) {
@@ -76,10 +96,13 @@ function Test-DirWritable([string]$dir) {
 }
 
 try {
-    if (-not $workRoot.StartsWith($cacheAlias + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '更新缓存目录无效。' }
     # 仅解析系统配置根和当前程序所在目录；专用缓存内的目录与目标文件继续逐项检查。
-    $cacheRoot = Join-Path (Resolve-UpdateRoot $env:LOCALAPPDATA) 'Auralsle\Updates'
-    $workRoot = Join-Path $cacheRoot $workRoot.Substring($cacheAlias.Length + 1)
+    $cacheRoot = (Join-Path (Resolve-UpdateRoot $env:LOCALAPPDATA) 'Auralsle\Updates').TrimEnd('\')
+    if ($workRoot.StartsWith($cacheAlias + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        $workRoot = Join-Path $cacheRoot $workRoot.Substring($cacheAlias.Length + 1)
+    } elseif (-not $workRoot.StartsWith($cacheRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw '更新缓存目录无效。'
+    }
     Assert-PlainPath $workRoot
     $workChecked = $true
     if (-not (Test-Path -LiteralPath $workRoot -PathType Container)) { throw '更新缓存目录不存在。' }
@@ -103,7 +126,7 @@ try {
     if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw '更新压缩包不存在。' }
 
     $expectedHash = (Get-Content -LiteralPath (Join-Path $workRoot 'hash.txt') -Raw).Trim()
-    $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+    $actualHash = Get-Sha256Hex $archive
     if ($expectedHash -notmatch '^[a-fA-F0-9]{64}$' -or -not [string]::Equals($actualHash, $expectedHash, [StringComparison]::OrdinalIgnoreCase)) {
         throw '更新包 SHA256 校验失败。'
     }
@@ -324,9 +347,11 @@ exit 0
     }
     if (-not $exited -or $NoRestart) {
         if ($workChecked) {
-            $errorPath = Join-Path $workRoot 'error.txt'
-            Assert-PlainPath $errorPath
-            [IO.File]::WriteAllText($errorPath, $message, [Text.UTF8Encoding]::new($false))
+            try {
+                $errorPath = Join-Path $workRoot 'error.txt'
+                Assert-PlainPath $errorPath
+                [IO.File]::WriteAllText($errorPath, $message, [Text.UTF8Encoding]::new($false))
+            } catch { }
             if ($NoRestart) {
                 try {
                     $archive = Join-Path $workRoot 'update.zip'

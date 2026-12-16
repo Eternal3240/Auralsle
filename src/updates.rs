@@ -694,12 +694,15 @@ fn launch_installer(work: &std::path::Path, restart: bool) -> Result<(), String>
     let ready = work.join("ready");
     let deadline = Instant::now() + INSTALL_PREPARE_TIMEOUT;
     let failure = loop {
+        if ready.is_file() { return Ok(()); }
         match child.try_wait() {
             Ok(None) => {}
-            Ok(Some(status)) => break crate::tr!("更新程序在准备安装时退出（退出码 {}），请通过浏览器下载后安装。", "The updater exited during setup (code {}). Download and install the update in your browser."; status.code().unwrap_or(-1)),
+            Ok(Some(status)) => {
+                if ready.is_file() { return Ok(()); }
+                break crate::tr!("更新程序在准备安装时退出（退出码 {}），请通过浏览器下载后安装。", "The updater exited during setup (code {}). Download and install the update in your browser."; status.code().unwrap_or(-1));
+            }
             Err(error) => break crate::tr!("无法读取更新程序状态（{error}），请通过浏览器下载后安装。", "Could not read updater status ({error}). Download and install the update in your browser.";),
         }
-        if ready.is_file() { return Ok(()); }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             break crate::tr!("安装准备超时，请稍后重试或通过浏览器下载后安装。", "Installation preparation timed out. Try again or download the update in your browser.").into();
@@ -707,18 +710,65 @@ fn launch_installer(work: &std::path::Path, restart: bool) -> Result<(), String>
         std::thread::sleep(remaining.min(Duration::from_millis(50)));
     };
     if child.kill().is_ok() { let _ = child.wait(); }
-    if let Ok(msg) = std::fs::read_to_string(work.join("error.txt")) {
+    if let Ok(raw) = std::fs::read(work.join("error.txt")) {
+        let msg = decode_updater_log(&raw);
         let trimmed = msg.trim();
         if !trimmed.is_empty() {
             return Err(trimmed.to_owned());
         }
     }
-    if let Ok(err_log) = std::fs::read_to_string(&stderr_path) {
+    if let Ok(raw) = std::fs::read(&stderr_path) {
+        let err_log = decode_updater_log(&raw);
         if let Some(first_line) = err_log.lines().map(str::trim).find(|l| !l.is_empty()) {
             return Err(format!("无法准备安装：{first_line}"));
         }
     }
     Err(failure)
+}
+
+#[cfg(windows)]
+fn decode_updater_log(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.trim_start_matches('\u{feff}').to_owned();
+    }
+    if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
+        let u16s: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&u16s);
+    }
+    if let Ok(len_i32) = i32::try_from(bytes.len()) {
+        if len_i32 > 0 {
+            let needed = unsafe {
+                windows_sys::Win32::Globalization::MultiByteToWideChar(
+                    windows_sys::Win32::Globalization::CP_ACP,
+                    0,
+                    bytes.as_ptr(),
+                    len_i32,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            };
+            if needed > 0 {
+                let mut wide = vec![0u16; needed as usize];
+                let written = unsafe {
+                    windows_sys::Win32::Globalization::MultiByteToWideChar(
+                        windows_sys::Win32::Globalization::CP_ACP,
+                        0,
+                        bytes.as_ptr(),
+                        len_i32,
+                        wide.as_mut_ptr(),
+                        needed,
+                    )
+                };
+                if written > 0 {
+                    return String::from_utf16_lossy(&wide[..written as usize]);
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
 }
 #[cfg(not(windows))]
 fn launch_installer(_: &std::path::Path, _: bool) -> Result<(), String> { Err(crate::tr!("仅支持 Windows 应用内更新", "In-app updates are available on Windows").into()) }

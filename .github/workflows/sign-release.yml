@@ -214,7 +214,9 @@ jobs:
           rel_id = None
           try:
               with urllib.request.urlopen(f"{base}/tags/{encoded_tag}?access_token={urllib.parse.quote(token, safe='')}") as resp:
-                  rel_id = json.loads(resp.read().decode("utf-8"))["id"]
+                  payload = json.loads(resp.read().decode("utf-8"))
+                  # Gitee 在没有对应 Release 时返回 200 + null（而不是 404），需按“未创建”处理
+                  rel_id = payload.get("id") if isinstance(payload, dict) else None
           except urllib.error.HTTPError as e:
               if e.code != 404:
                   raise
@@ -229,11 +231,14 @@ jobs:
               }).encode("utf-8")
               req = urllib.request.Request(base, data=data, method="POST")
               with urllib.request.urlopen(req) as resp:
-                  rel_id = json.loads(resp.read().decode("utf-8"))["id"]
+                  payload = json.loads(resp.read().decode("utf-8"))
+                  rel_id = payload.get("id") if isinstance(payload, dict) else None
+          if not rel_id:
+              raise RuntimeError(f"Gitee Release 创建失败（tag={tag}）")
 
           attach_url = f"{base}/{rel_id}/attach_files"
           with urllib.request.urlopen(f"{attach_url}?access_token={urllib.parse.quote(token, safe='')}") as resp:
-              existing = json.loads(resp.read().decode("utf-8"))
+              existing = json.loads(resp.read().decode("utf-8")) or []
 
           dist = pathlib.Path("dist")
           upload_files = sorted(

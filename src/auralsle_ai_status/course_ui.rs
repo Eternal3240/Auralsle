@@ -86,7 +86,7 @@ fn color_field_row(ui: &mut egui::Ui, label: &str, hex: &mut String) {
         egui::vec2(52.0, 24.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            ui.label(egui::RichText::new(format!("{label}:")).size(11.5).strong());
+            ui.label(egui::RichText::new(format!("{}:", crate::locale::tx(label))).size(11.5).strong());
         },
     );
     ui.allocate_ui_with_layout(
@@ -188,7 +188,7 @@ fn size_field_unused() {}
 #[allow(dead_code)]
 fn color_field(ui: &mut egui::Ui, label: &str, value: &mut String) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new(format!("{label}:")).size(11.2).strong());
+        ui.label(egui::RichText::new(format!("{}:", crate::locale::tx(label))).size(11.2).strong());
         crate::extras::rgba_color_picker_inline(ui, label, value);
         for (name, hex) in [
             ("白", "#FFFFFFFF"),
@@ -206,7 +206,7 @@ fn color_field(ui: &mut egui::Ui, label: &str, value: &mut String) {
 
 #[allow(dead_code)]
 fn size_field(ui: &mut egui::Ui, label: &str, value: &mut f32) {
-    ui.label(egui::RichText::new(label).size(11.0));
+    ui.label(egui::RichText::new(crate::locale::tx(label)).size(11.0));
     ui.add(egui::DragValue::new(value).range(6.0..=32.0).speed(0.5));
 }
 
@@ -302,7 +302,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                         // [窄宽排版] 顶栏拆成「信息行 + 导航行」两段，窄窗下自动优雅折行。
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
-                                egui::RichText::new(format!("第 {week} 周"))
+                                egui::RichText::new(crate::locale::tx(&format!("第 {week} 周")))
                                     .size(16.5)
                                     .strong()
                                     .color(text_pri),
@@ -328,7 +328,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                                 .corner_radius(5.0)
                                 .inner_margin(egui::Margin::symmetric(6, 2))
                                 .show(ui, |ui| {
-                                    ui.label(egui::RichText::new(status_txt).size(10.2).strong().color(badge_fg));
+                                    ui.label(egui::RichText::new(crate::locale::tx(&status_txt)).size(10.2).strong().color(badge_fg));
                                 });
                             ui.label(
                                 egui::RichText::new(format!(
@@ -348,7 +348,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                             let nav_btn = |lbl: &str, active: bool| {
                                 egui::Button::new(
-                                    egui::RichText::new(lbl)
+                                    egui::RichText::new(crate::locale::tx(lbl))
                                         .size(10.5)
                                         .strong()
                                         .color(if active { Color32::WHITE } else { text_pri }),
@@ -383,9 +383,9 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                                     egui::DragValue::new(&mut edit_real)
                                         .range(1..=25)
                                         .prefix("校周:")
-                                        .suffix("周"),
+                                        .suffix(crate::locale::tx("周")),
                                 )
-                                .on_hover_text("直接拖拽或输入数字校准当前是第几教学周")
+                                .on_hover_text(crate::locale::tx("直接拖拽或输入数字校准当前是第几教学周"))
                                 .changed()
                             {
                                 let _ = course::set_current_week_now(edit_real);
@@ -404,7 +404,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                         .inner_margin(egui::Margin::symmetric(10, 8))
                         .show(ui, |ui| {
                             ui.label(
-                                egui::RichText::new("快速跳转周次（高亮色为本周）")
+                                egui::RichText::new(crate::locale::tx("快速跳转周次（高亮色为本周）"))
                                     .size(10.5)
                                     .color(dim_text(ui)),
                             );
@@ -423,7 +423,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                                     };
                                     let stroke = if is_cur || is_real { acc } else { skin.border };
                                     let btn = egui::Button::new(
-                                        egui::RichText::new(label)
+                                        egui::RichText::new(crate::locale::tx(&label))
                                             .size(10.5)
                                             .color(if is_cur { Color32::WHITE } else { text_pri }),
                                     )
@@ -440,13 +440,13 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                 }
 
                 ui.horizontal_wrapped(|ui| {
-                    ui.checkbox(&mut cfg.course_show_weekend, "显示周末（周六、周日）");
-                    ui.checkbox(&mut cfg.course_show_non_current, "显示非本周课程（灰显）");
+                    ui.checkbox(&mut cfg.course_show_weekend, crate::locale::tx("显示周末（周六、周日）"));
+                    ui.checkbox(&mut cfg.course_show_non_current, crate::locale::tx("显示非本周课程（灰显）"));
                     if cfg.course_show_weekend {
-                        ui.checkbox(&mut cfg.course_sunday_first, "周日作为一周起始");
+                        ui.checkbox(&mut cfg.course_sunday_first, crate::locale::tx("周日作为一周起始"));
                     }
                     ui.label(
-                        egui::RichText::new("✦ 点课程块直接编辑，点空白格在该节次新建课程")
+                        egui::RichText::new(crate::locale::tx("✦ 点课程块直接编辑，点空白格在该节次新建课程"))
                             .size(10.5)
                             .color(dim_text(ui)),
                     );
@@ -523,9 +523,9 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                         .inner_margin(egui::Margin::symmetric(10, 8))
                         .show(&mut cols[i], |ui| {
                             ui.set_width((col_w - 22.0).max(52.0));
-                            ui.label(egui::RichText::new(*title).size(10.5).color(label_col).strong());
-                            ui.label(egui::RichText::new(big).size(16.0).strong().color(kpi_pri));
-                            ui.label(egui::RichText::new(sub).size(10.0).color(dim_text(ui)));
+                            ui.label(egui::RichText::new(crate::locale::tx(title)).size(10.5).color(label_col).strong());
+                            ui.label(egui::RichText::new(crate::locale::tx(&big)).size(16.0).strong().color(kpi_pri));
+                            ui.label(egui::RichText::new(crate::locale::tx(&sub)).size(10.0).color(dim_text(ui)));
                         });
                 }
             });
@@ -558,19 +558,19 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                     .show(ui, |ui| {
                         ui.set_width((card_w - 26.0).max(110.0));
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(format!("第 {}-{} 节 · {st}-{et}", r.from, r.to)).size(11.5).color(header_col).strong());
+                            ui.label(egui::RichText::new(crate::locale::tx(&format!("第 {}-{} 节 · {st}-{et}", r.from, r.to))).size(11.5).color(header_col).strong());
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(egui::RichText::new(format!("[{badge}]")).size(10.5).color(bcol).strong());
+                                ui.label(egui::RichText::new(format!("[{}]", crate::locale::tx(badge))).size(10.5).color(bcol).strong());
                             });
                         });
                         ui.label(egui::RichText::new(&r.name).size(14.0).strong());
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 egui::RichText::new(format!(
-                                    "{}   {}   {}周",
-                                    if r.room.is_empty() { "未填教室" } else { &r.room },
-                                    if r.teacher.is_empty() { "未填教师" } else { &r.teacher },
-                                    r.weeks
+                                    "{}   {}   {}",
+                                    if r.room.is_empty() { crate::locale::tx("未填教室") } else { r.room.clone() },
+                                    if r.teacher.is_empty() { crate::locale::tx("未填教师") } else { r.teacher.clone() },
+                                    crate::locale::tx(&format!("{}周", r.weeks))
                                 ))
                                 .size(11.0)
                                 .color(dim_text(ui)),
@@ -585,15 +585,15 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                     settings_card(&mut cols[0], |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(
-                            egui::RichText::new(format!("☀ 今日课表 · {}月{}日 (周{})", today.month(), today.day(), DAYS_MON[(today_wd - 1) as usize].0))
+                            egui::RichText::new(crate::locale::tx(&format!("☀ 今日课表 · {}月{}日 (周{})", today.month(), today.day(), DAYS_MON[(today_wd - 1) as usize].0)))
                                 .size(12.5)
                                 .strong(),
                         );
                         crate::extras::twinkle_card_break(ui);
                         if today_list.is_empty() {
                             ui.add_space(6.0);
-                            ui.label(egui::RichText::new("今天没有安排课程，享受自由时光吧！").size(12.5).strong());
-                            ui.label(egui::RichText::new("可前往「全局课程与作息」从 Excel 导入或新增课程。").size(10.5).color(dim_text(ui)));
+                            ui.label(egui::RichText::new(crate::locale::tx("今天没有安排课程，享受自由时光吧！")).size(12.5).strong());
+                            ui.label(egui::RichText::new(crate::locale::tx("可前往「全局课程与作息」从 Excel 导入或新增课程。")).size(10.5).color(dim_text(ui)));
                             ui.add_space(6.0);
                         } else {
                             for (_, r) in &today_list {
@@ -604,15 +604,15 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                     settings_card(&mut cols[1], |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(
-                            egui::RichText::new(format!("明日课程预告 · {}月{}日 (周{})", tomorrow.month(), tomorrow.day(), DAYS_MON[(tom_wd - 1) as usize].0))
+                            egui::RichText::new(crate::locale::tx(&format!("明日课程预告 · {}月{}日 (周{})", tomorrow.month(), tomorrow.day(), DAYS_MON[(tom_wd - 1) as usize].0)))
                                 .size(12.5)
                                 .strong(),
                         );
                         crate::extras::twinkle_card_break(ui);
                         if tom_list.is_empty() {
                             ui.add_space(6.0);
-                            ui.label(egui::RichText::new("✨ 明日无课 · 可以安心休息或自主安排复习").size(12.5).strong());
-                            ui.label(egui::RichText::new("提前查看全周安排请见下方「本周 7 日课程矩阵」。").size(10.5).color(dim_text(ui)));
+                            ui.label(egui::RichText::new(crate::locale::tx("✨ 明日无课 · 可以安心休息或自主安排复习")).size(12.5).strong());
+                            ui.label(egui::RichText::new(crate::locale::tx("提前查看全周安排请见下方「本周 7 日课程矩阵」。")).size(10.5).color(dim_text(ui)));
                             ui.add_space(6.0);
                         } else {
                             for r in &tom_list {
@@ -625,7 +625,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                 settings_label(ui, &format!("今日课表 · {}月{}日", today.month(), today.day()));
                 settings_card(ui, |ui| {
                     if today_list.is_empty() {
-                        ui.label(egui::RichText::new("今天没有安排课程").size(12.5).strong());
+                        ui.label(egui::RichText::new(crate::locale::tx("今天没有安排课程")).size(12.5).strong());
                     } else {
                         for (_, r) in &today_list {
                             render_course_card(ui, r, true);
@@ -635,7 +635,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                 settings_label(ui, &format!("明日课程预告 · {}月{}日", tomorrow.month(), tomorrow.day()));
                 settings_card(ui, |ui| {
                     if tom_list.is_empty() {
-                        ui.label(egui::RichText::new("✨ 明日无课").size(12.5).strong());
+                        ui.label(egui::RichText::new(crate::locale::tx("✨ 明日无课")).size(12.5).strong());
                     } else {
                         for r in &tom_list {
                             render_course_card(ui, r, false);
@@ -679,17 +679,17 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                                     ui.set_width((col_w - 18.0).max(56.0));
                                     ui.horizontal(|ui| {
                                         ui.label(
-                                            egui::RichText::new(format!("周{}{}", wd_name, if is_td { " · 今天" } else { "" }))
+                                            egui::RichText::new(crate::locale::tx(&format!("周{}{}", wd_name, if is_td { " · 今天" } else { "" })))
                                                 .size(11.0)
                                                 .strong()
                                                 .color(if is_td { acc } else { primary_text(ui) }),
                                         );
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.label(egui::RichText::new(format!("{}门", day_courses.len())).size(10.0).color(dim_text(ui)));
+                                            ui.label(egui::RichText::new(crate::locale::tx(&format!("{}门", day_courses.len()))).size(10.0).color(dim_text(ui)));
                                         });
                                     });
                                     if day_courses.is_empty() {
-                                        ui.label(egui::RichText::new("无课").size(10.5).color(dim_text(ui)));
+                                        ui.label(egui::RichText::new(crate::locale::tx("无课")).size(10.5).color(dim_text(ui)));
                                     } else {
                                         for (row_idx, r) in day_courses {
                                             let ccol = course_color(&r.name);
@@ -697,7 +697,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                                             let chip_fill = crate::paint::mix(ccol, Color32::from_rgb(20, 24, 34), if dark { 0.18 } else { 0.08 });
                                             if ui
                                                 .add(
-                                                    egui::Button::new(egui::RichText::new(btn_txt).size(10.2).color(Color32::WHITE))
+                                                    egui::Button::new(egui::RichText::new(crate::locale::tx(&btn_txt)).size(10.2).color(Color32::WHITE))
                                                         .fill(chip_fill)
                                                         .corner_radius(5.0),
                                                 )
@@ -735,7 +735,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
             settings_label(ui, &format!("全局课程列表（共 {} 条上课记录）", rows.len()));
             settings_card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("导出通用日历 (.ics)").clicked() {
+                    if ui.button(crate::locale::tx("导出通用日历 (.ics)")).clicked() {
                         let dest = crate::model::config_dir().join("shiguang-courses.ics");
                         let mut status = course::import_status().lock().unwrap();
                         *status = match course::export_ics_to(&dest) {
@@ -745,7 +745,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                     }
                 });
                 if rows.is_empty() {
-                    ui.label(egui::RichText::new("当前暂无课程：可在上方用 Excel 导入，或手动新增课程。").size(11.5).color(dim_text(ui)));
+                    ui.label(egui::RichText::new(crate::locale::tx("当前暂无课程：可在上方用 Excel 导入，或手动新增课程。")).size(11.5).color(dim_text(ui)));
                 } else {
                     egui::ScrollArea::vertical()
                         .id_salt("shiguang-global-courses")
@@ -761,23 +761,22 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                                     ui.label(egui::RichText::new(&r.name).size(12.5).strong());
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "周{} 第{}-{}节 · {}周 · {} · {}",
-                                            DAYS_MON[(r.weekday.clamp(1, 7) - 1) as usize].0,
-                                            r.from,
-                                            r.to,
-                                            r.weeks,
-                                            if r.room.is_empty() { "无教室" } else { &r.room },
-                                            if r.teacher.is_empty() { "无教师" } else { &r.teacher }
+                                            "{} {} · {} · {} · {}",
+                                            crate::locale::tx(&format!("周{}", DAYS_MON[(r.weekday.clamp(1, 7) - 1) as usize].0)),
+                                            crate::locale::tx(&format!("第{}-{}节", r.from, r.to)),
+                                            crate::locale::tx(&format!("{}周", r.weeks)),
+                                            if r.room.is_empty() { crate::locale::tx("无教室") } else { r.room.clone() },
+                                            if r.teacher.is_empty() { crate::locale::tx("无教师") } else { r.teacher.clone() }
                                         ))
                                         .size(11.0)
                                         .color(dim_text(ui)),
                                     );
-                                    if ui.small_button("编辑").clicked() {
+                                    if ui.small_button(crate::locale::tx("编辑")).clicked() {
                                         if let Ok(mut slot) = course::editor().lock() {
                                             *slot = course::Editor::from_row(i, r);
                                         }
                                     }
-                                    if ui.small_button("删除").clicked() {
+                                    if ui.small_button(crate::locale::tx("删除")).clicked() {
                                         to_del = Some(i);
                                     }
                                 });
@@ -796,12 +795,12 @@ pub fn draw_settings(ui: &mut egui::Ui) {
             settings_label(ui, "学期起始设置");
             settings_card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("第 1 周周一").size(12.0));
+                    ui.label(egui::RichText::new(crate::locale::tx("第 1 周周一")).size(12.0));
                     ui.add_sized(
                         egui::vec2(108.0, 22.0),
                         egui::TextEdit::singleline(&mut cfg.course_start).hint_text("2026-09-07"),
                     );
-                    if ui.button("应用开学日期").clicked() {
+                    if ui.button(crate::locale::tx("应用开学日期")).clicked() {
                         let mut status = course::import_status().lock().unwrap();
                         *status = match course::set_semester_start(&cfg.course_start) {
                             Ok(()) => "学期起始已更新，周次立刻重算".to_owned(),
@@ -821,18 +820,18 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                 if draft.len() < 13 {
                     draft = course::period_labels();
                 }
-                egui::CollapsingHeader::new("点击展开编辑第 1 ~ 13 节作息时间")
+                egui::CollapsingHeader::new(crate::locale::tx("点击展开编辑第 1 ~ 13 节作息时间"))
                     .default_open(false)
                     .show(ui, |ui| {
                         for (idx, (st, et)) in draft.iter_mut().enumerate() {
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(format!("第 {:>2} 节", idx + 1)).size(11.0));
+                                ui.label(egui::RichText::new(crate::locale::tx(&format!("第 {:>2} 节", idx + 1))).size(11.0));
                                 ui.add_sized([58.0, 20.0], egui::TextEdit::singleline(st));
                                 ui.label("—");
                                 ui.add_sized([58.0, 20.0], egui::TextEdit::singleline(et));
                             });
                         }
-                        if ui.button("保存作息时间表").clicked() {
+                        if ui.button(crate::locale::tx("保存作息时间表")).clicked() {
                             let mut status = course::import_status().lock().unwrap();
                             *status = match course::save_periods(&draft) {
                                 Ok(m) => m,
@@ -865,14 +864,14 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                 );
                 crate::extras::twinkle_card_break(ui);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("课前提醒").size(12.0));
+                    ui.label(egui::RichText::new(crate::locale::tx("课前提醒")).size(12.0));
                     ui.add(
                         egui::DragValue::new(&mut cfg.course_remind_minutes)
                             .range(0..=120)
                             .speed(5.0)
-                            .suffix(" 分钟"),
+                            .suffix(crate::locale::tx(" 分钟")),
                     );
-                    ui.label(egui::RichText::new("0 为不提醒").size(11.0).color(dim_text(ui)));
+                    ui.label(egui::RichText::new(crate::locale::tx("0 为不提醒")).size(11.0).color(dim_text(ui)));
                 });
             });
 
@@ -902,20 +901,20 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                 ui.add_space(4.0);
                 crate::auralsle_ai_status::ui::draw_course_preview(ui, &cfg);
                 crate::extras::twinkle_card_break(ui);
-                ui.checkbox(&mut cfg.course_show_weekend, "在周课表中显示周末");
+                ui.checkbox(&mut cfg.course_show_weekend, crate::locale::tx("在周课表中显示周末"));
                 if cfg.course_style == 1 {
                     crate::extras::twinkle_card_break(ui);
-                    ui.label(egui::RichText::new("卡片排布模板").size(11.5).strong());
-                    ui.label(egui::RichText::new(config::COURSE_LAYOUT_HELP).size(10.2).color(dim_text(ui)));
+                    ui.label(egui::RichText::new(crate::locale::tx("卡片排布模板")).size(11.5).strong());
+                    ui.label(egui::RichText::new(crate::locale::tx(config::COURSE_LAYOUT_HELP)).size(10.2).color(dim_text(ui)));
                     ui.add_sized(
                         egui::vec2(crate::extras::layout_avail_w(ui).max(160.0), 66.0),
                         egui::TextEdit::multiline(&mut cfg.course_layout).font(egui::TextStyle::Monospace),
                     );
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("恢复默认布局").clicked() {
+                        if ui.button(crate::locale::tx("恢复默认布局")).clicked() {
                             config::reset_course_style(&mut cfg);
                         }
-                        ui.checkbox(&mut cfg.course_show_sep, "显示虚线分割");
+                        ui.checkbox(&mut cfg.course_show_sep, crate::locale::tx("显示虚线分割"));
                     });
                 }
                 crate::extras::twinkle_card_break(ui);
@@ -927,25 +926,25 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                         .num_columns(6)
                         .spacing([10.0, 6.0])
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("课程名").size(11.2));
+                            ui.label(egui::RichText::new(crate::locale::tx("课程名")).size(11.2));
                             ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_title_size).range(8.0..=32.0).speed(0.5).suffix(" pt"));
-                            ui.label(egui::RichText::new("地点").size(11.2));
+                            ui.label(egui::RichText::new(crate::locale::tx("地点")).size(11.2));
                             ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_place_size).range(8.0..=32.0).speed(0.5).suffix(" pt"));
-                            ui.label(egui::RichText::new("时间段").size(11.2));
+                            ui.label(egui::RichText::new(crate::locale::tx("时间段")).size(11.2));
                             ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_time_size).range(8.0..=28.0).speed(0.5).suffix(" pt"));
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("副文本").size(11.2));
+                            ui.label(egui::RichText::new(crate::locale::tx("副文本")).size(11.2));
                             ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_small_size).range(6.0..=20.0).speed(0.5).suffix(" pt"));
-                            ui.label(egui::RichText::new("字间距").size(11.2));
+                            ui.label(egui::RichText::new(crate::locale::tx("字间距")).size(11.2));
                             ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_letter_spacing).range(-2.0..=8.0).speed(0.1).suffix(" pt"));
-                            ui.label(egui::RichText::new("卡片圆角").size(11.2));
+                            ui.label(egui::RichText::new(crate::locale::tx("卡片圆角")).size(11.2));
                             ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_corner_r).range(4.0..=20.0).speed(0.5).suffix(" px"));
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("不透明度").size(11.2));
+                            ui.label(egui::RichText::new(crate::locale::tx("不透明度")).size(11.2));
                             ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_card_alpha).range(30..=100).speed(1.0).suffix("%"));
-                            ui.label(egui::RichText::new("格子行高").size(11.2));
+                            ui.label(egui::RichText::new(crate::locale::tx("格子行高")).size(11.2));
                             ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_cell_h).range(28.0..=52.0).speed(0.5).suffix(" px"));
                             ui.label("");
                             ui.label("");
@@ -956,27 +955,27 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                         .num_columns(4)
                         .spacing([8.0, 6.0])
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("课程名").size(11.0));
+                            ui.label(egui::RichText::new(crate::locale::tx("课程名")).size(11.0));
                             ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_title_size).range(8.0..=32.0).speed(0.5).suffix(" pt"));
-                            ui.label(egui::RichText::new("地点").size(11.0));
+                            ui.label(egui::RichText::new(crate::locale::tx("地点")).size(11.0));
                             ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_place_size).range(8.0..=32.0).speed(0.5).suffix(" pt"));
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("时间段").size(11.0));
+                            ui.label(egui::RichText::new(crate::locale::tx("时间段")).size(11.0));
                             ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_time_size).range(8.0..=28.0).speed(0.5).suffix(" pt"));
-                            ui.label(egui::RichText::new("副文本").size(11.0));
+                            ui.label(egui::RichText::new(crate::locale::tx("副文本")).size(11.0));
                             ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_small_size).range(6.0..=20.0).speed(0.5).suffix(" pt"));
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("字间距").size(11.0));
+                            ui.label(egui::RichText::new(crate::locale::tx("字间距")).size(11.0));
                             ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_letter_spacing).range(-2.0..=8.0).speed(0.1).suffix(" pt"));
-                            ui.label(egui::RichText::new("卡片圆角").size(11.0));
+                            ui.label(egui::RichText::new(crate::locale::tx("卡片圆角")).size(11.0));
                             ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_corner_r).range(4.0..=20.0).speed(0.5).suffix(" px"));
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("不透明度").size(11.0));
+                            ui.label(egui::RichText::new(crate::locale::tx("不透明度")).size(11.0));
                             ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_card_alpha).range(30..=100).speed(1.0).suffix("%"));
-                            ui.label(egui::RichText::new("格子行高").size(11.0));
+                            ui.label(egui::RichText::new(crate::locale::tx("格子行高")).size(11.0));
                             ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_cell_h).range(28.0..=52.0).speed(0.5).suffix(" px"));
                             ui.end_row();
                         });
@@ -1107,7 +1106,7 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
     p.text(
         Pos2::new(month_pill.center().x, month_pill.center().y - 4.5),
         Align2::CENTER_CENTER,
-        format!("{}月", monday_this_week.month()),
+        crate::locale::tx(&format!("{}月", monday_this_week.month())),
         FontId::proportional(10.5),
         text_pri,
     );
@@ -1142,7 +1141,7 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
         p.text(
             Pos2::new(cx, rect.top() + 10.5),
             Align2::CENTER_CENTER,
-            format!("周{day_name}"),
+            crate::locale::tx(&format!("周{day_name}")),
             FontId::proportional(10.5),
             if is_today { Color32::WHITE } else { text_pri },
         );
@@ -1379,7 +1378,7 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
 /// 不会再出现点「浏览」整个界面卡住几秒的情况。
 fn draw_excel_import(ui: &mut egui::Ui, cfg: &mut config::Config) {
     ui.label(
-        egui::RichText::new("支持教务系统导出的 .xlsx：网格表（节次 × 星期）和明细表（一行一条）都能识别；先出预览，确认后再写进课表")
+        egui::RichText::new(crate::locale::tx("支持教务系统导出的 .xlsx：网格表（节次 × 星期）和明细表（一行一条）都能识别；先出预览，确认后再写进课表"))
             .size(11.0)
             .color(dim_text(ui)),
     );
@@ -1408,7 +1407,7 @@ fn draw_excel_import(ui: &mut egui::Ui, cfg: &mut config::Config) {
     }
     if crate::auralsle_ai_status::ui::picking_xlsx() {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
-        ui.label(egui::RichText::new("正在等待文件选择…").size(11.0).color(dim_text(ui)));
+        ui.label(egui::RichText::new(crate::locale::tx("正在等待文件选择…")).size(11.0).color(dim_text(ui)));
     }
 
     ui.horizontal_wrapped(|ui| {
@@ -1417,12 +1416,12 @@ fn draw_excel_import(ui: &mut egui::Ui, cfg: &mut config::Config) {
             egui::vec2(edit_w, 28.0),
             egui::TextEdit::singleline(&mut cfg.course_xlsx)
                 .vertical_align(egui::Align::Center)
-                .hint_text("选择或粘贴 .xlsx 课表路径"),
+                .hint_text(crate::locale::tx("选择或粘贴 .xlsx 课表路径")),
         );
-        if ui.button("选择文件…").clicked() {
+        if ui.button(crate::locale::tx("选择文件…")).clicked() {
             crate::auralsle_ai_status::ui::pick_xlsx_async();
         }
-        if ui.button("识别").clicked() {
+        if ui.button(crate::locale::tx("识别")).clicked() {
             recognize_xlsx_to(ui, cfg);
         }
     });
@@ -1443,7 +1442,7 @@ fn draw_excel_import(ui: &mut egui::Ui, cfg: &mut config::Config) {
             .show(ui, |ui| {
                 ui.set_width((preview_w - 20.0).max(160.0));
                 ui.label(
-                    egui::RichText::new(format!("{} · {} 条课程 · {}", p.file, p.rows.len(), p.kind))
+                    egui::RichText::new(crate::locale::tx(&format!("{} · {} 条课程 · {}", p.file, p.rows.len(), p.kind)))
                         .size(11.5)
                         .strong(),
                 );
@@ -1471,10 +1470,10 @@ fn draw_excel_import(ui: &mut egui::Ui, cfg: &mut config::Config) {
                         }
                     });
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("✅ 导入到课表").clicked() {
+                    if ui.button(crate::locale::tx("✅ 导入到课表")).clicked() {
                         apply = true;
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button(crate::locale::tx("取消")).clicked() {
                         cancel = true;
                     }
                 });
@@ -1507,7 +1506,7 @@ fn draw_excel_import(ui: &mut egui::Ui, cfg: &mut config::Config) {
     if !note.is_empty() {
         let failed = note.contains("失败") || note.contains("没识别");
         ui.label(
-            egui::RichText::new(note)
+            egui::RichText::new(crate::locale::tx(&note))
                 .size(11.5)
                 .color(if failed { Color32::from_rgb(235, 96, 96) } else { Color32::from_rgb(86, 196, 142) }),
         );
@@ -1572,23 +1571,23 @@ fn draw_editor_form(ui: &mut egui::Ui, rows: &[course::CourseRow]) {
     let ed_w = crate::extras::layout_avail_w(ui);
     ui.horizontal_wrapped(|ui| {
         ui.set_max_width(ed_w);
-        ui.label(egui::RichText::new("名称").size(11.0));
+        ui.label(egui::RichText::new(crate::locale::tx("名称")).size(11.0));
         ui.add(
             egui::TextEdit::singleline(&mut e.name)
                 .vertical_align(egui::Align::Center)
                 .min_size(egui::vec2(0.0, 26.0))
                 .desired_width(142.0_f32.min((ed_w - 110.0).max(80.0))),
         );
-        ui.label(egui::RichText::new("星期").size(11.0));
+        ui.label(egui::RichText::new(crate::locale::tx("星期")).size(11.0));
         ui.add(egui::DragValue::new(&mut e.weekday).range(1..=7));
     });
     ui.horizontal_wrapped(|ui| {
         ui.set_max_width(ed_w);
-        ui.label(egui::RichText::new("节次").size(11.0));
+        ui.label(egui::RichText::new(crate::locale::tx("节次")).size(11.0));
         ui.add(egui::DragValue::new(&mut e.from).range(1..=13));
         ui.label(egui::RichText::new("→").size(11.0));
         ui.add(egui::DragValue::new(&mut e.to).range(1..=13));
-        ui.label(egui::RichText::new("周次").size(11.0));
+        ui.label(egui::RichText::new(crate::locale::tx("周次")).size(11.0));
         ui.add(
             egui::TextEdit::singleline(&mut e.weeks)
                 .vertical_align(egui::Align::Center)
@@ -1599,14 +1598,14 @@ fn draw_editor_form(ui: &mut egui::Ui, rows: &[course::CourseRow]) {
     });
     ui.horizontal_wrapped(|ui| {
         ui.set_max_width(ed_w);
-        ui.label(egui::RichText::new("教室").size(11.0));
+        ui.label(egui::RichText::new(crate::locale::tx("教室")).size(11.0));
         ui.add(
             egui::TextEdit::singleline(&mut e.room)
                 .vertical_align(egui::Align::Center)
                 .min_size(egui::vec2(0.0, 26.0))
                 .desired_width(112.0_f32.min((ed_w * 0.4).max(76.0))),
         );
-        ui.label(egui::RichText::new("老师").size(11.0));
+        ui.label(egui::RichText::new(crate::locale::tx("老师")).size(11.0));
         ui.add(
             egui::TextEdit::singleline(&mut e.teacher)
                 .vertical_align(egui::Align::Center)
@@ -1620,8 +1619,8 @@ fn draw_editor_form(ui: &mut egui::Ui, rows: &[course::CourseRow]) {
         save = ui
             .button(if e.index.is_some() { "保存修改" } else { "＋ 新增课程" })
             .clicked();
-        remove = e.index.is_some() && ui.button("删除这门课").clicked();
-        if ui.button("清空表单").clicked() {
+        remove = e.index.is_some() && ui.button(crate::locale::tx("删除这门课")).clicked();
+        if ui.button(crate::locale::tx("清空表单")).clicked() {
             e = course::Editor::default();
         }
     });
@@ -1651,7 +1650,7 @@ fn draw_editor_form(ui: &mut egui::Ui, rows: &[course::CourseRow]) {
     }
     let status = course::import_status().lock().unwrap();
     if !status.is_empty() {
-        ui.label(egui::RichText::new(status.as_str()).size(11.0).color(Color32::from_rgb(86, 196, 142)));
+        ui.label(egui::RichText::new(crate::locale::tx(status.as_str())).size(11.0).color(Color32::from_rgb(86, 196, 142)));
     }
 }
 

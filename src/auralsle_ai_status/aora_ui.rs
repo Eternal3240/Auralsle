@@ -167,7 +167,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     ui.painter().text(
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
-                        label,
+                        crate::locale::tx(&label),
                         egui::FontId::proportional(fsz),
                         if selected { egui::Color32::WHITE } else { text_idle },
                     );
@@ -199,7 +199,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 ui.painter().text(
                     reset_rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    "恢复默认",
+                    crate::locale::tx("恢复默认"),
                     egui::FontId::proportional(if reset_w < 60.0 { 9.8 } else { 10.8 }),
                     text_idle,
                 );
@@ -237,7 +237,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     ui.painter().text(
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
-                        label,
+                        crate::locale::tx(&label),
                         egui::FontId::proportional(9.8),
                         if selected { egui::Color32::WHITE } else { text_idle },
                     );
@@ -272,7 +272,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     ui.painter().text(
                         reset_rect.center(),
                         egui::Align2::CENTER_CENTER,
-                        "恢复默认",
+                        crate::locale::tx("恢复默认"),
                         egui::FontId::proportional(10.2),
                         text_idle,
                     );
@@ -362,7 +362,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 };
                 islo_face::draw_custom(&card, cx, cy, 2.35 * k * scale_fit, islo_f, now, [0.0, 0.0], islo_ink);
 
-                let title = format!("「{}」 · 初代 islo", islo_f.label());
+                let title = format!("「{}」 · {}", crate::locale::tx(islo_f.label()), crate::locale::tx("初代 islo"));
                 ui.painter().text(
                     egui::pos2(rect.center().x, rect.bottom() - 25.0),
                     egui::Align2::CENTER_CENTER,
@@ -371,8 +371,10 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     egui::Color32::WHITE,
                 );
                 let meta = format!(
-                    "初代胶囊眼形象 · {} · 20 种经典表情",
-                    if look.color_idx <= 1 { "经典纯白" } else { PALETTE_NAMES[look.color_idx] }
+                    "{} · {} · {}",
+                    crate::locale::tx("初代胶囊眼形象"),
+                    crate::locale::tx(if look.color_idx <= 1 { "经典纯白" } else { PALETTE_NAMES[look.color_idx] }),
+                    crate::locale::tx("20 种经典表情")
                 );
                 ui.painter().text(
                     egui::pos2(rect.center().x, rect.bottom() - 10.5),
@@ -417,7 +419,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 );
 
                 let st = &STATES[stage_state];
-                let title = format!("「{}」 · {}", st.label_zh, st.id);
+                let title = format!("「{}」 · {}", crate::locale::tx(st.label_zh), st.id);
                 ui.painter().text(
                     egui::pos2(rect.center().x, rect.bottom() - 25.0),
                     egui::Align2::CENTER_CENTER,
@@ -427,10 +429,10 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 );
                 let meta = format!(
                     "{} · {} · {} · {}",
-                    art_style.label_zh(),
-                    body_shape.label_zh(),
-                    PALETTE_NAMES[look.color_idx],
-                    face_style.label_zh()
+                    crate::locale::tx(art_style.label_zh()),
+                    crate::locale::tx(body_shape.label_zh()),
+                    crate::locale::tx(PALETTE_NAMES[look.color_idx]),
+                    crate::locale::tx(face_style.label_zh())
                 );
                 ui.painter().text(
                     egui::pos2(rect.center().x, rect.bottom() - 10.5),
@@ -459,7 +461,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             ui.painter().text(
                 egui::pos2(lbl1_r.left(), lbl1_r.center().y),
                 egui::Align2::LEFT_CENTER,
-                format!("颜色 · {}", PALETTE_NAMES[*color_idx]),
+                format!("{} · {}", crate::locale::tx("颜色"), crate::locale::tx(PALETTE_NAMES[*color_idx])),
                 egui::FontId::proportional(10.5),
                 sub_text,
             );
@@ -504,7 +506,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             ui.painter().text(
                 egui::pos2(lbl2_r.left(), lbl2_r.center().y),
                 egui::Align2::LEFT_CENTER,
-                format!("脸型 · {} ({})", FaceStyle::ALL[*face_idx].label_zh(), FaceStyle::ALL[*face_idx].id()),
+                format!("{} · {} ({})", crate::locale::tx("脸型"), crate::locale::tx(FaceStyle::ALL[*face_idx].label_zh()), FaceStyle::ALL[*face_idx].id()),
                 egui::FontId::proportional(10.5),
                 sub_text,
             );
@@ -565,7 +567,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     ui.painter().text(
                         egui::pos2(rect.center().x, rect.bottom() - 6.5),
                         egui::Align2::CENTER_CENTER,
-                        fstyle.label_zh(),
+                        crate::locale::tx(fstyle.label_zh()),
                         egui::FontId::proportional(8.8),
                         if selected { egui::Color32::WHITE } else { text_idle },
                     );
@@ -603,7 +605,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             ui.painter().text(
                 egui::pos2(lbl_l.left(), lbl_l.center().y),
                 egui::Align2::LEFT_CENTER,
-                format!("画风 · {}", ArtStyle::ALL.len()),
+                format!("{} · {}", crate::locale::tx("画风"), ArtStyle::ALL.len()),
                 egui::FontId::proportional(10.5),
                 sub_text,
             );
@@ -645,7 +647,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    style.label_zh(),
+                    crate::locale::tx(style.label_zh()),
                     egui::FontId::proportional(if style_btn_w < 42.0 { 9.2 } else { 10.0 }),
                     if selected { egui::Color32::WHITE } else { text_idle },
                 );
@@ -656,7 +658,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             ui.painter().text(
                 egui::pos2(lbl_m.left(), lbl_m.center().y),
                 egui::Align2::LEFT_CENTER,
-                "预览 · 实时互动",
+                crate::locale::tx("预览 · 实时互动"),
                 egui::FontId::proportional(10.5),
                 sub_text,
             );
@@ -711,7 +713,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             ui.painter().text(
                 egui::pos2(lbl_l.left(), lbl_l.center().y),
                 egui::Align2::LEFT_CENTER,
-                format!("画风 · {}", ArtStyle::ALL.len()),
+                format!("{} · {}", crate::locale::tx("画风"), ArtStyle::ALL.len()),
                 egui::FontId::proportional(10.5),
                 sub_text,
             );
@@ -746,7 +748,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    style.label_zh(),
+                    crate::locale::tx(style.label_zh()),
                     egui::FontId::proportional(9.2),
                     if selected { egui::Color32::WHITE } else { text_idle },
                 );
@@ -756,7 +758,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             ui.painter().text(
                 egui::pos2(lbl_m.left(), lbl_m.center().y),
                 egui::Align2::LEFT_CENTER,
-                "预览 · 实时互动",
+                crate::locale::tx("预览 · 实时互动"),
                 egui::FontId::proportional(10.5),
                 sub_text,
             );
@@ -834,14 +836,14 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.set_max_width(avail_w);
             ui.label(
-                egui::RichText::new("吉祥物配色定制")
+                egui::RichText::new(crate::locale::tx("岛仔配色定制"))
                     .size(11.8)
                     .strong()
                     .color(title_col),
             );
             if avail_w >= 540.0 {
                 ui.label(
-                    egui::RichText::new("左侧选择区块，右侧公用 RGBA 调色盘实时调节色彩与透明度")
+                    egui::RichText::new(crate::locale::tx("左侧选择区块，右侧公用 RGBA 调色盘实时调节色彩与透明度"))
                         .size(10.2)
                         .color(sub_text),
                 );
@@ -849,7 +851,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if any_custom {
                     let rst_btn = egui::Button::new(
-                        egui::RichText::new("恢复默认配色").size(10.6).color(title_col),
+                        egui::RichText::new(crate::locale::tx("恢复默认配色")).size(10.6).color(title_col),
                     )
                     .fill(skin.bg_ctrl)
                     .stroke(egui::Stroke::new(1.0_f32, skin.border))
@@ -873,7 +875,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
         });
         if avail_w < 540.0 {
             ui.label(
-                egui::RichText::new("左侧选择区块，右侧公用 RGBA 调色盘实时调节色彩与透明度")
+                egui::RichText::new(crate::locale::tx("左侧选择区块，右侧公用 RGBA 调色盘实时调节色彩与透明度"))
                     .size(10.0)
                     .color(sub_text),
             );
@@ -1107,14 +1109,14 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 5.0;
                             ui.label(
-                                egui::RichText::new(label)
+                                egui::RichText::new(crate::locale::tx(label))
                                     .size(11.4)
                                     .strong()
                                     .color(if selected { accent } else { title_col }),
                             );
                             if *on_flag {
                                 ui.label(
-                                    egui::RichText::new("已启用")
+                                    egui::RichText::new(crate::locale::tx("已启用"))
                                         .size(9.2)
                                         .color(accent),
                                 );
@@ -1206,7 +1208,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         |ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             ui.label(
-                                egui::RichText::new("公用 RGBA 调色盘")
+                                egui::RichText::new(crate::locale::tx("公用 RGBA 调色盘"))
                                     .size(11.0)
                                     .strong()
                                     .color(title_col),
@@ -1219,7 +1221,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                                 .inner_margin(egui::Margin::symmetric(6, 1))
                                 .show(ui, |ui| {
                                     ui.label(
-                                        egui::RichText::new(label)
+                                        egui::RichText::new(crate::locale::tx(label))
                                             .size(9.8)
                                             .strong()
                                             .color(accent),
@@ -1643,7 +1645,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
 
         // 1) 主岛显示大小滑块
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("岛体显示大小").size(11.2).strong());
+            ui.label(egui::RichText::new(crate::locale::tx("岛体显示大小")).size(11.2).strong());
             let mut pct = scale as f32;
             let reserved = if avail_w >= 380.0 { 195.0 } else { 105.0 };
             let slider_w = (avail_w - reserved).clamp(75.0, 340.0);
@@ -1661,7 +1663,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 changed = true;
             }
             if avail_w >= 380.0 {
-                ui.label(egui::RichText::new("实时同步至灵动岛").size(10.0).color(sub_text));
+                ui.label(egui::RichText::new(crate::locale::tx("实时同步至灵动岛")).size(10.0).color(sub_text));
             }
         });
 
@@ -1676,11 +1678,11 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
             ui.label(
-                egui::RichText::new(format!(
+                egui::RichText::new(crate::locale::tx(&format!(
                     "身体形态（{} 款 · 当前：{}）",
                     BodyShape::ALL.len(),
-                    cur_shape_obj.label_zh()
-                ))
+                    crate::locale::tx(cur_shape_obj.label_zh())
+                )))
                 .size(11.0)
                 .strong()
                 .color(if dark { egui::Color32::from_gray(220) } else { egui::Color32::from_rgb(51, 51, 51) }),
@@ -1703,7 +1705,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 let fg_c = if on { egui::Color32::WHITE } else { text_idle };
                 if ui
                     .add(
-                        egui::Button::new(egui::RichText::new(clabel).size(9.8).color(fg_c))
+                        egui::Button::new(egui::RichText::new(crate::locale::tx(&clabel)).size(9.8).color(fg_c))
                             .fill(bg_c)
                             .corner_radius(egui::CornerRadius::same(5))
                             .min_size(egui::vec2(0.0, 20.0)),
@@ -1808,7 +1810,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 ui.painter().text(
                     egui::pos2(rect.center().x, rect.bottom() - 9.0),
                     egui::Align2::CENTER_CENTER,
-                    if shapes_expanded { "收起" } else { "展开全部" },
+                    crate::locale::tx(if shapes_expanded { "收起" } else { "展开全部" }),
                     egui::FontId::proportional(8.8),
                     text_idle,
                 );
@@ -1903,7 +1905,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             ui.painter().text(
                 egui::pos2(rect.center().x, rect.bottom() - 8.0),
                 egui::Align2::CENTER_CENTER,
-                shape.label_zh(),
+                crate::locale::tx(shape.label_zh()),
                 egui::FontId::proportional(8.8),
                 if selected { egui::Color32::WHITE } else { text_idle },
             );
@@ -1978,7 +1980,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             let expr_w = ((avail_w - (expr_cols as f32 - 1.0) * expr_gap) / expr_cols as f32).clamp(38.0, 74.0);
             let expr_h = (expr_w * 0.86).clamp(42.0, 52.0);
             ui.label(
-                egui::RichText::new("初代经典形象（共 20 种表情）· 点选固定岛上表情，或选「自动」随岛内状态智能切换")
+                egui::RichText::new(crate::locale::tx("初代经典形象（共 20 种表情）· 点选固定岛上表情，或选「自动」随岛内状态智能切换"))
                     .size(10.5)
                     .color(sub_text),
             );
@@ -2005,7 +2007,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    "自动",
+                    crate::locale::tx("自动"),
                     egui::FontId::proportional(10.2),
                     if auto_selected { egui::Color32::WHITE } else { text_idle },
                 );
@@ -2033,7 +2035,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     ui.painter().text(
                         egui::pos2(rect.center().x, rect.bottom() - 8.0),
                         egui::Align2::CENTER_CENTER,
-                        f.label(),
+                        crate::locale::tx(f.label()),
                         egui::FontId::proportional(8.8),
                         if is_fixed { egui::Color32::WHITE } else { text_idle },
                     );
@@ -2058,11 +2060,11 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             let expr_h = (expr_w * 0.86).clamp(42.0, 52.0);
 
             ui.label(
-                egui::RichText::new(format!(
+                egui::RichText::new(crate::locale::tx(&format!(
                     "{}（{} 项）· 点击固定表情，或选「自动」随状态切换",
                     selected_cat.label_zh(),
                     cat_states.len()
-                ))
+                )))
                 .size(10.5)
                 .color(sub_text),
             );
@@ -2101,7 +2103,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                                 ui.painter().text(
                                     rect.center(),
                                     egui::Align2::CENTER_CENTER,
-                                    "自动",
+                                    crate::locale::tx("自动"),
                                     egui::FontId::proportional(10.2),
                                     if auto_selected { egui::Color32::WHITE } else { text_idle },
                                 );
@@ -2163,7 +2165,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                                 ui.painter().text(
                                     egui::pos2(rect.center().x, rect.bottom() - 8.0),
                                     egui::Align2::CENTER_CENTER,
-                                    st.label_zh,
+                                    crate::locale::tx(st.label_zh),
                                     egui::FontId::proportional(8.8),
                                     if is_fixed { egui::Color32::WHITE } else { text_idle },
                                 );
@@ -2193,14 +2195,14 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 ai_changed = true;
             }
             ui.label(
-                egui::RichText::new("AI 工作状态联动吉祥物表情")
+                egui::RichText::new(crate::locale::tx("AI 工作状态联动岛仔表情"))
                     .size(11.8)
                     .strong()
                     .color(text_idle),
             );
             if avail_w >= 420.0 {
                 ui.label(
-                    egui::RichText::new("AI 运行时自动切换「处理中」动态表情")
+                    egui::RichText::new(crate::locale::tx("AI 运行时自动切换「处理中」动态表情"))
                         .size(10.2)
                         .color(sub_text),
                 );
@@ -2210,14 +2212,14 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             ui.add_space(4.0);
             let btn_w = ((avail_w - 76.0) * 0.5).clamp(115.0, 205.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("联动方式：").size(11.2).color(sub_text));
+                ui.label(egui::RichText::new(crate::locale::tx("联动方式：")).size(11.2).color(sub_text));
                 for (m_val, m_label) in [
                     (0u8, "↻ 随机轮播 19 个「处理中」表情"),
                     (1u8, "✦ 按 AI 动作智能匹配 + 随机轮播"),
                 ] {
                     let sel = ai_mode == m_val;
                     let b = egui::Button::new(
-                        egui::RichText::new(m_label)
+                        egui::RichText::new(crate::locale::tx(m_label))
                             .size(10.8)
                             .color(if sel { egui::Color32::WHITE } else { text_idle }),
                     )
@@ -2235,15 +2237,15 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             });
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("切换间隔：").size(11.2).color(sub_text));
+                ui.label(egui::RichText::new(crate::locale::tx("切换间隔：")).size(11.2).color(sub_text));
                 if ui
-                    .add(egui::DragValue::new(&mut ai_intv).range(2..=15).suffix(" 秒"))
+                    .add(egui::DragValue::new(&mut ai_intv).range(2..=15).suffix(crate::locale::tx(" 秒")))
                     .changed()
                 {
                     ai_changed = true;
                 }
                 ui.label(
-                    egui::RichText::new("平滑轮播间隔")
+                    egui::RichText::new(crate::locale::tx("平滑轮播间隔"))
                         .size(10.2)
                         .color(sub_text),
                 );

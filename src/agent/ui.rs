@@ -204,7 +204,8 @@ pub fn compact_strip_width(strip_agents: bool, strip_icons: bool) -> f32 {
     };
     let n = if strip_icons { stack.shown.len().max(1) } else { 1 };
     let icons_w = COMPACT_RING_D + COMPACT_STEP * (n.saturating_sub(1) as f32);
-    let text = stack.label.text();
+    let raw_text = stack.label.text();
+    let text = crate::locale::translate_text(&raw_text);
     let txt_w = text
         .chars()
         .map(|ch| if ch.is_ascii() { 0.56 } else { 1.0 })
@@ -689,7 +690,7 @@ fn notice_pill_btn(
     c.centered_text(
         x + w * 0.5,
         y + h * 0.5,
-        label,
+        &c.fit(label, 9.6, W::Semibold, (w - 8.0).max(16.0)),
         9.6,
         W::Semibold,
         Color32::WHITE,
@@ -943,7 +944,7 @@ fn draw_session_focus(c: &Card, sess: &AgentSession, y0: f32) {
     let focus_hit = c
         .hit(SAFE_X, hy, text_x + text_max_w - SAFE_X, 34.0, ("agent-focus-win", sess.key()))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("点击跳转到该 Agent 所在窗口");
+        .on_hover_text(crate::locale::tx("点击跳转到该 Agent 所在窗口"));
     if focus_hit.clicked() {
         let _ = crate::agent::focus::focus_agent_window(
             &sess.harness,
@@ -975,7 +976,7 @@ fn draw_session_focus(c: &Card, sess: &AgentSession, y0: f32) {
     let del_hit = c
         .hit(del_x, hy + 4.0, 26.0, 22.0, ("agent-del", sess.key()))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("从列表中移除该会话");
+        .on_hover_text(crate::locale::tx("从列表中移除该会话"));
     c.fill(
         del_x,
         hy + 4.0,
@@ -997,7 +998,7 @@ fn draw_session_focus(c: &Card, sess: &AgentSession, y0: f32) {
     let turns_hit = c
         .hit(turns_x, hy + 4.0, 28.0, 22.0, ("agent-turns-btn", sess.key()))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(if turns_open { "返回当前详情" } else { "查看各轮记录" });
+        .on_hover_text(crate::locale::tx(if turns_open { "返回当前详情" } else { "查看各轮记录" }));
     c.fill(
         turns_x,
         hy + 4.0,
@@ -1090,7 +1091,7 @@ fn draw_approval_detail_ui(ui: &mut egui::Ui, ask: &PendingAsk) {
 
     if ask.only_told {
         ui.label(
-            RichText::new(format!("已在 {} 中等待处理", ask.tool_name))
+            RichText::new(crate::locale::tx(&format!("已在 {} 中等待处理", ask.tool_name)))
                 .size(11.5)
                 .color(Color32::from_rgb(251, 191, 36)),
         );
@@ -1197,7 +1198,7 @@ fn draw_question_form_ui(ui: &mut egui::Ui, ask: &PendingAsk) {
         );
         let multi = q.multi_select == Some(true);
         if multi {
-            ui.label(RichText::new("可多选").size(10.5).color(theme::GRAY));
+            ui.label(RichText::new(crate::locale::tx("可多选")).size(10.5).color(theme::GRAY));
         }
 
         let picks = form_state.picks.entry(q.id.clone()).or_default();
@@ -1357,14 +1358,14 @@ fn draw_turn_detail_ui(ui: &mut egui::Ui, sess: &AgentSession) {
 
     if sess.page_state() == AgentState::Started && prompt.is_empty() {
         ui.label(
-            RichText::new("会话已开始，尚未收到指令。")
+            RichText::new(crate::locale::tx("会话已开始，尚未收到指令。"))
                 .size(12.0)
                 .color(Color32::from_gray(220)),
         );
         return;
     }
     if !prompt.is_empty() {
-        ui.label(RichText::new("指令").size(10.5).color(theme::GRAY));
+        ui.label(RichText::new(crate::locale::tx("指令")).size(10.5).color(theme::GRAY));
         ui.label(RichText::new(prompt).size(12.0).color(Color32::WHITE));
     }
     if ended {
@@ -1392,7 +1393,7 @@ fn draw_turns_list(ui: &mut egui::Ui, sess: &AgentSession, selected_idx: usize, 
         .map(|t| t.ended_at.unwrap_or(now_unix).saturating_sub(t.started_at))
         .sum();
     ui.label(
-        RichText::new(format!("共 {} 轮 · 合计 {}", sess.turns.len(), minutes_text(total_secs)))
+        RichText::new(crate::locale::tx(&format!("共 {} 轮 · 合计 {}", sess.turns.len(), minutes_text(total_secs))))
             .size(11.0)
             .color(theme::GRAY),
     );
@@ -1417,14 +1418,14 @@ fn draw_turns_list(ui: &mut egui::Ui, sess: &AgentSession, selected_idx: usize, 
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(if t.prompt.is_empty() { "（无指令内容）" } else { &t.prompt })
+                        RichText::new(if t.prompt.is_empty() { crate::locale::tx("（无指令内容）") } else { t.prompt.clone() })
                             .size(11.5)
                             .strong()
                             .color(Color32::WHITE),
                     );
                 });
                 ui.label(
-                    RichText::new(format!("{end_lbl} · 用时 {dur}"))
+                    RichText::new(crate::locale::tx(&format!("{end_lbl} · 用时 {dur}")))
                         .size(10.0)
                         .color(theme::GRAY),
                 );
@@ -1508,7 +1509,7 @@ pub fn draw_sessions_panel_in(c: &Card, left_x: f32, y_top: f32, row_w: f32, lis
         }
         hint_ui.add(
             egui::Label::new(
-                egui::RichText::new("设置 › Agent 开启工具后自动同步")
+                egui::RichText::new(crate::locale::tx("设置 › Agent 开启工具后自动同步"))
                     .size(9.0)
                     .color(theme::GRAY),
             )
@@ -1561,7 +1562,7 @@ pub fn draw_sessions_panel_in(c: &Card, left_x: f32, y_top: f32, row_w: f32, lis
                 let row_hit = rc
                     .hit(0.0, 0.0, row_w, row_h, ("scheme2-sess", s.key()))
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("点击跳转到该会话窗口");
+                    .on_hover_text(crate::locale::tx("点击跳转到该会话窗口"));
                 if row_hit.clicked() && ask.is_none() {
                     let _ = crate::agent::focus::focus_agent_window(
                         &s.harness,
@@ -1689,7 +1690,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.label(
-            RichText::new("本机的工具")
+            RichText::new(crate::locale::tx("本机的工具"))
                 .size(14.5)
                 .strong()
                 .color(settings_text_primary(ui)),
@@ -1824,7 +1825,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 ui.label(
-                    RichText::new(format!("{} 个工具", found_harnesses.len()))
+                    RichText::new(crate::locale::tx(&format!("{} 个工具", found_harnesses.len())))
                         .size(11.5)
                         .color(theme::GRAY),
                 );
@@ -1837,7 +1838,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                 if ui
                     .add_enabled(
                         enable_on_all,
-                        egui::Button::new(RichText::new("全部开启").size(11.5).color(on_col))
+                        egui::Button::new(RichText::new(crate::locale::tx("全部开启")).size(11.5).color(on_col))
                             .frame(false),
                     )
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1854,7 +1855,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                 if ui
                     .add_enabled(
                         enable_off_all,
-                        egui::Button::new(RichText::new("全部关闭").size(11.5).color(off_col))
+                        egui::Button::new(RichText::new(crate::locale::tx("全部关闭")).size(11.5).color(off_col))
                             .frame(false),
                     )
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -2058,7 +2059,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                     );
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("重新扫描").size(11.0).color(theme::GRAY))
+                            egui::Button::new(RichText::new(crate::locale::tx("重新扫描")).size(11.0).color(theme::GRAY))
                                 .frame(false),
                         )
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -2088,7 +2089,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                                     .color(settings_text_primary(ui));
                                 ui.label(if enabled { rt.strong() } else { rt });
                                 ui.label(
-                                    RichText::new("WSL 命令行 · 桥接至 Windows 命名管道")
+                                    RichText::new(crate::locale::tx("WSL 命令行 · 桥接至 Windows 命名管道"))
                                         .size(11.5)
                                         .color(theme::GRAY),
                                 );
@@ -2120,10 +2121,10 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                                     ui.label(RichText::new(txt).size(11.5).color(col));
                                 });
                                 table_cell(ui, COL_ANSWER_W, 34.0, |ui| {
-                                    ui.label(RichText::new("仅提醒").size(11.5).color(theme::GRAY));
+                                    ui.label(RichText::new(crate::locale::tx("仅提醒")).size(11.5).color(theme::GRAY));
                                 });
                                 table_cell(ui, COL_ANSWER_W, 34.0, |ui| {
-                                    ui.label(RichText::new("仅提醒").size(11.5).color(theme::GRAY));
+                                    ui.label(RichText::new(crate::locale::tx("仅提醒")).size(11.5).color(theme::GRAY));
                                 });
                             });
                         });
@@ -2345,7 +2346,7 @@ fn draw_answer_cell(
     let sense = if clickable { egui::Sense::click() } else { egui::Sense::hover() };
 
     let font_id = egui::FontId::proportional(12.0);
-    let galley = ui.painter().layout_no_wrap(words.to_owned(), font_id, text_col);
+    let galley = ui.painter().layout_no_wrap(crate::locale::tx(words), font_id, text_col);
     let dot_w = if dot_kind.is_some() { 13.0 } else { 0.0 };
     let chev_w = if has_chevron { 13.0 } else { 0.0 };
     let total_w = dot_w + galley.size().x + chev_w;
@@ -2479,7 +2480,7 @@ fn draw_harness_status_cell(
         match hs {
             HookState::Unreadable => {
                 if ui
-                    .button(RichText::new("无法读取设置 ▾").size(11.5).color(theme::RED))
+                    .button(RichText::new(crate::locale::tx("无法读取设置 ▾")).size(11.5).color(theme::RED))
                     .clicked()
                 {
                     toggle_status_card(h.id);
@@ -2487,7 +2488,7 @@ fn draw_harness_status_cell(
             }
             HookState::Outdated => {
                 if ui
-                    .button(RichText::new("需要更新 ▾").size(11.5).color(Color32::from_rgb(251, 191, 36)))
+                    .button(RichText::new(crate::locale::tx("需要更新 ▾")).size(11.5).color(Color32::from_rgb(251, 191, 36)))
                     .clicked()
                 {
                     toggle_status_card(h.id);
@@ -2495,7 +2496,7 @@ fn draw_harness_status_cell(
             }
             HookState::Installed if seen => {
                 ui.label(
-                    RichText::new("● 已连接")
+                    RichText::new(crate::locale::tx("● 已连接"))
                         .size(11.5)
                         .color(Color32::from_rgb(52, 211, 153)),
                 );
@@ -2507,7 +2508,7 @@ fn draw_harness_status_cell(
                     "还需完成两步 ▾"
                 };
                 if ui
-                    .button(RichText::new(lbl).size(11.5).color(Color32::from_rgb(251, 191, 36)))
+                    .button(RichText::new(crate::locale::tx(lbl)).size(11.5).color(Color32::from_rgb(251, 191, 36)))
                     .clicked()
                 {
                     toggle_status_card(h.id);
@@ -2515,7 +2516,7 @@ fn draw_harness_status_cell(
             }
             HookState::Installed => {
                 ui.label(
-                    RichText::new("○ 尚未收到会话")
+                    RichText::new(crate::locale::tx("○ 尚未收到会话"))
                         .size(11.5)
                         .color(Color32::from_rgb(251, 191, 36)),
                 );
@@ -2579,12 +2580,12 @@ fn draw_harness_card_if_open(
                 );
             } else if hs == HookState::Outdated {
                 ui.label(
-                    RichText::new("灵屿位置或 Hooks 格式已更新，点击下方按钮更新配置文件。")
+                    RichText::new(crate::locale::tx("灵屿位置或 Hooks 格式已更新，点击下方按钮更新配置文件。"))
                         .size(12.0)
                         .color(settings_text_primary(ui)),
                 );
                 ui.add_space(4.0);
-                if ui.button("更新 Hooks").clicked() {
+                if ui.button(crate::locale::tx("更新 Hooks")).clicked() {
                     let _ = install_harness(h, paths, aura_str);
                     ui_state().lock().unwrap().open_status_card = None;
                 }
@@ -2598,7 +2599,7 @@ fn draw_harness_card_if_open(
                 }
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new(format!("完成后在 {} 中开始一轮对话即可自动连接。", h.name))
+                    RichText::new(crate::locale::tx(&format!("完成后在 {} 中开始一轮对话即可自动连接。", h.name)))
                         .size(11.0)
                         .color(theme::GRAY),
                 );
@@ -2614,13 +2615,13 @@ fn draw_styles_section(
 ) {
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("提示样式")
+            RichText::new(crate::locale::tx("提示样式"))
                 .size(16.0)
                 .strong()
                 .color(settings_text_primary(ui)),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("＋ 新建样式").clicked() {
+            if ui.button(crate::locale::tx("＋ 新建样式")).clicked() {
                 let mut n = cfg.styles.len().max(1);
                 while cfg.styles.iter().any(|s| s.name == format!("样式 {n}")) {
                     n += 1;
@@ -2658,7 +2659,7 @@ fn draw_styles_section(
                 for s in &cfg.styles {
                     let active = s.id == sel_id;
                     if ui
-                        .selectable_label(active, &s.name)
+                        .selectable_label(active, crate::locale::tx(&s.name))
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .clicked()
                     {
@@ -2669,7 +2670,7 @@ fn draw_styles_section(
                 }
                 if sel_id != DEFAULT_STYLE_ID {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("删除").clicked() {
+                        if ui.small_button(crate::locale::tx("删除")).clicked() {
                             cfg.styles.retain(|s| s.id != sel_id);
                             cfg.style_of.retain(|_, v| v != &sel_id);
                             let mut st = ui_state().lock().unwrap();
@@ -2677,7 +2678,7 @@ fn draw_styles_section(
                             st.renaming_style = false;
                             *cfg_changed = true;
                         }
-                        if ui.small_button("重命名").clicked() {
+                        if ui.small_button(crate::locale::tx("重命名")).clicked() {
                             let mut st = ui_state().lock().unwrap();
                             st.renaming_style = !st.renaming_style;
                             if let Some(cur) = cfg.styles.iter().find(|s| s.id == sel_id) {
@@ -2699,7 +2700,7 @@ fn draw_styles_section(
                     if r.changed() {
                         ui_state().lock().unwrap().rename_buf = buf.clone();
                     }
-                    if ui.small_button("确定").clicked()
+                    if ui.small_button(crate::locale::tx("确定")).clicked()
                         || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                     {
                         let clean = buf.trim();
@@ -2728,7 +2729,7 @@ fn draw_styles_section(
                 .collect();
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("使用此样式的工具")
+                    RichText::new(crate::locale::tx("使用此样式的工具"))
                         .size(12.5)
                         .strong()
                         .color(settings_text_primary(ui)),
@@ -2736,7 +2737,7 @@ fn draw_styles_section(
                 if !others.is_empty() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mut st = ui_state().lock().unwrap();
-                        if ui.small_button("＋ 添加工具").clicked() {
+                        if ui.small_button(crate::locale::tx("＋ 添加工具")).clicked() {
                             st.add_tool_popup_open = !st.add_tool_popup_open;
                         }
                     });
@@ -2813,17 +2814,17 @@ fn draw_styles_section(
             let mut mode_idx = look.mode_index();
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(moment.label())
+                    RichText::new(crate::locale::tx(moment.label()))
                         .size(13.0)
                         .strong()
                         .color(settings_text_primary(ui)),
                 )
-                .on_hover_text(moment.description());
+                .on_hover_text(crate::locale::tx(moment.description()));
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if look.show != AgentShow::None
                         && draw_play_sample_button(ui, ("agent-moment-sample", &sel_id, idx))
-                            .on_hover_text("发送示例")
+                            .on_hover_text(crate::locale::tx("发送示例"))
                             .clicked()
                     {
                         center().send_sample(&style_snap, moment, sample_tool.map(|h| h.id));
@@ -2860,18 +2861,18 @@ fn draw_styles_section(
                         // 停留时间 / 最长停留时间
                         ui.horizontal(|ui| {
                             if look.show == AgentShow::Flash {
-                                ui.label("停留时间");
+                                ui.label(crate::locale::tx("停留时间"));
                                 if ui
-                                    .add(egui::Slider::new(&mut look.look.seconds, 0.5..=10.0).step_by(0.5).suffix(" 秒"))
+                                    .add(egui::Slider::new(&mut look.look.seconds, 0.5..=10.0).step_by(0.5).suffix(crate::locale::tx(" 秒")))
                                     .changed()
                                 {
                                     *cfg_changed = true;
                                 }
                             } else {
-                                ui.label("最长停留时间")
-                                    .on_hover_text("超过此时间仍未处理时，提示从岛上移除，设“仅在岛上处理”的工具随后将在工具内显示。");
+                                ui.label(crate::locale::tx("最长停留时间"))
+                                    .on_hover_text(crate::locale::tx("超过此时间仍未处理时，提示从岛上移除，设“仅在岛上处理”的工具随后将在工具内显示。"));
                                 if ui
-                                    .add(egui::Slider::new(&mut look.stay_seconds, 15..=900).step_by(15.0).suffix(" 秒"))
+                                    .add(egui::Slider::new(&mut look.stay_seconds, 15..=900).step_by(15.0).suffix(crate::locale::tx(" 秒")))
                                     .changed()
                                 {
                                     *cfg_changed = true;
@@ -2880,7 +2881,7 @@ fn draw_styles_section(
                         });
                         // 效果
                         ui.horizontal(|ui| {
-                            ui.label("效果");
+                            ui.label(crate::locale::tx("效果"));
                             let eff_opts = [
                                 (NoticeEffect::Still, "无动效"),
                                 (NoticeEffect::Glow, "外圈呼吸辉光"),
@@ -2893,7 +2894,7 @@ fn draw_styles_section(
                                 .horizontal(|ui| {
                                     let mut chg = false;
                                     for (i, &(_, lbl)) in eff_opts.iter().enumerate() {
-                                        if ui.selectable_label(eff_idx == i, lbl).clicked() {
+                                        if ui.selectable_label(eff_idx == i, crate::locale::tx(lbl)).clicked() {
                                             eff_idx = i;
                                             chg = true;
                                         }
@@ -2909,7 +2910,7 @@ fn draw_styles_section(
                         // 辉光颜色
                         if look.look.effect.flags().1 {
                             ui.horizontal(|ui| {
-                                ui.label("辉光颜色");
+                                ui.label(crate::locale::tx("辉光颜色"));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let strip_w = (SWATCH_COLORS.len() as f32) * 24.0
                                         + (SWATCH_COLORS.len().saturating_sub(1) as f32) * 6.0
@@ -2943,7 +2944,7 @@ fn draw_styles_section(
                         }
                         // 提示音
                         ui.horizontal(|ui| {
-                            ui.label("提示音");
+                            ui.label(crate::locale::tx("提示音"));
                             let is_stay = look.show == AgentShow::Stay;
                             let kind = if is_stay { SoundKind::Loop } else { SoundKind::Short };
                             let mut opts: Vec<(String, String)> = vec![(String::new(), "无".to_string())];
@@ -2992,7 +2993,7 @@ fn draw_styles_section(
 
 fn draw_other_tools_section(ui: &mut egui::Ui, aura_str: &str) {
     ui.label(
-        RichText::new("其他工具")
+        RichText::new(crate::locale::tx("其他工具"))
             .size(16.0)
             .strong()
             .color(settings_text_primary(ui)),
@@ -3003,7 +3004,7 @@ fn draw_other_tools_section(ui: &mut egui::Ui, aura_str: &str) {
         let is_open = ui_state().lock().unwrap().connect_open;
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("未列出的工具")
+                RichText::new(crate::locale::tx("未列出的工具"))
                     .size(13.0)
                     .strong()
                     .color(settings_text_primary(ui)),
@@ -3013,7 +3014,7 @@ fn draw_other_tools_section(ui: &mut egui::Ui, aura_str: &str) {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .button(if is_open { "收起方法" } else { "查看连接方法" })
+                    .button(crate::locale::tx(if is_open { "收起方法" } else { "查看连接方法" }))
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
                 {
@@ -3038,19 +3039,19 @@ fn draw_other_tools_section(ui: &mut egui::Ui, aura_str: &str) {
         };
 
         ui.horizontal(|ui| {
-            if ui.selectable_label(!script_tab, "Hooks 格式与 Claude Code 相同").clicked() {
+            if ui.selectable_label(!script_tab, crate::locale::tx("Hooks 格式与 Claude Code 相同")).clicked() {
                 script_tab = false;
             }
-            if ui.selectable_label(script_tab, "在脚本中报告状态").clicked() {
+            if ui.selectable_label(script_tab, crate::locale::tx("在脚本中报告状态")).clicked() {
                 script_tab = true;
             }
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label("1. 为工具命名");
+            ui.label(crate::locale::tx("1. 为工具命名"));
             ui.add(
                 egui::TextEdit::singleline(&mut tool_name)
-                    .hint_text("工具名称")
+                    .hint_text(crate::locale::tx("工具名称"))
                     .desired_width(200.0),
             );
         });
@@ -3058,7 +3059,7 @@ fn draw_other_tools_section(ui: &mut egui::Ui, aura_str: &str) {
         ui.add_space(6.0);
 
         if !script_tab {
-            ui.label(RichText::new("2. 将以下内容加入该工具的 Hooks 设置文件：").size(12.0));
+            ui.label(RichText::new(crate::locale::tx("2. 将以下内容加入该工具的 Hooks 设置文件：")).size(12.0));
             let mut json = connect::hooks_json(aura_str, &clean_name);
             ui.add(
                 egui::TextEdit::multiline(&mut json)
@@ -3066,14 +3067,14 @@ fn draw_other_tools_section(ui: &mut egui::Ui, aura_str: &str) {
                     .desired_rows(6)
                     .desired_width(f32::INFINITY),
             );
-            if ui.small_button("复制 Hooks JSON").clicked() {
+            if ui.small_button(crate::locale::tx("复制 Hooks JSON")).clicked() {
                 ui.ctx().copy_text(json);
             }
         } else {
             ui.horizontal(|ui| {
-                ui.label("2. 选择要报告的时刻：");
+                ui.label(crate::locale::tx("2. 选择要报告的时刻："));
                 for &st_val in connect::states() {
-                    if ui.selectable_label(sc_state == st_val, st_val).clicked() {
+                    if ui.selectable_label(sc_state == st_val, crate::locale::tx(st_val)).clicked() {
                         sc_state = st_val.to_string();
                     }
                 }
@@ -3085,11 +3086,11 @@ fn draw_other_tools_section(ui: &mut egui::Ui, aura_str: &str) {
                     .desired_rows(2)
                     .desired_width(f32::INFINITY),
             );
-            if ui.small_button("复制报告命令").clicked() {
+            if ui.small_button(crate::locale::tx("复制报告命令")).clicked() {
                 ui.ctx().copy_text(rep_cmd);
             }
             ui.add_space(4.0);
-            ui.label(RichText::new("3. 需要在岛上审批时，运行带按钮的通知（退出码 0=允许/拒绝 4=关闭 5=超时）：").size(11.5));
+            ui.label(RichText::new(crate::locale::tx("3. 需要在岛上审批时，运行带按钮的通知（退出码 0=允许/拒绝 4=关闭 5=超时）：")).size(11.5));
             let mut ask_cmd = connect::ask_command(aura_str, &clean_name, "请求运行命令", "npm test");
             ui.add(
                 egui::TextEdit::multiline(&mut ask_cmd)
@@ -3097,12 +3098,12 @@ fn draw_other_tools_section(ui: &mut egui::Ui, aura_str: &str) {
                     .desired_rows(2)
                     .desired_width(f32::INFINITY),
             );
-            if ui.small_button("复制审批命令").clicked() {
+            if ui.small_button(crate::locale::tx("复制审批命令")).clicked() {
                 ui.ctx().copy_text(ask_cmd);
             }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                if !is_aura_on_path() && ui.small_button("将 aura 所在目录加入用户 PATH").clicked() {
+                if !is_aura_on_path() && ui.small_button(crate::locale::tx("将 aura 所在目录加入用户 PATH")).clicked() {
                     let msg = match add_aura_dir_to_user_path() {
                         Ok(ok) => (ok, false),
                         Err(err) => (err, true),

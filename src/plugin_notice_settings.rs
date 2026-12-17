@@ -220,10 +220,10 @@ impl App {
             for source in bridge.sources() {
                 ui.push_id(&source.id, |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("撤销授权").clicked() {
+                        if ui.button(crate::locale::tx("撤销授权")).clicked() {
                             revoke = Some(source.id.clone());
                         }
-                        if ui.button("复制凭据路径").clicked() {
+                        if ui.button(crate::locale::tx("复制凭据路径")).clicked() {
                             let path = bridge.connection_file(&source.id);
                             ui.ctx().copy_text(path.to_string_lossy().into_owned());
                             host.message = "已复制凭据文件路径".into();
@@ -242,7 +242,7 @@ impl App {
                         .vertical_align(egui::Align::Center)
                         .min_size(egui::vec2(0.0, 28.0))
                         .char_limit(64)
-                        .hint_text("例如 author.tool"),
+                        .hint_text(crate::locale::tx("例如 author.tool")),
                 )
             });
             settings_control_row(ui, "显示名称", 104.0, |ui| {
@@ -251,7 +251,7 @@ impl App {
                         .vertical_align(egui::Align::Center)
                         .min_size(egui::vec2(0.0, 28.0))
                         .char_limit(40)
-                        .hint_text("显示在岛上提醒中"),
+                        .hint_text(crate::locale::tx("显示在岛上提醒中")),
                 )
             });
             let ready = !host.source_id.trim().is_empty() && !host.source_name.trim().is_empty();
@@ -265,7 +265,7 @@ impl App {
                 .unwrap_or(0);
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(ready, egui::Button::new("授权来源"))
+                    .add_enabled(ready, egui::Button::new(crate::locale::tx("授权来源")))
                     .clicked()
                 {
                     host.message =

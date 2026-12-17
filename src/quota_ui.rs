@@ -134,8 +134,8 @@ fn accent_colors(config:&Config,a:&Account)->[Color32;2]{
 fn color_picker(ui:&mut egui::Ui,provider:Provider,value:&mut Accent){
     ui.horizontal_wrapped(|ui|{
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-        ui.label(egui::RichText::new("颜色").size(12.0).color(theme::GRAY));
-        if ui.selectable_label(*value==Accent::Brand,egui::RichText::new("默认").size(12.0)).on_hover_text("跟随厂商").clicked(){*value=Accent::Brand;}
+        ui.label(egui::RichText::new(crate::locale::tx("颜色")).size(12.0).color(theme::GRAY));
+        if ui.selectable_label(*value==Accent::Brand,egui::RichText::new(crate::locale::tx("默认")).size(12.0)).on_hover_text(crate::locale::tx("跟随厂商")).clicked(){*value=Accent::Brand;}
         for accent in Accent::ALL.into_iter().skip(1){
             let (rect,response)=ui.allocate_exact_size(egui::vec2(22.0,25.0),egui::Sense::click());
             let on=*value==accent;
@@ -153,7 +153,7 @@ pub(crate) fn bar_tooltip(response:egui::Response,text:String)->egui::Response{
         let since=ctx.data_mut(|data|*data.get_temp_mut_or_insert_with(id,||now));
         if now-since>=0.5{
             egui::Area::new(id).order(egui::Order::Tooltip).fixed_pos(response.rect.left_bottom()+egui::vec2(0.0,4.0)).interactable(false).show(ctx,|ui|{
-                egui::Frame::popup(ui.style()).show(ui,|ui|{ui.label(&text);});
+                egui::Frame::popup(ui.style()).show(ui,|ui|{ui.label(crate::locale::tx(&text));});
             });
         }else{ctx.request_repaint_after_secs((0.5-(now-since))as f32);}
     }else{ctx.data_mut(|data|data.remove::<f64>(id));}
@@ -399,15 +399,15 @@ fn relay_icon_image(ui:&egui::Ui,provider:Provider,icon:RelayIcon)->Option<egui:
 
 fn relay_icon_picker(ui:&mut egui::Ui,provider:Provider,icon:&mut RelayIcon){
     ui.horizontal(|ui|{
-        let label=ui.label(egui::RichText::new("图标").size(12.0));
+        let label=ui.label(egui::RichText::new(crate::locale::tx("图标")).size(12.0));
         if let Some(image)=relay_icon_image(ui,provider,*icon){ui.add(image);}
         let _=egui::ComboBox::from_id_salt("relay-icon").width(124.0)
-            .selected_text(icon.label())
+            .selected_text(crate::locale::tx(icon.label()))
             .show_ui(ui,|ui|{
                 for choice in RelayIcon::ALL{
                     let button=match relay_icon_image(ui,provider,choice){
-                        Some(image)=>egui::Button::image_and_text(image,choice.label()),
-                        None=>egui::Button::new(choice.label()),
+                        Some(image)=>egui::Button::image_and_text(image,crate::locale::tx(choice.label())),
+                        None=>egui::Button::new(crate::locale::tx(choice.label())),
                     };
                     if ui.add_sized([ui.available_width(),25.0],button.selected(choice==*icon)).clicked(){
                         *icon=choice;
@@ -549,8 +549,8 @@ fn quota_reset_text(snapshot:&Snapshot,window:&quota::Window,now:&chrono::DateTi
 }
 fn claude_disclaimer(ui:&mut egui::Ui){
     crate::extras::twinkle_card_break(ui);
-    ui.label(egui::RichText::new("免责声明").size(12.0).strong());
-    ui.add(egui::Label::new(egui::RichText::new("灵屿 AuraIsle 为非官方辅助工具，数据仅供参考，以 Claude 官方显示为准；本地读取不构成账号安全保证。").size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75)))).wrap());
+    ui.label(egui::RichText::new(crate::locale::tx("免责声明")).size(12.0).strong());
+    ui.add(egui::Label::new(egui::RichText::new(crate::locale::tx("灵屿 AuraIsle 为非官方辅助工具，数据仅供参考，以 Claude 官方显示为准；本地读取不构成账号安全保证。")).size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75)))).wrap());
 }
 impl App {
     fn quota_badge_skin(&self)->crate::model::Skin {
@@ -1094,7 +1094,7 @@ impl App {
             theme::GRAY,
             H::Center,
         );
-        if r_ref.on_hover_text("立即刷新所有 AI 额度").clicked() {
+        if r_ref.on_hover_text(crate::locale::tx("立即刷新所有 AI 额度")).clicked() {
             self.pending.push(Cmd::QuotaRefresh);
             #[cfg(feature = "sdk-js")]
             self.plugins.refresh_quota();
@@ -1111,7 +1111,7 @@ impl App {
             theme::BTN_HOVER,
         );
         b_cfg.text(363.0, ring_cy + 3.2, "设置", 8.4, W::Semibold, theme::GRAY, H::Center);
-        if r_cfg.on_hover_text("打开 AI（AI 额度 / AI 工作）设置与方案切换").clicked() {
+        if r_cfg.on_hover_text(crate::locale::tx("打开 AI（AI 额度 / AI 工作）设置与方案切换")).clicked() {
             self.settings_tab = 11;
             self.open_settings();
         }
@@ -1142,7 +1142,7 @@ impl App {
         let has_plugins = false;
         if self.quota.config.selected_index().is_none() && !has_plugins {
             if cfg!(test) {
-                if c.hit(303.0,8.0,32.0,21.0,"quota-refresh").on_hover_text("刷新额度").clicked(){
+                if c.hit(303.0,8.0,32.0,21.0,"quota-refresh").on_hover_text(crate::locale::tx("刷新额度")).clicked(){
                     self.pending.push(Cmd::QuotaRefresh);
                     #[cfg(feature = "sdk-js")]
                     self.plugins.refresh_quota();
@@ -1278,7 +1278,7 @@ impl App {
             return;
         }
         if cfg!(test) {
-            if c.hit(303.0,8.0,32.0,21.0,"quota-refresh").on_hover_text("刷新额度").clicked(){
+            if c.hit(303.0,8.0,32.0,21.0,"quota-refresh").on_hover_text(crate::locale::tx("刷新额度")).clicked(){
                 self.pending.push(Cmd::QuotaRefresh);
                 #[cfg(feature = "sdk-js")]
                 self.plugins.refresh_quota();
@@ -1288,14 +1288,14 @@ impl App {
             // 运行时将「刷新」与「添加」放置在顶栏右上角安全区（与左上角「AI 额度」平齐，绝不与下方第 5/6 个工具标签重叠）
             let (r_ref, b_ref) = crate::paint::capsule(c, 286.0, -14.0, 44.0, 18.0, "quota-refresh", Color32::from_white_alpha(14), theme::BTN_HOVER);
             b_ref.text(308.0, -2.0, if self.quota.busy.is_empty() { "↻ 刷新" } else { "更新中" }, 8.2, W::Semibold, theme::WHITE, H::Center);
-            if r_ref.on_hover_text("刷新所有已连接 AI 账号额度").clicked() {
+            if r_ref.on_hover_text(crate::locale::tx("刷新所有已连接 AI 账号额度")).clicked() {
                 self.pending.push(Cmd::QuotaRefresh);
                 #[cfg(feature = "sdk-js")]
                 self.plugins.refresh_quota();
             }
             let (r_add, b_add) = crate::paint::capsule(c, 334.0, -14.0, 46.0, 18.0, "quota-top-add", Color32::from_white_alpha(14), theme::BTN_HOVER);
             b_add.text(357.0, -2.0, "＋ 账号", 8.2, W::Semibold, theme::WHITE, H::Center);
-            if r_add.on_hover_text("添加或管理 AI 额度账号").clicked() {
+            if r_add.on_hover_text(crate::locale::tx("添加或管理 AI 额度账号")).clicked() {
                 self.settings_tab = 11;
                 self.open_settings();
             }
@@ -1361,7 +1361,7 @@ impl App {
                         let text=b.fit(provider.name(),8.5,W::Regular,51.0);
                         b.text(x+28.5,text_y,&text,8.5,W::Regular,if on{accent_colors(&self.quota.config,&self.quota.config.accounts[members[0]])[1]}else{theme::GRAY},H::Center);
                     }
-                    if r.on_hover_text(format!("{} · {} 个账号",provider.name(),members.len())).clicked(){picked=Some(Source::Tool(ti));}
+                    if r.on_hover_text(crate::locale::tx(&format!("{} · {} 个账号",provider.name(),members.len()))).clicked(){picked=Some(Source::Tool(ti));}
                 }
                 #[cfg(feature = "sdk-js")]
                 Source::Plugin(pi) => {
@@ -1374,7 +1374,7 @@ impl App {
                     }
                     let text = b.fit(name, if cfg!(test) { 8.5 } else { 8.2 }, if on && !cfg!(test) { W::Bold } else { W::Regular }, 50.0);
                     b.text(x + 28.5, text_y, &text, if cfg!(test) { 8.5 } else { 8.2 }, if on && !cfg!(test) { W::Bold } else { W::Regular }, if on { if cfg!(test) { colors[1] } else { theme::WHITE } } else { theme::GRAY }, H::Center);
-                    if r.on_hover_text(format!("{name} · 插件")).clicked() {
+                    if r.on_hover_text(crate::locale::tx(&format!("{name} · 插件"))).clicked() {
                         picked = Some(Source::Plugin(pi));
                     }
                 }
@@ -1491,7 +1491,7 @@ impl App {
                     c.text(125.0,109.0,q.unavailable_text(),18.0,W::Semibold,theme::WHITE,H::Left);
                     c.text(125.0,132.0,if a.provider==Provider::NewApi{"请检查查询模板或账户查询权限"}else{"请到站点查看账户余额或套餐"},10.5,W::Regular,theme::GRAY,H::Left);
                 }
-                if c.hit(310.0,60.0,47.0,22.0,("relay-details",&a.id)).on_hover_text("查看全部周期与额度").clicked(){
+                if c.hit(310.0,60.0,47.0,22.0,("relay-details",&a.id)).on_hover_text(crate::locale::tx("查看全部周期与额度")).clicked(){
                     self.quota.detail_account=Some(a.id.clone());self.settings_tab=11;self.open_settings();
                 }
                 c.text(355.0,77.0,"明细 ›",10.0,W::Regular,theme::GRAY,H::Right);
@@ -1568,7 +1568,7 @@ impl App {
                     else{result.and_then(|r|r.as_ref().err()).map(String::as_str).unwrap_or("等待更新额度")};
                 for(i,line)in c.wrap(text,11.0,W::Regular,197.0,3).iter().enumerate(){c.text(157.0,96.0+i as f32*17.0,line,11.0,W::Regular,theme::GRAY,H::Left);}
                 if antigravity{
-                    let details=c.hit(309.0,51.0,48.0,20.0,("antigravity-details",&a.id)).on_hover_text("打开 Antigravity 额度设置").clicked();
+                    let details=c.hit(309.0,51.0,48.0,20.0,("antigravity-details",&a.id)).on_hover_text(crate::locale::tx("打开 Antigravity 额度设置")).clicked();
                     c.text(355.0,64.0,"设置 ›",10.0,W::Regular,theme::GRAY,H::Right);
                     if details{self.quota.detail_account=Some(a.id.clone());self.settings_tab=11;self.open_settings();}
                 }
@@ -1780,9 +1780,9 @@ impl App {
         });
         ui.add_space(10.0);
         ui.horizontal_wrapped(|ui|{
-            if ui.button("＋ 添加账号").clicked(){self.quota_open_connection(None);}
-            if ui.button("识别本机账号").clicked(){self.quota.note=self.quota.config.discover().message();}
-            if ui.add_enabled(self.quota.busy.is_empty(),egui::Button::new("刷新额度")).clicked(){self.pending.push(Cmd::QuotaRefresh);}
+            if ui.button(crate::locale::tx("＋ 添加账号")).clicked(){self.quota_open_connection(None);}
+            if ui.button(crate::locale::tx("识别本机账号")).clicked(){self.quota.note=self.quota.config.discover().message();}
+            if ui.add_enabled(self.quota.busy.is_empty(),egui::Button::new(crate::locale::tx("刷新额度"))).clicked(){self.pending.push(Cmd::QuotaRefresh);}
         });ui.add_space(8.0);
         let accounts=self.quota.config.accounts.clone();let mut remove=None;let mut connect=None;let mut reorder=None;
         let fmt_pkg_num = |n: f64| -> String {
@@ -1853,7 +1853,7 @@ impl App {
                             c.circle(14.0,14.0,13.0,crate::paint::mix(brand_col,Color32::BLACK,0.72));
                             logo(&c,a.provider,14.0,14.0,20.0);
                         }
-                        ui.label(egui::RichText::new(if a.provider.relay(){"中转站"}else{a.provider.name()}).size(13.0).strong());
+                        ui.label(egui::RichText::new(crate::locale::tx(if a.provider.relay(){"中转站"}else{a.provider.name()})).size(13.0).strong());
                         let rem_for_alias = card_inner_w - 210.0;
                         if rem_for_alias >= 52.0 {
                         let alias_w = rem_for_alias.clamp(52.0, 148.0);
@@ -1864,7 +1864,7 @@ impl App {
                                 egui::TextEdit::singleline(&mut a.alias)
                                     .vertical_align(egui::Align::Center)
                                     .margin(egui::Margin::symmetric(8, 3))
-                                    .hint_text("账号备注"),
+                                    .hint_text(crate::locale::tx("账号备注")),
                             );
                         });
                         }
@@ -1879,12 +1879,12 @@ impl App {
                                     && self.quota.gemini_connecting.is_none()
                                     && self.quota.doubao_connecting.is_none()
                                     && self.quota.login.is_none(),
-                                egui::Button::new(egui::RichText::new("移除").size(11.5)).corner_radius(6.0),
+                                egui::Button::new(egui::RichText::new(crate::locale::tx("移除")).size(11.5)).corner_radius(6.0),
                             ).clicked(){
                                 remove=Some(a.id.clone());
                             }
                             let cur_btn = egui::Button::new(
-                                egui::RichText::new(if is_selected { "● 当前" } else { "设为当前" })
+                                egui::RichText::new(crate::locale::tx(if is_selected { "● 当前" } else { "设为当前" }))
                                     .size(11.5)
                                     .color(if is_selected { Color32::WHITE } else { ui.visuals().text_color() }),
                             )
@@ -1922,7 +1922,7 @@ impl App {
                                     ui.label(snapshot_details(s));
                                 }else if let Some(credits)=&s.credits{
                                     ui.horizontal_wrapped(|ui|{
-                                        ui.label(egui::RichText::new("可用积分").size(11.5).color(ui.visuals().weak_text_color()));
+                                        ui.label(egui::RichText::new(crate::locale::tx("可用积分")).size(11.5).color(ui.visuals().weak_text_color()));
                                         ui.label(egui::RichText::new(credits.full()).size(21.0).strong().color(brand_col));
                                         let pkg_str = credits
                                             .packages
@@ -1937,15 +1937,15 @@ impl App {
                                     });
                                 }else if let Some(wallet)=&s.wallet{
                                     ui.horizontal_wrapped(|ui|{
-                                        ui.label(egui::RichText::new(if wallet.available{"可用余额"}else{"余额不可用"}).size(11.5).color(ui.visuals().weak_text_color()));
+                                        ui.label(egui::RichText::new(crate::locale::tx(if wallet.available{"可用余额"}else{"余额不可用"})).size(11.5).color(ui.visuals().weak_text_color()));
                                         ui.label(egui::RichText::new(wallet.primary().full(wallet.primary().total)).size(21.0).strong().color(brand_col));
                                         ui.add_space(4.0);
                                         ui.label(egui::RichText::new(format!("充值 {}  ·  赠送 {}",wallet.primary().full(wallet.primary().topped_up),wallet.primary().full(wallet.primary().granted))).size(11.5).color(ui.visuals().weak_text_color()));
                                     });
                                 }else if a.provider==Provider::ZCode && s.windows.is_empty(){
-                                    ui.label("已连接 · 暂无体验额度");
+                                    ui.label(crate::locale::tx("已连接 · 暂无体验额度"));
                                 }else if let Some(details)=&s.kiro{
-                                    if details.pools.len()>1{if let Some(window)=s.windows.first(){ui.label(format!("{}：{} 点",window.label,window.value_text()));}}
+                                    if details.pools.len()>1{if let Some(window)=s.windows.first(){ui.label(crate::locale::tx(&format!("{}：{} 点",window.label,window.value_text())));}}
                                     ui.label(egui::RichText::new(kiro_details(s)).size(11.0));
                                 }else{
                                     let windows=s.rings();
@@ -1954,7 +1954,7 @@ impl App {
                                     if raw_col_w < 110.0 && count > 1 {
                                         for (wi, window) in windows.iter().enumerate() {
                                             if wi > 0 { ui.add_space(4.0); }
-                                            ui.label(egui::RichText::new(format!("{}  剩余 {}", window.label, window.value_text())).size(11.0).strong());
+                                            ui.label(egui::RichText::new(crate::locale::tx(&format!("{}  剩余 {}", window.label, window.value_text()))).size(11.0).strong());
                                             ui.add(egui::ProgressBar::new(window.remaining / 100.0).desired_width(band_w).desired_height(4.0).fill(brand_col));
                                         }
                                     } else {
@@ -1964,7 +1964,7 @@ impl App {
                                             for window in windows{
                                                 ui.allocate_ui_with_layout(egui::vec2(width,30.0),egui::Layout::top_down(egui::Align::Min),|ui|{
                                                     ui.horizontal(|ui|{
-                                                        ui.label(egui::RichText::new(format!("{}  剩余 {}",window.label,window.value_text())).size(11.0).strong());
+                                                        ui.label(egui::RichText::new(crate::locale::tx(&format!("{}  剩余 {}",window.label,window.value_text()))).size(11.0).strong());
                                                     });
                                                     ui.add(egui::ProgressBar::new(window.remaining/100.0).desired_width(width).desired_height(4.0).fill(brand_col));
                                                 });
@@ -1974,31 +1974,31 @@ impl App {
                                 }
                             }
                             if !a.enabled{
-                                ui.label(egui::RichText::new("已暂停监控").size(11.0).color(ui.visuals().weak_text_color()));
+                                ui.label(egui::RichText::new(crate::locale::tx("已暂停监控")).size(11.0).color(ui.visuals().weak_text_color()));
                             }else if let Some(error)=error{
                                 ui.add(egui::Label::new(egui::RichText::new(error).size(11.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_rgb(231,175,108),Color32::from_rgb(151,94,28)))).wrap());
                             }else if snapshot.is_none(){
-                                ui.label(egui::RichText::new(if self.quota.busy.contains(&a.id){"正在查询额度…"}else{"等待更新"}).size(11.0).color(ui.visuals().weak_text_color()));
+                                ui.label(egui::RichText::new(crate::locale::tx(if self.quota.busy.contains(&a.id){"正在查询额度…"}else{"等待更新"})).size(11.0).color(ui.visuals().weak_text_color()));
                             }
                         });
 
                     // 底栏：监控与常驻岛上开关 + 刷新 / 重新连接 + 右侧更新时间
                     ui.horizontal_wrapped(|ui|{
-                        ui.checkbox(&mut a.enabled,"启用监控");
+                        ui.checkbox(&mut a.enabled,crate::locale::tx("启用监控"));
                         ui.add_space(4.0);
-                        ui.checkbox(&mut a.pinned,"常驻岛上");
+                        ui.checkbox(&mut a.pinned,crate::locale::tx("常驻岛上"));
                         ui.add_space(6.0);
-                        if ui.add_enabled(!self.quota.busy.contains(&a.id),egui::Button::new(if error.is_some(){"🔄 重试"}else{"🔄 刷新"}).corner_radius(6.0)).clicked(){
+                        if ui.add_enabled(!self.quota.busy.contains(&a.id),egui::Button::new(crate::locale::tx(if error.is_some(){"🔄 重试"}else{"🔄 刷新"})).corner_radius(6.0)).clicked(){
                             self.pending.push(Cmd::QuotaRefresh);
                         }
-                        if ui.add(egui::Button::new("重新连接").corner_radius(6.0)).clicked(){
+                        if ui.add(egui::Button::new(crate::locale::tx("重新连接")).corner_radius(6.0)).clicked(){
                             connect=Some(a.id.clone());
                         }
                         if a.provider==Provider::Antigravity{
                             if let Some(url)=snapshot.and_then(|s|s.antigravity.as_ref()).and_then(|d|d.mode).and_then(|m|m.url()){
-                                if ui.add(egui::Button::new("查看官方用量").corner_radius(6.0)).clicked(){self.pending.push(Cmd::OpenUrl(url.into()));}
+                                if ui.add(egui::Button::new(crate::locale::tx("查看官方用量")).corner_radius(6.0)).clicked(){self.pending.push(Cmd::OpenUrl(url.into()));}
                             }else if error.is_some_and(|message|matches!(message.as_str(),quota::antigravity::CLI_MISSING|quota::antigravity::CLI_OLD|quota::antigravity::CLI_UNTRUSTED)){
-                                if ui.add(egui::Button::new("安装或更新 CLI").corner_radius(6.0)).clicked(){self.pending.push(Cmd::OpenUrl(quota::antigravity::INSTALL_URL.into()));}
+                                if ui.add(egui::Button::new(crate::locale::tx("安装或更新 CLI")).corner_radius(6.0)).clicked(){self.pending.push(Cmd::OpenUrl(quota::antigravity::INSTALL_URL.into()));}
                             }
                         }
                         if let Some(s)=snapshot{
@@ -2022,7 +2022,7 @@ impl App {
                         if color==Accent::Brand{self.quota.config.colors.remove(&a.id);}else{self.quota.config.colors.insert(a.id.clone(),color);}
                     }
                     if a.provider==Provider::Claude{
-                        crate::extras::twinkle_card_break(ui);ui.label(egui::RichText::new("本地读取说明").size(12.0).strong());
+                        crate::extras::twinkle_card_break(ui);ui.label(egui::RichText::new(crate::locale::tx("本地读取说明")).size(12.0).strong());
                         ui.add(egui::Label::new(egui::RichText::new(CLAUDE_LOCAL_NOTICE).size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75)))).wrap());
                         claude_disclaimer(ui);
                     }
@@ -2054,7 +2054,7 @@ impl App {
             .corner_radius(14.0)
             .inner_margin(egui::Margin::symmetric(18, 16));
         egui::Window::new(
-            egui::RichText::new(if self.quota.connect_target.is_some(){"🔗 重新连接账号"}else{"✨ 添加 AI 额度账号"})
+            egui::RichText::new(crate::locale::tx(if self.quota.connect_target.is_some(){"🔗 重新连接账号"}else{"✨ 添加 AI 额度账号"}))
                 .size(15.5)
                 .strong()
                 .color(crate::settings_theme::color(ctx,Color32::from_gray(242),Color32::from_gray(28)))
@@ -2095,7 +2095,7 @@ impl App {
             ui.add_enabled_ui((self.quota.connect_target.is_none()||group==Provider::NewApi)&&self.quota.api_connecting.is_none()&&self.quota.kiro_connecting.is_none()&&self.quota.antigravity_connecting.is_none(),|ui|{
                 if group==Provider::ZCode{
                     let mut use_key=self.quota.provider==Provider::Glm;
-                    ui.horizontal(|ui|{ui.label("连接方式");ui.selectable_value(&mut use_key,false,"本机 ZCode");ui.selectable_value(&mut use_key,true,"套餐 API Key");});
+                    ui.horizontal(|ui|{ui.label(crate::locale::tx("连接方式"));ui.selectable_value(&mut use_key,false,crate::locale::tx("本机 ZCode"));ui.selectable_value(&mut use_key,true,crate::locale::tx("套餐 API Key"));});
                     self.quota.provider=if use_key{Provider::Glm}else{Provider::ZCode};
                 }else if group==Provider::NewApi&&!self.quota.relay_user_token{
                     ui.collapsing("高级设置",|ui|{
@@ -2134,95 +2134,95 @@ impl App {
             if self.quota.provider==Provider::NewApi{
                 ui.add_enabled_ui(self.quota.api_connecting.is_none(),|ui|{
                     let previous=self.quota.relay_user_token;
-                    ui.horizontal_wrapped(|ui|{ui.label("连接方式");ui.selectable_value(&mut self.quota.relay_user_token,false,"API Key");ui.selectable_value(&mut self.quota.relay_user_token,true,"用户 Token（账户余额）");});
+                    ui.horizontal_wrapped(|ui|{ui.label(crate::locale::tx("连接方式"));ui.selectable_value(&mut self.quota.relay_user_token,false,"API Key");ui.selectable_value(&mut self.quota.relay_user_token,true,crate::locale::tx("用户 Token（账户余额）"));});
                     if previous!=self.quota.relay_user_token{self.quota.api_key.clear();self.quota.relay_user_id.clear();self.quota.note.clear();}
                 });
             }
             settings_control_row(ui,"备注",56.0,|ui|{
                 let w = crate::extras::layout_avail_w(ui).min(ui.available_width()).max(120.0);
-                ui.add_sized([w,30.0],egui::TextEdit::singleline(&mut self.quota.alias).margin(egui::Margin::symmetric(10,6)).vertical_align(egui::Align::Center).hint_text("例如：个人、工作、备用"))
+                ui.add_sized([w,30.0],egui::TextEdit::singleline(&mut self.quota.alias).margin(egui::Margin::symmetric(10,6)).vertical_align(egui::Align::Center).hint_text(crate::locale::tx("例如：个人、工作、备用")))
             });
             if self.quota.provider.api_key(){
                 let provider=self.quota.provider;
                 let user_token=provider==Provider::NewApi&&self.quota.relay_user_token;
                 let custom=provider==Provider::RelayCustom;
-                ui.label(if custom{"查询脚本和凭据由 Windows 加密保存在本机。"}else{"仅查询额度；凭据保存在 Windows 凭据管理器，不写入配置或缓存。"});
+                ui.label(crate::locale::tx(if custom{"查询脚本和凭据由 Windows 加密保存在本机。"}else{"仅查询额度；凭据保存在 Windows 凭据管理器，不写入配置或缓存。"}));
                 ui.add_enabled_ui(self.quota.api_connecting.is_none(),|ui|{
                     let form_w = crate::extras::layout_avail_w(ui).min(ui.available_width()).max(120.0);
                     if provider.relay(){
-                        if self.quota.connect_target.is_some(){ui.label(format!("使用已保存的 {} 接口",provider.name()));}
-                        else if !self.quota.relay_manual&&!user_token{ui.label("自动识别站点类型");}
+                        if self.quota.connect_target.is_some(){ui.label(crate::locale::tx(&format!("使用已保存的 {} 接口",provider.name())));}
+                        else if !self.quota.relay_manual&&!user_token{ui.label(crate::locale::tx("自动识别站点类型"));}
                         ui.label(if custom{"支持粘贴 CC Switch 的 request / extractor 查询脚本。"}else if user_token{"填写 New API 站点个人设置中的 Access Token 和用户 ID，查询账户余额。"}else{"填写站点网站地址和 API Key，读取站点提供的额度。"});
-                        ui.add_sized([form_w,27.0],egui::TextEdit::singleline(&mut self.quota.source).hint_text("https://你的站点地址（可含子目录）"));
-                        if user_token{settings_control_row(ui,"用户 ID",64.0,|ui|{ui.add_sized([form_w,27.0],egui::TextEdit::singleline(&mut self.quota.relay_user_id).hint_text("站点个人资料中的数字 ID"))});}
+                        ui.add_sized([form_w,27.0],egui::TextEdit::singleline(&mut self.quota.source).hint_text(crate::locale::tx("https://你的站点地址（可含子目录）")));
+                        if user_token{settings_control_row(ui,"用户 ID",64.0,|ui|{ui.add_sized([form_w,27.0],egui::TextEdit::singleline(&mut self.quota.relay_user_id).hint_text(crate::locale::tx("站点个人资料中的数字 ID")))});}
                     }else if matches!(provider,Provider::MiniMax|Provider::Glm){
                         if !matches!(self.quota.source.as_str(),"cn"|"global"){self.quota.source="cn".into();}
                         ui.horizontal(|ui|{
-                            ui.label("账号地区");ui.selectable_value(&mut self.quota.source,"cn".into(),"中国区");ui.selectable_value(&mut self.quota.source,"global".into(),"国际区");
-                            if provider==Provider::Glm&&ui.small_button("获取密钥").on_hover_text(if self.quota.source=="global"{"打开国际区控制台，选择 Personal Coding Plan"}else{"打开中国区个人编程套餐页，获取套餐 Key"}).clicked(){
+                            ui.label(crate::locale::tx("账号地区"));ui.selectable_value(&mut self.quota.source,"cn".into(),crate::locale::tx("中国区"));ui.selectable_value(&mut self.quota.source,"global".into(),crate::locale::tx("国际区"));
+                            if provider==Provider::Glm&&ui.small_button(crate::locale::tx("获取密钥")).on_hover_text(crate::locale::tx(if self.quota.source=="global"{"打开国际区控制台，选择 Personal Coding Plan"}else{"打开中国区个人编程套餐页，获取套餐 Key"})).clicked(){
                                 let url=if self.quota.source=="global"{"https://z.ai/manage-apikey/apikey-list"}else{"https://bigmodel.cn/coding-plan/personal/overview"};
                                 self.pending.push(Cmd::OpenUrl(url.into()));
                             }
                         });
-                        ui.label(if provider==Provider::Glm{"请使用 Coding Plan 套餐 Key，非标准 API Key；本机 ZCode 登录无需填写密钥。"}else{"读取 MiniMax Coding Plan；按量 API 余额暂不包含。"});
-                    }else{ui.label("查询 OpenCode Go 套餐使用率，不查询 Zen 按量余额。");}
+                        ui.label(crate::locale::tx(if provider==Provider::Glm{"请使用 Coding Plan 套餐 Key，非标准 API Key；本机 ZCode 登录无需填写密钥。"}else{"读取 MiniMax Coding Plan；按量 API 余额暂不包含。"}));
+                    }else{ui.label(crate::locale::tx("查询 OpenCode Go 套餐使用率，不查询 Zen 按量余额。"));}
                     ui.add_sized([form_w,27.0],egui::TextEdit::singleline(&mut self.quota.api_key).password(true).hint_text(if custom{"API Key（脚本需要时填写）"}else if user_token{"粘贴用户 Access Token（非 API Key）"}else{"粘贴 API Key"}));
                     if custom{
                         ui.collapsing("其他脚本变量（可选）",|ui|{
                             ui.add_sized([form_w,27.0],egui::TextEdit::singleline(&mut self.quota.relay_access_token).password(true).hint_text("Access Token"));
-                            ui.add_sized([form_w,27.0],egui::TextEdit::singleline(&mut self.quota.relay_user_id).hint_text("用户 ID"));
+                            ui.add_sized([form_w,27.0],egui::TextEdit::singleline(&mut self.quota.relay_user_id).hint_text(crate::locale::tx("用户 ID")));
                         });
-                        ui.label("查询脚本");
+                        ui.label(crate::locale::tx("查询脚本"));
                         ui.add_sized([form_w,180.0],egui::TextEdit::multiline(&mut self.quota.relay_script).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
                     }
-                    if ui.add_enabled((custom||!self.quota.api_key.trim().is_empty())&&(!provider.relay()||!self.quota.source.trim().is_empty())&&(!user_token||!self.quota.relay_user_id.trim().is_empty())&&(!custom||!self.quota.relay_script.trim().is_empty()),egui::Button::new("验证并连接")).clicked(){
+                    if ui.add_enabled((custom||!self.quota.api_key.trim().is_empty())&&(!provider.relay()||!self.quota.source.trim().is_empty())&&(!user_token||!self.quota.relay_user_id.trim().is_empty())&&(!custom||!self.quota.relay_script.trim().is_empty()),egui::Button::new(crate::locale::tx("验证并连接"))).clicked(){
                         self.quota.note.clear();let source=self.quota.source.trim().into();let alias=self.quota.alias.clone();let key=std::mem::take(&mut self.quota.api_key);
                         self.quota.api_connecting=Some(if custom{quota::api::Connect::start_custom(source,alias,quota::relay::script::Credential{script:self.quota.relay_script.clone(),api_key:key,access_token:std::mem::take(&mut self.quota.relay_access_token),user_id:self.quota.relay_user_id.clone()})}else if user_token{quota::api::Connect::start_new_api_user(source,alias,key,self.quota.relay_user_id.clone())}else if provider.relay()&&!self.quota.relay_manual{quota::api::Connect::start_auto(source,alias,key)}else{quota::api::Connect::start(provider,source,alias,key)});
                     }
                 });
-                if self.quota.api_connecting.is_some(){ui.horizontal(|ui|{ui.spinner();ui.label("正在验证额度…");if ui.button("取消").clicked(){self.quota.api_connecting=None;self.quota.note="已取消，未保存密钥".into();}});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
+                if self.quota.api_connecting.is_some(){ui.horizontal(|ui|{ui.spinner();ui.label(crate::locale::tx("正在验证额度…"));if ui.button(crate::locale::tx("取消")).clicked(){self.quota.api_connecting=None;self.quota.note="已取消，未保存密钥".into();}});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
             }else if self.quota.provider==Provider::WorkBuddy{
-                ui.label("连接官网个人账号，查看剩余积分。");
+                ui.label(crate::locale::tx("连接官网个人账号，查看剩余积分。"));
                 ui.horizontal(|ui|{
-                    if ui.button("打开官网用量页").clicked(){self.pending.push(Cmd::OpenUrl("https://www.codebuddy.cn/profile/usage".into()));}
-                    if ui.add_enabled(self.quota.workbuddy_connecting.is_none(),egui::Button::new("登录并连接")).clicked(){
+                    if ui.button(crate::locale::tx("打开官网用量页")).clicked(){self.pending.push(Cmd::OpenUrl("https://www.codebuddy.cn/profile/usage".into()));}
+                    if ui.add_enabled(self.quota.workbuddy_connecting.is_none(),egui::Button::new(crate::locale::tx("登录并连接"))).clicked(){
                         let expected=self.quota.connect_target.as_ref().and_then(|id|self.quota.config.accounts.iter().find(|a|&a.id==id)).and_then(|a|a.slot.clone());self.quota.note.clear();self.quota.workbuddy_connecting=Some(quota::workbuddy::Connect::start(self.quota.alias.clone(),expected));
                     }
                 });
-                ui.label(egui::RichText::new("自动识别本机登录；需要授权时打开默认浏览器。登录状态加密保存在本机。").size(12.0).color(ui.visuals().weak_text_color()));
-                if self.quota.workbuddy_connecting.is_some(){ui.horizontal(|ui|{ui.spinner();ui.label("请在默认浏览器完成官网登录…");if ui.button("取消").clicked(){self.quota.workbuddy_connecting=None;self.quota.note="已取消 WorkBuddy 连接".into();}});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
+                ui.label(egui::RichText::new(crate::locale::tx("自动识别本机登录；需要授权时打开默认浏览器。登录状态加密保存在本机。")).size(12.0).color(ui.visuals().weak_text_color()));
+                if self.quota.workbuddy_connecting.is_some(){ui.horizontal(|ui|{ui.spinner();ui.label(crate::locale::tx("请在默认浏览器完成官网登录…"));if ui.button(crate::locale::tx("取消")).clicked(){self.quota.workbuddy_connecting=None;self.quota.note="已取消 WorkBuddy 连接".into();}});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
             }else if self.quota.provider==Provider::DeepSeek{
-                ui.label("查询 API 账户余额，密钥仅保存在本机。");
+                ui.label(crate::locale::tx("查询 API 账户余额，密钥仅保存在本机。"));
                 let form_w = crate::extras::layout_avail_w(ui).min(ui.available_width()).max(120.0);
-                ui.add_sized([form_w,27.0],egui::TextEdit::singleline(&mut self.quota.deepseek_key).password(true).hint_text("粘贴 API Key"));
-                if ui.add_enabled(self.quota.deepseek_connecting.is_none()&&!self.quota.deepseek_key.trim().is_empty(),egui::Button::new("验证并连接")).clicked(){self.quota.note.clear();self.quota.deepseek_connecting=Some(quota::deepseek::Connect::start(self.quota.alias.clone(),std::mem::take(&mut self.quota.deepseek_key)));}
-                if self.quota.deepseek_connecting.is_some(){ui.spinner();ui.label("正在连接 DeepSeek…");ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
+                ui.add_sized([form_w,27.0],egui::TextEdit::singleline(&mut self.quota.deepseek_key).password(true).hint_text(crate::locale::tx("粘贴 API Key")));
+                if ui.add_enabled(self.quota.deepseek_connecting.is_none()&&!self.quota.deepseek_key.trim().is_empty(),egui::Button::new(crate::locale::tx("验证并连接"))).clicked(){self.quota.note.clear();self.quota.deepseek_connecting=Some(quota::deepseek::Connect::start(self.quota.alias.clone(),std::mem::take(&mut self.quota.deepseek_key)));}
+                if self.quota.deepseek_connecting.is_some(){ui.spinner();ui.label(crate::locale::tx("正在连接 DeepSeek…"));ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
             }else if self.quota.provider==Provider::Gemini{
-                ui.label(egui::RichText::new("读取 Gemini 网页的 5 小时与每周额度。").size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75))));
+                ui.label(egui::RichText::new(crate::locale::tx("读取 Gemini 网页的 5 小时与每周额度。")).size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75))));
                 ui.horizontal_wrapped(|ui|{
-                    if ui.button("打开默认浏览器登录").clicked(){self.pending.push(Cmd::OpenUrl("https://gemini.google.com/usage".into()));}
-                    if ui.add_enabled(self.quota.gemini_connecting.is_none(),egui::Button::new("连接已登录的 Chrome")).clicked(){self.quota.note.clear();self.quota.gemini_connecting=Some(quota::gemini::Connect::start(self.quota.alias.clone(),self.quota.gemini_email.clone(),None,self.quota.connect_target.as_ref().and_then(|id|self.quota.config.accounts.iter().find(|a|&a.id==id)).and_then(|a|a.slot.clone())));}
+                    if ui.button(crate::locale::tx("打开默认浏览器登录")).clicked(){self.pending.push(Cmd::OpenUrl("https://gemini.google.com/usage".into()));}
+                    if ui.add_enabled(self.quota.gemini_connecting.is_none(),egui::Button::new(crate::locale::tx("连接已登录的 Chrome"))).clicked(){self.quota.note.clear();self.quota.gemini_connecting=Some(quota::gemini::Connect::start(self.quota.alias.clone(),self.quota.gemini_email.clone(),None,self.quota.connect_target.as_ref().and_then(|id|self.quota.config.accounts.iter().find(|a|&a.id==id)).and_then(|a|a.slot.clone())));}
                 });
-                ui.label(egui::RichText::new("使用已登录的 Chrome 144+，允许连接后验证额度，无需扩展。").size(12.0).color(ui.visuals().weak_text_color()));
-                ui.horizontal_wrapped(|ui|{ui.label("首次在 Chrome 开启原生连接：");ui.code("chrome://inspect/#remote-debugging");if ui.small_button("复制地址").clicked(){ui.ctx().copy_text("chrome://inspect/#remote-debugging".into());}});
-                ui.add(egui::Label::new(egui::RichText::new("Chrome 会请求浏览器会话访问权限。灵屿 AuraIsle 仅在连接时读取 Gemini 登录，完成后断开，后续使用本机加密会话刷新。").size(11.0).color(ui.visuals().weak_text_color())).wrap());
+                ui.label(egui::RichText::new(crate::locale::tx("使用已登录的 Chrome 144+，允许连接后验证额度，无需扩展。")).size(12.0).color(ui.visuals().weak_text_color()));
+                ui.horizontal_wrapped(|ui|{ui.label(crate::locale::tx("首次在 Chrome 开启原生连接："));ui.code("chrome://inspect/#remote-debugging");if ui.small_button(crate::locale::tx("复制地址")).clicked(){ui.ctx().copy_text("chrome://inspect/#remote-debugging".into());}});
+                ui.add(egui::Label::new(egui::RichText::new(crate::locale::tx("Chrome 会请求浏览器会话访问权限。灵屿 AuraIsle 仅在连接时读取 Gemini 登录，完成后断开，后续使用本机加密会话刷新。")).size(11.0).color(ui.visuals().weak_text_color())).wrap());
                 settings_control_row(ui,"Google 邮箱",80.0,|ui|{
                     let w = crate::extras::layout_avail_w(ui).min(ui.available_width()).max(120.0);
-                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.gemini_email).vertical_align(egui::Align::Center).hint_text("可选：指定要连接的 Google 邮箱"))
+                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.gemini_email).vertical_align(egui::Align::Center).hint_text(crate::locale::tx("可选：指定要连接的 Google 邮箱")))
                 });
                 ui.collapsing("高级：手动 Cookie 连接",|ui|{
-                    ui.label("在已登录的 Gemini 用量页按 F12，打开「网络」并刷新。选择 gemini.google.com 的用量页文档请求，复制请求头中的 Cookie。");
+                    ui.label(crate::locale::tx("在已登录的 Gemini 用量页按 F12，打开「网络」并刷新。选择 gemini.google.com 的用量页文档请求，复制请求头中的 Cookie。"));
                     let w = crate::extras::layout_avail_w(ui).min(ui.available_width()).max(120.0);
-                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.gemini_cookie).vertical_align(egui::Align::Center).password(true).hint_text("粘贴 Cookie 请求头"));
-                    if ui.add_enabled(self.quota.gemini_connecting.is_none() && !self.quota.gemini_cookie.trim().is_empty()&&!self.quota.gemini_email.trim().is_empty(),egui::Button::new("验证并连接")).clicked(){self.quota.note.clear();self.quota.gemini_connecting=Some(quota::gemini::Connect::start(self.quota.alias.clone(),self.quota.gemini_email.clone(),Some(std::mem::take(&mut self.quota.gemini_cookie)),self.quota.connect_target.as_ref().and_then(|id|self.quota.config.accounts.iter().find(|a|&a.id==id)).and_then(|a|a.slot.clone())));}
+                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.gemini_cookie).vertical_align(egui::Align::Center).password(true).hint_text(crate::locale::tx("粘贴 Cookie 请求头")));
+                    if ui.add_enabled(self.quota.gemini_connecting.is_none() && !self.quota.gemini_cookie.trim().is_empty()&&!self.quota.gemini_email.trim().is_empty(),egui::Button::new(crate::locale::tx("验证并连接"))).clicked(){self.quota.note.clear();self.quota.gemini_connecting=Some(quota::gemini::Connect::start(self.quota.alias.clone(),self.quota.gemini_email.clone(),Some(std::mem::take(&mut self.quota.gemini_cookie)),self.quota.connect_target.as_ref().and_then(|id|self.quota.config.accounts.iter().find(|a|&a.id==id)).and_then(|a|a.slot.clone())));}
                 });
-                if self.quota.gemini_connecting.is_some(){ui.horizontal(|ui|{ui.spinner();ui.label("正在连接并验证 Gemini 额度…");if ui.button("取消").clicked(){self.quota.gemini_connecting=None;self.quota.note="已取消 Gemini 连接".into();}});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
+                if self.quota.gemini_connecting.is_some(){ui.horizontal(|ui|{ui.spinner();ui.label(crate::locale::tx("正在连接并验证 Gemini 额度…"));if ui.button(crate::locale::tx("取消")).clicked(){self.quota.gemini_connecting=None;self.quota.note="已取消 Gemini 连接".into();}});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
             }else if self.quota.provider==Provider::Antigravity{
                 let has_desktop = quota::antigravity::has_desktop_install();
                 let has_cli = quota::antigravity::has_agy_cli();
-                ui.label(egui::RichText::new("优先支持通过已签名的官方 Antigravity CLI（只读 /usage + /credits）查询额度，也兼容本机凭据（OAuth / ADC）或 Chrome Google 会话。").size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75))));
+                ui.label(egui::RichText::new(crate::locale::tx("优先支持通过已签名的官方 Antigravity CLI（只读 /usage + /credits）查询额度，也兼容本机凭据（OAuth / ADC）或 Chrome Google 会话。")).size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75))));
                 ui.horizontal_wrapped(|ui|{
-                    if ui.add_enabled(self.quota.antigravity_connecting.is_none(),egui::Button::new("连接官方 CLI（/usage）")).clicked(){
+                    if ui.add_enabled(self.quota.antigravity_connecting.is_none(),egui::Button::new(crate::locale::tx("连接官方 CLI（/usage）"))).clicked(){
                         let reconnect=self.quota.connect_target.is_some();
                         let previous=self.quota.config.clone();
                         let result=self.quota.config.connect_antigravity(&self.quota.alias)
@@ -2237,13 +2237,13 @@ impl App {
                             Err(error)=>{self.quota.config=previous;self.quota.note=error;}
                         }
                     }
-                    if ui.button("安装或更新 CLI").clicked(){self.pending.push(Cmd::OpenUrl(quota::antigravity::INSTALL_URL.into()));}
-                    if ui.button("打开默认浏览器登录").clicked(){self.pending.push(Cmd::OpenUrl("https://gemini.google.com/usage".into()));}
-                    if ui.add_enabled(self.quota.antigravity_connecting.is_none(),egui::Button::new("连接已登录的 Chrome")).clicked(){
+                    if ui.button(crate::locale::tx("安装或更新 CLI")).clicked(){self.pending.push(Cmd::OpenUrl(quota::antigravity::INSTALL_URL.into()));}
+                    if ui.button(crate::locale::tx("打开默认浏览器登录")).clicked(){self.pending.push(Cmd::OpenUrl("https://gemini.google.com/usage".into()));}
+                    if ui.add_enabled(self.quota.antigravity_connecting.is_none(),egui::Button::new(crate::locale::tx("连接已登录的 Chrome"))).clicked(){
                         let email=self.quota.antigravity_email.clone();
                         self.quota_start_antigravity_chrome(email,None);
                     }
-                    if ui.add_enabled(self.quota.antigravity_connecting.is_none(),egui::Button::new("检测本机凭据")).clicked(){
+                    if ui.add_enabled(self.quota.antigravity_connecting.is_none(),egui::Button::new(crate::locale::tx("检测本机凭据"))).clicked(){
                         match quota::antigravity::default_oauth_paths().into_iter().next(){
                             Some(path)=>self.quota_start_antigravity_file(path),
                             None=>{
@@ -2257,7 +2257,7 @@ impl App {
                             }
                         }
                     }
-                    if ui.add_enabled(self.quota.antigravity_connecting.is_none(),egui::Button::new("启用 statusLine 采集")).clicked(){
+                    if ui.add_enabled(self.quota.antigravity_connecting.is_none(),egui::Button::new(crate::locale::tx("启用 statusLine 采集"))).clicked(){
                         self.quota.note=match self.quota.config.connect_antigravity_cli(&self.quota.alias){
                             Ok(_)=>{
                                 self.quota.config.save();
@@ -2267,83 +2267,83 @@ impl App {
                             Err(e)=>e,
                         };
                     }
-                    if ui.button("套餐说明").clicked(){self.pending.push(Cmd::OpenUrl("https://antigravity.google/docs/plans".into()));}
+                    if ui.button(crate::locale::tx("套餐说明")).clicked(){self.pending.push(Cmd::OpenUrl("https://antigravity.google/docs/plans".into()));}
                 });
-                ui.add(egui::Label::new(egui::RichText::new("仅只读采集：Chrome 连接使用本机已登录会话并加密保存；本地凭据只读 `~/.gemini/oauth_creds.json` / `gcloud ADC`（含自动 refresh_token 刷新），绝不改写原文件。").size(11.0).color(ui.visuals().weak_text_color())).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(crate::locale::tx("仅只读采集：Chrome 连接使用本机已登录会话并加密保存；本地凭据只读 `~/.gemini/oauth_creds.json` / `gcloud ADC`（含自动 refresh_token 刷新），绝不改写原文件。")).size(11.0).color(ui.visuals().weak_text_color())).wrap());
                 settings_control_row(ui,"Google 邮箱",80.0,|ui|{
                     let w=crate::extras::layout_avail_w(ui).min(ui.available_width()).max(120.0);
-                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.antigravity_email).vertical_align(egui::Align::Center).hint_text("可选：指定 Chrome 连接的 Google 邮箱"))
+                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.antigravity_email).vertical_align(egui::Align::Center).hint_text(crate::locale::tx("可选：指定 Chrome 连接的 Google 邮箱")))
                 });
-                ui.collapsing("选择登录或用量 JSON 文件",|ui|{self.quota_file_form(ui);});
-                ui.collapsing("高级：手动 Cookie / Access Token 连接",|ui|{
-                    ui.label("方式 A：粘贴有效 Google OAuth Access Token（ya29...），由 Windows DPAPI 加密保存。");
+                ui.collapsing(crate::locale::tx("选择登录或用量 JSON 文件"),|ui|{self.quota_file_form(ui);});
+                ui.collapsing(crate::locale::tx("高级：手动 Cookie / Access Token 连接"),|ui|{
+                    ui.label(crate::locale::tx("方式 A：粘贴有效 Google OAuth Access Token（ya29...），由 Windows DPAPI 加密保存。"));
                     let w=crate::extras::layout_avail_w(ui).min(ui.available_width()).max(120.0);
-                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.antigravity_token).password(true).vertical_align(egui::Align::Center).hint_text("粘贴 OAuth Access Token"));
-                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.antigravity_project).vertical_align(egui::Align::Center).hint_text("可选：Google Cloud Project ID"));
-                    if ui.add_enabled(self.quota.antigravity_connecting.is_none()&&!self.quota.antigravity_token.trim().is_empty(),egui::Button::new("验证 Token 并连接")).clicked(){
+                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.antigravity_token).password(true).vertical_align(egui::Align::Center).hint_text(crate::locale::tx("粘贴 OAuth Access Token")));
+                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.antigravity_project).vertical_align(egui::Align::Center).hint_text(crate::locale::tx("可选：Google Cloud Project ID")));
+                    if ui.add_enabled(self.quota.antigravity_connecting.is_none()&&!self.quota.antigravity_token.trim().is_empty(),egui::Button::new(crate::locale::tx("验证 Token 并连接"))).clicked(){
                         let tok=std::mem::take(&mut self.quota.antigravity_token);
                         let proj=std::mem::take(&mut self.quota.antigravity_project);
                         self.quota_start_antigravity_token(tok,proj);
                     }
                     ui.add_space(6.0);
-                    ui.label("方式 B：粘贴 Gemini 用量页请求头 Cookie（需同步填写上方 Google 邮箱）。");
-                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.antigravity_cookie).password(true).vertical_align(egui::Align::Center).hint_text("粘贴 Cookie 请求头"));
-                    if ui.add_enabled(self.quota.antigravity_connecting.is_none()&&!self.quota.antigravity_cookie.trim().is_empty()&&!self.quota.antigravity_email.trim().is_empty(),egui::Button::new("验证 Cookie 并连接")).clicked(){
+                    ui.label(crate::locale::tx("方式 B：粘贴 Gemini 用量页请求头 Cookie（需同步填写上方 Google 邮箱）。"));
+                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.antigravity_cookie).password(true).vertical_align(egui::Align::Center).hint_text(crate::locale::tx("粘贴 Cookie 请求头")));
+                    if ui.add_enabled(self.quota.antigravity_connecting.is_none()&&!self.quota.antigravity_cookie.trim().is_empty()&&!self.quota.antigravity_email.trim().is_empty(),egui::Button::new(crate::locale::tx("验证 Cookie 并连接"))).clicked(){
                         let email=self.quota.antigravity_email.clone();
                         let ck=std::mem::take(&mut self.quota.antigravity_cookie);
                         self.quota_start_antigravity_chrome(email,Some(ck));
                     }
                 });
             }else if self.quota.provider==Provider::Doubao{
-                ui.label("查询豆包网页会员的 5 小时、每周及活动额度。");
+                ui.label(crate::locale::tx("查询豆包网页会员的 5 小时、每周及活动额度。"));
                 let expected=self.quota.connect_target.as_ref().and_then(|id|self.quota.config.accounts.iter().find(|account|&account.id==id)).and_then(|account|account.slot.clone());
                 ui.horizontal(|ui|{
-                    if ui.add_enabled(self.quota.doubao_connecting.is_none(),egui::Button::new("浏览器登录")).clicked(){
+                    if ui.add_enabled(self.quota.doubao_connecting.is_none(),egui::Button::new(crate::locale::tx("浏览器登录"))).clicked(){
                         self.quota.note.clear();self.quota.doubao_connecting=Some(quota::doubao::Connect::start(self.quota.alias.clone(),quota::doubao::LoginSource::Browser,expected.clone()));
                     }
-                    if ui.add_enabled(self.quota.doubao_connecting.is_none(),egui::Button::new("从本机导入")).clicked(){
+                    if ui.add_enabled(self.quota.doubao_connecting.is_none(),egui::Button::new(crate::locale::tx("从本机导入"))).clicked(){
                         self.quota.note.clear();self.quota.doubao_connecting=Some(quota::doubao::Connect::start(self.quota.alias.clone(),quota::doubao::LoginSource::Local,expected.clone()));
                     }
-                    if ui.button("打开豆包额度").clicked(){self.pending.push(Cmd::OpenUrl("https://www.doubao.com/member/quota-management".into()));}
+                    if ui.button(crate::locale::tx("打开豆包额度")).clicked(){self.pending.push(Cmd::OpenUrl("https://www.doubao.com/member/quota-management".into()));}
                 });
-                ui.add(egui::Label::new("无需浏览器扩展，在独立窗口完成豆包官网登录。也可导入本机豆包客户端当前账号；登录状态加密保存在本机。").wrap());
-                ui.collapsing("使用 Cookie 连接",|ui|{
-                    ui.label("在豆包网页按 F12，打开网络，复制额度请求的完整 Cookie 请求头。");
+                ui.add(egui::Label::new(crate::locale::tx("无需浏览器扩展，在独立窗口完成豆包官网登录。也可导入本机豆包客户端当前账号；登录状态加密保存在本机。")).wrap());
+                ui.collapsing(crate::locale::tx("使用 Cookie 连接"),|ui|{
+                    ui.label(crate::locale::tx("在豆包网页按 F12，打开网络，复制额度请求的完整 Cookie 请求头。"));
                     let w = crate::extras::layout_avail_w(ui).min(ui.available_width()).max(120.0);
-                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.doubao_cookie).password(true).hint_text("粘贴 Cookie 请求头"));
-                    if ui.add_enabled(self.quota.doubao_connecting.is_none()&&!self.quota.doubao_cookie.trim().is_empty(),egui::Button::new("验证并连接")).clicked(){
+                    ui.add_sized([w,27.0],egui::TextEdit::singleline(&mut self.quota.doubao_cookie).password(true).hint_text(crate::locale::tx("粘贴 Cookie 请求头")));
+                    if ui.add_enabled(self.quota.doubao_connecting.is_none()&&!self.quota.doubao_cookie.trim().is_empty(),egui::Button::new(crate::locale::tx("验证并连接"))).clicked(){
                         self.quota.note.clear();self.quota.doubao_connecting=Some(quota::doubao::Connect::start(self.quota.alias.clone(),quota::doubao::LoginSource::Cookie(std::mem::take(&mut self.quota.doubao_cookie)),expected.clone()));
                     }
                 });
                 if self.quota.doubao_connecting.is_some(){
-                    ui.horizontal(|ui|{ui.spinner();ui.label("正在连接豆包…");if ui.button("取消").clicked(){self.quota.doubao_connecting=None;self.quota.doubao_cookie.clear();self.quota.note="已取消，未保存豆包登录".into();}});
+                    ui.horizontal(|ui|{ui.spinner();ui.label(crate::locale::tx("正在连接豆包…"));if ui.button(crate::locale::tx("取消")).clicked(){self.quota.doubao_connecting=None;self.quota.doubao_cookie.clear();self.quota.note="已取消，未保存豆包登录".into();}});
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
                 }
             }else if self.quota.provider==Provider::GrokBot{
                 ui.horizontal(|ui|{
-                    if ui.add_enabled(self.quota.login.is_none(),egui::Button::new("浏览器登录")).clicked(){self.quota_login(self.quota.alias.clone());}
-                    if ui.button("从本机导入").clicked(){self.quota.note=match quota::grok::native_path(){Some(path)=>match self.quota.config.import_grok(&path,&self.quota.alias){Ok(n)=>format!("新增 {n} 个 Grok Bot 账号"),Err(e)=>e},None=>"请先安装 Grok Bot 并登录，或使用浏览器连接".into()};}
+                    if ui.add_enabled(self.quota.login.is_none(),egui::Button::new(crate::locale::tx("浏览器登录"))).clicked(){self.quota_login(self.quota.alias.clone());}
+                    if ui.button(crate::locale::tx("从本机导入")).clicked(){self.quota.note=match quota::grok::native_path(){Some(path)=>match self.quota.config.import_grok(&path,&self.quota.alias){Ok(n)=>format!("新增 {n} 个 Grok Bot 账号"),Err(e)=>e},None=>"请先安装 Grok Bot 并登录，或使用浏览器连接".into()};}
                 });
-                ui.collapsing("导入其他登录文件",|ui|{self.quota_file_form(ui);});
-                ui.label(egui::RichText::new("使用 Grok Bot 对应的账号登录。已有 Grok Build（原 Cursor）账号可继续使用，浏览器授权支持自动续期。").size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75))));
+                ui.collapsing(crate::locale::tx("导入其他登录文件"),|ui|{self.quota_file_form(ui);});
+                ui.label(egui::RichText::new(crate::locale::tx("使用 Grok Bot 对应的账号登录。已有 Grok Build（原 Cursor）账号可继续使用，浏览器授权支持自动续期。")).size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75))));
             }else if self.quota.provider==Provider::ZCode{
-                if ui.button("连接本机 ZCode").clicked(){self.quota.note=match quota::zcode::path().ok_or_else(||"未找到 ZCode 登录目录".to_owned()).and_then(|p|quota::zcode::add(&mut self.quota.config,&p,&self.quota.alias)){Ok(())=>"ZCode 已连接".into(),Err(e)=>e};}
+                if ui.button(crate::locale::tx("连接本机 ZCode")).clicked(){self.quota.note=match quota::zcode::path().ok_or_else(||"未找到 ZCode 登录目录".to_owned()).and_then(|p|quota::zcode::add(&mut self.quota.config,&p,&self.quota.alias)){Ok(())=>"ZCode 已连接".into(),Err(e)=>e};}
             }else if self.quota.provider==Provider::Kiro{
-                if ui.add_enabled(self.quota.kiro_connecting.is_none(),egui::Button::new("连接本机 Kiro")).clicked(){match quota::kiro::path(){Some(path)=>self.quota_start_kiro(path),None=>self.quota.note="未找到 Kiro 登录目录".into()}}
-                ui.collapsing("导入其他登录文件",|ui|{self.quota_file_form(ui);});
-                ui.label(egui::RichText::new("只读识别 Kiro 登录缓存，核验用户后显示套餐、有效试用和赠送 / 加购点数；超额上限单独显示。不自动续期，登录过期时请在 Kiro 中重新登录。").size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75))));
+                if ui.add_enabled(self.quota.kiro_connecting.is_none(),egui::Button::new(crate::locale::tx("连接本机 Kiro"))).clicked(){match quota::kiro::path(){Some(path)=>self.quota_start_kiro(path),None=>self.quota.note="未找到 Kiro 登录目录".into()}}
+                ui.collapsing(crate::locale::tx("导入其他登录文件"),|ui|{self.quota_file_form(ui);});
+                ui.label(egui::RichText::new(crate::locale::tx("只读识别 Kiro 登录缓存，核验用户后显示套餐、有效试用和赠送 / 加购点数；超额上限单独显示。不自动续期，登录过期时请在 Kiro 中重新登录。")).size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75))));
             }else if self.quota.provider==Provider::Claude{
                 ui.add(egui::Label::new(CLAUDE_LOCAL_NOTICE).wrap());
                 ui.horizontal(|ui|{
-                    if ui.button("读取桌面版本地记录").clicked(){self.quota.note=match self.quota.config.connect_claude_desktop(&self.quota.alias){Ok(_)=>{self.pending.push(Cmd::QuotaConnected);"已连接，数据随 Claude 桌面版使用更新".into()},Err(e)=>e};}
-                    if ui.button("启用 Code 本地采集").clicked(){self.quota.note=match self.quota.config.connect_claude_code(&self.quota.alias){Ok(_)=>{self.pending.push(Cmd::QuotaConnected);"本地采集已启用，使用 Claude Code 后更新".into()},Err(e)=>e};}
+                    if ui.button(crate::locale::tx("读取桌面版本地记录")).clicked(){self.quota.note=match self.quota.config.connect_claude_desktop(&self.quota.alias){Ok(_)=>{self.pending.push(Cmd::QuotaConnected);"已连接，数据随 Claude 桌面版使用更新".into()},Err(e)=>e};}
+                    if ui.button(crate::locale::tx("启用 Code 本地采集")).clicked(){self.quota.note=match self.quota.config.connect_claude_code(&self.quota.alias){Ok(_)=>{self.pending.push(Cmd::QuotaConnected);"本地采集已启用，使用 Claude Code 后更新".into()},Err(e)=>e};}
                 });
-                for text in ["桌面版自动从本地用量缓存读取重置时间；缓存不可用时显示未知，额度仍以本地记录为准。","Code 本地采集会配置官方状态栏输出，已有状态栏不会被覆盖。仅使用网页版时，暂无可读取的本机记录。"]{ui.add(egui::Label::new(egui::RichText::new(text).size(12.0).color(ui.visuals().weak_text_color())).wrap());}
-                ui.collapsing("选择本地用量 JSON",|ui|{self.quota_file_form(ui);});
+                for text in ["桌面版自动从本地用量缓存读取重置时间；缓存不可用时显示未知，额度仍以本地记录为准。","Code 本地采集会配置官方状态栏输出，已有状态栏不会被覆盖。仅使用网页版时，暂无可读取的本机记录。"]{ui.add(egui::Label::new(egui::RichText::new(crate::locale::tx(text)).size(12.0).color(ui.visuals().weak_text_color())).wrap());}
+                ui.collapsing(crate::locale::tx("选择本地用量 JSON"),|ui|{self.quota_file_form(ui);});
                 claude_disclaimer(ui);
             }else{
                 self.quota_file_form(ui);
-                ui.label(egui::RichText::new("各账号使用各自的登录文件；移除只取消监控。登录失效时，请在对应工具中重新登录。").size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75))));
+                ui.label(egui::RichText::new(crate::locale::tx("各账号使用各自的登录文件；移除只取消监控。登录失效时，请在对应工具中重新登录。")).size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75))));
             }
             if !self.quota.note.is_empty(){
                 ui.add_space(8.0);
@@ -2354,10 +2354,10 @@ impl App {
                 });
             }
 
-                if self.quota.login.is_some(){ui.horizontal(|ui|{ui.spinner();ui.label("等待浏览器登录…");if ui.button("取消登录").clicked(){self.quota.login=None;self.quota.note="登录已取消".into();}});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
-                if self.quota.gemini_connecting.is_some(){ui.horizontal(|ui|{ui.spinner();ui.label("正在连接 Gemini…");});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
-                if let Some(connect)=&mut self.quota.kiro_connecting{ui.horizontal(|ui|{ui.spinner();ui.label(if connect.cancelled(){"正在结束 Kiro 查询…"}else{"正在核验 Kiro 用户与额度…"});if !connect.cancelled()&&ui.button("取消连接").clicked(){connect.cancel();}});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
-                if let Some(connect)=&mut self.quota.antigravity_connecting{ui.horizontal(|ui|{ui.spinner();ui.label(if connect.cancelled(){"正在取消 Antigravity 连接…"}else{"正在验证 Antigravity 额度…"});if !connect.cancelled()&&ui.button("取消连接").clicked(){connect.cancel();}});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
+                if self.quota.login.is_some(){ui.horizontal(|ui|{ui.spinner();ui.label(crate::locale::tx("等待浏览器登录…"));if ui.button(crate::locale::tx("取消登录")).clicked(){self.quota.login=None;self.quota.note="登录已取消".into();}});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
+                if self.quota.gemini_connecting.is_some(){ui.horizontal(|ui|{ui.spinner();ui.label(crate::locale::tx("正在连接 Gemini…"));});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
+                if let Some(connect)=&mut self.quota.kiro_connecting{ui.horizontal(|ui|{ui.spinner();ui.label(crate::locale::tx(if connect.cancelled(){"正在结束 Kiro 查询…"}else{"正在核验 Kiro 用户与额度…"}));if !connect.cancelled()&&ui.button(crate::locale::tx("取消连接")).clicked(){connect.cancel();}});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
+                if let Some(connect)=&mut self.quota.antigravity_connecting{ui.horizontal(|ui|{ui.spinner();ui.label(crate::locale::tx(if connect.cancelled(){"正在取消 Antigravity 连接…"}else{"正在验证 Antigravity 额度…"}));if !connect.cancelled()&&ui.button(crate::locale::tx("取消连接")).clicked(){connect.cancel();}});ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
             });
         });if close_connect{open=false;}self.quota.connect_open=open;
         if !open{self.quota_close_connection();}
@@ -2375,28 +2375,28 @@ impl App {
                     .vertical_align(egui::Align::Center)
                     .hint_text(if local{"选择 Claude 本地用量记录"}else if self.quota.provider==Provider::Antigravity{"选择 oauth_creds.json 或 auralsle-usage.json"}else{"选择该账号的登录文件"})
             );
-            let pick_btn = egui::Button::new(egui::RichText::new("选择…").size(12.0)).corner_radius(7.0);
+            let pick_btn = egui::Button::new(egui::RichText::new(crate::locale::tx("选择…")).size(12.0)).corner_radius(7.0);
             if ui.add_sized([68.0, 30.0], pick_btn).clicked(){
                 self.pending.push(Cmd::QuotaChooseFile);
             }
         });
         ui.add_space(4.0);
         if self.quota.provider==Provider::Kiro{
-            let primary_btn = egui::Button::new(egui::RichText::new("✓ 验证并连接").size(12.5).strong().color(Color32::WHITE))
+            let primary_btn = egui::Button::new(egui::RichText::new(crate::locale::tx("✓ 验证并连接")).size(12.5).strong().color(Color32::WHITE))
                 .fill(Color32::from_rgb(37, 99, 235))
                 .corner_radius(8.0);
             if ui.add_enabled(self.quota.kiro_connecting.is_none()&&!self.quota.source.trim().is_empty(), primary_btn).clicked(){
                 self.quota_start_kiro(self.quota.source.trim().into());
             }
         } else if self.quota.provider==Provider::Antigravity {
-            let primary_btn = egui::Button::new(egui::RichText::new("✓ 验证并连接").size(12.5).strong().color(Color32::WHITE))
+            let primary_btn = egui::Button::new(egui::RichText::new(crate::locale::tx("✓ 验证并连接")).size(12.5).strong().color(Color32::WHITE))
                 .fill(Color32::from_rgb(37, 99, 235))
                 .corner_radius(8.0);
             if ui.add_enabled(self.quota.antigravity_connecting.is_none()&&!self.quota.source.trim().is_empty(), primary_btn).clicked(){
                 self.quota_start_antigravity_file(self.quota.source.trim().into());
             }
         } else {
-            let add_btn = egui::Button::new(egui::RichText::new("＋ 添加账号").size(12.5).strong().color(Color32::WHITE))
+            let add_btn = egui::Button::new(egui::RichText::new(crate::locale::tx("＋ 添加账号")).size(12.5).strong().color(Color32::WHITE))
                 .fill(Color32::from_rgb(37, 99, 235))
                 .min_size(egui::vec2(112.0, 32.0))
                 .corner_radius(8.0);

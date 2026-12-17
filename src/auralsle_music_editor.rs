@@ -223,7 +223,7 @@ pub(crate) fn color_row_hex(ui: &mut egui::Ui, title: &str, hex: &mut String, de
         let mut rgb = [parsed.r(), parsed.g(), parsed.b()];
         ui.horizontal(|ui| {
             ui.set_width(avail_w);
-            ui.label(egui::RichText::new(title).size(14.5));
+            ui.label(egui::RichText::new(crate::locale::tx(title)).size(14.5));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if crate::extras::twinkle_button(ui, "重置", false).clicked() {
                     *hex = default_hex.to_owned();
@@ -312,14 +312,14 @@ fn draw_wireframe_layout_cards(ui: &mut egui::Ui, selected: &mut String) -> bool
             p.text(
                 egui::pos2(rect.left() + 14.0, rect.bottom() - 42.0),
                 egui::Align2::LEFT_CENTER,
-                title,
+                crate::locale::tx(title),
                 egui::FontId::proportional(13.5),
                 title_col,
             );
             p.text(
                 egui::pos2(rect.left() + 14.0, rect.bottom() - 22.0),
                 egui::Align2::LEFT_CENTER,
-                desc,
+                crate::locale::tx(desc),
                 egui::FontId::proportional(11.0),
                 desc_col,
             );
@@ -403,7 +403,7 @@ fn draw_inspector_slider(
 
     ui.horizontal(|ui| {
         ui.set_width(w);
-        ui.label(egui::RichText::new(label).size(12.5).color(title_col));
+        ui.label(egui::RichText::new(crate::locale::tx(label)).size(12.5).color(title_col));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let val_txt = format!("{}{}", (*value).round() as i32, suffix);
             ui.label(egui::RichText::new(val_txt).size(12.5).strong().color(accent));
@@ -478,7 +478,7 @@ fn draw_inspector_chip(ui: &mut egui::Ui, w: f32, h: f32, label: &str, selected:
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        label,
+        crate::locale::tx(label),
         egui::FontId::proportional(12.0),
         text_col,
     );
@@ -513,7 +513,7 @@ fn show_tab_size_layout(
 ) {
     crate::extras::settings_label(ui, "音乐展开排版");
     ui.label(
-        egui::RichText::new("选择一种布局；经典与 Mini 共用，同一首音乐会连续切换。")
+        egui::RichText::new(crate::locale::tx("选择一种布局；经典与 Mini 共用，同一首音乐会连续切换。"))
             .size(12.0)
             .color(settings_color(&ui.ctx(), Color32::from_gray(165), Color32::from_gray(95))),
     );
@@ -555,13 +555,24 @@ fn show_tab_size_layout(
                 .map(|l| TransportTheme::from_setting(&l.transport_theme))
                 .unwrap_or_else(|| TransportTheme::from_setting(&mcfg.auralsle_transport_theme));
             let has = !app.media.title.trim().is_empty();
-            let title_s = if has { app.media.title.as_str() } else { "我还在树下等一个人" };
-            let artist_s = if has { app.media.artist.as_str() } else { "陆虎" };
-            let lyr_s: String = if has {
-                app.island_lyric().map(|(_, s)| s.to_string()).unwrap_or_else(|| "树下伊人怡人永久".to_string())
+            let title_s: String = if has {
+                app.media.title.clone()
             } else {
-                "树下伊人怡人永久".to_string()
+                crate::locale::tx("我还在树下等一个人")
             };
+            let artist_s: String = if has {
+                app.media.artist.clone()
+            } else {
+                crate::locale::tx("陆虎")
+            };
+            let lyr_s: String = if has {
+                app.island_lyric()
+                    .map(|(_, s)| s.to_string())
+                    .unwrap_or_else(|| crate::locale::tx("树下伊人怡人永久"))
+            } else {
+                crate::locale::tx("树下伊人怡人永久")
+            };
+            let sec_s: String = crate::locale::tx("那树下守一人 朝朝暮暮相守");
             let card_radius = if app.settings.island_shape == crate::model::IslandShape::Pill { 24.0 } else { 14.0 };
             let _ = auralsle_music::paint_auralsle_music_card(
                 &pcard,
@@ -572,14 +583,14 @@ fn show_tab_size_layout(
                     surface_height: card_h,
                     card_radius,
                     time_secs: app.t,
-                    title: title_s,
-                    artist: artist_s,
+                    title: &title_s,
+                    artist: &artist_s,
                     has_track: true,
                     playing: if has { app.media.playing } else { true },
                     position: if has { app.media.position } else { 132.0 },
                     duration: if has && app.media.duration > 0.0 { app.media.duration } else { 224.0 },
                     lyric: &lyr_s,
-                    secondary: "那树下守一人 朝朝暮暮相守",
+                    secondary: &sec_s,
                     highlight: 0.58,
                     lyric_age_phase: 1.0,
                     artwork: app.music_artwork.as_ref(),
@@ -587,6 +598,7 @@ fn show_tab_size_layout(
                     volume_level: app.music_volume_ui.or(Some((80, false))),
                     liked: app.auralsle_music_liked,
                     shuffle_mode: app.auralsle_music_shuffle,
+                    pinned: false,
                     geometry: geom,
                     bar_style,
                     thumb_style,
@@ -612,7 +624,7 @@ pub(crate) fn show_music_color_source_settings(
     crate::extras::settings_label(ui, "音乐岛背景取色");
     ui.add_enabled_ui(!bg_tint_locked, |ui| {
         crate::extras::settings_card(ui, |ui| {
-            ui.label(egui::RichText::new("灵动岛颜色来源").size(14.5).strong());
+            ui.label(egui::RichText::new(crate::locale::tx("灵动岛颜色来源")).size(14.5).strong());
             ui.add_space(6.0);
             let mut src_idx = match mcfg.auralsle_color_source.as_str() {
                 "System" => 1usize,
@@ -789,7 +801,7 @@ fn show_tab_effects_motion(
         }
         ui.add_enabled_ui(mcfg.auralsle_music_glow, |ui| {
             crate::extras::settings_card(ui, |ui| {
-                ui.label(egui::RichText::new("音乐光晕方式").size(14.0).strong());
+                ui.label(egui::RichText::new(crate::locale::tx("音乐光晕方式")).size(14.0).strong());
                 ui.add_space(6.0);
                 let mut gm = if mcfg.auralsle_music_glow_mode == "Rhythm" { 1usize } else { 0usize };
                 if crate::extras::settings_segmented(ui, &mut gm, &[(0usize, "柔和呼吸"), (1usize, "音乐律动")], 120.0) {
@@ -973,20 +985,20 @@ fn show_tab_layout_editor(
     crate::extras::settings_card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.set_width(crate::extras::layout_avail_w(ui).max(200.0));
-            ui.label(egui::RichText::new("自定义布局").size(13.5).strong());
+            ui.label(egui::RichText::new(crate::locale::tx("自定义布局")).size(13.5).strong());
             let mut en = ed.draft.enabled;
             if crate::extras::switch(ui, &mut en) {
                 ed.mutate(|l| l.enabled = en);
             }
             ui.add_space(6.0);
-            if ui.add_enabled(!ed.undo.is_empty(), egui::Button::new("撤销")).clicked() {
+            if ui.add_enabled(!ed.undo.is_empty(), egui::Button::new(crate::locale::tx("撤销"))).clicked() {
                 ed.undo();
             }
-            if ui.add_enabled(!ed.redo.is_empty(), egui::Button::new("重做")).clicked() {
+            if ui.add_enabled(!ed.redo.is_empty(), egui::Button::new(crate::locale::tx("重做"))).clicked() {
                 ed.redo();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let apply_btn = egui::Button::new(egui::RichText::new("✓ 应用到灵动岛").color(Color32::WHITE).strong())
+                let apply_btn = egui::Button::new(egui::RichText::new(crate::locale::tx("✓ 应用到灵动岛")).color(Color32::WHITE).strong())
                     .fill(Color32::from_rgb(10, 132, 255))
                     .corner_radius(16.0);
                 if ui.add_sized([128.0, 30.0], apply_btn).clicked() {
@@ -1041,7 +1053,7 @@ fn show_tab_layout_editor(
                     let inner_w = (left_w - 24.0).max(180.0);
                     ui.horizontal(|ui| {
                         ui.set_width(inner_w);
-                        ui.label(egui::RichText::new("实时预览").size(13.5).strong());
+                        ui.label(egui::RichText::new(crate::locale::tx("实时预览")).size(13.5).strong());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
                                 egui::RichText::new(format!("400 × {:.0}", g.height))
@@ -1147,6 +1159,7 @@ fn show_tab_layout_editor(
                             volume_level: app.music_volume_ui,
                             liked: app.auralsle_music_liked,
                             shuffle_mode: app.auralsle_music_shuffle,
+                            pinned: false,
                             geometry: g,
                             bar_style: BarStyle::from_setting(&ed.draft.bar_style),
                             thumb_style: if ed.draft.thumb_enabled {
@@ -1207,11 +1220,11 @@ fn show_tab_layout_editor(
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         let bw = ((inner_w - 8.0) * 0.5).max(80.0);
-                        if ui.add_sized([bw, 32.0], egui::Button::new("还原已保存")).clicked() {
+                        if ui.add_sized([bw, 32.0], egui::Button::new(crate::locale::tx("还原已保存"))).clicked() {
                             let saved = ed.baseline.clone();
                             ed.mutate(|l| *l = saved);
                         }
-                        if ui.add_sized([bw, 32.0], egui::Button::new("恢复推荐")).clicked() {
+                        if ui.add_sized([bw, 32.0], egui::Button::new(crate::locale::tx("恢复推荐"))).clicked() {
                             ed.mutate(|l| *l = CustomLayout::default());
                         }
                     });
@@ -1248,7 +1261,7 @@ fn show_tab_layout_editor(
                                 .into_iter()
                                 .find(|(i, _)| *i == sel_id)
                                 .map(|(_, r)| r);
-                            ui.label(egui::RichText::new(auralsle_music::element_label(sel_id)).size(14.0).strong());
+                            ui.label(egui::RichText::new(crate::locale::tx(auralsle_music::element_label(sel_id))).size(14.0).strong());
                             ui.add_space(6.0);
                             if let Some(er) = cur_rect {
                                 let mut px = er.x;
@@ -1266,10 +1279,10 @@ fn show_tab_layout_editor(
                                     }
                                 }
                             } else {
-                                ui.label(egui::RichText::new("当前模块已隐藏，可在「模块」或「按钮」页开启").size(12.0));
+                                ui.label(egui::RichText::new(crate::locale::tx("当前模块已隐藏，可在「模块」或「按钮」页开启")).size(12.0));
                             }
                             ui.add_space(10.0);
-                            ui.label(egui::RichText::new("选择元素").size(13.0).strong());
+                            ui.label(egui::RichText::new(crate::locale::tx("选择元素")).size(13.0).strong());
                             ui.add_space(6.0);
                             let cw = ((iw - 8.0) * 0.5).max(70.0);
                             for pair in ALL_ELEMENT_IDS.chunks(2) {
@@ -1285,7 +1298,7 @@ fn show_tab_layout_editor(
                             }
                         }
                         1 => {
-                            ui.label(egui::RichText::new("文字对齐方式").size(13.0).strong());
+                            ui.label(egui::RichText::new(crate::locale::tx("文字对齐方式")).size(13.0).strong());
                             ui.add_space(6.0);
                             let cw = ((iw - 12.0) / 3.0).max(46.0);
                             ui.horizontal(|ui| {
@@ -1308,21 +1321,21 @@ fn show_tab_layout_editor(
                             ui.add_space(6.0);
                             let mut show_c = ed.draft.show_cover;
                             ui.horizontal(|ui| {
-                                ui.label("显示专辑封面");
+                                ui.label(crate::locale::tx("显示专辑封面"));
                                 if crate::extras::switch(ui, &mut show_c) {
                                     ed.mutate(|l| l.show_cover = show_c);
                                 }
                             });
                         }
                         2 => {
-                            ui.label(egui::RichText::new("模块显隐与顺序").size(13.0).strong());
+                            ui.label(egui::RichText::new(crate::locale::tx("模块显隐与顺序")).size(13.0).strong());
                             ui.add_space(6.0);
                             for idx in 0..ed.draft.modules.len() {
                                 let kind = ed.draft.modules[idx].kind;
                                 let mut vis = ed.draft.modules[idx].visible;
                                 ui.horizontal(|ui| {
                                     ui.set_width(iw);
-                                    if ui.checkbox(&mut vis, kind.label()).changed() {
+                                    if ui.checkbox(&mut vis, crate::locale::tx(kind.label())).changed() {
                                         ed.mutate(|l| l.modules[idx].visible = vis);
                                     }
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1338,7 +1351,7 @@ fn show_tab_layout_editor(
                             }
                         }
                         3 => {
-                            ui.label(egui::RichText::new("底部播控栏按钮").size(13.0).strong());
+                            ui.label(egui::RichText::new(crate::locale::tx("底部播控栏按钮")).size(13.0).strong());
                             ui.add_space(6.0);
                             let mut remove_idx = None;
                             let mut swap_pair = None;
@@ -1349,7 +1362,7 @@ fn show_tab_layout_editor(
                                     ui.set_width(iw);
                                     ui.label(cname);
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.add_enabled(cid != 4, egui::Button::new("移除")).clicked() {
+                                        if ui.add_enabled(cid != 4, egui::Button::new(crate::locale::tx("移除"))).clicked() {
                                             remove_idx = Some(i);
                                         }
                                         if ui.add_enabled(i + 1 < len, egui::Button::new("↓")).clicked() {
@@ -1381,7 +1394,7 @@ fn show_tab_layout_editor(
                         }
                         _ => {
                             let cw = ((iw - 12.0) / 3.0).max(46.0);
-                            ui.label(egui::RichText::new("按钮风格").size(13.0).strong());
+                            ui.label(egui::RichText::new(crate::locale::tx("按钮风格")).size(13.0).strong());
                             ui.add_space(4.0);
                             for chunk in TransportTheme::ALL.chunks(3) {
                                 ui.horizontal(|ui| {
@@ -1395,7 +1408,7 @@ fn show_tab_layout_editor(
                                 ui.add_space(4.0);
                             }
                             ui.add_space(6.0);
-                            ui.label(egui::RichText::new("进度条风格").size(13.0).strong());
+                            ui.label(egui::RichText::new(crate::locale::tx("进度条风格")).size(13.0).strong());
                             ui.add_space(4.0);
                             for chunk in BarStyle::ALL.chunks(3) {
                                 ui.horizontal(|ui| {
@@ -1411,7 +1424,7 @@ fn show_tab_layout_editor(
                             ui.add_space(6.0);
                             let mut th_en = ed.draft.thumb_enabled;
                             ui.horizontal(|ui| {
-                                ui.label("显示进度游标");
+                                ui.label(crate::locale::tx("显示进度游标"));
                                 if crate::extras::switch(ui, &mut th_en) {
                                     ed.mutate(|l| l.thumb_enabled = th_en);
                                 }
@@ -1419,13 +1432,13 @@ fn show_tab_layout_editor(
                             ui.add_enabled_ui(ed.draft.thumb_enabled, |ui| {
                                 let mut th_sp = ed.draft.thumb_spin;
                                 ui.horizontal(|ui| {
-                                    ui.label("游标缓慢旋转");
+                                    ui.label(crate::locale::tx("游标缓慢旋转"));
                                     if crate::extras::switch(ui, &mut th_sp) {
                                         ed.mutate(|l| l.thumb_spin = th_sp);
                                     }
                                 });
                                 ui.add_space(4.0);
-                                ui.label(egui::RichText::new("进度游标").size(13.0).strong());
+                                ui.label(egui::RichText::new(crate::locale::tx("进度游标")).size(13.0).strong());
                                 ui.add_space(4.0);
                                 for chunk in ThumbStyle::ALL.chunks(3) {
                                     ui.horizontal(|ui| {

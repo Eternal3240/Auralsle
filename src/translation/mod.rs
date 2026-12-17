@@ -297,7 +297,7 @@ pub fn draw_island_page(c: &crate::paint::Card) {
         H::Center,
     );
     if src_r
-        .on_hover_text("点击切换源语言（自动识别 / 中 / 英 / 日 / 韩等）")
+        .on_hover_text(crate::locale::tx("点击切换源语言（自动识别 / 中 / 英 / 日 / 韩等）"))
         .clicked()
     {
         if let Ok(mut st) = state().lock() {
@@ -323,7 +323,7 @@ pub fn draw_island_page(c: &crate::paint::Card) {
         },
         H::Center,
     );
-    if swap_r.on_hover_text("互换源语言与目标语言").clicked() {
+    if swap_r.on_hover_text(crate::locale::tx("互换源语言与目标语言")).clicked() {
         if let Ok(mut st) = state().lock() {
             let s = st.config.source_lang.clone();
             let t = st.config.target_lang.clone();
@@ -358,7 +358,7 @@ pub fn draw_island_page(c: &crate::paint::Card) {
         H::Center,
     );
     if tgt_r
-        .on_hover_text("点击切换目标语言（自动 / 简体中文 / 英语 / 日语等）")
+        .on_hover_text(crate::locale::tx("点击切换目标语言（自动 / 简体中文 / 英语 / 日语等）"))
         .clicked()
     {
         if let Ok(mut st) = state().lock() {
@@ -400,7 +400,7 @@ pub fn draw_island_page(c: &crate::paint::Card) {
         H::Center,
     );
     if pin_r
-        .on_hover_text("固定展开状态，鼠标移开时不自动收起")
+        .on_hover_text(crate::locale::tx("固定展开状态，鼠标移开时不自动收起"))
         .clicked()
     {
         if let Ok(mut st) = state().lock() {
@@ -427,7 +427,7 @@ pub fn draw_island_page(c: &crate::paint::Card) {
         },
         H::Right,
     );
-    if prov_r.on_hover_text("点击切换翻译服务").clicked() {
+    if prov_r.on_hover_text(crate::locale::tx("点击切换翻译服务")).clicked() {
         if let Ok(mut st) = state().lock() {
             let idx = provider::PROVIDERS
                 .iter()
@@ -499,7 +499,7 @@ pub fn draw_island_page(c: &crate::paint::Card) {
                     .desired_rows(3)
                     .font(c.font(11.0, W::Regular))
                     .hint_text(
-                        RichText::new("输入要翻译的文本（Ctrl+Enter 翻译）")
+                        RichText::new(crate::locale::tx("输入要翻译的文本（Ctrl+Enter 翻译）"))
                             .color(Color32::from_gray(135)),
                     );
                 let resp = ui.add(edit);
@@ -534,7 +534,7 @@ pub fn draw_island_page(c: &crate::paint::Card) {
             .show(&mut ui, |ui| {
                 if busy {
                     ui.label(
-                        RichText::new(format!("正在通过 {} 翻译…", prov.name))
+                        RichText::new(crate::locale::tx(&format!("正在通过 {} 翻译…", prov.name)))
                             .size(11.0)
                             .color(Color32::from_gray(175)),
                     );
@@ -546,7 +546,7 @@ pub fn draw_island_page(c: &crate::paint::Card) {
                     );
                 } else if output.is_empty() {
                     ui.label(
-                        RichText::new("译文将显示在这里")
+                        RichText::new(crate::locale::tx("译文将显示在这里"))
                             .size(11.0)
                             .color(Color32::from_gray(125)),
                     );
@@ -764,7 +764,7 @@ pub fn draw_settings_page(ui: &mut egui::Ui) {
     crate::extras::settings_card(ui, |ui| {
         crate::extras::settings_control_row_right(ui, "当前服务", |ui| {
             egui::ComboBox::from_id_salt("fly-tr-provider-combo")
-                .selected_text(prov.name)
+                .selected_text(crate::locale::tx(prov.name))
                 .width(180.0)
                 .show_ui(ui, |ui| {
                     for p in provider::PROVIDERS {
@@ -774,7 +774,7 @@ pub fn draw_settings_page(ui: &mut egui::Ui) {
                             }
                             provider::ProviderKind::Chat => "",
                         };
-                        let label = format!("{}{suffix}", p.name);
+                        let label = format!("{}{}", crate::locale::tx(p.name), crate::locale::tx(suffix));
                         ui.selectable_value(&mut cfg.provider_id, p.id.to_string(), label);
                     }
                 });
@@ -821,7 +821,7 @@ pub fn draw_settings_page(ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.label(
-                            RichText::new(format!("{} API 密钥", prov.name))
+                            RichText::new(crate::locale::tx(&format!("{} API 密钥", prov.name)))
                                 .size(13.0)
                                 .color(primary),
                         );
@@ -921,24 +921,24 @@ pub fn draw_settings_page(ui: &mut egui::Ui) {
     crate::extras::settings_card(ui, |ui| {
         crate::extras::settings_control_row_right(ui, "源语言", |ui| {
             egui::ComboBox::from_id_salt("fly-tr-src-combo")
-                .selected_text(direction::display_label(&cfg.source_lang))
+                .selected_text(crate::locale::tx(direction::display_label(&cfg.source_lang)))
                 .width(150.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut cfg.source_lang, "auto".to_string(), "自动");
+                    ui.selectable_value(&mut cfg.source_lang, "auto".to_string(), crate::locale::tx("自动"));
                     for &(code, _, zh) in direction::LANGUAGES {
-                        ui.selectable_value(&mut cfg.source_lang, code.to_string(), zh);
+                        ui.selectable_value(&mut cfg.source_lang, code.to_string(), crate::locale::tx(zh));
                     }
                 });
         });
         crate::extras::twinkle_card_break(ui);
         crate::extras::settings_control_row_right(ui, "目标语言", |ui| {
             egui::ComboBox::from_id_salt("fly-tr-tgt-combo")
-                .selected_text(direction::display_label(&cfg.target_lang))
+                .selected_text(crate::locale::tx(direction::display_label(&cfg.target_lang)))
                 .width(150.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut cfg.target_lang, "auto".to_string(), "自动（中英互译）");
+                    ui.selectable_value(&mut cfg.target_lang, "auto".to_string(), crate::locale::tx("自动（中英互译）"));
                     for &(code, _, zh) in direction::LANGUAGES {
-                        ui.selectable_value(&mut cfg.target_lang, code.to_string(), zh);
+                        ui.selectable_value(&mut cfg.target_lang, code.to_string(), crate::locale::tx(zh));
                     }
                 });
         });

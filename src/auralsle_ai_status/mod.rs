@@ -167,7 +167,8 @@ pub(crate) fn text_width(t: &str) -> f32 {
 /// 紧凑状态的宽度：只有「图标 + 状态文字」。
 /// 「回到 AI」由任务结束提示卡片提供，不再占用岛体宽度。
 pub(crate) fn compact_width(label: &str) -> f32 {
-    COMPACT_ICON + ICON_TEXT_GAP + text_width(label)
+    let tr = crate::locale::translate_text(label);
+    COMPACT_ICON + ICON_TEXT_GAP + text_width(tr.as_ref())
 }
 
 /// 多个紧凑状态并排占用的总宽度。

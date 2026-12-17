@@ -410,7 +410,7 @@ impl App {
                     if !reason.is_empty() { ui.label(reason); }
                     if !cwd.is_empty() { ui.label(cwd); }
                     if operation.is_empty() {
-                        ui.label("回客户端查看完整操作");
+                        ui.label(crate::locale::tx("回客户端查看完整操作"));
                     } else {
                         ui.add(egui::Label::new(operation).wrap());
                     }
@@ -439,7 +439,7 @@ impl App {
                             }
                         }
                         let edit = ui.add(egui::TextEdit::singleline(&mut answer.custom).id_salt((&notice.source, &notice.id, &q.id))
-                            .hint_text("自填答案").char_limit(1000));
+                            .hint_text(crate::locale::tx("自填答案")).char_limit(1000));
                         if edit.clicked() || edit.gained_focus() { cmds.push(Cmd::Focus); }
                         if edit.changed() && !q.multiple && !answer.custom.trim().is_empty() {
                             answer.selected.clear();

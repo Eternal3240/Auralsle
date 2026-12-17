@@ -11,9 +11,9 @@ impl crate::app::App {
         let default=if self.settings.show_battery {DEFAULT_ORDER.to_vec()}else{vec![QUOTA,PET,CLOCK,WEATHER,BATTERY,MUSIC,FOCUS,PERFORMANCE]};
         let mut order=if valid_order(&self.settings.resident_order){self.settings.resident_order.clone()}else{default.clone()};
         ui.horizontal(|ui|{
-            ui.label(RichText::new("拖动岛上的图标").color(ui.visuals().text_color()));
+            ui.label(RichText::new(crate::locale::tx("拖动岛上的图标")).color(ui.visuals().text_color()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                if ui.small_button("恢复默认").clicked(){self.settings.resident_order.clear();order=default;}
+                if ui.small_button(crate::locale::tx("恢复默认")).clicked(){self.settings.resident_order.clear();order=default;}
             });
         });
         ui.add_space(12.0);
@@ -156,7 +156,7 @@ impl crate::app::App {
                 _=>{c.ring(x,15.0,10.0,2.0,theme::GRAY);c.text(x,18.0,"AI",7.0,W::Bold,theme::WHITE,H::Center);},
             }
             if is_dragged {ui.painter().line_segment([Pos2::new(rect.center().x,body.bottom()+6.0),Pos2::new(rect.center().x,body.bottom()+12.0)],egui::Stroke::new(2.0_f32,theme::BLUE));}
-            response.on_hover_text(format!("{} · {}（按住拖动位置 · 双击切换显示/隐藏）", label(slot), if enabled { "已显示" } else { "已隐藏" }));
+            response.on_hover_text(crate::locale::tx(&format!("{} · {}（按住拖动位置 · 双击切换显示/隐藏）", label(slot), if enabled { "已显示" } else { "已隐藏" })));
         }
         if let Some(palette)=self.skin_palette() {
             let end=crate::skin_paint::shape_count(ui.ctx(),ui.layer_id());
@@ -165,8 +165,8 @@ impl crate::app::App {
         if let Some((slot,index))=movement{
             if let Some(from)=order.iter().position(|value|*value==slot){order.remove(from);order.insert(index,slot);self.settings.resident_order=order;}
         }
-        ui.painter().text(Pos2::new(stage.center().x,stage.bottom()-22.0),egui::Align2::CENTER_CENTER,"按住图标左右拖动 · 双击图标直接切换显示/隐藏",theme::font(11.0,W::Regular),Color32::from_gray(160));
+        ui.painter().text(Pos2::new(stage.center().x,stage.bottom()-22.0),egui::Align2::CENTER_CENTER,crate::locale::tx("按住图标左右拖动 · 双击图标直接切换显示/隐藏"),theme::font(11.0,W::Regular),Color32::from_gray(160));
         ui.add_space(8.0);
-        ui.label(RichText::new("灰色图标为暂未显示或已隐藏的组件，双击可随时开启或关闭，位置会保留。").size(11.0).color(ui.visuals().weak_text_color()));
+        ui.label(RichText::new(crate::locale::tx("灰色图标为暂未显示或已隐藏的组件，双击可随时开启或关闭，位置会保留。")).size(11.0).color(ui.visuals().weak_text_color()));
     }
 }

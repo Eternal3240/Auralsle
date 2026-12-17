@@ -99,34 +99,34 @@ impl App {
                 });
                 ui.horizontal(|ui|{
                     if folder==crate::mail_manage::Folder::Trash{
-                        if ui.add_enabled(ready,egui::Button::new("恢复到收件箱")).clicked(){action=Some(crate::mail_manage::Action::Move{uid:raw.uid});}
+                        if ui.add_enabled(ready,egui::Button::new(crate::locale::tx("恢复到收件箱"))).clicked(){action=Some(crate::mail_manage::Action::Move{uid:raw.uid});}
                     }else{
-                        if ui.add_enabled(ready,egui::Button::new(if seen{"标为未读"}else{"标为已读"})).clicked(){action=Some(crate::mail_manage::Action::Read{uid:raw.uid,seen:!seen});}
-                        if ui.add_enabled(ready,egui::Button::new("移到回收站")).clicked(){action=Some(crate::mail_manage::Action::Move{uid:raw.uid});}
+                        if ui.add_enabled(ready,egui::Button::new(crate::locale::tx(if seen{"标为未读"}else{"标为已读"}))).clicked(){action=Some(crate::mail_manage::Action::Read{uid:raw.uid,seen:!seen});}
+                        if ui.add_enabled(ready,egui::Button::new(crate::locale::tx("移到回收站"))).clicked(){action=Some(crate::mail_manage::Action::Move{uid:raw.uid});}
                     }
                     if !self.mail.manage.message.is_empty(){ui.label(egui::RichText::new(&self.mail.manage.message).size(11.0).color(Color32::from_gray(160)));}
                 });
                 if let Some(event)=&item.meeting {
                     ui.horizontal_wrapped(|ui|{
-                        ui.label(format!("日程 · {} · {}",event.at,event.title));
-                        if ui.button(if self.mail_event_ignored(event){"恢复日程"}else{"忽略日程"}).clicked(){toggle=Some(event.clone());}
+                        ui.label(crate::locale::tx(&format!("日程 · {} · {}",event.at,event.title)));
+                        if ui.button(crate::locale::tx(if self.mail_event_ignored(event){"恢复日程"}else{"忽略日程"})).clicked(){toggle=Some(event.clone());}
                     });
                 }
                 if hidden {
-                    ui.label("验证码已隐藏，不代表验证码失效；相关链接也暂时隐藏。");
-                    reveal=ui.button("主动查看验证码与正文 15 秒").clicked();
+                    ui.label(crate::locale::tx("验证码已隐藏，不代表验证码失效；相关链接也暂时隐藏。"));
+                    reveal=ui.button(crate::locale::tx("主动查看验证码与正文 15 秒")).clicked();
                 }
                 ui.separator();
-                ui.label(egui::RichText::new("鼠标滚轮或拖动右侧滚动条查看全文").size(11.5).color(Color32::from_gray(160)));
+                ui.label(egui::RichText::new(crate::locale::tx("鼠标滚轮或拖动右侧滚动条查看全文")).size(11.5).color(Color32::from_gray(160)));
                 ui.style_mut().spacing.scroll.floating=false;
                 egui::ScrollArea::vertical().id_salt(("mail-reader-body",&item.account,item.uid)).auto_shrink([false,false]).show(ui,|ui|{
                     if body.is_empty(){
-                        ui.label(egui::RichText::new("（这封邮件没有正文）").size(14.0).color(Color32::from_gray(200)));
+                        ui.label(egui::RichText::new(crate::locale::tx("（这封邮件没有正文）")).size(14.0).color(Color32::from_gray(200)));
                     }else{
                         body_ui(ui,body.as_ref(),14.0);
                     }
                     if !item.links.is_empty(){
-                        ui.add_space(12.0);ui.separator();ui.label(egui::RichText::new("邮件中的链接").strong());
+                        ui.add_space(12.0);ui.separator();ui.label(egui::RichText::new(crate::locale::tx("邮件中的链接")).strong());
                         for target in &item.links{
                             if ui.link(&target.label).on_hover_text(&target.url).clicked(){link=Some(target.url.clone());}
                         }

@@ -302,6 +302,8 @@ pub fn draw_label_input_chrome_ex(
     let stroke = Stroke::new(stroke_w, stroke_col);
 
     // 紧凑行内输入框（高度 <= 28px）顶部无富余空间，不向上溢出描边，直接做盒内渐隐占位符
+    let label_tr = crate::locale::translate_text(label);
+    let label = label_tr.as_ref();
     let compact_inline = box_rect.height() <= 28.0;
     let expanded_clip = if compact_inline {
         painter.clip_rect().expand2(Vec2::new(2.0, 2.0))
@@ -756,14 +758,15 @@ fn drive_and_paint_liq_toggle(
     let mut thumb_col = paint::mix(thumb_off, thumb_on, st.color_t);
     let edge_col = paint::mix(border_off, Color32::TRANSPARENT, st.color_t);
     if !enabled {
-        track_col = track_col.gamma_multiply(0.45);
-        thumb_col = thumb_col.gamma_multiply(0.55);
+        track_col = track_col.gamma_multiply(0.62);
+        thumb_col = thumb_col.gamma_multiply(0.58);
     }
 
     let pill_r = track_h * 0.5;
     painter.rect_filled(rect, pill_r, track_col);
-    if edge_col.a() > 2 && enabled {
-        painter.rect_stroke(rect, pill_r, Stroke::new(1.0_f32, edge_col), egui::StrokeKind::Inside);
+    if edge_col.a() > 2 {
+        let stroke_col = if enabled { edge_col } else { edge_col.gamma_multiply(0.65) };
+        painter.rect_stroke(rect, pill_r, Stroke::new(1.0_f32, stroke_col), egui::StrokeKind::Inside);
     }
 
     let thumb_cx = (rect.left() + st.x + thumb_d * 0.5).clamp(rect.left() + pad + thumb_d * 0.5 * sx, rect.right() - pad - thumb_d * 0.5 * sx);
@@ -1205,7 +1208,7 @@ pub(crate) fn draw_seek_settings_search(
     let hit_resp = if !st.open {
         hit_resp
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("搜索设置 (Ctrl+K)")
+            .on_hover_text(crate::locale::tx("搜索设置 (Ctrl+K)"))
     } else {
         hit_resp
     };

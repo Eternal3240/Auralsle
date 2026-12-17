@@ -68,7 +68,7 @@ impl Metric {
         }
     }
     fn width(self) -> f32 {
-        match self {
+        let base = match self {
             Self::Cpu | Self::Gpu | Self::Ram => 50.,
             Self::CpuPower | Self::GpuPower => 82.,
             Self::SystemPower => 48.,
@@ -76,7 +76,21 @@ impl Metric {
             Self::GpuTemp | Self::CpuTemp => 70.,
             Self::Read | Self::Write => 60.,
             _ => BarStyle::RATE_WIDTH,
+        };
+        if matches!(self, Self::Cpu | Self::Gpu | Self::Download | Self::Upload) {
+            return base;
         }
+        let tr = crate::locale::translate_text(self.label());
+        let label_px: f32 = tr
+            .chars()
+            .map(|c| if c.is_ascii() { 5.4 } else { 9.2 })
+            .sum();
+        let needed = match self {
+            Self::SystemPower => label_px + 10.0,
+            Self::Read | Self::Write => base,
+            _ => label_px + 34.0,
+        };
+        base.max(needed.ceil())
     }
 }
 
@@ -101,12 +115,9 @@ pub enum BarStyle {
 }
 impl BarStyle {
     pub(crate) const RATE_WIDTH: f32 = 58.;
-    pub(crate) const fn effective_mask(mask: u16, network_online: bool) -> u16 {
-        if network_online {
-            mask
-        } else {
-            mask & !Metric::NETWORK_MASK
-        }
+    pub(crate) const fn effective_mask(mask: u16, _network_online: bool) -> u16 {
+        // 用户主动开启的常驻网速不再因系统网络探测抖动（如 VPN/TUN、Wi-Fi 漫游）而被静默隐藏
+        mask
     }
     pub(crate) fn custom_columns(mask: u16, order: &[Metric]) -> impl Iterator<Item = CustomColumn> + '_ {
         Self::group_custom_metrics(mask, order, mask.count_ones() > 3)
@@ -143,9 +154,9 @@ impl BarStyle {
         match self {
             Self::Custom => Self::custom_side_rows(Self::effective_mask(mask, network_online), order).count() as f32 * 23.,
             Self::Gauges => 90.,
-            Self::Dashboard => if network_online { 158. } else { 124. },
+            Self::Dashboard => 158.,
             Self::Cores | Self::Pulse => 46.,
-            Self::Network => if network_online { 34. } else { 0. },
+            Self::Network => 34.,
         }
     }
     pub(crate) const ALL: [Self; 6] = [Self::Custom, Self::Gauges, Self::Cores, Self::Pulse, Self::Network, Self::Dashboard];
@@ -158,8 +169,8 @@ impl BarStyle {
             Self::Gauges => 146.,
             Self::Pulse => 78.,
             Self::Cores => 104.,
-            Self::Network => if network_online { 54. } else { 0. },
-            Self::Dashboard => if network_online { 308. } else { 242. },
+            Self::Network => 54.,
+            Self::Dashboard => 308.,
         }
     }
     pub(crate) fn key(self) -> &'static str {
@@ -694,17 +705,17 @@ fn offline_network_hides_rate_metrics_and_collapses_layout() {
     let mixed = Metric::Cpu.bit() | Metric::Upload.bit() | Metric::Download.bit();
 
     assert_eq!(BarStyle::Network.width_for(0, &[], true), 54.);
-    assert_eq!(BarStyle::Network.width_for(0, &[], false), 0.);
+    assert_eq!(BarStyle::Network.width_for(0, &[], false), 54.);
     assert_eq!(BarStyle::Network.side_height_for(0, &[], true), 34.);
-    assert_eq!(BarStyle::Network.side_height_for(0, &[], false), 0.);
+    assert_eq!(BarStyle::Network.side_height_for(0, &[], false), 34.);
 
     assert_eq!(BarStyle::Dashboard.width_for(0, &[], true), 308.);
-    assert_eq!(BarStyle::Dashboard.width_for(0, &[], false), 242.);
+    assert_eq!(BarStyle::Dashboard.width_for(0, &[], false), 308.);
     assert_eq!(BarStyle::Dashboard.side_height_for(0, &[], true), 158.);
-    assert_eq!(BarStyle::Dashboard.side_height_for(0, &[], false), 124.);
+    assert_eq!(BarStyle::Dashboard.side_height_for(0, &[], false), 158.);
 
-    assert_eq!(BarStyle::Custom.width_for(net_only, &[], false), 0.);
-    assert_eq!(BarStyle::Custom.side_height_for(net_only, &[], false), 0.);
-    assert_eq!(BarStyle::Custom.width_for(mixed, &[], false), BarStyle::Custom.width_for(Metric::Cpu.bit(), &[], true));
-    assert_eq!(BarStyle::Custom.side_height_for(mixed, &[], false), 23.);
+    assert_eq!(BarStyle::Custom.width_for(net_only, &[], false), BarStyle::Custom.width_for(net_only, &[], true));
+    assert_eq!(BarStyle::Custom.side_height_for(net_only, &[], false), BarStyle::Custom.side_height_for(net_only, &[], true));
+    assert_eq!(BarStyle::Custom.width_for(mixed, &[], false), BarStyle::Custom.width_for(mixed, &[], true));
+    assert_eq!(BarStyle::Custom.side_height_for(mixed, &[], false), BarStyle::Custom.side_height_for(mixed, &[], true));
 }

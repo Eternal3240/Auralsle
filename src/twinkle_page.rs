@@ -129,9 +129,9 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui, displays: &mut Vec<crate::display
     settings_card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                egui::RichText::new(format!(
+                egui::RichText::new(crate::locale::tx(&format!(
                     "已检测到 {total_count} 台显示设备（{ctrl_count} 台支持亮度调节）"
-                ))
+                )))
                 .size(14.0)
                 .strong()
                 .color(title_col),
@@ -152,8 +152,8 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui, displays: &mut Vec<crate::display
     let draw_info_row = |ui: &mut egui::Ui, k: &str, v: &str, has_check: bool| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            ui.label(egui::RichText::new(k).size(14.0).color(desc_col));
-            ui.label(egui::RichText::new(v).size(14.0).strong().color(title_col));
+            ui.label(egui::RichText::new(crate::locale::tx(k)).size(14.0).color(desc_col));
+            ui.label(egui::RichText::new(crate::locale::tx(v)).size(14.0).strong().color(title_col));
             if has_check {
                 ui.add_space(4.0);
                 let (chk_r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
@@ -171,7 +171,7 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui, displays: &mut Vec<crate::display
         ui.horizontal(|ui| {
             paint_monitor_icon(ui, title_col);
             ui.add_space(6.0);
-            ui.label(egui::RichText::new("尚未获取到显示设备").size(16.0).strong().color(title_col));
+            ui.label(egui::RichText::new(crate::locale::tx("尚未获取到显示设备")).size(16.0).strong().color(title_col));
         });
         ui.add_space(6.0);
     } else if !list.is_empty() {
@@ -187,7 +187,7 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui, displays: &mut Vec<crate::display
             ui.horizontal(|ui| {
                 paint_monitor_icon(ui, title_col);
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new(&heading).size(17.0).strong().color(title_col));
+                ui.label(egui::RichText::new(crate::locale::tx(&heading)).size(17.0).strong().color(title_col));
             });
             ui.add_space(6.0);
             let mon_cur_str = if m.controllable() {
@@ -372,7 +372,7 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui, displays: &mut Vec<crate::display
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         let resp = ui.add_sized(
                             [236.0, 30.0],
-                            egui::TextEdit::singleline(&mut alias).hint_text("恢复原始名称"),
+                            egui::TextEdit::singleline(&mut alias).hint_text(crate::locale::tx("恢复原始名称")),
                         );
                         if resp.changed() {
                             ui.data_mut(|d| d.insert_temp(alias_id, alias.clone()));
@@ -398,7 +398,7 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui, displays: &mut Vec<crate::display
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             let resp = ui.add_sized(
                                 [190.0, 30.0],
-                                egui::TextEdit::singleline(&mut alias).hint_text("留空恢复原名"),
+                                egui::TextEdit::singleline(&mut alias).hint_text(crate::locale::tx("留空恢复原名")),
                             );
                             if resp.changed() {
                                 ui.data_mut(|d| d.insert_temp(draft_id, alias.clone()));
@@ -505,7 +505,7 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui, displays: &mut Vec<crate::display
                     settings_card(ui, |ui| {
                         twinkle_parent_panel(ui, &m.label, &sub_txt, 170.0, 28.0, |ui| {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(egui::RichText::new("仅显示").size(13.0).color(desc_col));
+                                ui.label(egui::RichText::new(crate::locale::tx("仅显示")).size(13.0).color(desc_col));
                             });
                         });
                     });
@@ -663,7 +663,7 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui, displays: &mut Vec<crate::display
                 30.0,
                 |ui| {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.label(egui::RichText::new("纬").size(12.0).color(desc_col));
+                        ui.label(egui::RichText::new(crate::locale::tx("纬")).size(12.0).color(desc_col));
                         ui.add_sized(
                             [68.0, 28.0],
                             egui::DragValue::new(&mut tw_cfg.latitude)
@@ -672,7 +672,7 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui, displays: &mut Vec<crate::display
                                 .fixed_decimals(2)
                                 .suffix("°"),
                         );
-                        ui.label(egui::RichText::new("经").size(12.0).color(desc_col));
+                        ui.label(egui::RichText::new(crate::locale::tx("经")).size(12.0).color(desc_col));
                         ui.add_sized(
                             [72.0, 28.0],
                             egui::DragValue::new(&mut tw_cfg.longitude)
@@ -873,7 +873,7 @@ pub(crate) fn draw_settings(ui: &mut egui::Ui, displays: &mut Vec<crate::display
             twinkle_parent_panel(ui, row_title, &row_desc, 156.0, 38.0, |ui| {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if twinkle_button(ui, &btn_label, is_rec)
-                        .on_hover_text("点击后直接按下组合键（如 Ctrl+Alt+Up），按 Backspace/Esc 清除")
+                        .on_hover_text(crate::locale::tx("点击后直接按下组合键（如 Ctrl+Alt+Up），按 Backspace/Esc 清除"))
                         .clicked()
                     {
                         rec_slot = if is_rec { None } else { Some(slot_idx) };

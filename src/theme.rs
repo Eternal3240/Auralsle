@@ -296,14 +296,14 @@ pub fn build_fonts_with_custom(_custom_path: &str)->FontDefinitions {
         find(&[("msyhbd.ttc", 1), ("msyhbd.ttc", 0), ("NotoSansSC-Bold.otf", 0), ("NotoSansCJK-Bold.ttc", 2)], &dirs),
     ];
     let tc = [
-        find(&[("msjh.ttc", 1), ("msjh.ttc", 0)], &dirs),
-        find(&[("msjhbd.ttc", 1), ("msjhbd.ttc", 0)], &dirs),
-        find(&[("msjhbd.ttc", 1), ("msjhbd.ttc", 0)], &dirs),
+        find(&[("msjh.ttc", 1), ("msjh.ttc", 0), ("NotoSansTC-Regular.otf", 0), ("NotoSansCJK-Regular.ttc", 3)], &dirs),
+        find(&[("msjhbd.ttc", 1), ("msjhbd.ttc", 0), ("NotoSansTC-Medium.otf", 0), ("NotoSansCJK-Medium.ttc", 3)], &dirs),
+        find(&[("msjhbd.ttc", 1), ("msjhbd.ttc", 0), ("NotoSansTC-Bold.otf", 0), ("NotoSansCJK-Bold.ttc", 3)], &dirs),
     ];
     let jp = [
-        find(&[("YuGothR.ttc", 0), ("YuGothM.ttc", 0), ("msgothic.ttc", 0)], &dirs),
-        find(&[("YuGothM.ttc", 0), ("YuGothB.ttc", 0), ("msgothic.ttc", 0)], &dirs),
-        find(&[("YuGothB.ttc", 0), ("YuGothM.ttc", 0), ("msgothic.ttc", 0)], &dirs),
+        find(&[("YuGothR.ttc", 0), ("YuGothM.ttc", 0), ("msgothic.ttc", 0), ("NotoSansJP-Regular.otf", 0), ("NotoSansCJK-Regular.ttc", 0)], &dirs),
+        find(&[("YuGothM.ttc", 0), ("YuGothB.ttc", 0), ("msgothic.ttc", 0), ("NotoSansJP-Medium.otf", 0), ("NotoSansCJK-Medium.ttc", 0)], &dirs),
+        find(&[("YuGothB.ttc", 0), ("YuGothM.ttc", 0), ("msgothic.ttc", 0), ("NotoSansJP-Bold.otf", 0), ("NotoSansCJK-Bold.ttc", 0)], &dirs),
     ];
 
     let korean = [
@@ -410,6 +410,11 @@ pub fn build_fonts_with_custom(_custom_path: &str)->FontDefinitions {
         }
     }
     if let Some(k) = add(&mut fonts, &jp[0], "jp0".into()) {
+        if !mono.contains(&k) {
+            mono.push(k);
+        }
+    }
+    if let Some(k) = add(&mut fonts, &korean[0], "korean0".into()) {
         if !mono.contains(&k) {
             mono.push(k);
         }

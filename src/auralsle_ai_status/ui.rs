@@ -2799,7 +2799,7 @@ fn draw_sysmon_full_gallery(ui: &mut egui::Ui) {
     );
     if !cfg.monitor_plugin {
         ui.label(
-            egui::RichText::new("插件已停用：到「功能」页把「系统监控」重新打开")
+            egui::RichText::new(crate::locale::tx("插件已停用：到「功能」页把「系统监控」重新打开"))
                 .size(11.0)
                 .color(dim_text(ui)),
         );
@@ -2972,7 +2972,7 @@ fn draw_sysmon_full_gallery(ui: &mut egui::Ui) {
     );
 }
 
-/// 设置页「吉祥物表情」：islo / Aora Bot 的 20 种表情，色板式网格 + 实时预览。
+/// 设置页「岛仔表情」：islo / Aora Bot 的 20 种表情，色板式网格 + 实时预览。
 ///
 /// 每个格子既是按钮也是缩略图（用 `Card` 直接画在 egui 的分配区里），
 /// 选中项用主题蓝描边，和 eIsland 设置页的 accent colour 色板是同一种交互。
@@ -2983,9 +2983,9 @@ pub fn draw_face_settings(ui: &mut egui::Ui) {
 
     settings_label(ui, "吉祥物表情");
     settings_card(ui, |ui| {
-        ui.checkbox(&mut cfg.islo_face, "使用 islo 表情（关闭则回到灵屿 AuraIsle 原版）");
+        ui.checkbox(&mut cfg.islo_face, crate::locale::tx("使用 islo 表情（关闭则回到灵屿 AuraIsle 原版）"));
         ui.label(
-            egui::RichText::new("自动 = 随待机 / 专注 / 开心 / 提醒等状态切换；点格子可固定一种表情，重启后保留。")
+            egui::RichText::new(crate::locale::tx("自动 = 随待机 / 专注 / 开心 / 提醒等状态切换；点格子可固定一种表情，重启后保留。"))
                 .size(10.5)
                 .color(dim_text(ui)),
         );
@@ -3026,7 +3026,7 @@ pub fn draw_face_settings(ui: &mut egui::Ui) {
             }
         });
         ui.horizontal(|ui| {
-            if ui.button("自动（跟随状态）").clicked() { cfg.islo_fixed = 0; }
+            if ui.button(crate::locale::tx("自动（跟随状态）")).clicked() { cfg.islo_fixed = 0; }
             let label = if cfg.islo_fixed > 0 {
                 format!("当前固定：{}", Face::from_index(cfg.islo_fixed as usize - 1).label())
             } else {

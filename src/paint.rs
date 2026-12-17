@@ -87,7 +87,8 @@ impl<'a> Card<'a> {
         font(size * self.s, w)
     }
     pub fn galley(&self, t: &str, size: f32, w: W, color: Color32) -> std::sync::Arc<egui::Galley> {
-        self.painter.layout_no_wrap(crate::rtl_text::display(t).into_owned(), self.font(size, w), color)
+        let tr = crate::locale::translate_text(t);
+        self.painter.layout_no_wrap(crate::rtl_text::display(tr.as_ref()).into_owned(), self.font(size, w), color)
     }
     pub fn text_w(&self, t: &str, size: f32, w: W) -> f32 {
         self.galley(t, size, w, Color32::WHITE).size().x / self.s
@@ -417,6 +418,8 @@ impl<'a> Card<'a> {
     }
     /// 超宽时末尾加省略号。
     pub fn fit(&self, t: &str, size: f32, w: W, max_w: f32) -> String {
+        let tr = crate::locale::translate_text(t);
+        let t = tr.as_ref();
         if self.text_w(t, size, w) <= max_w {
             return t.to_owned();
         }
@@ -436,6 +439,8 @@ impl<'a> Card<'a> {
 
     /// 按宽度折行，最多 `max_lines` 行，还有剩余内容时最后一行加省略号。
     pub fn wrap(&self, t: &str, size: f32, w: W, max_w: f32, max_lines: usize) -> Vec<String> {
+        let tr = crate::locale::translate_text(t);
+        let t = tr.as_ref();
         let mut out: Vec<String> = Vec::new();
         let mut cur = String::new();
         let mut used = 0usize;
@@ -1125,14 +1130,95 @@ pub fn bell(c: &Card, x: f32, y: f32, color: Color32, angle:f32) {
     c.circle(clapper.0,clapper.1,1.2,color);
 }
 
+/// 8 齿梯形矢量齿轮：外径 10.6px（半径 5.3），1.35px 等宽描边，与顶栏麦克风/月牙/图钉视觉尺寸完全一致。
 pub fn gear(c: &Card, x: f32, y: f32, color: Color32) {
-    let points=(0..64).map(|i|{
-        let angle=i as f32*TAU/64.0;
-        let radius=if i%8<2 || i%8>=6 {7.0}else{5.6};
-        c.pos(x+radius*angle.cos(),y+radius*angle.sin())
-    }).collect();
-    c.painter.add(egui::Shape::closed_line(points,Stroke::new(1.2*c.s,color)));
-    c.painter.circle_stroke(c.pos(x,y),2.3*c.s,Stroke::new(1.2*c.s,color));
+    let teeth = 8usize;
+    let r_outer = 5.3_f32;
+    let r_inner = 3.95_f32;
+    let mut points = Vec::with_capacity(teeth * 4);
+    for i in 0..teeth {
+        let base = i as f32 * TAU / teeth as f32;
+        let step = TAU / teeth as f32;
+        // 梯形齿廓：齿根起 -> 齿顶左 -> 齿顶右 -> 齿根落，边缘锐利无锯齿
+        let a0 = base + step * 0.14;
+        let a1 = base + step * 0.28;
+        let a2 = base + step * 0.54;
+        let a3 = base + step * 0.68;
+        points.push(c.pos(x + r_inner * a0.cos(), y + r_inner * a0.sin()));
+        points.push(c.pos(x + r_outer * a1.cos(), y + r_outer * a1.sin()));
+        points.push(c.pos(x + r_outer * a2.cos(), y + r_outer * a2.sin()));
+        points.push(c.pos(x + r_inner * a3.cos(), y + r_inner * a3.sin()));
+    }
+    let stroke = Stroke::new(1.35 * c.s, color);
+    c.painter.add(egui::Shape::closed_line(points, stroke));
+    c.painter.circle_stroke(c.pos(x, y), 1.95 * c.s, stroke);
+}
+
+/// 顶栏勿扰月牙：解析双圆交点构造平滑闭合 C 型月牙（高 10.2px），1.35px 等宽描边。
+pub fn dnd_moon(c: &Card, cx: f32, cy: f32, color: Color32) {
+    let ox = cx + 0.35;
+    let oy = cy + 0.1;
+    let r_out = 5.1_f32;
+    let dx = 2.7_f32;
+    let dy = -1.3_f32;
+    let r_in = 4.1_f32;
+    let d = (dx * dx + dy * dy).sqrt();
+    let a = (r_out * r_out - r_in * r_in + d * d) / (2.0 * d);
+    let h = (r_out * r_out - a * a).max(0.0).sqrt();
+    let ux = dx / d;
+    let uy = dy / d;
+    let mx = a * ux;
+    let my = a * uy;
+    let top_x = mx + h * uy;
+    let top_y = my - h * ux;
+    let bot_x = mx - h * uy;
+    let bot_y = my + h * ux;
+
+    let mut pts = Vec::with_capacity(42);
+    // 外弧：从上尖角逆时针绕左侧至下尖角
+    let out_start = top_y.atan2(top_x);
+    let mut out_end = bot_y.atan2(bot_x);
+    if out_end > out_start {
+        out_end -= TAU;
+    }
+    let n_out = 24usize;
+    for i in 0..=n_out {
+        let t = i as f32 / n_out as f32;
+        let ang = out_start + (out_end - out_start) * t;
+        pts.push(c.pos(ox + r_out * ang.cos(), oy + r_out * ang.sin()));
+    }
+    // 内弧：从下尖角沿内凹圆回到上尖角
+    let in_start = (bot_y - dy).atan2(bot_x - dx);
+    let mut in_end = (top_y - dy).atan2(top_x - dx);
+    if in_end < in_start {
+        in_end += TAU;
+    }
+    let n_in = 16usize;
+    for i in 1..n_in {
+        let t = i as f32 / n_in as f32;
+        let ang = in_start + (in_end - in_start) * t;
+        pts.push(c.pos(ox + dx + r_in * ang.cos(), oy + dy + r_in * ang.sin()));
+    }
+    c.painter.add(egui::Shape::closed_line(pts, Stroke::new(1.35 * c.s, color)));
+}
+
+/// 顶栏麦克风：圆润胶囊头 + 平滑半圆 U 托 + 立柱底座（高 10.4px），1.35px 等宽描边。
+pub fn mic_icon(c: &Card, cx: f32, cy: f32, muted: bool, color: Color32, mute_color: Color32) {
+    // 光学居中微调：胶囊头顶 cy - 5.25，底座 cy + 4.85，与齿轮/月牙/图钉中线严格对齐
+    c.fill(cx - 1.8, cy - 5.25, 3.6, 5.5, 1.8, color);
+    let cup_cy = cy - 1.35;
+    let cup_r = 3.45_f32;
+    let mut cup = [(0.0_f32, 0.0_f32); 13];
+    for (i, slot) in cup.iter_mut().enumerate() {
+        let ang = std::f32::consts::PI * (i as f32 / 12.0);
+        *slot = (cx + cup_r * ang.cos(), cup_cy + cup_r * ang.sin());
+    }
+    c.path(&cup, 1.35, color);
+    c.seg((cx, cup_cy + cup_r), (cx, cy + 4.85), 1.35, color);
+    c.seg((cx - 2.25, cy + 4.85), (cx + 2.25, cy + 4.85), 1.35, color);
+    if muted {
+        c.seg((cx - 4.6, cy + 4.3), (cx + 4.6, cy - 4.3), 1.45, mute_color);
+    }
 }
 
 pub fn sliders(c: &Card, x: f32, y: f32, color: Color32) {
@@ -1322,20 +1408,29 @@ pub fn clock(c:&Card,x:f32,y:f32,text:&str,size:f32) {
     c.text(x,y,digits,size,W::Bold,theme::WHITE,H::Left);
 }
 
-/// 顶栏图钉由倾斜轮廓转为竖直实心，剪贴板行内图标保持独立。
-pub fn hold_pin(c:&Card,cx:f32,cy:f32,active:f32,color:Color32) {
-    let (sin,cos)=((1.0-active)*0.55).sin_cos();
-    let point=|x:f32,y:f32|(cx+x*cos-y*sin,cy+x*sin+y*cos);
-    let head=[point(-2.7,-5.8),point(2.7,-5.8),point(2.0,-4.5),point(2.0,-0.8),
-        point(3.9,1.5),point(-3.9,1.5),point(-2.0,-0.8),point(-2.0,-4.5)];
-    if active>0.0 {
-        let ink=c.faded(active);
-        ink.poly(&[head[0],head[1],head[2],head[7]],color);
-        ink.poly(&[head[7],head[2],head[3],head[6]],color);
-        ink.poly(&[head[6],head[3],head[4],head[5]],color);
+/// 顶栏图钉由倾斜轮廓转为竖直实心（高 10.4px，闭合折线 1.35px 描边），剪贴板行内图标保持独立。
+pub fn hold_pin(c: &Card, cx: f32, cy: f32, active: f32, color: Color32) {
+    let (sin, cos) = ((1.0 - active) * 0.55).sin_cos();
+    let point = |x: f32, y: f32| (cx + x * cos - y * sin, cy + x * sin + y * cos);
+    let head = [
+        point(-2.3, -4.85),
+        point(2.3, -4.85),
+        point(1.7, -3.75),
+        point(1.7, -0.65),
+        point(3.4, 1.35),
+        point(-3.4, 1.35),
+        point(-1.7, -0.65),
+        point(-1.7, -3.75),
+    ];
+    if active > 0.0 {
+        let ink = c.faded(active);
+        ink.poly(&[head[0], head[1], head[2], head[7]], color);
+        ink.poly(&[head[7], head[2], head[3], head[6]], color);
+        ink.poly(&[head[6], head[3], head[4], head[5]], color);
     }
-    for i in 0..head.len(){c.seg(head[i],head[(i+1)%head.len()],1.2,color);}
-    c.seg(point(0.0,1.5),point(0.0,6.0),1.2,color);
+    let outline: Vec<Pos2> = head.iter().map(|&(px, py)| c.pos(px, py)).collect();
+    c.painter.add(egui::Shape::closed_line(outline, Stroke::new(1.35 * c.s, color)));
+    c.seg(point(0.0, 1.35), point(0.0, 5.05), 1.35, color);
 }
 
 /// 图钉：固定的剪贴板条目。
@@ -1591,6 +1686,18 @@ pub(crate) fn page_shortcut_icon(c: &Card, page: usize, x: f32, y: f32, color: C
             line((5.2, -1.5), (5.2, 1.5));
             line((-3.2, -1.2), (1.8, -1.2));
             line((-3.2, 1.2), (0.6, 1.2));
+        }
+        crate::app::DAOZAI_HOUSE_PAGE => {
+            path(&[(-5.4, 0.2), (0.0, -5.0), (5.4, 0.2)]);
+            path(&[(-3.8, -0.6), (-3.8, 4.8), (3.8, 4.8), (3.8, -0.6)]);
+            c.circle(-1.4, 1.6, 0.85, color);
+            c.circle(1.4, 1.6, 0.85, color);
+        }
+        crate::app::TIME_ISLAND_PAGE => {
+            c.ring(0.0, -0.5, 4.6, stroke, color);
+            line((0.0, -0.5), (0.0, -3.2));
+            line((0.0, -0.5), (2.2, 0.7));
+            path(&[(-5.0, 5.2), (-2.0, 4.2), (2.0, 5.2), (5.0, 4.2)]);
         }
         _ => outline(-5.5, -4.5, 11.0, 9.0),
     }

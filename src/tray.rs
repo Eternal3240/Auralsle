@@ -188,7 +188,7 @@ fn popup_menu(state: State, autostart: AutostartState) -> windows::core::Result<
     if autostart == AutostartState::DisabledByWindows {
         text[0] = "开机启动（Windows 已禁用）";
     }
-    let wide: Vec<Vec<u16>> = text.iter().map(|s| wide(s)).collect();
+    let wide: Vec<Vec<u16>> = text.iter().map(|s| wide(crate::locale::translate_text(s).as_ref())).collect();
     unsafe {
         let menu = CreatePopupMenu()?;
         let append = |flags: MENU_ITEM_FLAGS, id: u32, label: PCWSTR| {
@@ -237,7 +237,7 @@ fn about() {
         "灵屿 AuraIsle {}\n\nWindows 桌面灵动岛小助手\n退出请右键托盘图标，选择「退出」。",
         env!("CARGO_PKG_VERSION")
     ));
-    let title = wide("关于灵屿 AuraIsle");
+    let title = wide(crate::locale::translate_text("关于灵屿 AuraIsle").as_ref());
     unsafe {
         MessageBoxW(
             None,

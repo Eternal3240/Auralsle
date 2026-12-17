@@ -2188,7 +2188,7 @@ pub fn decorate(c: &Card, cx: f32, state_name: &str, age: f32, y: f32, gaze: [f3
     let eye_shift_x = if night_sleepy { gaze[0] * 0.25 } else { gaze[0] * 0.92 };
     let eye_shift_y = if night_sleepy { gaze[1] * 0.20 } else { gaze[1] * 0.78 };
 
-    let draw_headphones = |cx_h: f32, cy_h: f32, rad: f32| {
+    let _draw_headphones = |cx_h: f32, cy_h: f32, rad: f32| {
         let beat = 1.0 + ((anim_t * 6.0).sin() * 0.5 + 0.5) * 0.08;
         let band_r = rad * 0.96;
         let band_pts: Vec<(f32, f32)> = (0..=16)
@@ -2272,7 +2272,7 @@ pub fn decorate(c: &Card, cx: f32, state_name: &str, age: f32, y: f32, gaze: [f3
         let boosted_gaze = if night_sleepy { [gaze[0] * 0.35, gaze[1] * 0.25] } else { [gaze[0] * 1.35, gaze[1] * 1.2] };
         super::islo_face::draw_custom(c, cx, 15.0 + y + lively_bob, scale, islo_face, anim_t, boosted_gaze, islo_ink);
         if is_music {
-            draw_headphones(cx + gaze[0] * 0.35, 14.5 + y + lively_bob, 12.2 * scale);
+            draw_shape_adapted_prop(c, cx + gaze[0] * 0.35, 14.5 + y + lively_bob, 12.2 * scale, shape, crate::pet_interact::PetProp::Headphones, anim_t);
         } else if night_cozy {
             draw_night_blanket(cx + gaze[0] * 0.25, 15.0 + y + lively_bob, 11.8 * scale);
         }
@@ -2315,7 +2315,7 @@ pub fn decorate(c: &Card, cx: f32, state_name: &str, age: f32, y: f32, gaze: [f3
     }
 
     if is_music {
-        draw_headphones(body_cx, body_cy, body_r);
+        draw_shape_adapted_prop(c, body_cx, body_cy, body_r, shape, crate::pet_interact::PetProp::Headphones, anim_t);
         let bob = (anim_t * 2.6).sin() * 1.2;
         let nx = body_cx + 15.8 * scale;
         let ny = body_cy - 4.2 * scale + bob;
@@ -2326,6 +2326,568 @@ pub fn decorate(c: &Card, cx: f32, state_name: &str, age: f32, y: f32, gaze: [f3
         draw_night_blanket(body_cx, body_cy, body_r);
     }
     true
+}
+
+
+/// 根据岛仔当前身体形态（全部 71 种矢量形态 + 初代 islo）自动计算耳机/雨伞/书桌/睡帽的精准几何锚点。
+#[derive(Clone, Copy, Debug)]
+struct ShapePropAnchors {
+    left_x: f32,
+    right_x: f32,
+    ear_left_x: f32,
+    ear_right_x: f32,
+    ear_y: f32,
+    top_y: f32,
+    crown_y: f32,
+    bottom_y: f32,
+    tall_top: bool,
+}
+
+fn shape_prop_anchors(shape: BodyShape) -> ShapePropAnchors {
+    if shape == BodyShape::Islo {
+        return ShapePropAnchors {
+            left_x: -0.92,
+            right_x: 0.92,
+            ear_left_x: -0.92,
+            ear_right_x: 0.92,
+            ear_y: -0.02,
+            top_y: -0.86,
+            crown_y: -0.86,
+            bottom_y: 0.80,
+            tall_top: false,
+        };
+    }
+    let Some(data) = shape.data() else {
+        return ShapePropAnchors {
+            left_x: -1.02,
+            right_x: 1.02,
+            ear_left_x: -1.0,
+            ear_right_x: 1.0,
+            ear_y: 0.0,
+            top_y: -1.0,
+            crown_y: -1.0,
+            bottom_y: 1.0,
+            tall_top: false,
+        };
+    };
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for &(px, py) in data.body {
+        min_x = min_x.min(px);
+        max_x = max_x.max(px);
+        min_y = min_y.min(py);
+        max_y = max_y.max(py);
+    }
+    if !min_x.is_finite() {
+        min_x = -1.0; max_x = 1.0; min_y = -1.0; max_y = 1.0;
+    }
+    let mut crown_y = min_y;
+    for part in data.parts {
+        for &(_, py) in part.pts {
+            crown_y = crown_y.min(py);
+        }
+    }
+    let ear_y = (data.face_xy[1] - 0.04).clamp(min_y + 0.35, max_y - 0.25);
+    let mut ear_left_x = f32::INFINITY;
+    let mut ear_right_x = f32::NEG_INFINITY;
+    for &(px, py) in data.body {
+        if (py - ear_y).abs() <= 0.36 {
+            ear_left_x = ear_left_x.min(px);
+            ear_right_x = ear_right_x.max(px);
+        }
+    }
+    if !ear_left_x.is_finite() || !ear_right_x.is_finite() {
+        ear_left_x = min_x * 0.94;
+        ear_right_x = max_x * 0.94;
+    }
+    let tall_top = crown_y < min_y - 0.14;
+    ShapePropAnchors {
+        left_x: min_x.clamp(-1.25, -0.55),
+        right_x: max_x.clamp(0.55, 1.25),
+        ear_left_x: ear_left_x.clamp(-1.18, -0.52),
+        ear_right_x: ear_right_x.clamp(0.52, 1.18),
+        ear_y,
+        top_y: min_y.clamp(-1.25, -0.55),
+        crown_y: crown_y.clamp(-1.48, -0.55),
+        bottom_y: max_y.clamp(0.55, 1.22),
+        tall_top,
+    }
+}
+
+/// 按当前岛仔身体形态精确适配并绘制小道具（耳机 / 雨雪小伞 / 专注书桌 / 深夜睡帽）。
+pub fn draw_shape_adapted_prop(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    shape: BodyShape,
+    prop: crate::pet_interact::PetProp,
+    anim_t: f32,
+) {
+    let a = shape_prop_anchors(shape);
+    let k = (body_r / 13.5).clamp(0.55, 2.4);
+    match prop {
+        crate::pet_interact::PetProp::None => {}
+        crate::pet_interact::PetProp::Headphones => {
+            let beat = 1.0 + ((anim_t * 6.0).sin() * 0.5 + 0.5) * 0.07;
+            let lx = cx + a.ear_left_x * body_r;
+            let rx = cx + a.ear_right_x * body_r;
+            let ey = cy + a.ear_y * body_r;
+            let mid_x = (lx + rx) * 0.5;
+            let rx_span = ((rx - lx) * 0.5).max(body_r * 0.62);
+            // 若形态头顶有耳朵/嫩芽/天线，头梁微微抬高避让；宽扁形态则紧贴弧顶
+            let arch_top = if a.tall_top {
+                cy + (a.top_y.min(a.crown_y * 0.78) - 0.14) * body_r
+            } else {
+                cy + (a.top_y - 0.12) * body_r
+            };
+            let arch_h = (ey - arch_top).max(body_r * 0.65);
+            let band_pts: Vec<(f32, f32)> = (0..=18)
+                .map(|i| {
+                    let ang = std::f32::consts::PI * (1.0 + i as f32 / 18.0);
+                    (mid_x + ang.cos() * rx_span, ey + ang.sin() * arch_h)
+                })
+                .collect();
+            c.path(&band_pts, 2.35 * k, Color32::from_rgb(52, 60, 76));
+            c.path(&band_pts, 1.15 * k, Color32::from_rgb(148, 197, 255));
+            let cup_w = 3.5 * k * beat;
+            let cup_h = (7.0 * k * beat).min(body_r * 0.62 * beat);
+            for (ex, dir) in [(lx, -1.0_f32), (rx, 1.0_f32)] {
+                let cx_cup = ex + dir * (cup_w * 0.18);
+                c.fill(
+                    cx_cup - cup_w * 0.5,
+                    ey - cup_h * 0.5,
+                    cup_w,
+                    cup_h,
+                    cup_w * 0.48,
+                    Color32::from_rgb(42, 48, 62),
+                );
+                c.stroke(
+                    cx_cup - cup_w * 0.5,
+                    ey - cup_h * 0.5,
+                    cup_w,
+                    cup_h,
+                    cup_w * 0.48,
+                    0.8 * k,
+                    Color32::from_rgb(125, 211, 252),
+                );
+                let iw = cup_w * 0.48;
+                let ih = cup_h * 0.56;
+                c.fill(
+                    cx_cup - iw * 0.5,
+                    ey - ih * 0.5,
+                    iw,
+                    ih,
+                    iw * 0.45,
+                    Color32::from_rgb(56, 189, 248),
+                );
+            }
+        }
+        crate::pet_interact::PetProp::Umbrella => {
+            let sway = (anim_t * 2.2).sin() * 0.75 * k;
+            let body_w = (a.right_x - a.left_x) * body_r;
+            // 伞柄自然握在岛仔右侧边缘，伞面高出头顶/耳朵/嫩芽 0.22*r，绝不穿模
+            let handle_x = cx + (a.right_x + 0.12) * body_r;
+            let handle_bot = cy + (a.bottom_y - 0.12) * body_r;
+            let canopy_base_y = cy + (a.crown_y - 0.14) * body_r;
+            let canopy_r = (body_w * 0.62).clamp(body_r * 0.95, body_r * 1.38);
+            let canopy_h = canopy_r * 0.48;
+            let canopy_cx = cx + body_r * 0.18 + sway;
+            // 伞柄与底端小弯钩
+            let stem_col = Color32::from_rgb(203, 213, 225);
+            c.seg(
+                (handle_x, handle_bot),
+                (canopy_cx + canopy_r * 0.18, canopy_base_y - canopy_h * 0.92),
+                1.15 * k,
+                stem_col,
+            );
+            c.path(
+                &[
+                    (handle_x, handle_bot),
+                    (handle_x - 0.8 * k, handle_bot + 1.5 * k),
+                    (handle_x - 2.3 * k, handle_bot + 1.1 * k),
+                ],
+                1.1 * k,
+                stem_col,
+            );
+            // 饱满圆顶伞面（18 点拱形填充 + 高光伞骨 + 顶部伞尖）
+            let mut dome: Vec<(f32, f32)> = Vec::with_capacity(20);
+            for i in 0..=16 {
+                let ang = std::f32::consts::PI * (1.0 + i as f32 / 16.0);
+                dome.push((canopy_cx + ang.cos() * canopy_r, canopy_base_y + ang.sin() * canopy_h));
+            }
+            c.poly(&dome, Color32::from_rgb(59, 130, 246));
+            c.path(&dome, 1.1 * k, Color32::from_rgb(191, 219, 254));
+            // 伞顶小珠与伞骨
+            c.circle(canopy_cx, canopy_base_y - canopy_h - 0.7 * k, 1.0 * k, Color32::from_rgb(191, 219, 254));
+            c.seg(
+                (canopy_cx, canopy_base_y - canopy_h),
+                (canopy_cx - canopy_r * 0.35, canopy_base_y),
+                0.7 * k,
+                Color32::from_rgba_unmultiplied(219, 234, 254, 150),
+            );
+            c.seg(
+                (canopy_cx, canopy_base_y - canopy_h),
+                (canopy_cx + canopy_r * 0.35, canopy_base_y),
+                0.7 * k,
+                Color32::from_rgba_unmultiplied(219, 234, 254, 150),
+            );
+            // 轻量飘落雨丝点缀
+            let drop_col = Color32::from_rgba_unmultiplied(147, 197, 253, 175);
+            for (idx, ox) in [(-0.82_f32, -0.2_f32), (0.95, 0.35)].into_iter().enumerate() {
+                let phase = ((anim_t * 1.9 + idx as f32 * 0.55) % 1.0);
+                let rx = canopy_cx + ox.0 * canopy_r;
+                let ry = canopy_base_y + 1.5 * k + phase * (body_r * 0.75);
+                c.seg((rx, ry), (rx - 0.8 * k, ry + 2.2 * k), 0.85 * k, drop_col);
+            }
+        }
+        crate::pet_interact::PetProp::Desk => {
+            // 书桌紧贴当前身体底缘，宽度随身体形态自适应，绝不遮挡眼睛与嘴巴
+            let body_w = (a.right_x - a.left_x) * body_r;
+            let desk_w = (body_w * 1.16).clamp(body_r * 1.65, body_r * 2.35);
+            let desk_h = 2.6 * k;
+            let desk_y = cy + (a.bottom_y - 0.04) * body_r;
+            let dx = cx - desk_w * 0.5;
+            // 暖木桌面 + 浅色高光倒角
+            c.fill(dx, desk_y, desk_w, desk_h, 1.1 * k, Color32::from_rgb(168, 122, 84));
+            c.fill(dx + 0.8 * k, desk_y, desk_w - 1.6 * k, 0.8 * k, 0.4 * k, Color32::from_rgb(214, 176, 136));
+            // 开放式银色笔记本电脑（放在桌面中央偏左，留出右角小咖啡杯）
+            let lap_w = (desk_w * 0.44).clamp(7.2 * k, 15.0 * k);
+            let lap_h = 4.2 * k;
+            let lap_x = cx - lap_w * 0.56;
+            let lap_y = desk_y - lap_h + 0.2 * k;
+            c.fill(lap_x, lap_y, lap_w, lap_h, 0.9 * k, Color32::from_rgb(148, 163, 184));
+            c.fill(
+                lap_x + 0.9 * k,
+                lap_y + 0.7 * k,
+                lap_w - 1.8 * k,
+                lap_h - 1.5 * k,
+                0.45 * k,
+                Color32::from_rgb(186, 230, 253),
+            );
+            // 桌面右侧暖黄小台灯/水杯点缀
+            let cup_x = lap_x + lap_w + 1.8 * k;
+            let cup_w = 2.4 * k;
+            let cup_h = 2.6 * k;
+            c.fill(cup_x, desk_y - cup_h + 0.2 * k, cup_w, cup_h, 0.6 * k, Color32::from_rgb(251, 191, 36));
+        }
+        crate::pet_interact::PetProp::SleepCap => {
+            let cap_y = cy + (a.top_y + 0.06) * body_r;
+            let w_half = ((a.right_x - a.left_x) * 0.34 * body_r).clamp(body_r * 0.48, body_r * 0.72);
+            let tip_x = cx + w_half * 1.18;
+            let tip_y = cap_y - body_r * 0.42;
+            let cap_pts = [
+                (cx - w_half, cap_y),
+                (cx - w_half * 0.15, cap_y - body_r * 0.56),
+                (tip_x, tip_y),
+                (cx + w_half * 0.85, cap_y),
+            ];
+            c.poly(&cap_pts, Color32::from_rgb(129, 140, 248));
+            c.fill(
+                cx - w_half * 1.05,
+                cap_y - 1.2 * k,
+                w_half * 2.0,
+                2.3 * k,
+                1.1 * k,
+                Color32::from_rgb(224, 231, 255),
+            );
+            c.circle(tip_x + 0.6 * k, tip_y + 0.2 * k, 1.9 * k, Color32::from_rgb(248, 250, 252));
+        }
+    }
+}
+
+/// 收起态主胶囊左侧岛仔的实时小道具叠加入口（自动读取当前身体形态与缩放，且与听歌内置耳机去重）。
+pub fn draw_live_prop_on_pill(
+    c: &Card,
+    pet_x: f32,
+    bar_h: f32,
+    pet_y: f32,
+    gaze: [f32; 2],
+    prop: crate::pet_interact::PetProp,
+    t: f64,
+    music_state_drawn: bool,
+) {
+    if prop == crate::pet_interact::PetProp::None {
+        return;
+    }
+    // 听歌态下 `decorate()` 已按当前身体形态绘制了耳机，避免重复叠加两副耳机
+    if music_state_drawn && prop == crate::pet_interact::PetProp::Headphones {
+        return;
+    }
+    let cfg = super::config::get();
+    let shape = BodyShape::ALL[(cfg.aora_shape as usize).min(BodyShape::ALL.len() - 1)];
+    let scale = (cfg.aora_scale as f32 / 100.0).clamp(0.6, 1.5);
+    let body_r = if shape == BodyShape::Islo { 12.2 * scale } else { 13.5 * scale };
+    let anim_t = (t % 86400.0) as f32;
+    let lively_bob = if cfg!(test) {
+        0.0
+    } else if prop == crate::pet_interact::PetProp::Headphones {
+        (anim_t * 5.2).sin() * 0.85
+    } else {
+        (anim_t * 2.1).sin() * 0.30
+    };
+    let draw_cx = pet_x + gaze[0] * 0.38;
+    let draw_cy = (bar_h * 0.5).min(14.5) + pet_y + gaze[1] * 0.28 + lively_bob;
+    draw_shape_adapted_prop(c, draw_cx, draw_cy, body_r, shape, prop, anim_t);
+}
+
+/// 展开态「岛仔小屋」岛页中的放大版岛仔展示（完整复用用户当前选择的身体形态、画风、配色、脸型与实时小道具）。
+pub fn draw_daozai_showcase(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    t: f64,
+    forced_sleep: bool,
+    prop: crate::pet_interact::PetProp,
+) {
+    let cfg = super::config::get();
+    let anim_t = (t % 86400.0) as f32;
+    let bounce = (anim_t * 2.4).sin() * 2.0;
+    let draw_cy = cy + bounce;
+    let style = ArtStyle::ALL[(cfg.aora_style as usize).min(ArtStyle::ALL.len() - 1)];
+    let shape = BodyShape::ALL[(cfg.aora_shape as usize).min(BodyShape::ALL.len() - 1)];
+    let (color, outline_override) = resolve_mascot_colors((cfg.aora_color as usize).min(PALETTE.len() - 1), &cfg);
+    let face_style = FaceStyle::ALL[(cfg.aora_face_style as usize).min(FaceStyle::ALL.len() - 1)];
+    let scale = body_r / 13.5;
+
+    if shape == BodyShape::Islo {
+        let islo_face = if forced_sleep {
+            super::islo_face::Face::Sleeping
+        } else if prop == crate::pet_interact::PetProp::Headphones {
+            super::islo_face::Face::Music
+        } else if prop == crate::pet_interact::PetProp::Desk {
+            super::islo_face::Face::Focused
+        } else {
+            super::islo_face::Face::Happy
+        };
+        let islo_ink = if cfg.aora_custom_fill_enabled || cfg.aora_color > 1 {
+            color
+        } else {
+            Color32::WHITE
+        };
+        super::islo_face::draw_custom(c, cx, draw_cy, scale, islo_face, anim_t, [0.0, 0.0], islo_ink);
+    } else {
+        draw_shape_dual(c, cx, draw_cy, body_r, shape, color, outline_override, style);
+        let ink = resolve_mascot_ink(color, outline_override, style, &cfg);
+        let ([fx, fy], eye_fit) = if matches!(style, ArtStyle::KaomojiPlain | ArtStyle::KaomojiBubble) {
+            ([0.0, 0.0], 1.0)
+        } else {
+            shape_face_fit(shape)
+        };
+        let draw_idx = if forced_sleep {
+            1
+        } else if prop == crate::pet_interact::PetProp::Headphones {
+            25
+        } else if prop == crate::pet_interact::PetProp::Desk {
+            12
+        } else if cfg.islo_fixed > 0 && cfg.islo_fixed <= 44 {
+            cfg.islo_fixed as usize - 1
+        } else {
+            24
+        };
+        let r = 0.92 * scale * eye_fit;
+        draw_face_in_style(c, cx + fx * body_r, draw_cy + fy * body_r, r, draw_idx, ink, face_style, style, anim_t);
+    }
+    draw_shape_adapted_prop(c, cx, draw_cy, body_r, shape, prop, anim_t);
+}
+
+
+/// 展开态跳出岛外时，岛仔与当前页面及副岛（课程岛 / 通知球 / 设备胶囊）的联动姿态。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutsideLink {
+    IdleWave,
+    MusicDance,
+    FocusStudy,
+    HealthNudge,
+    CatchDrop,
+    TechPulse,
+    CourseBuddy,
+    CourseRoof,
+    NoticeWave,
+    DeviceSpark,
+}
+
+impl OutsideLink {
+    pub fn tap_bubble(self) -> &'static str {
+        match self {
+            Self::MusicDance => "这首歌节奏超棒，一起晃起来~",
+            Self::FocusStudy => "嘘——我在岛边陪你一起专注！",
+            Self::HealthNudge => "记得喝水活动一下，点我就打卡~",
+            Self::CatchDrop => "文件扔过来，我伸手帮你接住！",
+            Self::TechPulse => "设备电量与性能我都帮你盯着呢~",
+            Self::CourseBuddy | Self::CourseRoof => "下一节课我帮你看紧啦，加油！",
+            Self::NoticeWave => "那边有新消息提醒，快去瞧瞧~",
+            Self::DeviceSpark => "外设胶囊已就位，随时待命~",
+            Self::IdleWave => "跳出来透透气，戳我有惊喜哦~",
+        }
+    }
+}
+
+/// 展开态跳出岛外的岛仔完整渲染：按当前 71 种形态 + 初代 islo 挂接圆润四肢（小手小脚）、
+/// 叠加联动道具/挥手/踢腿动效与实时天气/音乐/专注小道具。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_daozai_outside_with_limbs(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    limb_t: f32,
+    t: f64,
+    hovered: bool,
+    forced_sleep: bool,
+    facing_dir: f32,
+    link: OutsideLink,
+    prop: crate::pet_interact::PetProp,
+) {
+    let cfg = super::config::get();
+    let anim_t = (t % 86400.0) as f32;
+    let style = ArtStyle::ALL[(cfg.aora_style as usize).min(ArtStyle::ALL.len() - 1)];
+    let shape = BodyShape::ALL[(cfg.aora_shape as usize).min(BodyShape::ALL.len() - 1)];
+    let (color, outline_override) = resolve_mascot_colors((cfg.aora_color as usize).min(PALETTE.len() - 1), &cfg);
+    let face_style = FaceStyle::ALL[(cfg.aora_face_style as usize).min(FaceStyle::ALL.len() - 1)];
+    let a = shape_prop_anchors(shape);
+    let scale = body_r / 13.5;
+
+    // 柔和落地/悬空微影
+    if limb_t > 0.25 {
+        let sh_a = (limb_t * 68.0) as u8;
+        let sh_y = cy + (a.bottom_y + 0.42) * body_r;
+        c.fill(cx - body_r * 0.72, sh_y, body_r * 1.44, 3.4 * scale, 1.7 * scale, Color32::from_black_alpha(sh_a));
+    }
+
+    // 四肢配色：与当前身体主色/描边自然协调，确保深浅主题下都清晰可爱
+    let limb_fill = if shape == BodyShape::Islo {
+        if cfg.aora_custom_fill_enabled || cfg.aora_color > 1 { color } else { Color32::from_rgb(235, 240, 250) }
+    } else if style == ArtStyle::Outline {
+        outline_override.unwrap_or(color)
+    } else {
+        crate::paint::mix(color, Color32::WHITE, 0.14)
+    };
+    let limb_stroke = outline_override.unwrap_or_else(|| crate::paint::mix(limb_fill, Color32::BLACK, 0.32));
+
+    // 先画底部小脚（在身体下方自然伸出，随音乐/悬停/坐姿轻晃）
+    if limb_t > 0.02 {
+        let lt = limb_t.clamp(0.0, 1.0);
+        let kick_speed = match link {
+            OutsideLink::MusicDance => 7.2,
+            OutsideLink::CourseRoof => 3.4,
+            _ => if hovered { 5.8 } else { 2.4 },
+        };
+        let kick_amp = match link {
+            OutsideLink::MusicDance => 2.6 * scale,
+            OutsideLink::CourseRoof => 2.1 * scale,
+            _ => if hovered { 1.8 * scale } else { 0.85 * scale },
+        };
+        let leg_len = (5.2 * scale) * lt;
+        let leg_w = (3.4 * scale).max(2.4);
+        let foot_y0 = cy + (a.bottom_y - 0.08) * body_r;
+        let spread = ((a.right_x - a.left_x) * 0.24 * body_r).clamp(body_r * 0.30, body_r * 0.52);
+        for (idx, side) in [-1.0_f32, 1.0].into_iter().enumerate() {
+            let phase = anim_t * kick_speed + idx as f32 * std::f32::consts::PI;
+            let dy = phase.sin() * kick_amp * lt;
+            let dx = phase.cos() * (kick_amp * 0.35) * lt;
+            let lx = cx + side * spread;
+            let p0 = (lx, foot_y0);
+            let p1 = (lx + dx + side * 0.6 * scale, foot_y0 + leg_len + dy);
+            c.seg(p0, p1, leg_w + 0.9, limb_stroke);
+            c.seg(p0, p1, leg_w, limb_fill);
+            c.circle(p1.0, p1.1, leg_w * 0.54, limb_fill);
+        }
+    }
+
+    // 绘制身体与五官（复用真实形态/画风/脸型，视线朝向联动副岛或主岛方向）
+    let gaze = [facing_dir * 2.2, if matches!(link, OutsideLink::CourseRoof) { 1.2 } else { -0.2 }];
+    if shape == BodyShape::Islo {
+        let islo_face = if forced_sleep {
+            super::islo_face::Face::Sleeping
+        } else if hovered {
+            super::islo_face::Face::Excited
+        } else {
+            match link {
+                OutsideLink::MusicDance => super::islo_face::Face::Music,
+                OutsideLink::FocusStudy => super::islo_face::Face::Focused,
+                OutsideLink::NoticeWave | OutsideLink::CatchDrop => super::islo_face::Face::Curious,
+                _ => super::islo_face::Face::Happy,
+            }
+        };
+        let islo_ink = if cfg.aora_custom_fill_enabled || cfg.aora_color > 1 { color } else { Color32::WHITE };
+        super::islo_face::draw_custom(c, cx, cy, scale, islo_face, anim_t, gaze, islo_ink);
+    } else {
+        draw_shape_dual(c, cx, cy, body_r, shape, color, outline_override, style);
+        let ink = resolve_mascot_ink(color, outline_override, style, &cfg);
+        let ([fx, fy], eye_fit) = if matches!(style, ArtStyle::KaomojiPlain | ArtStyle::KaomojiBubble) {
+            ([0.0, 0.0], 1.0)
+        } else {
+            shape_face_fit(shape)
+        };
+        let draw_idx = if forced_sleep {
+            1
+        } else if hovered {
+            30 // 兴奋开心
+        } else {
+            match link {
+                OutsideLink::MusicDance => 25,
+                OutsideLink::FocusStudy => 12,
+                OutsideLink::NoticeWave | OutsideLink::CatchDrop => 22,
+                OutsideLink::HealthNudge => 26,
+                _ => 24,
+            }
+        };
+        let r = 0.92 * scale * eye_fit;
+        draw_face_in_style(c, cx + fx * body_r + gaze[0] * 0.65, cy + fy * body_r + gaze[1] * 0.5, r, draw_idx, ink, face_style, style, anim_t);
+    }
+
+    // 再画左右小手（在身体两侧自然伸出，按页面/副岛联动做出挥手/接物/托腮/打拍子动作）
+    if limb_t > 0.02 {
+        let lt = limb_t.clamp(0.0, 1.0);
+        let arm_y = cy + (a.ear_y + 0.24) * body_r;
+        let arm_w = (3.1 * scale).max(2.2);
+        let arm_len = (6.0 * scale) * lt;
+        let wave = (anim_t * if hovered { 9.5 } else { 5.2 }).sin();
+        let (l_ang, r_ang): (f32, f32) = if hovered {
+            // 悬停时热情挥手
+            (-0.55 + wave * 0.45, -0.55 - wave * 0.45)
+        } else {
+            match link {
+                OutsideLink::MusicDance => (-0.65 + wave * 0.55, -0.65 - wave * 0.55),
+                OutsideLink::CatchDrop => (-0.75 + wave * 0.12, -0.75 - wave * 0.12),
+                OutsideLink::HealthNudge => (-0.85 + wave * 0.35, 0.35),
+                OutsideLink::NoticeWave => (0.35, -0.85 + wave * 0.42),
+                OutsideLink::FocusStudy => (0.42, 0.42),
+                OutsideLink::CourseBuddy | OutsideLink::CourseRoof => (-0.45 + wave * 0.22, 0.32),
+                OutsideLink::DeviceSpark | OutsideLink::TechPulse => (0.28, -0.55 + wave * 0.25),
+                OutsideLink::IdleWave => (0.38 + wave * 0.12, 0.38 - wave * 0.12),
+            }
+        };
+        for (side, ang, anchor_x) in [(-1.0_f32, l_ang, a.ear_left_x), (1.0_f32, r_ang, a.ear_right_x)] {
+            let sx = cx + anchor_x * body_r * 0.96;
+            let sy = arm_y;
+            let ex = sx + side * arm_len * ang.cos();
+            let ey = sy + arm_len * ang.sin();
+            c.seg((sx, sy), (ex, ey), arm_w + 0.85, limb_stroke);
+            c.seg((sx, sy), (ex, ey), arm_w, limb_fill);
+            c.circle(ex, ey, arm_w * 0.52, limb_fill);
+            // 手持迷你联动小物件
+            if lt > 0.7 {
+                if link == OutsideLink::HealthNudge && side < 0.0 {
+                    c.circle(ex - 1.2 * scale, ey - 2.2 * scale, 2.1 * scale, Color32::from_rgb(56, 189, 248));
+                } else if link == OutsideLink::MusicDance {
+                    let glow = Color32::from_rgba_unmultiplied(244, 114, 182, 210);
+                    c.seg((ex, ey), (ex + side * 2.0 * scale, ey - 4.2 * scale), 1.5 * scale, glow);
+                } else if matches!(link, OutsideLink::DeviceSpark | OutsideLink::TechPulse) && side > 0.0 {
+                    c.circle(ex + 1.5 * scale, ey - 2.0 * scale, 1.9 * scale, Color32::from_rgb(251, 191, 36));
+                } else if matches!(link, OutsideLink::CourseBuddy | OutsideLink::CourseRoof) && side < 0.0 {
+                    c.seg((ex, ey), (ex - 3.2 * scale, ey - 3.0 * scale), 1.4 * scale, Color32::from_rgb(250, 204, 21));
+                }
+            }
+        }
+    }
+
+    // 叠加当前天气/音乐/专注小道具（与身体形态精准适配）
+    draw_shape_adapted_prop(c, cx, cy, body_r, shape, prop, anim_t);
 }
 
 // ─── 调色板（对齐 Aora Bot 官方色卡）────────────────────────────

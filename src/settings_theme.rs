@@ -126,8 +126,10 @@ pub fn settings_button_sized(
     } else {
         Color32::from_rgb(24, 28, 36)
     };
+    let raw_text = text.into();
+    let label_tr = crate::locale::translate_text(&raw_text);
     ui.add(
-        egui::Button::new(egui::RichText::new(text.into()).size(12.5).color(fg))
+        egui::Button::new(egui::RichText::new(label_tr.as_ref()).size(12.5).color(fg))
             .fill(button_fill(dark))
             .stroke(button_stroke(dark))
             .corner_radius(egui::CornerRadius::same(7))

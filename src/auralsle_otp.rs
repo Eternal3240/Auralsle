@@ -437,7 +437,7 @@ pub fn draw_capsule_themed(
         3.6,
         paint::mix(Color32::from_rgb(130, 136, 148), ink, ch),
     );
-    if close_r.on_hover_text("关闭验证码提示").clicked() {
+    if close_r.on_hover_text(crate::locale::tx("关闭验证码提示")).clicked() {
         return CapsuleAction::Dismiss;
     }
 

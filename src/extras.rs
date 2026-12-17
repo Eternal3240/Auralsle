@@ -390,8 +390,12 @@ impl App {
         }
     }
     pub(crate) fn pet_state(&self) -> PetState {
-        if let Some((state, _)) = self.pet.reaction {
+        if !cfg!(test) && self.pet_interact.forced_sleep {
+            PetState::Sleeping
+        } else if let Some((state, _)) = self.pet.reaction {
             state
+        } else if !cfg!(test) && self.pet_interact.mic_active_calm {
+            PetState::Focused
         } else if self.pet.waking_until > self.t {
             PetState::Waking
         } else if !cfg!(test) && (self.drag_hot || self.t <= self.copy_hot_until) {
@@ -1100,6 +1104,7 @@ impl App {
             || !mcfg.oppo_notify_mirror_enabled
             || !self.settings.notifications
             || !n.is_wechat_or_qq()
+            || self.is_dnd_active()
         {
             return;
         }
@@ -1375,6 +1380,9 @@ impl App {
 
         if is_oppo_connect {
             // 新方案下 OPPO 互联通知全部走 `oppo_notify` 日志镜像通道（自带来源 App 真实图标与 key 去重），避免与系统 Toast 通道重复处理
+            return;
+        }
+        if self.is_dnd_active() {
             return;
         }
 
@@ -3012,7 +3020,7 @@ impl App {
             nc.centered_text(16.0,date_y,&date,11.0,W::Regular,secondary,H::Left);
             let (dismiss,dc)=crate::paint::capsule(&nc,188.0,btn_y,72.0,24.0,"meeting-dismiss",Color32::from_gray(32),Color32::from_gray(48));
             dc.centered_text(224.0,date_y,"关闭",10.5,W::Semibold,theme::WHITE,H::Center);
-            if dismiss.on_hover_text("关闭本次提醒，日程仍保留").clicked(){
+            if dismiss.on_hover_text(crate::locale::tx("关闭本次提醒，日程仍保留")).clicked(){
                 self.notice=None;
                 self.hover_lock = true;
                 self.hover_since = None;
@@ -3363,7 +3371,7 @@ impl App {
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     let btn = egui::Button::new(
-                        egui::RichText::new("发送示例")
+                        egui::RichText::new(crate::locale::tx("发送示例"))
                             .size(12.0)
                             .color(settings_color(&ctx, Color32::from_gray(232), Color32::from_gray(36))),
                     )
@@ -3382,7 +3390,7 @@ impl App {
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.label(
-                            egui::RichText::new(title)
+                            egui::RichText::new(crate::locale::tx(title))
                                 .size(13.0)
                                 .strong()
                                 .color(settings_color(&ctx, Color32::from_gray(225), Color32::from_gray(36))),
@@ -3482,7 +3490,7 @@ impl App {
                             .add(
                                 egui::Slider::new(&mut stay_s, STAY_SECONDS_MIN..=STAY_SECONDS_MAX)
                                     .step_by(STAY_SECONDS_STEP as f64)
-                                    .suffix(" 秒"),
+                                    .suffix(crate::locale::tx(" 秒")),
                             )
                             .changed()
                         {
@@ -3590,7 +3598,7 @@ impl App {
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
                 let btn = egui::Button::new(
-                    egui::RichText::new("打开文件夹")
+                    egui::RichText::new(crate::locale::tx("打开文件夹"))
                         .size(12.0)
                         .color(settings_color(&ctx, Color32::from_gray(232), Color32::from_gray(36))),
                 )
@@ -3609,7 +3617,7 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.label(
-                        egui::RichText::new("提示音")
+                        egui::RichText::new(crate::locale::tx("提示音"))
                             .size(13.0)
                             .strong()
                             .color(settings_color(&ctx, Color32::from_gray(225), Color32::from_gray(36))),
@@ -3656,7 +3664,7 @@ impl App {
             }
             twinkle_card_break(ui);
             settings_control_row_right(ui, "暂停提醒", |ui| {
-                let label = if paused { "恢复" } else { "暂停 1 小时" };
+                let label = crate::locale::tx(if paused { "恢复" } else { "暂停 1 小时" });
                 if ui.button(label).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.notice_general.toggle_pause_1h(now_unix);
                 }
@@ -3675,7 +3683,7 @@ impl App {
             |ui| {
                 let count = self.notification_log.items.len();
                 let btn = egui::Button::new(
-                    egui::RichText::new(format!("清空（{count} 条）"))
+                    egui::RichText::new(crate::locale::tx(&format!("清空（{count} 条）")))
                         .size(12.0)
                         .color(if count > 0 {
                             settings_color(&ctx, Color32::from_rgb(248, 150, 150), Color32::from_rgb(185, 28, 28))
@@ -3706,7 +3714,7 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.label(
-                        egui::RichText::new("通知历史")
+                        egui::RichText::new(crate::locale::tx("通知历史"))
                             .size(13.0)
                             .strong()
                             .color(settings_color(&ctx, Color32::from_gray(225), Color32::from_gray(36))),
@@ -3789,13 +3797,13 @@ impl App {
                     );
                     twinkle_card_break(ui);
                     ui.add_enabled_ui(master && !self.settings.notification_preview, |ui| {
-                        ui.label(egui::RichText::new("快捷键显示消息正文").size(12.5).strong());
+                        ui.label(egui::RichText::new(crate::locale::tx("快捷键显示消息正文")).size(12.5).strong());
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new("当前快捷键：").size(11.5));
+                            ui.label(egui::RichText::new(crate::locale::tx("当前快捷键：")).size(11.5));
                             ui.add_sized(
                                 [96.0, 24.0],
                                 egui::TextEdit::singleline(&mut mcfg_gen.wechat_reveal_hotkey)
-                                    .hint_text("如 Alt+W"),
+                                    .hint_text(crate::locale::tx("如 Alt+W")),
                             );
                             for preset in ["Alt+W", "Alt+V", "Ctrl+Shift+V", "F9", "Alt+Space"] {
                                 let active = mcfg_gen.wechat_reveal_hotkey.trim().eq_ignore_ascii_case(preset);
@@ -3809,7 +3817,7 @@ impl App {
                             }
                         });
                         ui.horizontal_wrapped(|ui| {
-                            if ui.small_button("发送测试通知到岛上").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            if ui.small_button(crate::locale::tx("发送测试通知到岛上")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                 self.push_test_reveal_notification();
                             }
                             let toggle_label = if is_wechat_fingerprint_unlocked() {
@@ -3858,7 +3866,7 @@ impl App {
                 struct MsgHubDrag(u8);
 
                 let avail_w = layout_avail_w(ui).max(190.0);
-                ui.label(egui::RichText::new("自由调整分栏位置").size(12.0).strong());
+                ui.label(egui::RichText::new(crate::locale::tx("自由调整分栏位置")).size(12.0).strong());
                 ui.add_space(4.0);
 
                 let dragged_id = egui::DragAndDrop::payload::<MsgHubDrag>(&ctx).map(|p| p.0);
@@ -3896,7 +3904,7 @@ impl App {
                         );
                         resp.clone()
                             .on_hover_cursor(egui::CursorIcon::Grab)
-                            .on_hover_text("按住左右拖动调整分栏位置")
+                            .on_hover_text(crate::locale::tx("按住左右拖动调整分栏位置"))
                             .dnd_set_drag_payload(MsgHubDrag(cur_id));
 
                         if let (Some(from_i), Some(p)) = (drag_from_idx, ptr_pos) {
@@ -3994,6 +4002,113 @@ impl App {
                 } else {
                     "根据任务栏闪动提醒"
                 };
+                {
+                    let mut mcfg_q = crate::auralsle_ai_status::config::get();
+                    let before_q = (
+                        mcfg_q.dnd_mode,
+                        mcfg_q.dnd_auto_focus,
+                        mcfg_q.idle_low_power_enabled,
+                            mcfg_q.island_keyboard_nav_enabled,
+                        mcfg_q.shelf_auto_capture_screenshots,
+                        mcfg_q.privacy_indicator_enabled,
+                    );
+                    setting_row(ui, "勿扰模式", "静默屏蔽非紧急岛体提醒，仅保留高优先级通知", &mut mcfg_q.dnd_mode);
+                    twinkle_card_break(ui);
+                    setting_row(ui, "专注/全屏时自动开启勿扰", "番茄专注进行中或全屏应用运行时自动静默提醒", &mut mcfg_q.dnd_auto_focus);
+                    twinkle_card_break(ui);
+                    setting_row(ui, "空闲/离电自动降频采样", "收起态全屏或电池供电时自动降低后台采样频率以省电", &mut mcfg_q.idle_low_power_enabled);
+                    twinkle_card_break(ui);
+                    setting_row(ui, "岛内键盘导航", "展开态鼠标悬停灵屿时支持 ←/→ 切页、1–9 直达、Esc 收起、Space 控制专注", &mut mcfg_q.island_keyboard_nav_enabled);
+                    twinkle_card_break(ui);
+                    setting_row(ui, "截图自动收入置物架", "剪贴板捕获新截图时自动放入置物架首位方便拖出", &mut mcfg_q.shelf_auto_capture_screenshots);
+                    twinkle_card_break(ui);
+                    setting_row(ui, "麦克风 / 摄像头占用指示灯", "顶栏显示实时录音/录像状态灯，左键静音麦克风、右键切换音频输出", &mut mcfg_q.privacy_indicator_enabled);
+                    twinkle_card_break(ui);
+                    let after_q = (
+                        mcfg_q.dnd_mode,
+                        mcfg_q.dnd_auto_focus,
+                        mcfg_q.idle_low_power_enabled,
+                            mcfg_q.island_keyboard_nav_enabled,
+                        mcfg_q.shelf_auto_capture_screenshots,
+                        mcfg_q.privacy_indicator_enabled,
+                    );
+                    if after_q != before_q {
+                        crate::auralsle_ai_status::config::update(|c| {
+                            c.dnd_mode = mcfg_q.dnd_mode;
+                            c.dnd_auto_focus = mcfg_q.dnd_auto_focus;
+                            c.idle_low_power_enabled = mcfg_q.idle_low_power_enabled;
+                                c.island_keyboard_nav_enabled = mcfg_q.island_keyboard_nav_enabled;
+                            c.shelf_auto_capture_screenshots = mcfg_q.shelf_auto_capture_screenshots;
+                            c.privacy_indicator_enabled = mcfg_q.privacy_indicator_enabled;
+                        });
+                    }
+                    ui.add_space(6.0);
+                    settings_card(ui, |ui| {
+                        ui.label(egui::RichText::new(crate::locale::tx("配置备份与诊断")).size(13.0).strong());
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(crate::locale::tx("导出配置快照")).clicked() {
+                                match crate::stability::export_config_snapshot() {
+                                    Ok(path) => {
+                                        crate::stability::open_folder(&crate::stability::exports_dir());
+                                        self.say(format!("已导出配置快照：{}", path.file_name().unwrap_or_default().to_string_lossy()));
+                                    }
+                                    Err(e) => self.say(format!("导出失败：{e}")),
+                                }
+                            }
+                            if ui.button(crate::locale::tx("打开备份目录")).clicked() {
+                                crate::stability::open_folder(&crate::stability::exports_dir());
+                            }
+                            if ui.button(crate::locale::tx("导出诊断日志包")).clicked() {
+                                match crate::stability::export_diagnostics_bundle() {
+                                    Ok(path) => {
+                                        crate::stability::open_folder(&crate::stability::exports_dir());
+                                        self.say(format!("已导出诊断包：{}", path.file_name().unwrap_or_default().to_string_lossy()));
+                                    }
+                                    Err(e) => self.say(format!("导出失败：{e}")),
+                                }
+                            }
+                            if ui.button(crate::locale::tx("恢复默认外观")).clicked() {
+                                crate::stability::reset_non_destructive_defaults();
+                                self.say("已恢复默认设置（保留语言与陪伴记录）");
+                            }
+                            if ui.button(crate::locale::tx("本次更新亮点")).clicked() {
+                                crate::onboarding::open_whats_new(ui.ctx());
+                            }
+                            if ui.button(crate::locale::tx("新手引导")).clicked() {
+                                crate::onboarding::open_quick_tour(ui.ctx());
+                            }
+                            if ui.button(crate::locale::tx("快捷键速查")).clicked() {
+                                crate::onboarding::open_shortcuts_guide(ui.ctx());
+                            }
+                        });
+                        if self.offline_state.is_offline {
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new(crate::locale::tx("离线模式 · 显示本地缓存"))
+                                    .size(11.0)
+                                    .color(egui::Color32::from_rgb(251, 191, 36)),
+                            );
+                        }
+                    });
+                    match crate::onboarding::draw_windows(ui.ctx(), &mut self.settings) {
+                        crate::onboarding::JumpTarget::General | crate::onboarding::JumpTarget::Backup => {
+                            self.settings_tab = 0;
+                        }
+                        crate::onboarding::JumpTarget::Pages => {
+                            self.settings_tab = 10;
+                        }
+                        crate::onboarding::JumpTarget::MascotGuide => {
+                            self.settings_tab = 17;
+                            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("mascot_interact_guide_open"), true));
+                        }
+                        crate::onboarding::JumpTarget::Shortcuts => {
+                            crate::onboarding::open_shortcuts_guide(ui.ctx());
+                        }
+                        crate::onboarding::JumpTarget::None => {}
+                    }
+                    twinkle_card_break(ui);
+                }
                 setting_row(ui, "微信新消息提醒", wechat_sub, &mut self.settings.wechat_notifications);
                 if self.settings.wechat_notifications {
                     use crate::model::{WechatWakeMethod, WechatWakeShortcut};
@@ -4080,15 +4195,15 @@ impl App {
                 }
                 settings_status(ui, &self.listener_status, false);
                 if self.settings.read_notifications {
-                    if ui.button(if self.settings.qq_only { "断开 QQ 通知" } else { "断开系统通知" }).clicked() {
+                    if ui.button(crate::locale::tx(if self.settings.qq_only { "断开 QQ 通知" } else { "断开系统通知" })).clicked() {
                         self.pending.push(Cmd::DisconnectNotifications);
                     }
                 } else {
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("只连接 QQ").clicked() {
+                        if ui.button(crate::locale::tx("只连接 QQ")).clicked() {
                             self.pending.push(Cmd::RequestQqNotifications);
                         }
-                        if ui.button("连接所有应用通知").clicked() {
+                        if ui.button(crate::locale::tx("连接所有应用通知")).clicked() {
                             self.pending.push(Cmd::RequestNotifications);
                         }
                     });
@@ -4105,7 +4220,7 @@ impl App {
                     if otp_on != crate::auralsle_ai_status::config::get().auralsle_otp_capsule {
                         crate::auralsle_ai_status::config::update(|c| c.auralsle_otp_capsule = otp_on);
                     }
-                    if ui.small_button("预览验证码浮窗胶囊").clicked() {
+                    if ui.small_button(crate::locale::tx("预览验证码浮窗胶囊")).clicked() {
                         self.push_verification_code("短信验证码".to_owned(), "482913".to_owned());
                     }
                 }
@@ -4237,7 +4352,7 @@ mod tests {
 
     #[test]
     fn settings_groups_keep_every_page_reachable() {
-        let groups = ["常规", "音乐与歌词", "专注与饮水", "专注与饮水", "待办与置物", "待办与置物", "通知、邮箱与日程", "通知、邮箱与日程", "通知、邮箱与日程", "关于", "页面管理", "AI", "AI", "系统监控", "课程表", "功能", "通知历史","吉祥物","天气","翻译","设备","功能模块"];
+        let groups = ["常规", "音乐与歌词", "专注与饮水", "专注与饮水", "待办与置物", "待办与置物", "通知、邮箱与日程", "通知、邮箱与日程", "通知、邮箱与日程", "关于", "页面管理", "AI", "AI", "系统监控", "课程表", "功能", "通知历史","岛仔","天气","翻译","设备","功能模块"];
         for (tab, expected) in groups.iter().enumerate() {
             let matches: Vec<_> = SETTINGS_GROUPS.iter().filter(|(_,start,end)| (*start..=*end).contains(&tab)).collect();
             assert_eq!(matches.len(), 1, "页面 {tab} 必须且只能属于一个分组");
@@ -4391,7 +4506,7 @@ impl App {
             let cx=x+day as f32*step;
             let (r,b)=crate::paint::capsule(c,cx,y,w,h,&format!("task-repeat-{day}"),if on{Color32::from_rgb(39,94,150)}else{theme::BTN},theme::BTN_HOVER);
             b.centered_text(cx+w/2.0,y+h/2.0,name,if h<18.0{9.5}else{10.5},W::Semibold,if on{theme::WHITE}else{theme::GRAY},H::Center);
-            if r.on_hover_text(format!("每周{name}")).clicked(){
+            if r.on_hover_text(crate::locale::tx(&format!("每周{name}"))).clicked(){
                 if let Some(d)=self.task_dialog.as_mut(){d.repeat^=1<<day;d.error.clear();}
             }
         }
@@ -4529,7 +4644,7 @@ impl App {
         self.settings_editing=false;
         match self.settings_category {
             0=>{
-                let choices=[("吉祥物",self.settings.pet),("Mini 胶囊",self.settings.minimal),("系统提示",self.settings.system_hud),("全屏隐藏",self.settings.hide_fullscreen)];
+                let choices=[("岛仔",self.settings.pet),("Mini 胶囊",self.settings.minimal),("系统提示",self.settings.system_hud),("全屏隐藏",self.settings.hide_fullscreen)];
                 for (i,(name,on)) in choices.iter().enumerate(){let x=42.0+(i%2) as f32*169.0;let y=57.0+(i/2) as f32*27.0;let text=format!("{}  {}",name,if *on{"开"}else{"关"});if setting_button(c,x,y,158.0,&text,*on,&format!("general-{i}")){match i{0=>self.set_pet(!self.settings.pet),1=>self.set_minimal(!self.settings.minimal),2=>self.settings.system_hud=!self.settings.system_hud,_=>self.settings.hide_fullscreen=!self.settings.hide_fullscreen}}}
                 c.text(42.0,116.0,"灵屿 AuraIsle 收起时常驻；开启 Mini 胶囊保留紧凑时间胶囊",10.5,W::Regular,theme::GRAY,H::Left);
             }
@@ -4548,7 +4663,7 @@ impl App {
                         let value=match i {
                             0=>egui::DragValue::new(&mut liters).range(0.5..=6.0).speed(0.25).suffix(" L").min_decimals(1).max_decimals(2),
                             1=>egui::DragValue::new(&mut self.settings.serving_ml).range(50..=1000).speed(50.0).suffix(" ml"),
-                            _=>egui::DragValue::new(&mut self.settings.water_minutes).range(5..=180).speed(5.0).suffix(" 分钟"),
+                            _=>egui::DragValue::new(&mut self.settings.water_minutes).range(5..=180).speed(5.0).suffix(crate::locale::tx(" 分钟")),
                         };
                         let (d,field)=stepper(&wc,370.0,row_y(i),value,&format!("water-{i}"));
                         if field.gained_focus(){self.pending.push(Cmd::Focus);}self.settings_editing|=field.has_focus();
@@ -4562,7 +4677,7 @@ impl App {
                 if sv>0.01{
                     let sc=c.faded(sv);let sc=if self.sit_mode{sc}else{sc.ghost()};
                     sc.text(44.0,row_y(0)+13.0,"坐满多久提醒",10.5,W::Regular,theme::GRAY,H::Left);
-                    let value=egui::DragValue::new(&mut self.settings.sit_minutes).range(15..=180).speed(5.0).suffix(" 分钟");
+                    let value=egui::DragValue::new(&mut self.settings.sit_minutes).range(15..=180).speed(5.0).suffix(crate::locale::tx(" 分钟"));
                     let (d,field)=stepper(&sc,370.0,row_y(0),value,"sit");
                     if field.gained_focus(){self.pending.push(Cmd::Focus);}self.settings_editing|=field.has_focus();
                     if d!=0{self.settings.sit_minutes=(self.settings.sit_minutes as i32+d*5).clamp(15,180) as u32;}
@@ -4571,7 +4686,7 @@ impl App {
                 }
                 // 最后一行两边共用：提醒时段 + 午休的摘要，点进二级页修改。
                 let y=row_y(3);
-                let r=c.hit(40.0,y-2.0,334.0,22.0,"health-time").on_hover_text("设置提醒时段和午休免打扰");
+                let r=c.hit(40.0,y-2.0,334.0,22.0,"health-time").on_hover_text(crate::locale::tx("设置提醒时段和午休免打扰"));
                 let (hv,_)=c.hover_t(&r);
                 if hv>0.0{c.fill(40.0,y-2.0,334.0,22.0,8.0,Color32::from_white_alpha((hv*14.0) as u8));}
                 c.text(44.0,y+13.0,"提醒时段",10.5,W::Regular,theme::GRAY,H::Left);
@@ -4585,7 +4700,7 @@ impl App {
                     c.text(48.0,y+13.0,name,10.5,W::Regular,theme::GRAY,H::Left);
                     let value=if i==0{&mut self.settings.focus_minutes}else{&mut self.settings.rest_minutes};
                     let max=if i==0{180}else{60};let rect=c.rect(168.0,y,76.0,19.0);
-                    let field=island_number_field(c,rect,egui::DragValue::new(value).range(1..=max).suffix(" 分钟"),("focus-duration",i));
+                    let field=island_number_field(c,rect,egui::DragValue::new(value).range(1..=max).suffix(crate::locale::tx(" 分钟")),("focus-duration",i));
                     if field.gained_focus(){self.pending.push(Cmd::Focus);}
                     self.settings_editing|=field.has_focus();
                     if setting_button(c,131.0,y,27.0,"−",false,&format!("focus-minus-{i}")){*value=value.saturating_sub(1).max(1);}
@@ -4620,7 +4735,7 @@ fn draw_auralsle_appearance_cards(
     settings_card(ui, |ui| {
         let avail = ui.available_width().max(260.0);
         ui.label(
-            egui::RichText::new("外观模式")
+            egui::RichText::new(crate::locale::tx("外观模式"))
                 .size(14.0)
                 .strong()
                 .color(settings_color(&ctx, Color32::WHITE, Color32::from_rgb(24, 24, 28))),
@@ -4739,7 +4854,7 @@ fn draw_auralsle_appearance_cards(
             ui.painter().text(
                 egui::pos2(rect.left() + 14.0, rect.bottom() - 22.0),
                 egui::Align2::LEFT_CENTER,
-                label,
+                crate::locale::tx(label),
                 egui::FontId::proportional(13.0),
                 lbl_col,
             );
@@ -4904,6 +5019,8 @@ pub(crate) fn settings_modal_frame(ctx: &egui::Context) -> egui::Frame {
 }
 
 pub(crate) fn settings_modal_title(ui: &mut egui::Ui, title: &str) -> bool {
+    let title_tr = crate::locale::translate_text(title);
+    let title = title_tr.as_ref();
     let ctx = &ui.ctx().clone();
     let mut close = false;
     ui.horizontal(|ui| {
@@ -4916,7 +5033,7 @@ pub(crate) fn settings_modal_title(ui: &mut egui::Ui, title: &str) -> bool {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             close = ui
                 .add(egui::Button::new(egui::RichText::new("×").size(18.0)).frame(false))
-                .on_hover_text("关闭")
+                .on_hover_text(crate::locale::tx("关闭窗口"))
                 .clicked();
         });
     });
@@ -4996,6 +5113,10 @@ fn twinkle_parent_panel_impl<R>(
     ctrl_h: f32,
     add_ctrl: impl FnOnce(&mut egui::Ui) -> R,
 ) -> (egui::Response, bool, R) {
+    let title_tr = crate::locale::translate_text(title);
+    let title = title_tr.as_ref();
+    let desc_tr = crate::locale::translate_text(description);
+    let description = desc_tr.as_ref();
     let ctx = ui.ctx().clone();
     let ui_enabled = ui.is_enabled();
     let row_w = layout_avail_w(ui).max(180.0);
@@ -5152,6 +5273,13 @@ pub(crate) fn setting_select_row<T: PartialEq + Clone, S: AsRef<str>>(
     options: &[(T, S)],
 ) -> bool {
     use std::hash::{Hash, Hasher};
+    let selected_tr = crate::locale::translate_text(selected_text);
+    let selected_text = selected_tr.as_ref();
+    let translated_options: Vec<(T, String)> = options
+        .iter()
+        .map(|(v, s)| (v.clone(), crate::locale::translate_text(s.as_ref()).into_owned()))
+        .collect();
+    let options = translated_options.as_slice();
     let prev = value.clone();
     let row_w = layout_avail_w(ui).max(180.0);
     let min_w = (row_w * 0.42).clamp(112.0, 148.0);
@@ -5164,7 +5292,7 @@ pub(crate) fn setting_select_row<T: PartialEq + Clone, S: AsRef<str>>(
     selected_text.hash(&mut kh);
     options.len().hash(&mut kh);
     for (_, s) in options {
-        s.as_ref().hash(&mut kh);
+        s.as_str().hash(&mut kh);
     }
     let key_hash = kh.finish();
     let cache_id = egui::Id::new(("rb_sel_w", salt_hash));
@@ -5234,6 +5362,8 @@ fn draw_pressable_twinkle_btn(
     height: f32,
     corner_r: f32,
 ) -> egui::Response {
+    let label_tr = crate::locale::translate_text(label);
+    let label = label_tr.as_ref();
     let ctx = ui.ctx().clone();
     let enabled = ui.is_enabled();
     let dark = ctx.style().visuals.dark_mode;
@@ -5471,6 +5601,9 @@ pub(crate) fn uniform_grid(avail: f32, n: usize, min_cell: f32, gap: f32, max_co
 /// - 悬停：背景 `var(--button-highlight)`（暗 `#b1b1b123` / 浅 `#fffffffa`）；
 /// - 选中（`.button-primary`）：背景 `var(--button-primary-background)`（主题强调色）、文字 `var(--page-background)`（暗色下 `#202020`，浅色下 `#ffffff`），零发光细线、零底部横条。
 pub(crate) fn settings_segmented<T:PartialEq+Copy>(ui:&mut egui::Ui,value:&mut T,options:&[(T,&str)],item_w:f32)->bool{
+    let tr_labels: Vec<std::borrow::Cow<'_, str>> = options.iter().map(|(_, l)| crate::locale::translate_text(l)).collect();
+    let tr_options: Vec<(T, &str)> = options.iter().zip(tr_labels.iter()).map(|((v, _), l)| (*v, l.as_ref())).collect();
+    let options = tr_options.as_slice();
     let ctx=&ui.ctx().clone();
     let enabled = ui.is_enabled();
     let mut changed=false;
@@ -5647,6 +5780,13 @@ pub(crate) fn react_bits_combo<T: PartialEq + Clone, S: AsRef<str>>(
     value: &mut T,
     options: &[(T, S)],
 ) -> egui::Response {
+    let selected_tr = crate::locale::translate_text(selected_text);
+    let selected_text = selected_tr.as_ref();
+    let translated_options: Vec<(T, String)> = options
+        .iter()
+        .map(|(v, l)| (v.clone(), crate::locale::translate_text(l.as_ref()).into_owned()))
+        .collect();
+    let options = translated_options.as_slice();
     let ctx = ui.ctx().clone();
     let dark = ctx.style().visuals.dark_mode;
     let acc = if cfg!(test) {
@@ -5670,7 +5810,7 @@ pub(crate) fn react_bits_combo<T: PartialEq + Clone, S: AsRef<str>>(
                 .width(width)
                 .show_ui(ui, |ui| {
                     for (opt_val, opt_label) in options.iter() {
-                        ui.selectable_value(value, opt_val.clone(), opt_label.as_ref());
+                        ui.selectable_value(value, opt_val.clone(), opt_label.as_str());
                     }
                 })
                 .response
@@ -5861,7 +6001,7 @@ pub(crate) fn react_bits_combo<T: PartialEq + Clone, S: AsRef<str>>(
                             .text(
                                 egui::pos2(r_rect.left() + 10.0, r_rect.center().y),
                                 egui::Align2::LEFT_CENTER,
-                                opt_label.as_ref(),
+                                opt_label.as_str(),
                                 egui::FontId::proportional(14.0),
                                 txt_main,
                             );
@@ -5935,7 +6075,7 @@ pub(crate) fn rgba_color_picker_inline(ui: &mut egui::Ui, id_salt: &str, hex_str
             ui.spacing_mut().item_spacing.x = 6.0;
             if ui
                 .color_edit_button_srgba(&mut srgba)
-                .on_hover_text("点击打开完整 RGBA 2D 调色盘（支持 RGB 颜色与 Alpha 透明度实时调节）")
+                .on_hover_text(crate::locale::tx("点击打开完整 RGBA 2D 调色盘（支持 RGB 颜色与 Alpha 透明度实时调节）"))
                 .changed()
             {
                 let [nr, ng, nb, na] = srgba.to_srgba_unmultiplied();
@@ -5950,7 +6090,7 @@ pub(crate) fn rgba_color_picker_inline(ui: &mut egui::Ui, id_salt: &str, hex_str
                         .font(egui::TextStyle::Monospace)
                         .vertical_align(egui::Align::Center),
                 )
-                .on_hover_text("支持 8 位 #RRGGBBAA（含透明度）或 6 位 #RRGGBB 十六进制颜色码");
+                .on_hover_text(crate::locale::tx("支持 8 位 #RRGGBBAA（含透明度）或 6 位 #RRGGBB 十六进制颜色码"));
             if resp.changed() {
                 changed = true;
             }
@@ -5963,7 +6103,7 @@ pub(crate) fn rgba_color_picker_inline(ui: &mut egui::Ui, id_salt: &str, hex_str
                         .prefix("A:")
                         .suffix("%"),
                 )
-                .on_hover_text("直接拖拽调节 Alpha 透明度百分比 (0% ~ 100%)")
+                .on_hover_text(crate::locale::tx("直接拖拽调节 Alpha 透明度百分比 (0% ~ 100%)"))
                 .changed()
             {
                 let na = ((alpha_pct as f32 / 100.0) * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -5996,6 +6136,8 @@ fn island_size_slider(ui:&mut egui::Ui,value:&mut u32)->egui::Response {
 }
 
 pub(crate) fn settings_hint(ui:&mut egui::Ui,text:&str){
+    let text_tr = crate::locale::translate_text(text);
+    let text = text_tr.as_ref();
     let ctx=&ui.ctx().clone();
     ui.add(egui::Label::new(egui::RichText::new(text).size(11.5).color(settings_color(ctx,Color32::from_gray(160),Color32::from_gray(105)))).wrap());
 }
@@ -6003,6 +6145,8 @@ pub(crate) fn settings_hint(ui:&mut egui::Ui,text:&str){
 
 /// 动态运行状态 / 错误 / 校验信息行（仅在状态变化、报错或需要告知时内联显示）。
 pub(crate) fn settings_status(ui: &mut egui::Ui, text: &str, problem: bool) {
+    let text_tr = crate::locale::translate_text(text);
+    let text = text_tr.as_ref();
     if text.trim().is_empty() {
         return;
     }
@@ -6263,6 +6407,8 @@ pub(crate) fn page_jump_target(page: usize) -> (usize, Option<usize>) {
         13 => (20, Some(1)),
         14 => (20, Some(0)),
         crate::app::BATTERY_PAGE => (13, Some(1)),
+        crate::app::DAOZAI_HOUSE_PAGE => (17, None),
+        crate::app::TIME_ISLAND_PAGE => (18, None),
         _ => (10, None),
     }
 }
@@ -6274,6 +6420,8 @@ pub(crate) fn settings_tab_module(tab:usize)->Option<usize>{
 }
 
 pub(crate) fn settings_label(ui:&mut egui::Ui,text:&str){
+    let text_tr = crate::locale::translate_text(text);
+    let text = text_tr.as_ref();
     let ctx=&ui.ctx().clone();
     // [Twinkle `.sectionTitle`] 28px / 500 (`margin-bottom: 20px`)；首个 `.pageSection` 紧贴 `#page` 顶部，后续 `.pageSection` 留出段间距。
     let first_id = egui::Id::new("tw_page_first_section_title");
@@ -6301,6 +6449,10 @@ pub(crate) fn settings_label(ui:&mut egui::Ui,text:&str){
 }
 
 pub(crate) fn settings_label_with_help(ui: &mut egui::Ui, text: &str, tip: &str) {
+    let text_tr = crate::locale::translate_text(text);
+    let text = text_tr.as_ref();
+    let tip_tr = crate::locale::translate_text(tip);
+    let tip = tip_tr.as_ref();
     let ctx = &ui.ctx().clone();
     let first_id = egui::Id::new("tw_page_first_section_title");
     let is_first = ui.data(|d| d.get_temp::<bool>(first_id)).unwrap_or(false);
@@ -6352,9 +6504,9 @@ fn support_author(ui:&mut egui::Ui){
             });
         });
     ui.add_space(9.0);
-    ui.label(egui::RichText::new("小唐维护 · 灵屿陪伴").size(10.5).color(accent));
-    ui.label(egui::RichText::new("请小唐喝杯咖啡").size(19.0).strong());
-    ui.label("灵屿 AuraIsle 陪你认真生活，\n你的支持，陪小唐把它慢慢做好。");
+    ui.label(egui::RichText::new(crate::locale::tx("小唐维护 · 灵屿陪伴")).size(10.5).color(accent));
+    ui.label(egui::RichText::new(crate::locale::tx("请小唐喝杯咖啡")).size(19.0).strong());
+    ui.label(crate::locale::tx("灵屿 AuraIsle 陪你认真生活，\n你的支持，陪小唐把它慢慢做好。"));
     } else {
         let ctx=ui.ctx().clone();
         // 只解码一次并裁出二维码区域，按实际显示像素缩小：原图解码后两张合计约 17MB，缩小后不到 1MB。
@@ -6375,19 +6527,19 @@ fn support_author(ui:&mut egui::Ui){
                     ui.label(egui::RichText::new(name).color(color).strong());
                     let side=ui.available_width().min(180.0);
                     ui.add(egui::Image::new((texture.id(),egui::vec2(side,side))).uv(uv));
-                    ui.label(egui::RichText::new(if i==0{"打开微信扫一扫"}else{"打开支付宝扫一扫"}).size(11.0));
+                    ui.label(egui::RichText::new(crate::locale::tx(if i==0{"打开微信扫一扫"}else{"打开支付宝扫一扫"})).size(11.0));
                 });
             }
         });
     }
     });
-    let button=egui::Button::new(egui::RichText::new(if open{"返回"}else{"请喝咖啡 · 支持作者"}).color(Color32::from_rgb(33,27,51)))
+    let button=egui::Button::new(egui::RichText::new(crate::locale::tx(if open{"返回"}else{"请喝咖啡 · 支持作者"})).color(Color32::from_rgb(33,27,51)))
         .fill(Color32::from_rgb(182,163,245)).corner_radius(8.0);
     if ui.add_sized([ui.available_width(),32.0],button).clicked(){
         ui.ctx().data_mut(|data|data.insert_temp(id,!open));
     }
     ui.add_space(7.0);
-    ui.label(egui::RichText::new("完全自愿 · 感谢每一份支持 · 不影响功能使用").size(11.0).color(ui.visuals().weak_text_color()));
+    ui.label(egui::RichText::new(crate::locale::tx("完全自愿 · 感谢每一份支持 · 不影响功能使用")).size(11.0).color(ui.visuals().weak_text_color()));
 }
 /// [窄宽排版] 控件行是否要拆成「标签一行 / 控件一行」。
 ///
@@ -6399,6 +6551,8 @@ pub(crate) fn control_row_stacks(row_w: f32, label_w: f32) -> bool {
 }
 
 pub(crate) fn settings_control_row(ui:&mut egui::Ui,title:&str,label_width:f32,controls:impl FnOnce(&mut egui::Ui)->egui::Response)->egui::Response{
+    let title_tr = crate::locale::translate_text(title);
+    let title = title_tr.as_ref();
     // [Twinkle `.parent-panel`] 左侧标题 16px (`TW_ROW_TITLE`)，右侧 `.input-area` 控件右对齐（`justify-content: flex-end`）。
     let row_w = layout_avail_w(ui);
     let base_lw = if row_w < 430.0 { label_width.min(54.0).max(46.0) } else { label_width.max(SETTINGS_LABEL_W) };
@@ -6479,7 +6633,7 @@ fn wechat_shortcut_control(ui: &mut egui::Ui, value: &mut String) {
             let r = ui.add(button);
             if !value.is_empty() {
                 clear = ui.small_button("×")
-                    .on_hover_text("清除微信组合键")
+                    .on_hover_text(crate::locale::tx("清除微信组合键"))
                     .clicked();
             }
             r
@@ -6527,7 +6681,7 @@ fn wechat_shortcut_control(ui: &mut egui::Ui, value: &mut String) {
         }
         settings_control_row(ui, "", 56.0, |ui| {
             ui.horizontal(|ui| {
-                let r = ui.small_button(if manual { "收起手动输入" } else { "手动输入" });
+                let r = ui.small_button(crate::locale::tx(if manual { "收起手动输入" } else { "手动输入" }));
                 if r.clicked() {
                     manual = !manual;
                     ui.data_mut(|d| d.insert_temp(manual_id, manual));
@@ -6564,16 +6718,16 @@ fn number_stepper<N:egui::emath::Numeric>(ui:&mut egui::Ui,value:&mut N,min:N,ma
         let dec_en = enabled && *value > min;
         let mut decrease=ui.add_enabled(dec_en,button("−").min_size(egui::vec2(26.0,26.0)));
         if dec_en { decrease = decrease.on_hover_cursor(egui::CursorIcon::PointingHand); }
-        let decrease = decrease.on_hover_text("减少");
+        let decrease = decrease.on_hover_text(crate::locale::tx("减少"));
         if decrease.clicked(){
             *value=N::from_f64((value.to_f64()-step.to_f64()).max(min.to_f64()));changed=true;
         }
-        let field=ui.add_sized([field_width,28.0],egui::DragValue::new(value).range(min..=max).speed(step.to_f64()).suffix(suffix).fixed_decimals(if N::INTEGRAL{0}else{2}));
+        let field=ui.add_sized([field_width,28.0],egui::DragValue::new(value).range(min..=max).speed(step.to_f64()).suffix(crate::locale::tx(suffix)).fixed_decimals(if N::INTEGRAL{0}else{2}));
         changed|=field.changed();
         let inc_en = enabled && *value < max;
         let mut increase = ui.add_enabled(inc_en,button("+").min_size(egui::vec2(26.0,26.0)));
         if inc_en { increase = increase.on_hover_cursor(egui::CursorIcon::PointingHand); }
-        if increase.on_hover_text("增加").clicked(){
+        if increase.on_hover_text(crate::locale::tx("增加")).clicked(){
             *value=N::from_f64((value.to_f64()+step.to_f64()).min(max.to_f64()));changed=true;
         }
     });
@@ -6593,28 +6747,28 @@ pub(crate) fn time_stepper(ui:&mut egui::Ui,value:&mut u32,id:&str)->bool{
             .fill(btn_bg).stroke(egui::Stroke::new(1.0_f32, settings_color(ctx,Color32::from_rgb(0x38,0x38,0x38),Color32::from_rgb(0xd4,0xd4,0xd4)))).corner_radius(4.0);
         let mut dec = ui.add(button("−").min_size(egui::vec2(26.0,26.0)));
         if enabled { dec = dec.on_hover_cursor(egui::CursorIcon::PointingHand); }
-        if dec.on_hover_text("提前 15 分钟").clicked(){*value=(*value+1440-15)%1440;changed=true;}
+        if dec.on_hover_text(crate::locale::tx("提前 15 分钟")).clicked(){*value=(*value+1440-15)%1440;changed=true;}
         let field=ui.add_sized([56.0,28.0],egui::DragValue::new(value).range(0..=1439).speed(1.0)
             .custom_formatter(|v,_|{let m=v as u32;format!("{:02}:{:02}",m/60,m%60)})
             .custom_parser(|t|{let (h,m)=t.trim().split_once([':','：'])?;Some((h.parse::<u32>().ok()?.min(23)*60+m.parse::<u32>().ok()?.min(59)) as f64)}));
         changed|=field.changed();
         let mut inc = ui.add(button("+").min_size(egui::vec2(26.0,26.0)));
         if enabled { inc = inc.on_hover_cursor(egui::CursorIcon::PointingHand); }
-        if inc.on_hover_text("推后 15 分钟").clicked(){*value=(*value+15)%1440;changed=true;}
+        if inc.on_hover_text(crate::locale::tx("推后 15 分钟")).clicked(){*value=(*value+15)%1440;changed=true;}
     });
     changed
 }
 fn mail_connection_choice(ui: &mut egui::Ui, id_salt: impl std::hash::Hash, use_windows_proxy: &mut bool) -> bool {
     let before = *use_windows_proxy;
-    let direct = "直连（默认）";
-    let proxy = "使用 Windows 手动代理";
+    let direct = crate::locale::tx("直连（默认）");
+    let proxy = crate::locale::tx("使用 Windows 手动代理");
     settings_control_row(ui, "连接方式", 56.0, |ui| {
         egui::ComboBox::from_id_salt(id_salt)
             .width(170.0)
-            .selected_text(if before { proxy } else { direct })
+            .selected_text(if before { proxy.as_str() } else { direct.as_str() })
             .show_ui(ui, |ui| {
-                ui.selectable_value(use_windows_proxy, false, direct);
-                ui.selectable_value(use_windows_proxy, true, proxy);
+                ui.selectable_value(use_windows_proxy, false, direct.as_str());
+                ui.selectable_value(use_windows_proxy, true, proxy.as_str());
             })
             .response
     });
@@ -7534,7 +7688,7 @@ fn draw_notif_app_icon(
 const SETTINGS_GROUPS: [(&str,usize,usize); 17 + cfg!(feature="sdk-js") as usize] = [
     // GENERAL：岛体外观与日常功能
     ("常规",0,0), ("页面管理",10,10), ("音乐与歌词",1,1), ("专注与饮水",2,3),
-    ("待办与置物",4,5), ("吉祥物",17,17),
+    ("待办与置物",4,5), ("岛仔",17,17),
     // NOTCH：通知、通知记录与课程表
     ("通知、邮箱与日程",6,8), ("通知历史",16,16), ("课程表",14,14),
     // APP：AI（内部分页：AI 额度 + AI 工作） / 系统性能（含笔记本电池分页） / 天气 / 翻译 / 组件
@@ -7576,7 +7730,7 @@ const SETTINGS_SEARCH_ENTRIES: &[(&str, &str, usize, Option<usize>, &str)] = &[
     ("饮水 久坐 健康提醒 喝水", "每日饮水目标、久坐提醒与间隔", 3, None, "外观与内容 · 饮水"),
     ("待办 清单 每日任务", "待办事项管理与提醒", 4, None, "外观与内容 · 待办"),
     ("置物架 剪贴板历史 复制粘贴 收起", "临时文件拖放、复制优先进剪贴板与粘贴后收起策略", 5, None, "外观与内容 · 置物与剪贴板"),
-    ("吉祥物 Aora Bot 画风 形状 脸型 配色", "21 种画风、72 种官方身体形态与 44 态表情", 17, None, "外观与内容 · 吉祥物"),
+    ("岛仔 Aora Bot 画风 形状 脸型 配色", "21 种画风、72 种官方身体形态与 44 态表情", 17, None, "外观与内容 · 岛仔"),
     ("通知 通用 闪动 常驻 提示音 免打扰 离开摘要 外缘流光", "收起外观、闪动常驻、音量控制与免打扰", 6, Some(0), "通知与提醒 · 通知 · 通用"),
     ("通知 应用与来源 提醒方式 声音 微信 QQ 企业微信 飞书 钉钉 隐私防护 本机通知来源 验证码", "软件通知通道、聚合与正文隐私保护", 6, Some(1), "通知与提醒 · 通知 · 应用与来源"),
     ("邮箱 IMAP POP3 验证码 自动提取", "邮件账户管理与验证码识别", 7, None, "通知与提醒 · 邮箱"),
@@ -8015,7 +8169,7 @@ impl App {
                     ui.painter().text(
                         egui::pos2(bar_rect.left() + 20.0, bar_rect.center().y + 2.0),
                         egui::Align2::LEFT_CENTER,
-                        "灵屿 AuraIsle 设置",
+                        crate::locale::tx("灵屿 AuraIsle 设置"),
                         egui::FontId::proportional(12.0),
                         title_col,
                     );
@@ -8243,7 +8397,7 @@ impl App {
                         };
                         let t_resp = ui
                             .interact(toggle_rect, egui::Id::new("tw-sidebar-toggle"), egui::Sense::click())
-                            .on_hover_text(if side_collapsed { "展开导航栏" } else { "收起导航栏" });
+                            .on_hover_text(crate::locale::tx(if side_collapsed { "展开导航栏" } else { "收起导航栏" }));
                         if t_resp.hovered() {
                             let hbg = settings_color(
                                 ctx,
@@ -8324,14 +8478,21 @@ impl App {
                             let matches: Vec<_> = SETTINGS_SEARCH_ENTRIES
                                 .iter()
                                 .filter(|(keys, desc, _, _, cat)| {
-                                    let hay = format!("{} {} {}", keys, desc, cat).to_lowercase();
+                                    let first_key = keys.split_whitespace().next().unwrap_or(keys);
+                                    let hay = format!(
+                                        "{} {} {} {} {} {}",
+                                        keys, desc, cat,
+                                        crate::locale::translate_text(first_key),
+                                        crate::locale::translate_text(desc),
+                                        crate::locale::translate_text(cat)
+                                    ).to_lowercase();
                                     terms.iter().all(|t| hay.contains(t))
                                 })
                                 .collect();
                             if matches.is_empty() {
                                 ui.add_space(16.0);
                                 ui.label(
-                                    egui::RichText::new("未找到匹配的设置项")
+                                    egui::RichText::new(crate::locale::tx("未找到匹配的设置项"))
                                         .size(12.5)
                                         .color(settings_color(ctx, Color32::from_gray(155), Color32::from_gray(110))),
                                 );
@@ -8373,14 +8534,14 @@ impl App {
                                     ui.painter().text(
                                         egui::pos2(rect.left() + 12.0, rect.top() + 15.0),
                                         egui::Align2::LEFT_CENTER,
-                                        title_disp,
+                                        crate::locale::tx(title_disp),
                                         egui::FontId::proportional(13.0),
                                         settings_color(ctx, Color32::WHITE, Color32::from_rgb(20, 22, 28)),
                                     );
                                     ui.painter().text(
                                         egui::pos2(rect.left() + 12.0, rect.top() + 33.0),
                                         egui::Align2::LEFT_CENTER,
-                                        &format!("{} · {}", cat_lbl, desc),
+                                        crate::locale::tx(&format!("{} · {}", cat_lbl, desc)),
                                         egui::FontId::proportional(10.8),
                                         settings_color(ctx, Color32::from_gray(156), Color32::from_gray(105)),
                                     );
@@ -8428,7 +8589,7 @@ impl App {
                                         ui.painter().text(
                                             egui::pos2(h_rect.left() + 10.0, h_rect.center().y),
                                             egui::Align2::LEFT_CENTER,
-                                            sec,
+                                            crate::locale::translate_text(sec).as_ref(),
                                             egui::FontId::proportional(11.0),
                                             settings_color(ctx, Color32::from_gray(138), Color32::from_gray(112)).gamma_multiply(text_alpha),
                                         );
@@ -8440,7 +8601,8 @@ impl App {
                             let item_w = if is_compact { (ui.available_width() - 10.0).max(38.0) } else { ui.available_width() };
                             let (rect, mut response) = ui.allocate_exact_size(egui::vec2(item_w, 38.0), egui::Sense::click());
                             response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                            let display_name = if start == 13 && !cfg!(test) { "系统性能" } else { name };
+                            let display_name_tr = crate::locale::translate_text(if start == 13 && !cfg!(test) { "系统性能" } else { name });
+                            let display_name = display_name_tr.as_ref();
                             if is_compact {
                                 response = response.on_hover_text(display_name);
                             }
@@ -8804,7 +8966,7 @@ impl App {
                 ui.visuals_mut().selection.bg_fill=crate::auralsle_ai_status::plugins::active_accent_color();
                 ui.visuals_mut().slider_trailing_fill=true;
                 ui.spacing_mut().slider_width=(inner_panel_w * 0.34).clamp(130.0, 320.0);
-                let titles=["常规","音乐与歌词","专注","饮水","待办","置物","通知","邮箱","日程","关于","页面管理","AI 额度","Agent","系统性能","课程表","功能","通知历史","吉祥物","天气","翻译","设备","功能模块","插件","插件详情","笔记本电池"];
+                let titles=["常规","音乐与歌词","专注","饮水","待办","置物","通知","邮箱","日程","关于","页面管理","AI 额度","Agent","系统性能","课程表","功能","通知历史","岛仔","天气","翻译","设备","功能模块","插件","插件详情","笔记本电池"];
                 #[cfg(feature="sdk-js")]
                 let plugin_pages_main: Vec<_> = self.plugins.standalone_settings_pages()
                     .map(|(id, name)| (id.to_owned(), name.to_owned())).collect();
@@ -8836,6 +8998,7 @@ impl App {
                             let cur_snap = (self.settings.clone(), crate::auralsle_ai_status::config::get());
                             undo_st.redo_stack.push(cur_snap);
                             self.settings = prev_snap.0.clone();
+                            crate::locale::set(self.settings.language);
                             self.settings.save();
                             let prev_mcfg = prev_snap.1.clone();
                             crate::auralsle_ai_status::config::update(|c| *c = prev_mcfg);
@@ -8897,7 +9060,7 @@ impl App {
                         let top_title = if self.settings_tab == 20 { "设备" } else if matches!(self.settings_tab, 11 | 12) { "AI" } else { active_title };
                         hdr_ui.horizontal(|ui| {
                             ui.label(
-                                egui::RichText::new(top_title)
+                                egui::RichText::new(crate::locale::tx(top_title))
                                     .size(28.0)
                                     .color(settings_color(ctx, Color32::WHITE, Color32::BLACK)),
                             );
@@ -9103,7 +9266,7 @@ impl App {
                             });
                             if can_open {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.button("打开功能页").clicked() {
+                                    if ui.button(crate::locale::tx("打开功能页")).clicked() {
                                         self.settings_open = false;
                                         self.show_status_page(id);
                                     }
@@ -9196,8 +9359,8 @@ impl App {
                             };
                             settings_card(ui,|ui|{
                                 ui.horizontal(|ui|{
-                                    ui.label(egui::RichText::new(format!("「{}」已关闭，不会在后台同步或提醒",mod_name)).size(12.5));
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{enable=ui.button("开启").clicked();});
+                                    ui.label(egui::RichText::new(crate::locale::tx(&format!("「{}」已关闭，不会在后台同步或提醒",mod_name))).size(12.5));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{enable=ui.button(crate::locale::tx("开启")).clicked();});
                                 });
                             });
                             if enable {self.enable_module_and_page(page);}
@@ -9215,9 +9378,9 @@ impl App {
                                 let mut enable_perf = false;
                                 settings_card(ui, |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new("「性能」已关闭，不会在后台同步或提醒").size(12.5));
+                                        ui.label(egui::RichText::new(crate::locale::tx("「性能」已关闭，不会在后台同步或提醒")).size(12.5));
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            enable_perf = ui.button("开启").clicked();
+                                            enable_perf = ui.button(crate::locale::tx("开启")).clicked();
                                         });
                                     });
                                 });
@@ -9236,9 +9399,9 @@ impl App {
                                 let mut enable_bat = false;
                                 settings_card(ui, |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new("「笔记本电池」已在「功能模块」中关闭，不会在后台采样或上岛").size(12.5));
+                                        ui.label(egui::RichText::new(crate::locale::tx("「笔记本电池」已在「功能模块」中关闭，不会在后台采样或上岛")).size(12.5));
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            enable_bat = ui.button("开启").clicked();
+                                            enable_bat = ui.button(crate::locale::tx("开启")).clicked();
                                         });
                                     });
                                 });
@@ -9297,8 +9460,8 @@ impl App {
                             let mut pet_on = self.settings.pet;
                             setting_row(
                                 ui,
-                                "显示灵屿吉祥物",
-                                "开启后在收起态与悬浮通知左侧显示互动吉祥物；关闭后隐藏吉祥物并锁定下方全部吉祥物设置",
+                                "显示灵屿岛仔",
+                                "开启后在收起态与悬浮通知左侧显示互动岛仔；关闭后隐藏岛仔并锁定下方全部岛仔设置",
                                 &mut pet_on,
                             );
                             if pet_on != self.settings.pet {
@@ -9307,6 +9470,173 @@ impl App {
                         });
                         ui.add_space(6.0);
                         ui.add_enabled_ui(self.settings.pet, |ui| {
+                            let mut mcfg_pet = crate::auralsle_ai_status::config::get();
+                            let prev_mi = (mcfg_pet.mascot_interact_enabled, mcfg_pet.mascot_greeting_enabled, mcfg_pet.mascot_jump_out_enabled);
+                            let mood = crate::pet_interact::PetMood::from_stats(
+                                mcfg_pet.mascot_today_interactions,
+                                mcfg_pet.mascot_affinity,
+                            );
+                            settings_card(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(crate::locale::tx("互动与亲密度"))
+                                            .size(13.0)
+                                            .strong(),
+                                    );
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        let guide_id = egui::Id::new("mascot_interact_guide_open");
+                                        let mut guide_open = ui.ctx().data(|d| d.get_temp::<bool>(guide_id).unwrap_or(false));
+                                        if mcfg_pet.mod_daozai_house_enabled {
+                                            if ui.button(crate::locale::tx("打开岛仔小屋")).clicked() {
+                                                self.show_page(crate::app::DAOZAI_HOUSE_PAGE);
+                                                self.open = true;
+                                                self.forced_open_until = self.t + 6.0;
+                                            }
+                                            ui.add_space(6.0);
+                                        }
+                                        if ui.button(crate::locale::tx("互动详情")).clicked() {
+                                            guide_open = !guide_open;
+                                            ui.ctx().data_mut(|d| d.insert_temp(guide_id, guide_open));
+                                        }
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{} · {}",
+                                                crate::locale::tx("今日心情"),
+                                                crate::locale::tx(mood.label())
+                                            ))
+                                            .size(11.5)
+                                            .color(egui::Color32::from_rgb(125, 211, 252)),
+                                        );
+                                        if guide_open {
+                                            let mut keep_open = guide_open;
+                                            egui::Window::new(crate::locale::tx("岛仔互动图鉴"))
+                                                .open(&mut keep_open)
+                                                .collapsible(false)
+                                                .resizable(false)
+                                                .default_width(360.0)
+                                                .show(ui.ctx(), |ui| {
+                                                    let rows = [
+                                                        ("摸头回应", "收起态光标在岛仔上左右揉动 → 脸红开心 + 亲密度 +2"),
+                                                        ("戳一戳连击", "左键单击岛仔切换俏皮表情，3 秒内连戳 4 次触发吐槽彩蛋"),
+                                                        ("拖文件投喂", "拖入本地文件时岛仔盯住光标，松手入架并弹开心反馈"),
+                                                        ("右键快捷菜单", "右键点击岛仔弹出：夸夸 / 哄睡·叫醒 / 今日抽签"),
+                                                        ("专注与健康气泡", "专注最后 1 分钟冲刺鼓励；喝水/久坐探头气泡点一下直接打卡"),
+                                                        ("隐私与 AI 演戏", "开麦时安静陪伴、静音眨眼；AI 运行中盯进度，完成后庆祝"),
+                                                        ("睡醒问候", "长时间无操作入睡后，重新唤醒时自动弹“欢迎回来”气泡"),
+                                                        ("每日与节日问候", "每天首次唤醒按早中晚时段或节日展示一次轻量问候"),
+                                                    ];
+                                                    for (name, desc) in rows {
+                                                        ui.horizontal(|ui| {
+                                                            ui.label(egui::RichText::new(crate::locale::tx(name)).strong().size(12.0));
+                                                        });
+                                                        ui.label(egui::RichText::new(crate::locale::tx(desc)).size(11.0).color(ui.visuals().weak_text_color()));
+                                                        ui.add_space(4.0);
+                                                    }
+                                                });
+                                            ui.ctx().data_mut(|d| d.insert_temp(guide_id, keep_open));
+                                        }
+                                    });
+                                });
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{}: {}   |   {}: {}   |   {}: {}",
+                                            crate::locale::tx("陪伴天数"),
+                                            mcfg_pet.mascot_companion_days.max(1),
+                                            crate::locale::tx("今日互动"),
+                                            mcfg_pet.mascot_today_interactions,
+                                            crate::locale::tx("累计亲密度"),
+                                            mcfg_pet.mascot_affinity
+                                        ))
+                                        .size(11.5)
+                                        .color(ui.visuals().weak_text_color()),
+                                    );
+                                });
+                                ui.add_space(4.0);
+                                setting_row(
+                                    ui,
+                                    "岛仔主动互动",
+                                    "支持收起态摸头、戳一戳连击、右键快捷菜单、拖文件投喂与专注/饮水气泡打卡",
+                                    &mut mcfg_pet.mascot_interact_enabled,
+                                );
+                                setting_row(
+                                    ui,
+                                    "每日时段与节日问候",
+                                    "每日首次唤醒时根据早中晚时段或节日展示一次轻量问候气泡",
+                                    &mut mcfg_pet.mascot_greeting_enabled,
+                                );
+                                setting_row(
+                                    ui,
+                                    "展开时跳出岛外",
+                                    "展开主岛时岛仔长出四肢跳到岛外，智能避让课程岛、通知球与设备胶囊并联动互动，收起时自动跳回原位",
+                                    &mut mcfg_pet.mascot_jump_out_enabled,
+                                );
+                            });
+                            if (mcfg_pet.mascot_interact_enabled, mcfg_pet.mascot_greeting_enabled, mcfg_pet.mascot_jump_out_enabled) != prev_mi {
+                                crate::auralsle_ai_status::config::update(|c| {
+                                    c.mascot_interact_enabled = mcfg_pet.mascot_interact_enabled;
+                                    c.mascot_greeting_enabled = mcfg_pet.mascot_greeting_enabled;
+                                    c.mascot_jump_out_enabled = mcfg_pet.mascot_jump_out_enabled;
+                                });
+                            }
+                            ui.add_space(6.0);
+                            settings_card(ui, |ui| {
+                                crate::pet::preview::settings(ui);
+                            });
+                            ui.add_space(6.0);
+                            let mut house_action: Option<u8> = None;
+                            let active_prop = self.pet_prop();
+                            crate::onboarding::draw_daozai_house(ui.ctx(), self.t, active_prop, &mut self.pet_interact, &mut house_action);
+                            if let Some(act) = house_action {
+                                match act {
+                                    0 => {
+                                        self.pet.react(PetState::Happy);
+                                        self.pet.expressions.play(crate::pet_expressions::Expression::Blush);
+                                        self.pet_interact.record_interaction(2);
+                                        self.pet_interact.show_bubble(crate::locale::tx("嘿嘿，被摸头好开心~"), crate::pet_interact::BubbleAction::None, 3.2, self.t);
+                                    }
+                                    1 => {
+                                        self.pet_interact.forced_sleep = false;
+                                        self.pet.react(PetState::Happy);
+                                        self.pet.expressions.play(crate::pet_expressions::Expression::Praised);
+                                        self.pet_interact.record_interaction(3);
+                                        let reply = crate::pet_interact::PetInteractState::praise_reply(self.t);
+                                        self.pet_interact.show_bubble(crate::locale::tx(reply), crate::pet_interact::BubbleAction::None, 3.5, self.t);
+                                    }
+                                    2 => {
+                                        self.pet_interact.forced_sleep = !self.pet_interact.forced_sleep;
+                                        if self.pet_interact.forced_sleep {
+                                            self.pet_interact.show_bubble(crate::locale::tx("晚安，我先眯一会儿…"), crate::pet_interact::BubbleAction::None, 2.6, self.t);
+                                        } else {
+                                            self.pet.waking_until = self.t + 2.2;
+                                            self.pet_interact.show_bubble(crate::locale::tx("早呀，我醒啦~"), crate::pet_interact::BubbleAction::None, 2.8, self.t);
+                                        }
+                                    }
+                                    3 => {
+                                        self.pet.expressions.play(crate::pet_expressions::Expression::Smug);
+                                        self.pet_interact.record_interaction(1);
+                                        let fortune = crate::pet_interact::PetInteractState::draw_fortune(self.t);
+                                        self.pet_interact.show_bubble(crate::locale::tx(fortune), crate::pet_interact::BubbleAction::None, 4.5, self.t);
+                                    }
+                                    4 => {
+                                        self.pet_interact.forced_sleep = false;
+                                        self.pet.react(PetState::Happy);
+                                        self.pet.expressions.play(crate::pet_expressions::Expression::Delighted);
+                                        self.pet_interact.feed_celebrate_until = self.t + 1.6;
+                                        self.pet_interact.record_interaction(3);
+                                        self.pet_interact.show_bubble(crate::locale::tx("啊呜，超好吃！谢谢投喂~"), crate::pet_interact::BubbleAction::None, 3.4, self.t);
+                                    }
+                                    _ => {
+                                        let all = crate::pet_expressions::Expression::ALL;
+                                        let idx = ((self.t * 10.0) as usize) % all.len();
+                                        self.pet.expressions.play(all[idx]);
+                                        self.pet_interact.record_interaction(1);
+                                        self.pet_interact.show_bubble(crate::locale::tx("换了个新表情，好看吗~"), crate::pet_interact::BubbleAction::None, 2.8, self.t);
+                                    }
+                                }
+                            }
                             crate::auralsle_ai_status::aora_ui::draw_mascot_settings(ui);
                             #[cfg(feature="sdk-js")]
                             {
@@ -9464,6 +9794,8 @@ impl App {
                             mcfg.mod_display_brightness_enabled,
                             mcfg.mod_bt_devices_enabled,
                             mcfg.notebook_battery_enabled,
+                            mcfg.mod_daozai_house_enabled,
+                            mcfg.mod_time_island_enabled,
                         ];
                         if oppo_installed {
                             mod_flags.push(mcfg.mod_oppo_connect_enabled);
@@ -9564,6 +9896,7 @@ impl App {
                                     mcfg.mod_bt_devices_enabled = false;
                                     mcfg.notebook_battery_enabled = false;
                                     mcfg.mod_oppo_connect_enabled = false;
+                                    mcfg.mod_daozai_house_enabled = false;
                                     self.music_artwork = None;
                                     self.mail.recent.clear();
                                     self.mail.reading = None;
@@ -9598,7 +9931,7 @@ impl App {
                             });
                             if let Some(note) = ui.data(|d| d.get_temp::<String>(msg_id)) {
                                 ui.add_space(4.0);
-                                ui.label(egui::RichText::new(note).size(12.0).color(acc));
+                                ui.label(egui::RichText::new(crate::locale::tx(&note)).size(12.0).color(acc));
                             }
                         });
 
@@ -9606,38 +9939,74 @@ impl App {
                         settings_label(ui, &format!("功能模块总开关（已启用 {enabled_count}/{total_mods}）"));
                         settings_card(ui, |ui| {
                             let mut rows: Vec<(&str, &str, &mut bool)> = vec![
-                                ("音乐与歌词", "SMTC 媒体监听、专辑封面取色与桌面/岛内歌词抓取；关闭后立即停止媒体与歌词轮询", &mut mcfg.mod_music_enabled),
+                                ("音乐与歌词", "SMTC 媒体监听、封面取色与歌词抓取", &mut mcfg.mod_music_enabled),
                                 ("番茄专注", "番茄钟专注计时与专注状态指示", &mut mcfg.mod_focus_enabled),
-                                ("饮水与久坐健康", "每日饮水记录与久坐起身健康提醒", &mut mcfg.mod_health_enabled),
+                                ("饮水与久坐健康", "每日饮水记录与久坐起身提醒", &mut mcfg.mod_health_enabled),
                                 ("置物架", "拖放文件临时收纳架与快捷拖出", &mut mcfg.mod_shelf_enabled),
-                                ("剪贴板历史", "图文剪贴板历史捕获与快捷粘贴；关闭后停止后台剪贴板监听", &mut mcfg.mod_clipboard_enabled),
-                                ("邮箱提醒", "IMAP/POP3 邮件定期拉取、新邮件提示与未读状态统计；关闭后清空邮件记忆缓存", &mut mcfg.mod_mail_enabled),
+                                ("剪贴板历史", "图文剪贴板历史捕获与快捷粘贴", &mut mcfg.mod_clipboard_enabled),
+                                ("邮箱提醒", "IMAP/POP3 邮件拉取与未读统计", &mut mcfg.mod_mail_enabled),
                                 ("日程安排", "系统/日历日程同步与会前提醒", &mut mcfg.mod_calendar_enabled),
-                                ("课程表", "学期课程表展示与上课倒计时提醒", &mut mcfg.mod_course_enabled),
-                                ("AI 工作状态", "Antigravity / 豆包 / WorkBuddy 等 AI 工具状态探测与权限审批面板", &mut mcfg.mod_ai_status_enabled),
-                                ("AI 额度", "Codex / Claude / Gemini / Antigravity 等 AI 平台额度与重置倒计时查询", &mut mcfg.mod_ai_quota_enabled),
-                                ("插件与系统监控", "CPU / GPU / 内存 / 磁盘 / 网速实时采样与桌面快捷小组件；关闭后暂停性能计数器采样", &mut mcfg.mod_widgets_sysmon_enabled),
-                                ("实时天气", "城市与街道实况天气、预报及空气质量；关闭后清理天气快照缓存并停止气象请求", &mut mcfg.mod_weather_enabled),
+                                ("课程表", "学期课程表展示与上课倒计时", &mut mcfg.mod_course_enabled),
+                                ("AI 工作状态", "AI 工具状态探测与权限审批面板", &mut mcfg.mod_ai_status_enabled),
+                                ("AI 额度", "主流 AI 平台额度与重置倒计时", &mut mcfg.mod_ai_quota_enabled),
+                                ("插件与系统监控", "CPU / GPU / 内存 / 磁盘 / 网速实时采样", &mut mcfg.mod_widgets_sysmon_enabled),
+                                ("实时天气", "城市与街道实况天气与空气质量", &mut mcfg.mod_weather_enabled),
                                 ("快捷翻译", "多语种快捷文本翻译与一键复制", &mut mcfg.mod_translate_enabled),
-                                ("显示器亮度", "外接显示器 DDC/CI 与内置 LCD 亮度控制", &mut mcfg.mod_display_brightness_enabled),
-                                ("蓝牙与无线外设", "蓝牙耳机及 2.4GHz 无线外设电量监听与设备上下线提醒", &mut mcfg.mod_bt_devices_enabled),
-                                ("笔记本电池", "内置电池实时电量、剩余续航、充电功率与 24h 电量曲线；关闭后隐藏电池胶囊并停止功率采集", &mut mcfg.notebook_battery_enabled),
+                                ("显示器亮度", "外接 DDC/CI 与内置 LCD 亮度控制", &mut mcfg.mod_display_brightness_enabled),
+                                ("蓝牙与无线外设", "蓝牙耳机与 2.4GHz 外设电量监听", &mut mcfg.mod_bt_devices_enabled),
+                                ("笔记本电池", "实时电量、续航、功率与 24h 曲线", &mut mcfg.notebook_battery_enabled),
+                                ("岛仔小屋", "在岛体上开启专属岛仔小屋互动页（默认关闭）", &mut mcfg.mod_daozai_house_enabled),
+                                ("时光岛", "微缩海湾灯塔天气演示、时间轴滑动与日程待办聚合", &mut mcfg.mod_time_island_enabled),
                             ];
                             if oppo_installed {
                                 rows.push((
                                     "OPPO 互联适配",
-                                    "统一控制 OPPO 互联分身适配、拖拽传文件悬浮球、手机通知镜像与原生通知静默；关闭后立即停止全部 OPPO 互联后台联动",
+                                    "拖拽传文件悬浮球与手机通知镜像",
                                     &mut mcfg.mod_oppo_connect_enabled,
                                 ));
                             }
-                            let n_rows = rows.len();
-                            for (i, (lbl, desc, flag)) in rows.into_iter().enumerate() {
-                                if i > 0 {
-                                    twinkle_card_break(ui);
+                            let avail = ui.available_width();
+                            let two_cols = avail >= 420.0;
+                            if two_cols {
+                                let gap = 10.0;
+                                let col_w = ((avail - gap) * 0.5).floor();
+                                let mut it = rows.into_iter();
+                                let mut row_idx = 0usize;
+                                loop {
+                                    let Some(left) = it.next() else { break; };
+                                    let right = it.next();
+                                    if row_idx > 0 {
+                                        twinkle_card_break(ui);
+                                    }
+                                    ui.horizontal_top(|ui| {
+                                        ui.spacing_mut().item_spacing.x = gap;
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(col_w, 0.0),
+                                            egui::Layout::top_down(egui::Align::Min),
+                                            |ui| {
+                                                setting_row(ui, left.0, left.1, left.2);
+                                            },
+                                        );
+                                        if let Some(r_item) = right {
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(col_w, 0.0),
+                                                egui::Layout::top_down(egui::Align::Min),
+                                                |ui| {
+                                                    setting_row(ui, r_item.0, r_item.1, r_item.2);
+                                                },
+                                            );
+                                        }
+                                    });
+                                    row_idx += 1;
                                 }
-                                setting_row(ui, lbl, desc, flag);
+                            } else {
+                                for (i, (lbl, desc, flag)) in rows.into_iter().enumerate() {
+                                    if i > 0 {
+                                        twinkle_card_break(ui);
+                                    }
+                                    setting_row(ui, lbl, desc, flag);
+                                }
                             }
-                            let _ = n_rows;
                         });
 
                         if oppo_installed {
@@ -9687,7 +10056,7 @@ impl App {
                                             ctx.data_mut(|d| d.insert_temp(restore_fb_id, msg));
                                         }
                                         ui.horizontal_wrapped(|ui| {
-                                            if ui.small_button("恢复 OPPO 原生通知").clicked() {
+                                            if ui.small_button(crate::locale::tx("恢复 OPPO 原生通知")).clicked() {
                                                 mcfg.oppo_suppress_native = false;
                                                 before_m.oppo_suppress_native = false;
                                                 let saved = mcfg.clone();
@@ -9698,7 +10067,7 @@ impl App {
                                                 };
                                                 ctx.data_mut(|d| d.insert_temp(restore_fb_id, msg));
                                             }
-                                            if ui.small_button("打开系统通知设置").clicked() {
+                                            if ui.small_button(crate::locale::tx("打开系统通知设置")).clicked() {
                                                 crate::oppo_notify::open_system_notification_settings();
                                             }
                                         });
@@ -9726,15 +10095,15 @@ impl App {
                                         };
                                         let status_col = settings_color(ctx, Color32::from_gray(165), Color32::from_gray(95));
                                         ui.label(
-                                            egui::RichText::new(format!(
+                                            egui::RichText::new(crate::locale::tx(&format!(
                                                 "镜像状态：{conn_text} · 本次已镜像 {} 条",
                                                 mst.mirrored_count
-                                            ))
+                                            )))
                                             .size(11.0)
                                             .color(status_col),
                                         );
                                         ui.label(
-                                            egui::RichText::new(format!("OPPO 原生通知：{native_text}"))
+                                            egui::RichText::new(crate::locale::tx(&format!("OPPO 原生通知：{native_text}")))
                                                 .size(11.0)
                                                 .color(status_col),
                                         );
@@ -9764,8 +10133,8 @@ impl App {
                                         _ => settings_color(ctx, Color32::from_gray(165), Color32::from_gray(95)),
                                     };
                                     ui.horizontal_wrapped(|ui| {
-                                        ui.label(egui::RichText::new("适配状态：").size(12.0).strong());
-                                        ui.label(egui::RichText::new(cs.report.status.label()).size(12.0).strong().color(status_col));
+                                        ui.label(egui::RichText::new(crate::locale::tx("适配状态：")).size(12.0).strong());
+                                        ui.label(egui::RichText::new(crate::locale::tx(cs.report.status.label())).size(12.0).strong().color(status_col));
                                     });
                                     let muted = settings_color(ctx, Color32::from_gray(170), Color32::from_gray(90));
                                     let path_str = cs
@@ -9784,12 +10153,12 @@ impl App {
                                     } else {
                                         cs.report.current_sha256.clone()
                                     };
-                                    ui.label(egui::RichText::new(format!("O+ 路径：{path_str}")).size(11.0).color(muted));
-                                    ui.label(egui::RichText::new(format!("版本：{ver_str}")).size(11.0).color(muted));
-                                    ui.label(egui::RichText::new(format!("校验哈希：{sha_str}")).size(11.0).color(muted));
+                                    ui.label(egui::RichText::new(crate::locale::tx(&format!("O+ 路径：{path_str}"))).size(11.0).color(muted));
+                                    ui.label(egui::RichText::new(crate::locale::tx(&format!("版本：{ver_str}"))).size(11.0).color(muted));
+                                    ui.label(egui::RichText::new(crate::locale::tx(&format!("校验哈希：{sha_str}"))).size(11.0).color(muted));
                                     if !cs.last_error.is_empty() {
                                         ui.label(
-                                            egui::RichText::new(&cs.last_error)
+                                            egui::RichText::new(crate::locale::tx(&cs.last_error))
                                                 .size(11.0)
                                                 .color(Color32::from_rgb(248, 113, 113)),
                                         );
@@ -9800,22 +10169,22 @@ impl App {
                                             cs.report.detail.as_str()
                                         };
                                         if !note.is_empty() {
-                                            ui.label(egui::RichText::new(note).size(11.0).color(muted));
+                                            ui.label(egui::RichText::new(crate::locale::tx(note)).size(11.0).color(muted));
                                         }
                                     }
                                     ui.add_space(4.0);
                                     ui.horizontal_wrapped(|ui| {
-                                        if ui.add_enabled(!cs.busy, egui::Button::new("自动检测").small()).clicked() {
+                                        if ui.add_enabled(!cs.busy, egui::Button::new(crate::locale::tx("自动检测")).small()).clicked() {
                                             crate::oppo_compat::trigger_detect(ctx.clone());
                                         }
                                         if ui
-                                            .add_enabled(cs.report.can_patch && !cs.busy, egui::Button::new("一键适配").small())
+                                            .add_enabled(cs.report.can_patch && !cs.busy, egui::Button::new(crate::locale::tx("一键适配")).small())
                                             .clicked()
                                         {
                                             crate::oppo_compat::set_confirm_patch(true);
                                         }
                                         if ui
-                                            .add_enabled(cs.report.can_restore && !cs.busy, egui::Button::new("恢复官方文件").small())
+                                            .add_enabled(cs.report.can_restore && !cs.busy, egui::Button::new(crate::locale::tx("恢复官方文件")).small())
                                             .clicked()
                                         {
                                             crate::oppo_compat::set_confirm_restore(true);
@@ -9825,14 +10194,14 @@ impl App {
                                         ui.add_space(4.0);
                                         ui.horizontal_wrapped(|ui| {
                                             ui.label(
-                                                egui::RichText::new("确认关闭 OPPO 互联、备份官方文件并执行分身放行适配？")
+                                                egui::RichText::new(crate::locale::tx("确认关闭 OPPO 互联、备份官方文件并执行分身放行适配？"))
                                                     .size(11.0)
                                                     .color(Color32::from_rgb(251, 191, 36)),
                                             );
-                                            if ui.small_button("确认适配").clicked() {
+                                            if ui.small_button(crate::locale::tx("确认适配")).clicked() {
                                                 crate::oppo_compat::trigger_adapt(ctx.clone());
                                             }
-                                            if ui.small_button("取消").clicked() {
+                                            if ui.small_button(crate::locale::tx("取消")).clicked() {
                                                 crate::oppo_compat::set_confirm_patch(false);
                                             }
                                         });
@@ -9841,14 +10210,14 @@ impl App {
                                         ui.add_space(4.0);
                                         ui.horizontal_wrapped(|ui| {
                                             ui.label(
-                                                egui::RichText::new("确认关闭 OPPO 互联并从备份还原官方文件？")
+                                                egui::RichText::new(crate::locale::tx("确认关闭 OPPO 互联并从备份还原官方文件？"))
                                                     .size(11.0)
                                                     .color(Color32::from_rgb(251, 191, 36)),
                                             );
-                                            if ui.small_button("确认恢复").clicked() {
+                                            if ui.small_button(crate::locale::tx("确认恢复")).clicked() {
                                                 crate::oppo_compat::trigger_restore(ctx.clone());
                                             }
-                                            if ui.small_button("取消").clicked() {
+                                            if ui.small_button(crate::locale::tx("取消")).clicked() {
                                                 crate::oppo_compat::set_confirm_restore(false);
                                             }
                                         });
@@ -9986,7 +10355,7 @@ impl App {
                         // ── 1) 通知顶栏：左「通知 · 按软件分类」+ 右「免打扰」「全部清除」──
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
-                                egui::RichText::new("通知中心")
+                                egui::RichText::new(crate::locale::tx("通知中心"))
                                     .size(17.5)
                                     .strong()
                                     .color(settings_color(ctx, Color32::WHITE, Color32::from_rgb(24, 26, 32))),
@@ -9994,7 +10363,7 @@ impl App {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 let clear_btn = egui::Button::new(
-                                    egui::RichText::new("全部清除")
+                                    egui::RichText::new(crate::locale::tx("全部清除"))
                                         .size(12.0)
                                         .color(settings_color(ctx, Color32::WHITE, Color32::from_rgb(30, 34, 41))),
                                 )
@@ -10008,7 +10377,7 @@ impl App {
                                 }
 
                                 let dnd_btn = egui::Button::new(
-                                    egui::RichText::new(if is_dnd { "免打扰 · 已开启" } else { "免打扰" })
+                                    egui::RichText::new(crate::locale::tx(if is_dnd { "免打扰 · 已开启" } else { "免打扰" }))
                                         .size(12.0)
                                         .color(if is_dnd { Color32::WHITE } else { settings_color(ctx, Color32::from_gray(230), Color32::from_rgb(40, 44, 52)) }),
                                 )
@@ -10034,10 +10403,10 @@ impl App {
                             settings_card(ui, |ui| {
                                 ui.vertical_centered(|ui| {
                                     ui.add_space(18.0);
-                                    ui.label(egui::RichText::new("暂无通知").size(15.0).strong());
+                                    ui.label(egui::RichText::new(crate::locale::tx("暂无通知")).size(15.0).strong());
                                     ui.add_space(4.0);
                                     ui.label(
-                                        egui::RichText::new("连接系统通知后，收到的通知会按软件自动归类展示在这里。")
+                                        egui::RichText::new(crate::locale::tx("连接系统通知后，收到的通知会按软件自动归类展示在这里。"))
                                             .size(11.5)
                                             .color(settings_color(ctx, Color32::from_gray(155), Color32::from_gray(105))),
                                     );
@@ -10108,7 +10477,9 @@ impl App {
                                 } else {
                                     settings_color(ctx, Color32::from_rgb(225, 225, 228), Color32::from_rgb(36, 38, 44))
                                 };
-                                let w = (label.chars().count() as f32 * 8.0 + 22.0).max(52.0);
+                                let label_tr = crate::locale::tx(label);
+                                let galley_w = ui.fonts(|f| f.layout_no_wrap(label_tr.clone(), egui::FontId::proportional(11.5), fg).size().x);
+                                let w = (galley_w + 22.0).max(52.0);
                                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::click());
                                 let fill = if resp.hovered() && !active {
                                     settings_color(ctx, Color32::from_rgb(0x3f, 0x3f, 0x42), Color32::from_rgb(0xd6, 0xd9, 0xe2))
@@ -10116,7 +10487,7 @@ impl App {
                                     bg
                                 };
                                 ui.painter().rect_filled(rect, 4.0, fill);
-                                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(11.5), fg);
+                                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label_tr, egui::FontId::proportional(11.5), fg);
                                 resp
                             };
                             let draw_source_pill = |ui: &mut egui::Ui, is_mirror: bool| {
@@ -10132,9 +10503,11 @@ impl App {
                                         settings_color(ctx, Color32::from_rgb(147, 197, 253), Color32::from_rgb(29, 78, 216)),
                                     )
                                 };
-                                let (rect, _) = ui.allocate_exact_size(egui::vec2(54.0, 18.0), egui::Sense::hover());
+                                let label_tr = crate::locale::tx(label);
+                                let pw = (ui.fonts(|f| f.layout_no_wrap(label_tr.clone(), egui::FontId::proportional(10.0), fg_col).size().x) + 12.0).max(54.0);
+                                let (rect, _) = ui.allocate_exact_size(egui::vec2(pw, 18.0), egui::Sense::hover());
                                 ui.painter().rect_filled(rect, 4.0, bg_col);
-                                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(10.0), fg_col);
+                                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label_tr, egui::FontId::proportional(10.0), fg_col);
                             };
 
                             // ── 1.5) 来源筛选条：全部 / 电脑通知 / 手机镜像 ──
@@ -10185,11 +10558,11 @@ impl App {
                                     ui.vertical_centered(|ui| {
                                         ui.add_space(14.0);
                                         ui.label(
-                                            egui::RichText::new(if src_mode == 2 {
+                                            egui::RichText::new(crate::locale::tx(if src_mode == 2 {
                                                 "暂无手机镜像通知记录"
                                             } else {
                                                 "暂无电脑通知记录"
-                                            })
+                                            }))
                                             .size(13.5)
                                             .strong(),
                                         );
@@ -10235,14 +10608,14 @@ impl App {
                                         );
                                         draw_source_pill(ui, g.is_mirror);
                                         ui.label(
-                                            egui::RichText::new(format!("{} 条", g.records.len()))
+                                            egui::RichText::new(crate::locale::tx(&format!("{} 条", g.records.len())))
                                                 .size(11.5)
                                                 .color(settings_color(ctx, Color32::from_gray(155), Color32::from_gray(105))),
                                         );
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             ui.spacing_mut().item_spacing.x = 6.0;
                                             let grp_x = egui::Button::new(
-                                                egui::RichText::new("清空").size(11.5).color(settings_color(ctx, Color32::from_gray(190), Color32::from_gray(90))),
+                                                egui::RichText::new(crate::locale::tx("清空")).size(11.5).color(settings_color(ctx, Color32::from_gray(190), Color32::from_gray(90))),
                                             )
                                             .fill(settings_color(ctx, Color32::from_rgb(0x33, 0x33, 0x33), Color32::from_rgb(0xe2, 0xe4, 0xea)))
                                             .stroke(egui::Stroke::NONE)
@@ -10256,7 +10629,8 @@ impl App {
                                                 } else {
                                                     format!("展开全部 (+{rest_count})")
                                                 };
-                                                let pw = (pill_label.chars().count() as f32 * 8.5 + 18.0).max(54.0);
+                                                let pill_label_tr = crate::locale::tx(&pill_label);
+                                                let pw = (ui.fonts(|f| f.layout_no_wrap(pill_label_tr.clone(), egui::FontId::proportional(11.0), Color32::WHITE).size().x) + 18.0).max(54.0);
                                                 let (p_rect, p_resp) = ui.allocate_exact_size(egui::vec2(pw, 22.0), egui::Sense::click());
                                                 let p_fill = if p_resp.hovered() {
                                                     settings_color(ctx, Color32::from_rgb(70, 72, 80), Color32::from_rgb(214, 218, 226))
@@ -10267,7 +10641,7 @@ impl App {
                                                 ui.painter().text(
                                                     p_rect.center(),
                                                     egui::Align2::CENTER_CENTER,
-                                                    pill_label,
+                                                    pill_label_tr,
                                                     egui::FontId::proportional(11.0),
                                                     settings_color(ctx, Color32::WHITE, Color32::from_rgb(30, 34, 41)),
                                                 );
@@ -10331,7 +10705,7 @@ impl App {
                                                         }
                                                         if record.body.chars().count() > 68 {
                                                             let more_btn = egui::Button::new(
-                                                                egui::RichText::new(if show_full { "收起" } else { "···" })
+                                                                egui::RichText::new(crate::locale::tx(if show_full { "收起" } else { "···" }))
                                                                     .size(11.5)
                                                                     .color(settings_color(ctx, Color32::from_gray(190), Color32::from_gray(85))),
                                                             )
@@ -10439,7 +10813,7 @@ impl App {
                         }
                     }
                     10=>{
-                        ui.label(egui::RichText::new("拖动调整常驻元素顺序，双击可直接显隐。").size(11.5).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
+                        ui.label(egui::RichText::new(crate::locale::tx("拖动调整常驻元素顺序，双击可直接显隐。")).size(11.5).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                         settings_label(ui,"收起态常驻元素排列与显隐");
                         settings_card(ui,|ui|self.resident_order_settings(ui));
                         if !cfg!(test) {
@@ -10551,14 +10925,14 @@ impl App {
                                     ui.painter().text(
                                         egui::pos2(rect.left() + 10.0, rect.top() + 10.0),
                                         egui::Align2::LEFT_TOP,
-                                        title,
+                                        crate::locale::tx(title),
                                         egui::FontId::proportional(12.0),
                                         title_col,
                                     );
                                     ui.painter().text(
                                         egui::pos2(rect.left() + 10.0, rect.top() + 26.5),
                                         egui::Align2::LEFT_TOP,
-                                        desc,
+                                        crate::locale::tx(desc),
                                         egui::FontId::proportional(10.0),
                                         desc_col,
                                     );
@@ -10598,8 +10972,8 @@ impl App {
                                             ui.painter().text(
                                                 egui::pos2(pr.left() + 9.5, cy),
                                                 egui::Align2::LEFT_CENTER,
-                                                lbl,
-                                                egui::FontId::proportional(7.5),
+                                                crate::locale::tx(lbl),
+                                                egui::FontId::proportional(7.2),
                                                 if is_cur { Color32::WHITE } else { Color32::from_gray(195) },
                                             );
                                             px += pill_w + pill_gap;
@@ -10786,9 +11160,9 @@ impl App {
                                                 ui.add_enabled_ui(can_disable, |ui| switch(ui, &mut visible));
                                                 let change_hidden = page_visibility_action(ui, visible, hidden, can_disable);
                                                 if ui
-                                                    .add_sized([jump_w, 26.0], egui::Button::new(egui::RichText::new("设置 ›").size(12.0)).frame(false))
+                                                    .add_sized([jump_w, 26.0], egui::Button::new(egui::RichText::new(crate::locale::tx("设置 ›")).size(12.0)).frame(false))
                                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                    .on_hover_text(format!("打开「{}」设置", PAGE_NAMES[page]))
+                                                    .on_hover_text(crate::locale::tx(&format!("打开「{}」设置", PAGE_NAMES[page])))
                                                     .clicked()
                                                 {
                                                     jump = Some(page_jump_target(page));
@@ -10879,7 +11253,7 @@ impl App {
                                         builtin_order.push(p);
                                     }
                                 }
-                                for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15] {
+                                for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17] {
                                     if !builtin_order.contains(&def_p) {
                                         builtin_order.push(def_p);
                                     }
@@ -10918,19 +11292,24 @@ impl App {
             };
                                 let total_enabled = (0..crate::app::BUILTIN_PAGE_COUNT).filter(|&p| self.is_page_currently_visible(p)).count();
 
+                                let skin_t = ctx
+                                    .data(|d| d.get_temp::<SettingsSkinTheme>(egui::Id::new("auralsle_settings_skin_theme")))
+                                    .unwrap_or_else(|| twinkle_settings_skin(ctx.style().visuals.dark_mode));
+                                let avail_grid_w = row_w.min(ui.available_width()).max(200.0);
                                 let col_gap = 10.0_f32;
-                                let col_count = if row_w >= 460.0 { 2usize } else { 1usize };
+                                let col_count = if avail_grid_w >= 460.0 { 2usize } else { 1usize };
                                 let col_w = if col_count == 2 {
-                                    ((row_w - col_gap) * 0.5).floor().max(200.0)
+                                    ((avail_grid_w - col_gap) * 0.5).floor().max(160.0)
                                 } else {
-                                    row_w.max(200.0)
+                                    avail_grid_w
                                 };
                                 let row_pairs = unified_order.len().div_ceil(col_count);
                                 for pair_idx in 0..row_pairs {
                                     if pair_idx > 0 {
                                         ui.add_space(6.0);
                                     }
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_top(|ui| {
+                                        ui.set_max_width(avail_grid_w);
                                         ui.spacing_mut().item_spacing.x = col_gap;
                                         for c_idx in 0..col_count {
                                             let index = pair_idx * col_count + c_idx;
@@ -10941,34 +11320,36 @@ impl App {
                                             let is_being_dragged = dragged_id == Some(row_id);
                                             let row_hover = ui.rect_contains_pointer(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(col_w, 46.0)));
                                             let row_fill = if is_being_dragged {
-                                                settings_color(ctx, Color32::from_rgb(32, 36, 48), Color32::from_rgb(228, 234, 248))
+                                                crate::paint::mix(skin_t.bg_card, acc, 0.16)
                                             } else if row_hover {
-                                                settings_color(ctx, Color32::from_rgba_unmultiplied(255, 255, 255, 10), Color32::from_rgba_unmultiplied(0, 0, 0, 7))
+                                                settings_color(ctx, Color32::from_rgb(0x31, 0x31, 0x31), Color32::from_rgb(0xF5, 0xF5, 0xF7))
                                             } else {
-                                                settings_color(ctx, Color32::from_rgba_unmultiplied(255, 255, 255, 4), Color32::from_rgba_unmultiplied(0, 0, 0, 3))
+                                                skin_t.bg_card
                                             };
                                             let row_stroke = egui::Stroke::new(
                                                 1.0_f32,
                                                 if is_being_dragged {
                                                     acc
                                                 } else {
-                                                    settings_color(ctx, Color32::from_white_alpha(14), Color32::from_black_alpha(14))
+                                                    skin_t.border
                                                 },
                                             );
                                             let row_frame = egui::Frame::new()
                                                 .fill(row_fill)
                                                 .stroke(row_stroke)
-                                                .corner_radius(8.0)
+                                                .corner_radius(TW_CARD_RADIUS)
                                                 .inner_margin(egui::Margin::symmetric(8, 5))
                                                 .show(ui, |ui| {
-                                                    let inner_rw = (col_w - 16.0).max(140.0);
+                                                    let inner_rw = (col_w - 18.0).max(120.0);
                                                     ui.set_width(inner_rw);
                                                     ui.set_max_width(inner_rw);
                                                     ui.spacing_mut().item_spacing.y = 0.0;
                                                     let row_content = ui.horizontal(|ui| {
                                                         ui.set_width(inner_rw);
+                                                        ui.set_max_width(inner_rw);
                                                         ui.spacing_mut().item_spacing.x = 8.0;
                                                         let (slot_r, handle) = ui.allocate_exact_size(egui::vec2(18.0, 36.0), egui::Sense::click_and_drag());
+                                                        push_layout_width(ui, CTL_W_STACK, (inner_rw - 26.0).max(96.0));
                                                         match &unified_order[index] {
                                                             UnifiedRow::Builtin(page) => {
                                                                 let page = *page;
@@ -10980,6 +11361,8 @@ impl App {
                                                                     13 => ("无线设备", "蓝牙、星闪、2.4G 接收器与无线外设电量"),
                                                                     14 => ("亮度", "外接显示器 DDC/CI 与内置屏幕亮度快速调节"),
                                                                     15 => ("笔记本电池", "收起态续航/电量、健康度、容量与 24h 曲线"),
+                                                                    16 => ("岛仔小屋", "放大版岛仔养成互动页、亲密度进度与快捷动作"),
+                                                                    17 => ("时光岛", "海湾灯塔天气演示、24h 时间轴与日程待办聚合"),
                                                                     p if p < 10 => (PAGE_NAMES[p], descriptions[p]),
                                                                     _ => ("扩展页面", ""),
                                                                 };
@@ -10994,6 +11377,8 @@ impl App {
                                                                         13 => mcfg.device_page_visible && mcfg.show_bt_battery_on_island && (!mcfg.device_auto_hide_when_empty || self.has_connected_wireless_devices()),
                                                                         14 => mcfg.brightness_page_visible,
                                                                         15 => mcfg.notebook_battery_page_visible,
+                                                                        16 => mcfg.mod_daozai_house_enabled,
+                                                                        17 => mcfg.mod_time_island_enabled,
                                                                         p if p < 10 => self.settings.visible_pages[p],
                                                                         _ => true,
                                                                     }
@@ -11026,6 +11411,8 @@ impl App {
                                                                         }
                                                                         14 => mcfg.brightness_page_visible = visible,
                                                                         15 => mcfg.notebook_battery_page_visible = visible,
+                                                                        16 => mcfg.mod_daozai_house_enabled = visible,
+                                                                        17 => mcfg.mod_time_island_enabled = visible,
                                                                         p if p < 10 => {
                                                                             if visible != self.settings.visible_pages[p] {
                                                                                 self.set_page_visible(p, visible);
@@ -11044,6 +11431,7 @@ impl App {
                                                                 let _ = id;
                                                             }
                                                         }
+                                                        pop_layout_width(ui, CTL_W_STACK);
                                                         (slot_r, handle)
                                                     });
                                                     let (slot_r, handle) = row_content.inner;
@@ -11142,7 +11530,7 @@ impl App {
                             }
                             if self.settings.visible_pages.iter().filter(|enabled|**enabled).count()==1 {
                                 ui.add_space(5.0);
-                                ui.label(egui::RichText::new("至少保留一个页面。").size(11.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
+                                ui.label(egui::RichText::new(crate::locale::tx("至少保留一个页面。")).size(11.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                             }
                         });
                     }
@@ -11169,7 +11557,7 @@ impl App {
                             let before_mode = cfg_as.autostart_mode;
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
-                                    ui.label(egui::RichText::new("自启动方式").size(13.5).strong());
+                                    ui.label(egui::RichText::new(crate::locale::tx("自启动方式")).size(13.5).strong());
                                     ui.label(
                                         egui::RichText::new(match cfg_as.autostart_mode {
                                             1 => "优先自启动：随系统首批拉起并提升初始化调度优先级",
@@ -11215,6 +11603,28 @@ impl App {
                             draw_auralsle_appearance_cards(ui, &mut self.settings.settings_theme);
                         }
                         settings_card(ui, |ui| {
+                            let prev_lang = self.settings.language;
+                            let lang_options: Vec<(crate::locale::Language, &'static str)> = crate::locale::Language::ALL
+                                .into_iter()
+                                .map(|lang| (lang, lang.display_name()))
+                                .collect();
+                            setting_select_row(
+                                ui,
+                                crate::tr!("界面语言", "Display language"),
+                                crate::tr!(
+                                    "选择灵屿 AuraIsle 的显示语言（即时生效，部分系统托盘与天气数据将在下次刷新后更新）。",
+                                    "Choose the display language for AuraIsle (applies immediately; tray and weather data update on next refresh)."
+                                ),
+                                "app-language-select",
+                                self.settings.language.display_name(),
+                                &mut self.settings.language,
+                                &lang_options,
+                            );
+                            if self.settings.language != prev_lang {
+                                crate::locale::set(self.settings.language);
+                            }
+                        });
+                        settings_card(ui, |ui| {
                             let before = self.settings.render_compat;
                             setting_row(
                                 ui,
@@ -11234,7 +11644,7 @@ impl App {
                             if show_compat_restart {
                                 twinkle_card_break(ui);
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new("重启灵屿 AuraIsle 后生效").size(13.0).color(Color32::from_rgb(230, 150, 40)));
+                                    ui.label(egui::RichText::new(crate::locale::tx("重启灵屿 AuraIsle 后生效")).size(13.0).color(Color32::from_rgb(230, 150, 40)));
                                     if twinkle_button(ui, "立即重启", true).clicked() {
                                         self.pending.push(Cmd::RestartApp);
                                     }
@@ -11275,7 +11685,7 @@ impl App {
                                 ui.add_space(4.0);
                                 ui.horizontal(|ui| {
                                     ui.label(
-                                        egui::RichText::new("已切换 GPU 图形接口，重启灵屿 AuraIsle 后正式切换底层的渲染后端")
+                                        egui::RichText::new(crate::locale::tx("已切换 GPU 图形接口，重启灵屿 AuraIsle 后正式切换底层的渲染后端"))
                                             .size(12.0)
                                             .color(Color32::from_rgb(248, 198, 96)),
                                     );
@@ -11297,11 +11707,11 @@ impl App {
                                 }
                                 settings_subpanel(ui, &mut gpu_anim, gpu_open, "tw-gpu-diag-sub", |ui| {
                                     let desc_col = settings_color(ctx, Color32::from_rgb(185, 185, 185), Color32::from_rgb(90, 92, 98));
-                                    ui.label(egui::RichText::new(format!("处理器：{}", gpu_info.cpu_name)).size(13.0));
-                                    ui.label(egui::RichText::new(format!("物理显卡：{} · {}", gpu_info.adapter_name, gpu_info.adapter_kind)).size(13.0));
-                                    ui.label(egui::RichText::new(format!("当前管线：{}", gpu_info.active_backend)).size(12.5).color(desc_col));
-                                    ui.label(egui::RichText::new(format!("Vulkan 驱动：{}", gpu_info.vulkan_status)).size(12.5).color(desc_col));
-                                    ui.label(egui::RichText::new(format!("OpenGL 驱动：{}", gpu_info.opengl_status)).size(12.5).color(desc_col));
+                                    ui.label(egui::RichText::new(crate::locale::tx(&format!("处理器：{}", gpu_info.cpu_name))).size(13.0));
+                                    ui.label(egui::RichText::new(crate::locale::tx(&format!("物理显卡：{} · {}", gpu_info.adapter_name, gpu_info.adapter_kind))).size(13.0));
+                                    ui.label(egui::RichText::new(crate::locale::tx(&format!("当前管线：{}", gpu_info.active_backend))).size(12.5).color(desc_col));
+                                    ui.label(egui::RichText::new(crate::locale::tx(&format!("Vulkan 驱动：{}", gpu_info.vulkan_status))).size(12.5).color(desc_col));
+                                    ui.label(egui::RichText::new(crate::locale::tx(&format!("OpenGL 驱动：{}", gpu_info.opengl_status))).size(12.5).color(desc_col));
                                 });
                                 ui.data_mut(|d| d.insert_temp(gpu_anim_id, gpu_anim));
                             }
@@ -11507,18 +11917,18 @@ impl App {
                                             ui.horizontal_wrapped(|ui| {
                                                 ui.spacing_mut().slider_width = (ui.available_width() - 135.0).clamp(85.0, 180.0);
                                                 island_size_slider(ui, &mut self.settings.island_size);
-                                                if ui.add_enabled(self.settings.island_size != 100, egui::Button::new("恢复默认")).clicked() {
+                                                if ui.add_enabled(self.settings.island_size != 100, egui::Button::new(crate::locale::tx("恢复默认"))).clicked() {
                                                     self.settings.island_size = 100;
                                                 }
                                             }).response
                                         });
-                                        settings_hint(ui, "文字、图标和吉祥物按实际像素重新绘制，放大后依旧清晰；只影响岛体，不影响设置窗口。");
+                                        settings_hint(ui, "文字、图标和岛仔按实际像素重新绘制，放大后依旧清晰；只影响岛体，不影响设置窗口。");
                                     } else {
                                         let mut sz_f = self.settings.island_size as f32;
                                         twinkle_parent_panel(
                                             ui,
                                             "大小",
-                                            "文字、图标和吉祥物按实际像素重新绘制，放大后依旧清晰；只影响岛体，不影响设置窗口。",
+                                            "文字、图标和岛仔按实际像素重新绘制，放大后依旧清晰；只影响岛体，不影响设置窗口。",
                                             230.0,
                                             30.0,
                                             |ui| {
@@ -11643,7 +12053,7 @@ impl App {
                                             .width(ui.available_width().min(300.0))
                                             .truncate()
                                             .show_ui(ui, |ui| {
-                                                ui.selectable_value(&mut self.settings.display_id, String::new(), "跟随主屏");
+                                                ui.selectable_value(&mut self.settings.display_id, String::new(), crate::locale::tx("跟随主屏"));
                                                 for display in &self.displays {
                                                     ui.selectable_value(&mut self.settings.display_id, display.id.clone(), &display.label);
                                                 }
@@ -11670,7 +12080,7 @@ impl App {
                                 ui.add_space(6.0);
                                 ui.horizontal(|ui| {
                                     ui.label(
-                                        egui::RichText::new(format!("已连接 {} 台显示设备", self.displays.len()))
+                                        egui::RichText::new(crate::locale::tx(&format!("已连接 {} 台显示设备", self.displays.len())))
                                             .size(12.0)
                                             .color(ui.visuals().weak_text_color()),
                                     );
@@ -11693,7 +12103,7 @@ impl App {
                                         }
                                     });
                                     if self.settings.dock.is_side() {
-                                        ui.label(egui::RichText::new("收起时竖向排列时间、电池、播放、专注和 AI 额度；展开面板从屏幕边缘滑出。吉祥物和岛上歌词只在顶部停靠时显示。").size(11.0).color(ui.visuals().weak_text_color()));
+                                        ui.label(egui::RichText::new(crate::locale::tx("收起时竖向排列时间、电池、播放、专注和 AI 额度；展开面板从屏幕边缘滑出。岛仔和岛上歌词只在顶部停靠时显示。")).size(11.0).color(ui.visuals().weak_text_color()));
                                     }
                                 } else {
                                     let dock_lbl = self.settings.dock.label();
@@ -11771,12 +12181,12 @@ impl App {
                                                 if ui.add_enabled(*offset < limit, egui::Button::new(more).min_size(egui::vec2(26.0, 22.0))).on_hover_text(more_tip).clicked() {
                                                     *offset = (*offset + 5).min(limit);
                                                 }
-                                                if ui.add_enabled(*offset != 0, egui::Button::new("恢复居中")).clicked() {
+                                                if ui.add_enabled(*offset != 0, egui::Button::new(crate::locale::tx("恢复居中"))).clicked() {
                                                     *offset = 0;
                                                 }
                                             }).response
                                         });
-                                        ui.label(egui::RichText::new(format!("当前：{position}{}。也可以展开后按住日期时间，拖到屏幕顶部、左侧或右侧；展开面板和通知始终留在屏幕内，换屏或调整大小后保持相对位置。", if mcfg_pos.island_pos_locked { "（已锁定位置）" } else { "" })).size(11.0).color(ui.visuals().weak_text_color()));
+                                        ui.label(egui::RichText::new(crate::locale::tx(&format!("当前：{position}{}。也可以展开后按住日期时间，拖到屏幕顶部、左侧或右侧；展开面板和通知始终留在屏幕内，换屏或调整大小后保持相对位置。", if mcfg_pos.island_pos_locked { "（已锁定位置）" } else { "" }))).size(11.0).color(ui.visuals().weak_text_color()));
                                     } else {
                                         let mut off_f = *offset as f32;
                                         let pos_desc = format!("当前：{position}。也可以展开后按住日期时间直接拖动位置。");
@@ -11890,7 +12300,7 @@ impl App {
                                     }
                                 };
                                 if ui.available_width() < 360.0 {
-                                    ui.label("日期常驻");
+                                    ui.label(crate::locale::tx("日期常驻"));
                                     date_modes(ui);
                                 } else {
                                     settings_control_row_right(ui, "日期常驻", date_modes);
@@ -11965,7 +12375,7 @@ impl App {
                                 if cfg!(test) {
                                     twinkle_card_break(ui);
                                     let mut pet = self.settings.pet;
-                                    setting_row(ui, "灵屿吉祥物", "收起时常驻，播放音乐时一起唱歌", &mut pet);
+                                    setting_row(ui, "灵屿岛仔", "收起时常驻，播放音乐时一起唱歌", &mut pet);
                                     if pet != self.settings.pet {
                                         self.set_pet(pet);
                                     }
@@ -12303,7 +12713,7 @@ impl App {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 4.0;
                                         number_stepper(ui,&mut self.settings.water_start,0,23," 时",1,36.0);
-                                        ui.label("至");
+                                        ui.label(crate::locale::tx("至"));
                                         number_stepper(ui,&mut self.settings.water_end,0,24," 时",1,36.0);
                                     });
                                 });
@@ -12318,7 +12728,7 @@ impl App {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 4.0;
                                             time_stepper(ui,&mut self.settings.lunch_start,"lunch-start");
-                                            ui.label("至");
+                                            ui.label(crate::locale::tx("至"));
                                             time_stepper(ui,&mut self.settings.lunch_end,"lunch-end");
                                         });
                                     });
@@ -12329,9 +12739,9 @@ impl App {
                     4=>{
                         settings_label(ui,"待办清单");
                         settings_card(ui,|ui|{
-                            ui.label(egui::RichText::new("在待办页添加、编辑任务并设置提醒时间。").size(13.0));
+                            ui.label(egui::RichText::new(crate::locale::tx("在待办页添加、编辑任务并设置提醒时间。")).size(13.0));
                             ui.add_space(5.0);
-                            if ui.add_sized([120.0,32.0],egui::Button::new("打开待办页")).clicked(){self.settings_open=false;self.show_page(4);}
+                            if ui.add_sized([120.0,32.0],egui::Button::new(crate::locale::tx("打开待办页"))).clicked(){self.settings_open=false;self.show_page(4);}
                         });
                         #[cfg(feature="sdk-js")]
                         {
@@ -12343,10 +12753,10 @@ impl App {
                     5=>{
                         settings_label(ui,"置物架");
                         settings_card(ui,|ui|{
-                            ui.label(egui::RichText::new("保存文件位置，移除条目不会删除原文件。").size(13.0));
-                            ui.label(egui::RichText::new(format!("当前 {} 项",self.shelf.items.len())).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
+                            ui.label(egui::RichText::new(crate::locale::tx("保存文件位置，移除条目不会删除原文件。")).size(13.0));
+                            ui.label(egui::RichText::new(crate::locale::tx(&format!("当前 {} 项",self.shelf.items.len()))).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                             ui.add_space(5.0);
-                            if ui.add_sized([120.0,32.0],egui::Button::new("打开置物架")).clicked(){self.settings_open=false;self.shelf_tab=0;self.show_page(3);}
+                            if ui.add_sized([120.0,32.0],egui::Button::new(crate::locale::tx("打开置物架"))).clicked(){self.settings_open=false;self.shelf_tab=0;self.show_page(3);}
                         });
                         settings_label(ui,"剪贴板");
                         settings_card(ui,|ui|{
@@ -12400,10 +12810,10 @@ impl App {
                                     ui.add_space(2.0);
                                     ui.add_enabled_ui(mcfg_c.clipboard_close_mode == 2, |ui| {
                                         ui.horizontal_wrapped(|ui| {
-                                            ui.label(egui::RichText::new("粘贴后停留秒数").size(12.0));
+                                            ui.label(egui::RichText::new(crate::locale::tx("粘贴后停留秒数")).size(12.0));
                                             ui.spacing_mut().slider_width = (layout_avail_w(ui) - 190.0).clamp(90.0, 180.0);
-                                            ui.add(egui::Slider::new(&mut mcfg_c.clipboard_close_delay_secs, 1..=15).suffix(" 秒"));
-                                            if ui.add_enabled(mcfg_c.clipboard_close_delay_secs != 3, egui::Button::new("恢复默认")).clicked() {
+                                            ui.add(egui::Slider::new(&mut mcfg_c.clipboard_close_delay_secs, 1..=15).suffix(crate::locale::tx(" 秒")));
+                                            if ui.add_enabled(mcfg_c.clipboard_close_delay_secs != 3, egui::Button::new(crate::locale::tx("恢复默认"))).clicked() {
                                                 mcfg_c.clipboard_close_delay_secs = 3;
                                             }
                                         });
@@ -12417,10 +12827,10 @@ impl App {
                                     );
                                     ui.add_enabled_ui(mcfg_c.copy_auto_open_clipboard, |ui| {
                                         ui.horizontal_wrapped(|ui| {
-                                            ui.label(egui::RichText::new("有效时间窗口").size(12.0));
+                                            ui.label(egui::RichText::new(crate::locale::tx("有效时间窗口")).size(12.0));
                                             ui.spacing_mut().slider_width = (layout_avail_w(ui) - 190.0).clamp(90.0, 180.0);
-                                            ui.add(egui::Slider::new(&mut mcfg_c.copy_auto_open_secs, 1..=60).suffix(" 秒"));
-                                            if ui.add_enabled(mcfg_c.copy_auto_open_secs != 10, egui::Button::new("恢复默认")).clicked() {
+                                            ui.add(egui::Slider::new(&mut mcfg_c.copy_auto_open_secs, 1..=60).suffix(crate::locale::tx(" 秒")));
+                                            if ui.add_enabled(mcfg_c.copy_auto_open_secs != 10, egui::Button::new(crate::locale::tx("恢复默认"))).clicked() {
                                                 mcfg_c.copy_auto_open_secs = 10;
                                             }
                                         });
@@ -12452,9 +12862,9 @@ impl App {
                                 }
                                 twinkle_card_break(ui);
                             }
-                            ui.label(egui::RichText::new(format!("本机保存最近 {} 条，重新打开后可继续使用。关闭记录会暂停收集，手动清空会保留固定条目。密码管理器标记为敏感的内容不会记录。",crate::clipboard::MAX_RECENT)).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
+                            ui.label(egui::RichText::new(crate::locale::tx(&format!("本机保存最近 {} 条，重新打开后可继续使用。关闭记录会暂停收集，手动清空会保留固定条目。密码管理器标记为敏感的内容不会记录。",crate::clipboard::MAX_RECENT))).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                             ui.add_space(5.0);
-                            if ui.add_sized([120.0,32.0],egui::Button::new("打开剪贴板")).clicked(){self.settings_open=false;if cfg!(test){self.shelf_tab=1;self.show_page(3);}else{self.show_page(12);}}
+                            if ui.add_sized([120.0,32.0],egui::Button::new(crate::locale::tx("打开剪贴板"))).clicked(){self.settings_open=false;if cfg!(test){self.shelf_tab=1;self.show_page(3);}else{self.show_page(12);}}
                         });
                     }
                     6=>{
@@ -12483,7 +12893,7 @@ impl App {
                                 setting_row(ui,"同步邮件操作到邮箱","开启后同步已读、删除和恢复；关闭时仅整理灵屿 AuraIsle 中的记录",&mut self.settings.mail_sync_operations);
                             });
                             if sync_before!=self.settings.mail_sync_operations{self.mail_manage_mode_changed();}
-                            ui.label(egui::RichText::new("切换开关不会补交之前的本机操作。").size(11.5).color(settings_color(ctx,Color32::from_gray(195),Color32::from_gray(60))));
+                            ui.label(egui::RichText::new(crate::locale::tx("切换开关不会补交之前的本机操作。")).size(11.5).color(settings_color(ctx,Color32::from_gray(195),Color32::from_gray(60))));
                             twinkle_card_break(ui);
                             setting_row(ui,"验证码高亮","识别到验证码时在岛上放大显示，点击即复制",&mut self.settings.mail_code);
                             twinkle_card_break(ui);
@@ -12492,16 +12902,16 @@ impl App {
                             });
                             twinkle_card_break(ui);
                             setting_choices(ui,"验证码隐藏",&mut self.settings.mail_code_hide_seconds,[30,60,300],"秒");
-                            ui.label("默认 60 秒。明确有效时长更短时提前隐藏；历史邮件默认隐藏。隐藏不代表失效，主动查看后 15 秒再次隐藏。");
+                            ui.label(crate::locale::tx("默认 60 秒。明确有效时长更短时提前隐藏；历史邮件默认隐藏。隐藏不代表失效，主动查看后 15 秒再次隐藏。"));
                             setting_choices(ui,"检查间隔",&mut self.settings.mail_interval,[60,120,300],"秒");
-                            ui.label(egui::RichText::new("支持推送时实时收信，并每 10 秒补查；以上间隔仅用于不支持推送的邮箱。").size(11.5).color(settings_color(ctx,Color32::from_gray(195),Color32::from_gray(60))));
+                            ui.label(egui::RichText::new(crate::locale::tx("支持推送时实时收信，并每 10 秒补查；以上间隔仅用于不支持推送的邮箱。")).size(11.5).color(settings_color(ctx,Color32::from_gray(195),Color32::from_gray(60))));
                             twinkle_card_break(ui);
                             setting_choices(ui,"会议提前",&mut self.settings.mail_ics,[5,15,30],"分钟");
-                            ui.label(egui::RichText::new("根据邮件中的日历邀请提醒，与日程设置共用。").size(11.5).color(settings_color(ctx,Color32::from_gray(195),Color32::from_gray(60))));
+                            ui.label(egui::RichText::new(crate::locale::tx("根据邮件中的日历邀请提醒，与日程设置共用。")).size(11.5).color(settings_color(ctx,Color32::from_gray(195),Color32::from_gray(60))));
                         });
                         settings_label(ui,"已添加的邮箱");
                         settings_card(ui,|ui|{
-                            if self.mail.accounts.is_empty(){ui.label(egui::RichText::new("还没有邮箱。在下面添加，保存后自动连接。").size(12.0).color(settings_color(ctx,Color32::from_gray(195),Color32::from_gray(60))));}
+                            if self.mail.accounts.is_empty(){ui.label(egui::RichText::new(crate::locale::tx("还没有邮箱。在下面添加，保存后自动连接。")).size(12.0).color(settings_color(ctx,Color32::from_gray(195),Color32::from_gray(60))));}
                             let total=self.mail.accounts.len();
                             let(mut changed,mut remove,mut test)=(false,None,None);
                             for i in 0..total{
@@ -12510,7 +12920,7 @@ impl App {
                                 let mut on=self.mail.accounts[i].enabled;
                                 if i>0{twinkle_card_break(ui);}
                                 ui.label(egui::RichText::new(&email).size(13.0).color(settings_color(ctx,Color32::WHITE,Color32::from_rgb(30,34,41))));
-                                ui.label(egui::RichText::new(format!("{} · {}",provider.label(),status)).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
+                                ui.label(egui::RichText::new(crate::locale::tx(&format!("{} · {}",provider.label(),status))).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                                 if provider == crate::mail::Provider::Gmail
                                     && mail_connection_choice(ui, ("mail-account-connection", email.as_str()), &mut self.mail.accounts[i].use_windows_proxy)
                                 {
@@ -12518,10 +12928,10 @@ impl App {
                                     self.mail.note = format!("{email}：连接方式已更新");
                                 }
                                 ui.horizontal(|ui|{
-                                    if ui.add_sized([66.0,30.0],egui::Button::new("测试")).clicked(){test=Some(i);}
-                                    if ui.add_sized([66.0,30.0],egui::Button::new("删除")).clicked(){remove=Some(i);}
+                                    if ui.add_sized([66.0,30.0],egui::Button::new(crate::locale::tx("测试"))).clicked(){test=Some(i);}
+                                    if ui.add_sized([66.0,30.0],egui::Button::new(crate::locale::tx("删除"))).clicked(){remove=Some(i);}
                                     ui.add_space(8.0);
-                                    ui.label(egui::RichText::new("启用").size(12.0).color(settings_color(ctx,Color32::from_gray(190),Color32::from_gray(65))));
+                                    ui.label(egui::RichText::new(crate::locale::tx("启用")).size(12.0).color(settings_color(ctx,Color32::from_gray(190),Color32::from_gray(65))));
                                     if switch(ui,&mut on){self.mail.accounts[i].enabled=on;changed=true;}
                                 });
                             }
@@ -12557,36 +12967,37 @@ impl App {
                             });
                             ui.add_space(5.0);
                             let microsoft=self.mail.form.provider==crate::mail::Provider::Microsoft;
-                            ui.label(egui::RichText::new(if microsoft{"连接微软邮箱"}else{"获取授权码或专用密码"}).size(12.5).strong());
-                            ui.add(egui::Label::new(egui::RichText::new(self.mail.form.provider.hint()).size(12.0).color(settings_color(ctx,Color32::from_gray(200),Color32::from_gray(55)))).wrap());
+                            ui.label(egui::RichText::new(crate::locale::tx(if microsoft{"连接微软邮箱"}else{"获取授权码或专用密码"})).size(12.5).strong());
+                            ui.add(egui::Label::new(egui::RichText::new(crate::locale::tx(self.mail.form.provider.hint())).size(12.0).color(settings_color(ctx,Color32::from_gray(200),Color32::from_gray(55)))).wrap());
                             let (label,url)=self.mail.form.provider.setup_link();
-                            if !url.is_empty() && ui.link(label).clicked(){self.pending.push(Cmd::OpenUrl(url.into()));}
+                            if !url.is_empty() && ui.link(crate::locale::tx(label)).clicked(){self.pending.push(Cmd::OpenUrl(url.into()));}
                             ui.add_space(8.0);
                             if self.mail.form.provider==crate::mail::Provider::Custom {
                                 settings_control_row(ui,"IMAP 主机",80.0,|ui|{ui.text_edit_singleline(&mut self.mail.form.custom.host)});
                                 settings_control_row(ui,"TLS 端口",80.0,|ui|{ui.add(egui::DragValue::new(&mut self.mail.form.custom.port).range(1..=65535))});
-                                settings_control_row(ui,"登录用户名",80.0,|ui|{ui.add(egui::TextEdit::singleline(&mut self.mail.form.custom.username).vertical_align(egui::Align::Center).hint_text("留空使用邮箱地址"))});
+                                settings_control_row(ui,"登录用户名",80.0,|ui|{ui.add(egui::TextEdit::singleline(&mut self.mail.form.custom.username).vertical_align(egui::Align::Center).hint_text(crate::locale::tx("留空使用邮箱地址")))});
                             }
                             if !microsoft{
                             let gmail = self.mail.form.provider == crate::mail::Provider::Gmail;
                             if gmail {
                                 mail_connection_choice(ui, "mail-form-connection", &mut self.mail.form.use_windows_proxy);
                             }
-                            let input_width=(layout_avail_w(ui)-56.0-48.0-2.0*ui.spacing().item_spacing.x).max(100.0);
                             settings_control_row(ui,"邮箱",56.0,|ui|{
-                                ui.add_sized([input_width,30.0],egui::TextEdit::singleline(&mut self.mail.form.email).vertical_align(egui::Align::Center).hint_text("输入邮箱地址"))
+                                let iw = ui.available_width().max(100.0);
+                                ui.add_sized([iw,30.0],egui::TextEdit::singleline(&mut self.mail.form.email).vertical_align(egui::Align::Center).hint_text(crate::locale::tx("输入邮箱地址")))
                             });
                             let target=crate::mail::Account{custom:(self.mail.form.provider==crate::mail::Provider::Custom).then(||self.mail.form.custom.clone()),email:self.mail.form.email.clone(),provider:self.mail.form.provider,enabled:true,use_windows_proxy:gmail&&self.mail.form.use_windows_proxy};
                             let unsupported=target.endpoint().err().as_deref()==Some(crate::mail::MICROSOFT_UNSUPPORTED);
-                            if unsupported{ui.add(egui::Label::new(crate::mail::MICROSOFT_UNSUPPORTED).wrap());}
+                            if unsupported{ui.add(egui::Label::new(crate::locale::tx(crate::mail::MICROSOFT_UNSUPPORTED)).wrap());}
                             ui.add_enabled_ui(!unsupported,|ui|{
                             settings_control_row(ui,"授权码",56.0,|ui|{
-                                let field=ui.add_sized([input_width,30.0],egui::TextEdit::singleline(&mut self.mail.form.password).vertical_align(egui::Align::Center).password(!self.mail.form.show).hint_text("输入邮箱授权码"));
-                                if ui.add_sized([48.0,30.0],egui::Button::new(if self.mail.form.show{"隐藏"}else{"显示"})).clicked(){self.mail.form.show=!self.mail.form.show;}
-                                field
+                                let show_w = 56.0_f32;
+                                let iw = (ui.available_width() - show_w - ui.spacing().item_spacing.x).max(100.0);
+                                if ui.add_sized([show_w,30.0],egui::Button::new(crate::locale::tx(if self.mail.form.show{"隐藏"}else{"显示"}))).clicked(){self.mail.form.show=!self.mail.form.show;}
+                                ui.add_sized([iw,30.0],egui::TextEdit::singleline(&mut self.mail.form.password).vertical_align(egui::Align::Center).password(!self.mail.form.show).hint_text(crate::locale::tx("输入邮箱授权码")))
                             });
                             ui.horizontal(|ui|{
-                                if ui.button("测试连接").clicked(){
+                                if ui.button(crate::locale::tx("测试连接")).clicked(){
                                     let email=self.mail.form.email.trim().to_string();
                                     let target=crate::mail::Account{custom:(self.mail.form.provider==crate::mail::Provider::Custom).then(||self.mail.form.custom.clone()),email:email.clone(),provider:self.mail.form.provider,enabled:true,use_windows_proxy:gmail&&self.mail.form.use_windows_proxy};
                                     if !email.contains('@'){self.mail.note="请先填邮箱地址".into();}
@@ -12598,7 +13009,7 @@ impl App {
                                         self.pending.push(Cmd::MailTest(crate::mail::Account {custom: (self.mail.form.provider==crate::mail::Provider::Custom).then(||self.mail.form.custom.clone()), email:email.clone(),provider:self.mail.form.provider,enabled:true,use_windows_proxy:gmail&&self.mail.form.use_windows_proxy},self.mail.form.password.clone()));
                                     }
                                 }
-                                if ui.button("保存并开始监控").clicked(){
+                                if ui.button(crate::locale::tx("保存并开始监控")).clicked(){
                                     let email=self.mail.form.email.trim().to_string();
                                     let target=crate::mail::Account{custom:(self.mail.form.provider==crate::mail::Provider::Custom).then(||self.mail.form.custom.clone()),email:email.clone(),provider:self.mail.form.provider,enabled:true,use_windows_proxy:gmail&&self.mail.form.use_windows_proxy};
                                     if !email.contains('@'){self.mail.note="请先填邮箱地址".into();}
@@ -12619,10 +13030,10 @@ impl App {
                                     }
                                 }
                             });
-                            ui.label(egui::RichText::new("授权码存储在 Windows 凭据管理器中。").size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
+                            ui.label(egui::RichText::new(crate::locale::tx("授权码存储在 Windows 凭据管理器中。")).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                             });
                             }
-                            ui.label(egui::RichText::new("图片中的验证码请在邮箱查看。").size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
+                            ui.label(egui::RichText::new(crate::locale::tx("图片中的验证码请在邮箱查看。")).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                             if !self.mail.note.is_empty(){ui.add_space(3.0);ui.add(egui::Label::new(egui::RichText::new(&self.mail.note).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75)))).wrap());}
                         });
                         #[cfg(feature="sdk-js")]
@@ -12643,27 +13054,27 @@ impl App {
                                 });
                                 ui.horizontal(|ui|{
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                                        if ui.add_enabled(!self.calendar.testing,egui::Button::new("断开").small()).clicked(){self.pending.push(Cmd::CalendarForget);}
-                                        if ui.small_button("立即同步").clicked(){self.calendar.note="正在同步…".into();self.calendar.note_error=false;self.pending.push(Cmd::CalendarSync);}
+                                        if ui.add_enabled(!self.calendar.testing,egui::Button::new(crate::locale::tx("断开")).small()).clicked(){self.pending.push(Cmd::CalendarForget);}
+                                        if ui.small_button(crate::locale::tx("立即同步")).clicked(){self.calendar.note="正在同步…".into();self.calendar.note_error=false;self.pending.push(Cmd::CalendarSync);}
                                     });
                                 });
-                                ui.label(egui::RichText::new(format!("{} · 最后同步 {}",cfg.provider.label(),if self.calendar.last_sync.is_empty(){"—".to_string()}else{self.calendar.last_sync.clone()})).size(11.0).color(settings_color(ctx,Color32::from_gray(150),Color32::from_gray(105))));
+                                ui.label(egui::RichText::new(crate::locale::tx(&format!("{} · 最后同步 {}",cfg.provider.label(),if self.calendar.last_sync.is_empty(){"—".to_string()}else{self.calendar.last_sync.clone()}))).size(11.0).color(settings_color(ctx,Color32::from_gray(150),Color32::from_gray(105))));
                                 if let Some(feed)=self.calendar.feeds.iter().find(|feed|feed.config==cfg) {
                                     let status=if feed.month.loading {"正在同步本月日程…".to_owned()}
                                         else if !feed.month.error.is_empty(){format!("本月同步失败：{}",feed.month.error)}
                                         else if feed.month.loaded==Some(self.calendar.view.month){format!("{} {} {} 个日程",self.calendar.view.month.format("%Y-%m"),if feed.month.warning.is_empty(){"已同步"}else{"已读取"},feed.month.events.len())}
                                         else {String::new()};
                                     if !status.is_empty(){ui.add(egui::Label::new(egui::RichText::new(status).size(12.0)).wrap());}
-                                    if !feed.month.warning.is_empty(){ui.add(egui::Label::new(egui::RichText::new(format!("本月部分日程未同步：{}",feed.month.warning)).size(12.0).color(settings_color(ctx,Color32::from_rgb(238,181,91),Color32::from_rgb(139,88,12)))).wrap());}
+                                    if !feed.month.warning.is_empty(){ui.add(egui::Label::new(egui::RichText::new(crate::locale::tx(&format!("本月部分日程未同步：{}",feed.month.warning))).size(12.0).color(settings_color(ctx,Color32::from_rgb(238,181,91),Color32::from_rgb(139,88,12)))).wrap());}
                                 }
                                 setting_row(ui,"自动同步","每 5 分钟更新日程；关闭后可点「立即同步」",&mut self.settings.calendar_auto_sync);
-                                if !self.calendar.warning.is_empty(){ui.add(egui::Label::new(egui::RichText::new(format!("同步提示：{}",self.calendar.warning)).size(12.0).color(settings_color(ctx,Color32::from_rgb(238,181,91),Color32::from_rgb(139,88,12)))).wrap());}
+                                if !self.calendar.warning.is_empty(){ui.add(egui::Label::new(egui::RichText::new(crate::locale::tx(&format!("同步提示：{}",self.calendar.warning))).size(12.0).color(settings_color(ctx,Color32::from_rgb(238,181,91),Color32::from_rgb(139,88,12)))).wrap());}
                                 if !self.calendar.error.is_empty(){
                                     ui.add(egui::Label::new(egui::RichText::new(&self.calendar.error).size(12.0).color(settings_color(ctx,Color32::from_rgb(240,96,96),Color32::from_rgb(184,34,34)))).wrap());
                                 }
                             });
                         }
-                        if ui.add_sized([layout_avail_w(ui),34.0],egui::Button::new("打开日程")).clicked(){self.open_calendar(None);}
+                        if ui.add_sized([layout_avail_w(ui),34.0],egui::Button::new(crate::locale::tx("打开日程"))).clicked(){self.open_calendar(None);}
                         settings_label(ui,"选择日历平台");
                         settings_card(ui,|ui|{
                             egui::Frame::new().fill(settings_color(ctx,Color32::from_rgb(29,29,31),Color32::from_rgb(236,239,244))).corner_radius(8.0).inner_margin(3).show(ui,|ui|{
@@ -12680,9 +13091,9 @@ impl App {
                                                 .stroke(egui::Stroke::NONE).corner_radius(6.0);
                                             let button=ui.add_enabled_ui(!self.calendar.testing,|ui|ui.add_sized([width,30.0],button)).inner;
                                             let button=match p{
-                                                crate::calendar::Provider::ICloud=>button.on_hover_text("苹果日历：Apple ID + App 专用密码"),
-                                                crate::calendar::Provider::Custom=>button.on_hover_text("任意 CalDAV 日历：Nextcloud、群晖、Fastmail 等"),
-                                                crate::calendar::Provider::Exchange=>button.on_hover_text("公司自建或第三方 Exchange 日历（ActiveSync），只读同步"),
+                                                crate::calendar::Provider::ICloud=>button.on_hover_text(crate::locale::tx("苹果日历：Apple ID + App 专用密码")),
+                                                crate::calendar::Provider::Custom=>button.on_hover_text(crate::locale::tx("任意 CalDAV 日历：Nextcloud、群晖、Fastmail 等")),
+                                                crate::calendar::Provider::Exchange=>button.on_hover_text(crate::locale::tx("公司自建或第三方 Exchange 日历（ActiveSync），只读同步")),
                                                 _=>button,
                                             };
                                             if button.clicked() && !selected{
@@ -12694,7 +13105,7 @@ impl App {
                             });
                             ui.add_space(7.0);
                             ui.horizontal_top(|ui|{
-                                ui.allocate_ui_with_layout(egui::vec2(50.0,18.0),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.set_min_size(egui::vec2(50.0,18.0));ui.label(egui::RichText::new("服务器").size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));});
+                                ui.allocate_ui_with_layout(egui::vec2(50.0,18.0),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.set_min_size(egui::vec2(50.0,18.0));ui.label(egui::RichText::new(crate::locale::tx("服务器")).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));});
                                 if self.calendar.form.provider.custom_server(){
                                     ui.add_sized([layout_avail_w(ui),22.0],egui::TextEdit::singleline(&mut self.calendar.form.server).vertical_align(egui::Align::Center)
                                         .hint_text(egui::RichText::new(self.calendar.form.provider.server_hint()).color(settings_color(ctx,Color32::from_gray(155),Color32::from_gray(100)))));
@@ -12709,9 +13120,9 @@ impl App {
                                 ui.visuals_mut().extreme_bg_color=settings_color(ctx,Color32::from_rgb(0x23,0x23,0x25),Color32::WHITE);
                             let input_width=(layout_avail_w(ui)-50.0-48.0-2.0*ui.spacing().item_spacing.x).max(80.0);
                                 ui.horizontal(|ui|{
-                                    ui.allocate_ui_with_layout(egui::vec2(50.0,30.0),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.set_min_size(egui::vec2(50.0,30.0));ui.label(egui::RichText::new("用户名").size(13.0).color(settings_color(ctx,Color32::from_gray(210),Color32::from_gray(55))));});
+                                    ui.allocate_ui_with_layout(egui::vec2(50.0,30.0),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.set_min_size(egui::vec2(50.0,30.0));ui.label(egui::RichText::new(crate::locale::tx("用户名")).size(13.0).color(settings_color(ctx,Color32::from_gray(210),Color32::from_gray(55))));});
                                     let user=ui.add_sized([input_width,30.0],egui::TextEdit::singleline(&mut self.calendar.form.username).vertical_align(egui::Align::Center)
-                                        .hint_text(egui::RichText::new("输入用户名或粘贴账号信息").color(settings_color(ctx,Color32::from_gray(155),Color32::from_gray(100)))));
+                                        .hint_text(egui::RichText::new(crate::locale::tx("输入用户名或粘贴账号信息")).color(settings_color(ctx,Color32::from_gray(155),Color32::from_gray(100)))));
                                     if user.changed(){
                                         let pasted=self.calendar.form.username.clone();
                                         if let Some((u,p))=crate::calendar::parse_paste(&pasted){
@@ -12724,10 +13135,10 @@ impl App {
                                 });
                                 ui.add_space(5.0);
                                 ui.horizontal(|ui|{
-                                    ui.allocate_ui_with_layout(egui::vec2(50.0,30.0),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.set_min_size(egui::vec2(50.0,30.0));ui.label(egui::RichText::new("密码").size(13.0).color(settings_color(ctx,Color32::from_gray(210),Color32::from_gray(55))));});
+                                    ui.allocate_ui_with_layout(egui::vec2(50.0,30.0),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.set_min_size(egui::vec2(50.0,30.0));ui.label(egui::RichText::new(crate::locale::tx("密码")).size(13.0).color(settings_color(ctx,Color32::from_gray(210),Color32::from_gray(55))));});
                                     ui.add_sized([input_width,30.0],egui::TextEdit::singleline(&mut self.calendar.form.password).vertical_align(egui::Align::Center)
-                                        .password(!self.calendar.form.show).hint_text(egui::RichText::new("输入平台生成的密码").color(settings_color(ctx,Color32::from_gray(155),Color32::from_gray(100)))));
-                                    if ui.add_sized([48.0,30.0],egui::Button::new(if self.calendar.form.show{"隐藏"}else{"显示"})).clicked(){self.calendar.form.show=!self.calendar.form.show;}
+                                        .password(!self.calendar.form.show).hint_text(egui::RichText::new(crate::locale::tx("输入平台生成的密码")).color(settings_color(ctx,Color32::from_gray(155),Color32::from_gray(100)))));
+                                    if ui.add_sized([48.0,30.0],egui::Button::new(crate::locale::tx(if self.calendar.form.show{"隐藏"}else{"显示"}))).clicked(){self.calendar.form.show=!self.calendar.form.show;}
                                 });
                             });
                             ui.add_space(7.0);
@@ -12762,7 +13173,7 @@ impl App {
                                 }
                             }
                             ui.add_space(5.0);
-                            ui.label(egui::RichText::new("连接成功后保存，密码存储在 Windows 凭据管理器中。").size(11.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
+                            ui.label(egui::RichText::new(crate::locale::tx("连接成功后保存，密码存储在 Windows 凭据管理器中。")).size(11.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                             if !self.calendar.note.is_empty(){
                                 ui.add_space(5.0);
                                 let color=if self.calendar.note_error{settings_color(ctx,Color32::from_rgb(255,125,125),Color32::from_rgb(184,34,34))}else{settings_color(ctx,Color32::from_gray(210),Color32::from_gray(55))};
@@ -12771,9 +13182,9 @@ impl App {
                         });
                         settings_label(ui,"导入日历文件");
                         settings_card(ui,|ui|{
-                            ui.add(egui::Label::new(egui::RichText::new("把 .ics 文件里的日程导入到本机日程，例如苹果「日历」App 里「文件 → 导出」得到的文件。重复日程会按未来一年展开；再次导入同一文件不会重复添加。").size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75)))).wrap());
+                            ui.add(egui::Label::new(egui::RichText::new(crate::locale::tx("把 .ics 文件里的日程导入到本机日程，例如苹果「日历」App 里「文件 → 导出」得到的文件。重复日程会按未来一年展开；再次导入同一文件不会重复添加。")).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75)))).wrap());
                             ui.add_space(5.0);
-                            if ui.add_sized([150.0,30.0],egui::Button::new("选择 .ics 文件…")).clicked(){self.pending.push(Cmd::CalendarImport);}
+                            if ui.add_sized([150.0,30.0],egui::Button::new(crate::locale::tx("选择 .ics 文件…"))).clicked(){self.pending.push(Cmd::CalendarImport);}
                             if !self.calendar.import_note.is_empty(){
                                 ui.add_space(3.0);
                                 ui.add(egui::Label::new(egui::RichText::new(&self.calendar.import_note).size(12.0).color(settings_color(ctx,Color32::from_gray(210),Color32::from_gray(55)))).wrap());
@@ -12783,7 +13194,7 @@ impl App {
                         settings_card(ui,|ui|{
                             if cfg!(test) {
                                 ui.horizontal(|ui|{
-                                    ui.allocate_ui_with_layout(egui::vec2(50.0,32.0),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.set_min_size(egui::vec2(50.0,32.0));ui.label(egui::RichText::new("提前").size(13.0));});
+                                    ui.allocate_ui_with_layout(egui::vec2(50.0,32.0),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.set_min_size(egui::vec2(50.0,32.0));ui.label(egui::RichText::new(crate::locale::tx("提前")).size(13.0));});
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                                         for minutes in [30,15,5]{let selected=self.settings.mail_ics==minutes;
                                             if ui.add_sized([62.0,32.0],egui::Button::new(format!("{minutes} 分钟")).selected(selected)).clicked(){self.settings.mail_ics=minutes;}
@@ -12794,7 +13205,7 @@ impl App {
                                 setting_choices(ui, "提前", &mut self.settings.mail_ics, [5, 15, 30], "分钟");
                             }
                             ui.add_space(5.0);
-                            ui.label(egui::RichText::new("与邮件中的会议邀请共用提醒，同一场会议只提醒一次。").size(11.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
+                            ui.label(egui::RichText::new(crate::locale::tx("与邮件中的会议邀请共用提醒，同一场会议只提醒一次。")).size(11.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                         });
                         #[cfg(feature="sdk-js")]
                         {
@@ -12806,7 +13217,7 @@ impl App {
                         settings_label(ui,"灵屿 AuraIsle");
                         settings_card(ui,|ui|{
                             ui.horizontal(|ui|{
-                                ui.label(egui::RichText::new(format!("版本 {}",env!("CARGO_PKG_VERSION"))).size(13.0));
+                                ui.label(egui::RichText::new(crate::locale::tx(&format!("版本 {}",env!("CARGO_PKG_VERSION")))).size(13.0));
                                 ui.add_space(8.0);
                                 let toggle = ui.add_enabled(crate::updates::AUTO_UPDATE_AVAILABLE, egui::Checkbox::new(
                                     &mut self.settings.auto_update, crate::tr!("自动更新", "Automatic updates")));
@@ -12848,17 +13259,17 @@ impl App {
                                 }
                                 twinkle_card_break(ui);
                             }
-                            ui.label(egui::RichText::new("桌面顶部的音乐、专注、提醒与日程小助手。").size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
+                            ui.label(egui::RichText::new(crate::locale::tx("桌面顶部的音乐、专注、提醒与日程小助手。")).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                             ui.horizontal_wrapped(|ui|{
-                                if ui.button("打开本地数据目录").clicked(){self.pending.push(Cmd::Open(crate::model::config_dir()));}
+                                if ui.button(crate::locale::tx("打开本地数据目录")).clicked(){self.pending.push(Cmd::Open(crate::model::config_dir()));}
                                 ui.add_space(6.0);
-                                ui.hyperlink_to("GitHub 项目主页", "https://github.com/Eternal3240/Auralsle");
+                                ui.hyperlink_to(crate::locale::tx("GitHub 项目主页"), "https://github.com/Eternal3240/Auralsle");
                             });
                         });
                         settings_label(ui,"致谢与参考开源项目");
                         settings_card(ui,|ui|{
                             ui.label(
-                                egui::RichText::new("灵屿 AuraIsle 在设计与演进过程中参考并致谢以下优秀开源项目（点击名称可访问项目主页）：")
+                                egui::RichText::new(crate::locale::tx("灵屿 AuraIsle 在设计与演进过程中参考并致谢以下优秀开源项目（点击名称可访问项目主页）："))
                                     .size(11.5)
                                     .color(settings_color(ctx, Color32::from_gray(180), Color32::from_gray(75))),
                             );
@@ -12870,7 +13281,7 @@ impl App {
                                 ("fly-island (flyl1u/fly-island)", "https://github.com/flyl1u/fly-island", "剪贴板历史、待办清单、聚合消息岛、快捷翻译、多彩胶囊指示器与 AgentAI 生命周期权限审批钩子设计"),
                                 ("React Bits (DavidHDev/react-bits)", "https://www.reactbits.dev/", "AnimatedContent 流光渐显、BlurText 柔焦分词、Magnet 磁吸指针、GlareHover 镜面扫光与 ClickSpark 点击火花动效"),
                                 ("AiNiee (NEKOparapa/AiNiee)", "https://github.com/NEKOparapa/AiNiee", "多服务商 AI 大模型 API（DeepSeek / OpenAI / 硅基流动 / Gemini / Claude）翻译引擎架构参考"),
-                                ("Aora Bot (sam70361/aora-bot)", "https://github.com/sam70361/aora-bot", "44 态参数化吉祥物表情引擎、21 种画风与角色系统（Aora Bot License 1.1）"),
+                                ("Aora Bot (sam70361/aora-bot)", "https://github.com/sam70361/aora-bot", "44 态参数化岛仔表情引擎、21 种画风与角色系统（Aora Bot License 1.1）"),
                                 ("Venu - Dynamic Notch for Windows", "https://github.com/imnakul/venu---Dynamic-Notch-for-Windows", "灵动岛环绕流光边框特效与外观面板交互灵感"),
                                 ("eIsland (JNTMTMTM/eIsland)", "https://github.com/JNTMTMTM/eIsland", "灵动音律播放器布局、封面自适应流光与实时音频频谱灵感"),
                                 ("ShiGuangSchedule (拾光课程表)", "https://github.com/ShiGuangSchedule/shiguangschedule", "高校课表导入解析、周次计算与周视图网格交互参考"),
@@ -12878,7 +13289,7 @@ impl App {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.hyperlink_to(egui::RichText::new(proj_name).size(11.8).strong(), proj_url);
                                     ui.label(
-                                        egui::RichText::new(format!("— {proj_desc}"))
+                                        egui::RichText::new(format!("— {}", crate::locale::tx(proj_desc)))
                                             .size(11.2)
                                             .color(settings_color(ctx, Color32::from_gray(172), Color32::from_gray(85))),
                                     );

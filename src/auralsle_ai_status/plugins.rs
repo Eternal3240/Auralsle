@@ -1902,7 +1902,7 @@ pub fn draw(ui: &mut egui::Ui) {
     let before = cfg.clone();
 
     ui.label(
-        RichText::new("自由编排岛内显示的硬件性能、电源、时间、课程与 AI 组件，支持独立调节每个模块的卡片尺寸与布局密度。")
+        RichText::new(crate::locale::tx("自由编排岛内显示的硬件性能、电源、时间、课程与 AI 组件，支持独立调节每个模块的卡片尺寸与布局密度。"))
             .size(11.5)
             .color(dim_text(ui)),
     );
@@ -2085,7 +2085,7 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
     crate::extras::settings_card(ui, |ui| {
         let row_avail = (crate::extras::layout_avail_w(ui) - 12.0).max(180.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("展开高度：").size(11.5).strong());
+            ui.label(RichText::new(crate::locale::tx("展开高度：")).size(11.5).strong());
             ui.spacing_mut().slider_width = (row_avail - 280.0).clamp(72.0, 170.0);
             let mut h_val = cfg.plugin_island_h as i32;
             if ui.add(egui::Slider::new(&mut h_val, 140..=248).suffix(" px")).changed() {
@@ -2100,7 +2100,7 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
 
         crate::extras::twinkle_card_break(ui);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("网格列数与布局：").size(11.5).strong());
+            ui.label(RichText::new(crate::locale::tx("网格列数与布局：")).size(11.5).strong());
             for (is_compact, cols_val, label) in [
                 (false, 2u8, "2 列宽幅"),
                 (false, 3u8, "3 列标准"),
@@ -2128,23 +2128,23 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
         let half_slider_w = ((row_avail - 240.0) * 0.44).clamp(68.0, 142.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().slider_width = half_slider_w;
-            ui.label(RichText::new("整体字号缩放：").size(11.5));
+            ui.label(RichText::new(crate::locale::tx("整体字号缩放：")).size(11.5));
             ui.add(egui::Slider::new(&mut cfg.plugin_font_scale, 80..=145).suffix("%"));
             ui.add_space(8.0);
-            ui.label(RichText::new("卡片圆角：").size(11.5));
+            ui.label(RichText::new(crate::locale::tx("卡片圆角：")).size(11.5));
             ui.add(egui::Slider::new(&mut cfg.plugin_card_radius, 4..=20).suffix(" px"));
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("卡片内文字字号独立调节：").size(11.2).strong());
-            ui.label(RichText::new("标题").size(11.0).color(dim_text(ui)));
+            ui.label(RichText::new(crate::locale::tx("卡片内文字字号独立调节：")).size(11.2).strong());
+            ui.label(RichText::new(crate::locale::tx("标题")).size(11.0).color(dim_text(ui)));
             ui.add(egui::DragValue::new(&mut cfg.plugin_title_size).range(7.0..=15.0).speed(0.2).suffix(" pt"));
             ui.add_space(4.0);
-            ui.label(RichText::new("主数值").size(11.0).color(dim_text(ui)));
+            ui.label(RichText::new(crate::locale::tx("主数值")).size(11.0).color(dim_text(ui)));
             ui.add(egui::DragValue::new(&mut cfg.plugin_value_size).range(9.0..=22.0).speed(0.2).suffix(" pt"));
             ui.add_space(4.0);
-            ui.label(RichText::new("右下副文本(图5红框)").size(11.0).color(Color32::from_rgb(56, 189, 248)));
+            ui.label(RichText::new(crate::locale::tx("右下副文本(图5红框)")).size(11.0).color(Color32::from_rgb(56, 189, 248)));
             ui.add(egui::DragValue::new(&mut cfg.plugin_sub_size).range(7.5..=15.0).speed(0.2).suffix(" pt"));
-            if ui.small_button("恢复默认字号").clicked() {
+            if ui.small_button(crate::locale::tx("恢复默认字号")).clicked() {
                 cfg.plugin_title_size = 8.8;
                 cfg.plugin_value_size = 13.8;
                 cfg.plugin_sub_size = 9.4;
@@ -2153,14 +2153,14 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
         });
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().slider_width = half_slider_w;
-            ui.label(RichText::new("底色浓度：").size(11.5));
+            ui.label(RichText::new(crate::locale::tx("底色浓度：")).size(11.5));
             ui.add(egui::Slider::new(&mut cfg.plugin_card_opacity, 35..=100).suffix("%"));
-            if ui.small_button("恢复标准卡片样式").clicked() {
+            if ui.small_button(crate::locale::tx("恢复标准卡片样式")).clicked() {
                 cfg.plugin_card_opacity = 85;
                 cfg.plugin_card_radius = 10;
             }
             ui.add_space(6.0);
-            ui.label(RichText::new("采样间隔：").size(11.5));
+            ui.label(RichText::new(crate::locale::tx("采样间隔：")).size(11.5));
             ui.add(
                 egui::DragValue::new(&mut cfg.monitor_interval)
                     .range(250..=3000)
@@ -2171,12 +2171,12 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
 
         crate::extras::twinkle_card_break(ui);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("显示内容要素：").size(11.5).strong());
-            ui.checkbox(&mut cfg.plugin_show_title, "标题与色标");
-            ui.checkbox(&mut cfg.plugin_show_value, "核心数值");
-            ui.checkbox(&mut cfg.plugin_show_sub, "副标题详情");
-            ui.checkbox(&mut cfg.plugin_show_bar, "进度条与 60 秒趋势线");
-            ui.checkbox(&mut cfg.monitor_cores, "底部每核负载条");
+            ui.label(RichText::new(crate::locale::tx("显示内容要素：")).size(11.5).strong());
+            ui.checkbox(&mut cfg.plugin_show_title, crate::locale::tx("标题与色标"));
+            ui.checkbox(&mut cfg.plugin_show_value, crate::locale::tx("核心数值"));
+            ui.checkbox(&mut cfg.plugin_show_sub, crate::locale::tx("副标题详情"));
+            ui.checkbox(&mut cfg.plugin_show_bar, crate::locale::tx("进度条与 60 秒趋势线"));
+            ui.checkbox(&mut cfg.monitor_cores, crate::locale::tx("底部每核负载条"));
         });
     });
     } // end show_style_sec
@@ -2198,14 +2198,14 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
                 .size(11.5)
                 .strong(),
             );
-            if ui.small_button("恢复默认").clicked() {
+            if ui.small_button(crate::locale::tx("恢复默认")).clicked() {
                 cfg.win_widgets_order = vec![12, 15, 17, 19, 16, 22, 29, 32];
                 cfg.plugin_sizes = vec![0; 34];
             }
-            if ui.small_button("全部设为 1×1").clicked() {
+            if ui.small_button(crate::locale::tx("全部设为 1×1")).clicked() {
                 cfg.plugin_sizes = vec![0; 34];
             }
-            if ui.small_button("全部设为 2×1 宽卡").clicked() {
+            if ui.small_button(crate::locale::tx("全部设为 2×1 宽卡")).clicked() {
                 cfg.plugin_sizes = vec![1; 34];
             }
         });
@@ -2278,7 +2278,7 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
                             egui::FontId::proportional(9.2),
                             Color32::WHITE,
                         );
-                        if sz_hit.on_hover_text("点击切换该模块在岛内的尺寸：1×1 小卡 → 2×1 宽卡 → 全宽横幅").clicked() {
+                        if sz_hit.on_hover_text(crate::locale::tx("点击切换该模块在岛内的尺寸：1×1 小卡 → 2×1 宽卡 → 全宽横幅")).clicked() {
                             cycle_size_wid = Some(wid as usize);
                         }
 
@@ -2377,7 +2377,7 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
                         None
                     };
                     if let Some(ref sh) = sz_btn_hit {
-                        if sh.clone().on_hover_text("切换岛内卡片尺寸：1×1 小卡 / 2×1 宽卡 / 全宽横幅").clicked() {
+                        if sh.clone().on_hover_text(crate::locale::tx("切换岛内卡片尺寸：1×1 小卡 / 2×1 宽卡 / 全宽横幅")).clicked() {
                             if let Some(slot) = cfg.plugin_sizes.get_mut(w.id as usize) {
                                 *slot = (*slot + 1) % 3;
                             }
@@ -2525,7 +2525,7 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
                                 ui.painter().circle_filled(dot_r.center(), 3.5, wcol);
                                 ui.label(RichText::new(format!("{def_name} ({val})")).size(11.6).strong());
                                 ui.add_space(4.0);
-                                ui.label(RichText::new("跨度").size(10.2).color(dim_text(ui)));
+                                ui.label(RichText::new(crate::locale::tx("跨度")).size(10.2).color(dim_text(ui)));
                                 for (sz_val, sz_lbl) in [(0u8, "1×1"), (1u8, "2×1"), (2u8, "全宽")] {
                                     let sel = cfg.plugin_sizes[idx_u] == sz_val;
                                     let btn = egui::Button::new(
@@ -2566,21 +2566,21 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
                                 let w_sub = (rem - w_title - w_val).max(42.0);
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = gap_x;
-                                    ui.label(RichText::new("标题").size(10.5).color(dim_text(ui)));
+                                    ui.label(RichText::new(crate::locale::tx("标题")).size(10.5).color(dim_text(ui)));
                                     ui.add_sized(
                                         [w_title, 22.0],
                                         egui::TextEdit::singleline(&mut cfg.plugin_custom_titles[idx_u])
                                             .hint_text(def_name)
                                             .vertical_align(egui::Align::Center),
                                     );
-                                    ui.label(RichText::new("主内容").size(10.5).color(dim_text(ui)));
+                                    ui.label(RichText::new(crate::locale::tx("主内容")).size(10.5).color(dim_text(ui)));
                                     ui.add_sized(
                                         [w_val, 22.0],
                                         egui::TextEdit::singleline(&mut cfg.plugin_custom_values[idx_u])
                                             .hint_text(&val)
                                             .vertical_align(egui::Align::Center),
                                     );
-                                    ui.label(RichText::new("副文本").size(10.5).color(dim_text(ui)));
+                                    ui.label(RichText::new(crate::locale::tx("副文本")).size(10.5).color(dim_text(ui)));
                                     ui.add_sized(
                                         [w_sub, 22.0],
                                         egui::TextEdit::singleline(&mut cfg.plugin_custom_subs[idx_u])
@@ -2594,14 +2594,14 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
                                 let w_val = (rem_top - w_title).max(36.0);
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = gap_x;
-                                    ui.label(RichText::new("标题").size(10.5).color(dim_text(ui)));
+                                    ui.label(RichText::new(crate::locale::tx("标题")).size(10.5).color(dim_text(ui)));
                                     ui.add_sized(
                                         [w_title, 22.0],
                                         egui::TextEdit::singleline(&mut cfg.plugin_custom_titles[idx_u])
                                             .hint_text(def_name)
                                             .vertical_align(egui::Align::Center),
                                     );
-                                    ui.label(RichText::new("主内容").size(10.5).color(dim_text(ui)));
+                                    ui.label(RichText::new(crate::locale::tx("主内容")).size(10.5).color(dim_text(ui)));
                                     ui.add_sized(
                                         [w_val, 22.0],
                                         egui::TextEdit::singleline(&mut cfg.plugin_custom_values[idx_u])
@@ -2613,7 +2613,7 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
                                 let w_sub = (inner_w - lw_s - gap_x - 4.0).max(72.0);
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = gap_x;
-                                    ui.label(RichText::new("副文本").size(10.5).color(dim_text(ui)));
+                                    ui.label(RichText::new(crate::locale::tx("副文本")).size(10.5).color(dim_text(ui)));
                                     ui.add_sized(
                                         [w_sub, 22.0],
                                         egui::TextEdit::singleline(&mut cfg.plugin_custom_subs[idx_u])
@@ -2630,7 +2630,7 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
                             let item_w = ((seg_avail - 18.0) / 4.0).clamp(40.0, 82.0);
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
-                                ui.label(RichText::new("样式").size(10.5).color(dim_text(ui)));
+                                ui.label(RichText::new(crate::locale::tx("样式")).size(10.5).color(dim_text(ui)));
                                 crate::extras::settings_segmented(
                                     ui,
                                     &mut cfg.plugin_card_styles[idx_u],
@@ -2728,7 +2728,7 @@ fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
 
 pub fn monitor_preview(ui: &mut egui::Ui, on: bool) {
     if !on {
-        ui.label(RichText::new("组件已停用，不采样系统数据").size(10.5).color(dim_text(ui)));
+        ui.label(RichText::new(crate::locale::tx("组件已停用，不采样系统数据")).size(10.5).color(dim_text(ui)));
         return;
     }
     let s = sysmon::sample();
@@ -2756,10 +2756,10 @@ pub fn monitor_options(ui: &mut egui::Ui, cfg: &mut config::Config) {
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut cfg.monitor_cpu, "CPU");
         ui.checkbox(&mut cfg.monitor_gpu, "GPU");
-        ui.checkbox(&mut cfg.monitor_mem, "内存");
-        ui.checkbox(&mut cfg.monitor_disk, "磁盘");
-        ui.checkbox(&mut cfg.monitor_net, "网络");
-        ui.checkbox(&mut cfg.monitor_battery, "电池");
+        ui.checkbox(&mut cfg.monitor_mem, crate::locale::tx("内存"));
+        ui.checkbox(&mut cfg.monitor_disk, crate::locale::tx("磁盘"));
+        ui.checkbox(&mut cfg.monitor_net, crate::locale::tx("网络"));
+        ui.checkbox(&mut cfg.monitor_battery, crate::locale::tx("电池"));
     });
 }
 
@@ -3491,7 +3491,7 @@ pub fn draw_weather_island_page(c: &crate::paint::Card) -> bool {
         theme::WHITE,
         H::Center,
     );
-    if ref_r.on_hover_text("立即刷新当前街道天气与 24h 趋势").clicked() {
+    if ref_r.on_hover_text(crate::locale::tx("立即刷新当前街道天气与 24h 趋势")).clicked() {
         refresh_weather_async(w_st.city.clone());
     }
 
@@ -3549,7 +3549,7 @@ pub fn draw_weather_island_page(c: &crate::paint::Card) -> bool {
         H::Left,
     );
     if c.hit(hdr_x, hdr_y, hdr_w, hdr_h, "breezy-left-hdr-refresh")
-        .on_hover_text(format!("{} · {}\n数据源：{}\n点击立即刷新天气", w_st.city, w_st.street, w_st.source_name))
+        .on_hover_text(crate::locale::tx(&format!("{} · {}\n数据源：{}\n点击立即刷新天气", w_st.city, w_st.street, w_st.source_name)))
         .clicked()
     {
         refresh_weather_async(w_st.city.clone());
@@ -3626,7 +3626,7 @@ pub fn draw_weather_island_page(c: &crate::paint::Card) -> bool {
         if idx == 3 {
             let sun_hit = c.hit(cx, cy, cell_w, cell_h, "breezy-sun-entry")
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("查看日出日落与昼夜弧线");
+                .on_hover_text(crate::locale::tx("查看日出日落与昼夜弧线"));
             if sun_hit.hovered() {
                 cell_bg = Color32::from_rgba_unmultiplied(251, 191, 36, 36);
             }
@@ -3749,7 +3749,7 @@ pub fn draw_shadcn_weather_island_page(c: &crate::paint::Card) -> bool {
         theme::WHITE,
         H::Center,
     );
-    if ref_r.on_hover_text("立即刷新当前街道天气与 24h 趋势").clicked() {
+    if ref_r.on_hover_text(crate::locale::tx("立即刷新当前街道天气与 24h 趋势")).clicked() {
         refresh_weather_async(w_st.city.clone());
     }
 
@@ -3845,7 +3845,7 @@ pub fn draw_shadcn_weather_island_page(c: &crate::paint::Card) -> bool {
         H::Left,
     );
     if c.hit(badge_x, badge_y, badge_w, 18.5, "shadcn-w-refresh")
-        .on_hover_text("点击刷新实时街道天气")
+        .on_hover_text(crate::locale::tx("点击刷新实时街道天气"))
         .clicked()
     {
         refresh_weather_async(w_st.city.clone());
@@ -3894,7 +3894,7 @@ pub fn draw_shadcn_weather_island_page(c: &crate::paint::Card) -> bool {
         if idx == 3 {
             let sun_hit = c.hit(mx, my, mw, mh, "shadcn-sun-entry")
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("查看日出日落与昼夜弧线");
+                .on_hover_text(crate::locale::tx("查看日出日落与昼夜弧线"));
             if sun_hit.hovered() {
                 m_bg = Color32::from_rgba_unmultiplied(245, 158, 11, 38);
             }
@@ -3908,7 +3908,7 @@ pub fn draw_shadcn_weather_island_page(c: &crate::paint::Card) -> bool {
             c.path(&[(mx + mw - 7.5, my + mh * 0.5 - 2.8), (mx + mw - 5.2, my + mh * 0.5), (mx + mw - 7.5, my + mh * 0.5 + 2.8)], 1.1, amber_acc);
         }
         c.circle(mx + 6.5, my + 8.5, 1.9, *m_col);
-        c.text(mx + 11.8, my + 10.8, m_lbl, 7.0, W::Semibold, muted_fg, H::Left);
+        c.text(mx + 11.8, my + 10.8, &c.fit(m_lbl, 7.0, W::Semibold, mw - 15.0), 7.0, W::Semibold, muted_fg, H::Left);
         c.text(mx + 6.5, my + 21.8, &c.fit(m_val, 7.8, W::Bold, mw - 10.0), 7.8, W::Bold, theme::WHITE, H::Left);
     }
 
@@ -3981,7 +3981,9 @@ pub fn draw_shadcn_weather_island_page(c: &crate::paint::Card) -> bool {
     let step_y = 19.2_f32;
     for (i, d) in w_st.forecast.iter().take(count).enumerate() {
         let row_y = ry + 33.5 + i as f32 * step_y;
-        c.text(rx + 10.0, row_y, &d.day_label, 8.0, W::Semibold, theme::WHITE, H::Left);
+        let day_tr = crate::locale::translate_text(&d.day_label);
+        let day_short = if day_tr.as_ref() == "Tomorrow" { "Tmrw" } else { day_tr.as_ref() };
+        c.text(rx + 10.0, row_y, &c.fit(day_short, 7.8, W::Semibold, 29.0), 7.8, W::Semibold, theme::WHITE, H::Left);
         let clean_d = d.desc.trim_start_matches(['☀', '☁', '❄', '⛈', '⛅', ' ']);
         draw_vector_weather_glyph(c, rx + 44.0, row_y - 3.0, 4.0, clean_d);
         c.text(rx + 52.0, row_y, &c.fit(clean_d, 7.6, W::Regular, 34.0), 7.6, W::Regular, muted_fg, H::Left);
@@ -4224,17 +4226,17 @@ pub fn draw_weather_settings_page(ui: &mut egui::Ui) {
     settings_label(ui, "街道级定位");
     crate::extras::settings_card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("城市：").size(11.5).strong());
+            ui.label(RichText::new(crate::locale::tx("城市：")).size(11.5).strong());
             ui.add_sized([78.0, 24.0], egui::TextEdit::singleline(&mut cfg.weather_city));
-            ui.label(RichText::new("区县与街道：").size(11.5).strong());
+            ui.label(RichText::new(crate::locale::tx("区县与街道：")).size(11.5).strong());
             ui.add_sized(
                 [175.0, 24.0],
-                egui::TextEdit::singleline(&mut cfg.weather_street).hint_text("如：岳麓区 · 麓山南路街道"),
+                egui::TextEdit::singleline(&mut cfg.weather_street).hint_text(crate::locale::tx("如：岳麓区 · 麓山南路街道")),
             );
             let locating = STREET_LOCATING.load(Ordering::Relaxed);
             if ui
                 .button(if locating { "正在定位…" } else { "自动定位到当前街道" })
-                .on_hover_text("通过公网/网络位置 + OpenStreetMap Nominatim 18 级逆地理编码定位到当前所在区县与街道")
+                .on_hover_text(crate::locale::tx("通过公网/网络位置 + OpenStreetMap Nominatim 18 级逆地理编码定位到当前所在区县与街道"))
                 .clicked()
             {
                 locate_street_async();
@@ -4242,7 +4244,7 @@ pub fn draw_weather_settings_page(ui: &mut egui::Ui) {
             }
             if ui
                 .button("检索街道坐标")
-                .on_hover_text("根据上方填写的城市与街道名称解析精确经纬度并同步天气")
+                .on_hover_text(crate::locale::tx("根据上方填写的城市与街道名称解析精确经纬度并同步天气"))
                 .clicked()
             {
                 config::update(|c| {
@@ -4258,16 +4260,16 @@ pub fn draw_weather_settings_page(ui: &mut egui::Ui) {
         });
 
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("街道经纬度：").size(11.0).color(dim_text(ui)));
-            ui.label(RichText::new("纬度 Lat").size(11.0));
+            ui.label(RichText::new(crate::locale::tx("街道经纬度：")).size(11.0).color(dim_text(ui)));
+            ui.label(RichText::new(crate::locale::tx("纬度 Lat")).size(11.0));
             ui.add(egui::DragValue::new(&mut cfg.weather_lat).range(-90.0..=90.0).speed(0.001).fixed_decimals(4));
-            ui.label(RichText::new("经度 Lon").size(11.0));
+            ui.label(RichText::new(crate::locale::tx("经度 Lon")).size(11.0));
             ui.add(egui::DragValue::new(&mut cfg.weather_lon).range(-180.0..=180.0).speed(0.001).fixed_decimals(4));
-            ui.label(RichText::new("实况").size(11.0));
+            ui.label(RichText::new(crate::locale::tx("实况")).size(11.0));
             ui.add_sized([64.0, 22.0], egui::TextEdit::singleline(&mut cfg.weather_desc));
             ui.add(egui::DragValue::new(&mut cfg.weather_temp).range(-40..=50).suffix("°C"));
             let fetching = WEATHER_FETCHING.load(Ordering::Relaxed);
-            if ui.button(if fetching { "↻ 同步中…" } else { "立即刷新天气" }).clicked() {
+            if ui.button(crate::locale::tx(if fetching { "↻ 同步中…" } else { "立即刷新天气" })).clicked() {
                 apply_street_selection(&cfg.weather_city, &cfg.weather_street, cfg.weather_lat, cfg.weather_lon);
                 cfg = config::get();
                 before = cfg.clone();
@@ -4277,7 +4279,7 @@ pub fn draw_weather_settings_page(ui: &mut egui::Ui) {
         });
 
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("热门街道预设秒切：").size(10.5).color(dim_text(ui)));
+            ui.label(RichText::new(crate::locale::tx("热门街道预设秒切：")).size(10.5).color(dim_text(ui)));
             for &(c_name, st_name, la, lo) in &STREET_PRESETS {
                 let active = cfg.weather_city == c_name && cfg.weather_street == st_name;
                 let tag = format!("{}·{}", c_name.trim_end_matches('市'), st_name.split('·').next_back().unwrap_or(st_name).trim());
@@ -4399,32 +4401,32 @@ pub fn draw_weather_settings_page(ui: &mut egui::Ui) {
 
         if cfg.weather_source == 3 || cfg.weather_source == 4 {
             crate::extras::twinkle_card_break(ui);
-            ui.label(RichText::new(if cfg.weather_source == 3 { "彩云天气 Token 配置" } else { "自定义天气接口配置" }).size(11.5).strong());
+            ui.label(RichText::new(crate::locale::tx(if cfg.weather_source == 3 { "彩云天气 Token 配置" } else { "自定义天气接口配置" })).size(11.5).strong());
             ui.horizontal_wrapped(|ui| {
                 ui.set_max_width(avail_w);
                 if cfg.weather_source == 4 {
-                    ui.label(RichText::new("数据源名称：").size(11.0));
-                    ui.add_sized([110.0, 24.0], egui::TextEdit::singleline(&mut cfg.weather_custom_name).hint_text("如：自建气象源"));
+                    ui.label(RichText::new(crate::locale::tx("数据源名称：")).size(11.0));
+                    ui.add_sized([110.0, 24.0], egui::TextEdit::singleline(&mut cfg.weather_custom_name).hint_text(crate::locale::tx("如：自建气象源")));
                 }
                 ui.label(RichText::new("API Key / Token：").size(11.0));
                 ui.add_sized(
                     [200.0_f32.min((avail_w - 110.0).max(96.0)), 24.0],
                     egui::TextEdit::singleline(&mut cfg.weather_api_key)
                         .password(true)
-                        .hint_text("填写接口密钥 / Token"),
+                        .hint_text(crate::locale::tx("填写接口密钥 / Token")),
                 );
             });
             if cfg.weather_source == 4 {
                 ui.horizontal_wrapped(|ui| {
                     ui.set_max_width(avail_w);
-                    ui.label(RichText::new("接口 URL 模板：").size(11.0));
+                    ui.label(RichText::new(crate::locale::tx("接口 URL 模板：")).size(11.0));
                     let w = (avail_w - 220.0).max(110.0);
                     ui.add_sized(
                         [w, 24.0],
                         egui::TextEdit::singleline(&mut cfg.weather_custom_url)
                             .hint_text("https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m"),
                     );
-                    if ui.button("⚡ 测试并接入").clicked() {
+                    if ui.button(crate::locale::tx("⚡ 测试并接入")).clicked() {
                         cfg.weather_source = 4;
                         let city = cfg.weather_city.clone();
                         config::update(|c| *c = cfg.clone());
@@ -4432,7 +4434,7 @@ pub fn draw_weather_settings_page(ui: &mut egui::Ui) {
                     }
                 });
                 ui.label(
-                    RichText::new("支持占位符：{lat} 街道纬度 · {lon} 街道经度 · {city} 城市 · {street} 街道名 · {key} API密钥")
+                    RichText::new(crate::locale::tx("支持占位符：{lat} 街道纬度 · {lon} 街道经度 · {city} 城市 · {street} 街道名 · {key} API密钥"))
                         .size(10.0)
                         .color(dim_text(ui)),
                 );
@@ -4444,14 +4446,14 @@ pub fn draw_weather_settings_page(ui: &mut egui::Ui) {
     settings_label(ui, "显示信息模块开关");
     crate::extras::settings_card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut cfg.weather_show_hourly, "24小时逐时温度趋势曲线");
-            ui.checkbox(&mut cfg.weather_show_daily, "未来 5 日温差胶囊条预报");
-            ui.checkbox(&mut cfg.weather_show_aqi, "空气质量 AQI 与 PM2.5");
+            ui.checkbox(&mut cfg.weather_show_hourly, crate::locale::tx("24小时逐时温度趋势曲线"));
+            ui.checkbox(&mut cfg.weather_show_daily, crate::locale::tx("未来 5 日温差胶囊条预报"));
+            ui.checkbox(&mut cfg.weather_show_aqi, crate::locale::tx("空气质量 AQI 与 PM2.5"));
         });
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut cfg.weather_show_wind, "风向风速与大气压");
-            ui.checkbox(&mut cfg.weather_show_uv_hum, "☀ 紫外线指数与相对湿度");
-            ui.checkbox(&mut cfg.weather_show_sun, "日出日落时间与生活提示");
+            ui.checkbox(&mut cfg.weather_show_wind, crate::locale::tx("风向风速与大气压"));
+            ui.checkbox(&mut cfg.weather_show_uv_hum, crate::locale::tx("☀ 紫外线指数与相对湿度"));
+            ui.checkbox(&mut cfg.weather_show_sun, crate::locale::tx("日出日落时间与生活提示"));
         });
 
     });

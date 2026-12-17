@@ -125,13 +125,13 @@ impl Panel {
                 }
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     if ui
-                        .add_enabled(index + 1 < current.len(), egui::Button::new("下一条"))
+                        .add_enabled(index + 1 < current.len(), egui::Button::new(crate::locale::tx("下一条")))
                         .clicked()
                     {
                         self.select(Some(current[index + 1].id));
                     }
                     if ui
-                        .add_enabled(index != 0, egui::Button::new("上一条"))
+                        .add_enabled(index != 0, egui::Button::new(crate::locale::tx("上一条")))
                         .clicked()
                     {
                         self.select(Some(current[index - 1].id));
@@ -149,7 +149,7 @@ impl Panel {
                         .small()
                         .color(theme::GRAY),
                 );
-                if ui.small_button("回到会话").clicked() {
+                if ui.small_button(crate::locale::tx("回到会话")).clicked() {
                     let _ = crate::sdk_spike::codex_tasks::open_thread(&request.thread_id);
                 }
             });
@@ -185,7 +185,7 @@ impl Panel {
                     return;
                 }
                 if request.submitting {
-                    ui.label("等待 Codex 确认");
+                    ui.label(crate::locale::tx("等待 Codex 确认"));
                     return;
                 }
                 reply = match &request.kind {
@@ -197,7 +197,7 @@ impl Panel {
                     RequestKind::Questions(questions) => {
                         let answers = self.collect(questions);
                         if ui
-                            .add_enabled(answers.is_some(), egui::Button::new("发送答案"))
+                            .add_enabled(answers.is_some(), egui::Button::new(crate::locale::tx("发送答案")))
                             .clicked()
                         {
                             answers.map(Reply::Answers)
@@ -262,7 +262,7 @@ impl Panel {
             if question.free_form
                 && !question.options.is_empty()
                 && ui
-                    .selectable_label(self.other.contains(&question.id), "自填答案")
+                    .selectable_label(self.other.contains(&question.id), crate::locale::tx("自填答案"))
                     .clicked()
                 && self.other.insert(question.id.clone())
             {
@@ -272,7 +272,7 @@ impl Panel {
                 let edit = ui.add(
                     egui::TextEdit::multiline(answer)
                         .id(Id::new(("codex-live-answer", request, &question.id)))
-                        .hint_text("输入答案")
+                        .hint_text(crate::locale::tx("输入答案"))
                         .desired_rows(2)
                         .desired_width(f32::INFINITY)
                         .char_limit(1024),
@@ -308,15 +308,15 @@ fn title(text: &str) -> RichText {
 }
 
 fn approval_buttons(ui: &mut Ui, can_approve: bool, can_deny: bool) -> Option<Reply> {
-    if can_deny && ui.button("拒绝").clicked() {
+    if can_deny && ui.button(crate::locale::tx("拒绝")).clicked() {
         return Some(Reply::Deny);
     }
-    if can_approve && ui.button("同意本次").clicked() {
+    if can_approve && ui.button(crate::locale::tx("同意本次")).clicked() {
         return Some(Reply::Approve);
     }
     if !can_approve {
         ui.label(
-            RichText::new("请回原会话核对后同意")
+            RichText::new(crate::locale::tx("请回原会话核对后同意"))
                 .small()
                 .color(theme::GRAY),
         );

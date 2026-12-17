@@ -65,8 +65,8 @@ fn buttons_at(width: f32, center_y: f32) -> [(i32, DRect); 8] {
         (3, DRect::new(center - 58.0, y - 16.0, 32.0, 32.0)),
         (4, DRect::new(center - 20.0, y - 20.0, 40.0, 40.0)),
         (5, DRect::new(center + 26.0, y - 16.0, 32.0, 32.0)),
-        (6, DRect::new(width - 96.0, y - 14.0, 28.0, 28.0)),
-        (7, DRect::new(width - 64.0, y - 14.0, 28.0, 28.0)),
+        (6, DRect::new(width - 128.0, y - 14.0, 28.0, 28.0)),
+        (7, DRect::new(width - 96.0, y - 14.0, 28.0, 28.0)),
         (16, DRect::new(100.0, y - 14.0, 28.0, 28.0)),
     ]
 }
@@ -2521,6 +2521,7 @@ pub struct CardInput<'a> {
     pub volume_level: Option<(u32, bool)>,
     pub liked: bool,
     pub shuffle_mode: u8,
+    pub pinned: bool,
     pub geometry: MusicGeometry,
     pub bar_style: BarStyle,
     pub thumb_style: ThumbStyle,
@@ -2535,6 +2536,7 @@ pub struct CardInput<'a> {
 pub struct CardEvents {
     pub seek_to: Option<f64>,
     pub clicked_button: Option<i32>,
+    pub pin_clicked: bool,
     pub volume_wheel_delta: Option<f32>,
     pub header_clicked: bool,
     pub hovered_element: Option<u8>,
@@ -2688,7 +2690,7 @@ pub fn paint_auralsle_music_card(
             if input.has_track {
                 cover_hit = cover_hit
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("点击打开音乐软件");
+                    .on_hover_text(crate::locale::tx("点击打开音乐软件"));
             }
             if cover_hit.clicked() {
                 events.header_clicked = true;
@@ -2958,6 +2960,50 @@ pub fn paint_auralsle_music_card(
         );
         if clicked {
             events.clicked_button = Some(id);
+        }
+    }
+
+    // 右下角图钉固定按钮（右侧三键：翻译 → 设置 → 图钉，与左侧 随机/喜欢/音量 严格镜像对称）
+    if let Some((_, r_settings)) = g.buttons.iter().find(|&&(id, r)| id == 7 && r.w > 1.0 && r.h > 1.0) {
+        let step_x = r_settings.w + 4.0;
+        let pin_x = if let Some((_, r_shuffle)) = g.buttons.iter().find(|&&(id, r)| id == 2 && r.w > 1.0) {
+            let mirror = (input.width - r_shuffle.x - r_settings.w).round();
+            if mirror >= r_settings.x + r_settings.w + 2.0 && mirror + r_settings.w <= input.width - 4.0 {
+                mirror
+            } else {
+                (r_settings.x + step_x).min(input.width - r_settings.w - 6.0)
+            }
+        } else {
+            (r_settings.x + step_x).min(input.width - r_settings.w - 6.0)
+        };
+        let r_pin = DRect::new(pin_x, r_settings.y, r_settings.w, r_settings.h);
+        let (p_hover, p_press, p_clicked) = if input.allow_seek_and_buttons {
+            let resp = c
+                .hit(r_pin.x, r_pin.y, r_pin.w, r_pin.h, (input.id_salt, "btn-pin"))
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(crate::locale::tx(if input.pinned { "取消保持展开" } else { "保持展开" }));
+            let (h_t, pr_t) = c.hover_t(&resp);
+            (h_t, pr_t, c.live && resp.clicked())
+        } else {
+            (0.0, 0.0, false)
+        };
+        let active_t = ctx.animate_bool_with_time(egui::Id::new((input.id_salt, "music-pin-active")), input.pinned, 0.12);
+        let pcx = r_pin.x + r_pin.w * 0.5;
+        let pcy = r_pin.y + r_pin.h * 0.5;
+        let pr = (r_pin.w.min(r_pin.h) * 0.46).max(10.0);
+        if active_t > 0.02 || p_hover > 0.02 {
+            let bg_col = paint::mix(
+                Color32::from_white_alpha((p_hover * 30.0) as u8),
+                Color32::from_rgba_unmultiplied(palette.accent.r(), palette.accent.g(), palette.accent.b(), 76),
+                active_t,
+            );
+            c.circle(pcx, pcy, pr, bg_col);
+        }
+        let pin_ink = paint::mix(control_col, paint::mix(palette.accent, crate::theme::WHITE, 0.48), active_t);
+        let scale_p = (1.0 - p_press * 0.08) * 1.18;
+        paint::hold_pin(&c.scaled(pcx, pcy, scale_p), pcx, pcy, active_t, pin_ink);
+        if p_clicked {
+            events.pin_clicked = true;
         }
     }
 

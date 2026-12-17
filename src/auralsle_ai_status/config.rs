@@ -563,6 +563,40 @@ pub struct Config {
     pub notebook_battery_cell_mode: u8,
     /// 隐藏/极简避让形态：0 = 无显示，1 = 蓝条，2 = Mini（默认）
     pub hidden_display_mode: u8,
+    /// 手动勿扰模式：开启后静默屏蔽非紧急弹窗提醒
+    pub dnd_mode: bool,
+    /// 专注计时或全屏运行时自动开启勿扰
+    pub dnd_auto_focus: bool,
+    /// 空闲收起或离电状态下自动降频后台采样
+    pub idle_low_power_enabled: bool,
+    /// 剪贴板捕获新截图时自动收入置物架首位
+    pub shelf_auto_capture_screenshots: bool,
+    /// 在顶栏显示麦克风 / 摄像头实时占用指示与静音入口
+    pub privacy_indicator_enabled: bool,
+    /// 开启吉祥物主动互动（摸头、戳一戳、右键快捷菜单、气泡陪伴）
+    pub mascot_interact_enabled: bool,
+    pub mascot_jump_out_enabled: bool,
+    /// 开启吉祥物每日时段与节日问候彩蛋
+    pub mascot_greeting_enabled: bool,
+    /// 吉祥物累计亲密度（本地持久化）
+    pub mascot_affinity: u32,
+    /// 吉祥物今日互动次数
+    pub mascot_today_interactions: u32,
+    /// 吉祥物累计陪伴天数
+    pub mascot_companion_days: u32,
+    /// 吉祥物最近活跃日期 (YYYY-MM-DD)
+    pub mascot_last_active_day: String,
+    /// 吉祥物最近触发每日问候的日期 (YYYY-MM-DD)
+    pub mascot_last_greeting_day: String,
+    /// 开启岛内键盘导航（←/→ 切页、1-9 直达、Esc 收起、Space 专注控制）
+    pub island_keyboard_nav_enabled: bool,
+    /// 是否已完成首次启动新手引导
+    pub onboarding_completed: bool,
+    /// 上次已阅览「本次更新亮点」的版本号
+    pub last_seen_version: String,
+    /// 可选「岛仔小屋」独立互动面板（默认关闭）
+    pub mod_daozai_house_enabled: bool,
+    pub mod_time_island_enabled: bool,
 }
 
 impl Default for Config {
@@ -745,7 +779,7 @@ impl Default for Config {
             copy_auto_open_clipboard: true,
             copy_auto_open_secs: 10,
             plugin_ui_mode: 0,
-            full_page_order: vec![0, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15],
+            full_page_order: vec![0, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17],
             show_island_page_title: true,
             clipboard_ui_mode: 0,
             clipboard_auto_paste: true,
@@ -854,6 +888,24 @@ impl Default for Config {
             notebook_battery_history_enabled: true,
             notebook_battery_cell_mode: 0,
             hidden_display_mode: 2,
+            dnd_mode: false,
+            dnd_auto_focus: true,
+            idle_low_power_enabled: true,
+            shelf_auto_capture_screenshots: true,
+            privacy_indicator_enabled: true,
+            mascot_interact_enabled: true,
+            mascot_jump_out_enabled: true,
+            mascot_greeting_enabled: true,
+            mascot_affinity: 0,
+            mascot_today_interactions: 0,
+            mascot_companion_days: 1,
+            mascot_last_active_day: String::new(),
+            mascot_last_greeting_day: String::new(),
+            island_keyboard_nav_enabled: true,
+            onboarding_completed: false,
+            last_seen_version: String::new(),
+            mod_daozai_house_enabled: false,
+            mod_time_island_enabled: true,
         }
     }
 }
@@ -1268,7 +1320,7 @@ impl Config {
                         dedup.push(p);
                     }
                 }
-                for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15] {
+                for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17] {
                     if !dedup.contains(&def_p) {
                         dedup.push(def_p);
                     }
@@ -1396,6 +1448,24 @@ impl Config {
             notebook_battery_history_enabled: bool_or(field(&v, "notebook_battery_history_enabled"), d.notebook_battery_history_enabled),
             notebook_battery_cell_mode: i64_or(field(&v, "notebook_battery_cell_mode"), d.notebook_battery_cell_mode as i64).clamp(0, 2) as u8,
             hidden_display_mode: 2,
+            dnd_mode: bool_or(field(&v, "dnd_mode"), d.dnd_mode),
+            dnd_auto_focus: bool_or(field(&v, "dnd_auto_focus"), d.dnd_auto_focus),
+            idle_low_power_enabled: bool_or(field(&v, "idle_low_power_enabled"), d.idle_low_power_enabled),
+            shelf_auto_capture_screenshots: bool_or(field(&v, "shelf_auto_capture_screenshots"), d.shelf_auto_capture_screenshots),
+            privacy_indicator_enabled: bool_or(field(&v, "privacy_indicator_enabled"), d.privacy_indicator_enabled),
+            mascot_interact_enabled: bool_or(field(&v, "mascot_interact_enabled"), d.mascot_interact_enabled),
+            mascot_jump_out_enabled: bool_or(field(&v, "mascot_jump_out_enabled"), d.mascot_jump_out_enabled),
+            mascot_greeting_enabled: bool_or(field(&v, "mascot_greeting_enabled"), d.mascot_greeting_enabled),
+            mascot_affinity: i64_or(field(&v, "mascot_affinity"), d.mascot_affinity as i64).max(0) as u32,
+            mascot_today_interactions: i64_or(field(&v, "mascot_today_interactions"), d.mascot_today_interactions as i64).max(0) as u32,
+            mascot_companion_days: i64_or(field(&v, "mascot_companion_days"), d.mascot_companion_days as i64).max(1) as u32,
+            mascot_last_active_day: str_or(field(&v, "mascot_last_active_day"), &d.mascot_last_active_day),
+            mascot_last_greeting_day: str_or(field(&v, "mascot_last_greeting_day"), &d.mascot_last_greeting_day),
+            island_keyboard_nav_enabled: bool_or(field(&v, "island_keyboard_nav_enabled"), d.island_keyboard_nav_enabled),
+            onboarding_completed: bool_or(field(&v, "onboarding_completed"), d.onboarding_completed),
+            last_seen_version: str_or(field(&v, "last_seen_version"), &d.last_seen_version),
+            mod_daozai_house_enabled: bool_or(field(&v, "mod_daozai_house_enabled"), d.mod_daozai_house_enabled),
+            mod_time_island_enabled: bool_or(field(&v, "mod_time_island_enabled"), d.mod_time_island_enabled),
         }
     }
 
@@ -1736,6 +1806,24 @@ impl Config {
             head.insert("notebook_battery_history_enabled".to_owned(), json!(self.notebook_battery_history_enabled));
             head.insert("notebook_battery_cell_mode".to_owned(), json!(self.notebook_battery_cell_mode.min(2)));
             head.insert("hidden_display_mode".to_owned(), json!(2));
+            head.insert("dnd_mode".to_owned(), json!(self.dnd_mode));
+            head.insert("dnd_auto_focus".to_owned(), json!(self.dnd_auto_focus));
+            head.insert("idle_low_power_enabled".to_owned(), json!(self.idle_low_power_enabled));
+            head.insert("shelf_auto_capture_screenshots".to_owned(), json!(self.shelf_auto_capture_screenshots));
+            head.insert("privacy_indicator_enabled".to_owned(), json!(self.privacy_indicator_enabled));
+            head.insert("mascot_interact_enabled".to_owned(), json!(self.mascot_interact_enabled));
+            head.insert("mascot_jump_out_enabled".to_owned(), json!(self.mascot_jump_out_enabled));
+            head.insert("mascot_greeting_enabled".to_owned(), json!(self.mascot_greeting_enabled));
+            head.insert("mascot_affinity".to_owned(), json!(self.mascot_affinity));
+            head.insert("mascot_today_interactions".to_owned(), json!(self.mascot_today_interactions));
+            head.insert("mascot_companion_days".to_owned(), json!(self.mascot_companion_days));
+            head.insert("mascot_last_active_day".to_owned(), json!(self.mascot_last_active_day));
+            head.insert("mascot_last_greeting_day".to_owned(), json!(self.mascot_last_greeting_day));
+            head.insert("island_keyboard_nav_enabled".to_owned(), json!(self.island_keyboard_nav_enabled));
+            head.insert("onboarding_completed".to_owned(), json!(self.onboarding_completed));
+            head.insert("last_seen_version".to_owned(), json!(self.last_seen_version));
+            head.insert("mod_daozai_house_enabled".to_owned(), json!(self.mod_daozai_house_enabled));
+            head.insert("mod_time_island_enabled".to_owned(), json!(self.mod_time_island_enabled));
         }
         v
     }

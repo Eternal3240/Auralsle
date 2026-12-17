@@ -516,17 +516,20 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         theme::BTN_HOVER,
     );
     b_swap.text(quota_x + quota_w - 48.0, qh_y + 11.2, "⇄", 8.6, W::Bold, theme::GRAY, H::Center);
-    if r_swap.on_hover_text("切换额度与工作状态左右分区").clicked() {
+    if r_swap.on_hover_text(crate::locale::tx("切换额度与工作状态左右分区")).clicked() {
         let next_side = !cfg.ai_quota_on_right;
         crate::auralsle_ai_status::config::update(|k| k.ai_quota_on_right = next_side);
     }
 
     let is_detail = cfg.ai_quota_detail_mode == 1;
+    let mode_lbl = if is_detail { "详细" } else { "简略" };
+    let mode_w = (c.text_w(mode_lbl, 8.2, W::Semibold) + 12.0).clamp(31.0, 56.0);
+    let mode_x = quota_x + quota_w - 59.0 - mode_w;
     let (r_mode, b_mode) = crate::paint::capsule(
         c,
-        quota_x + quota_w - 90.0,
+        mode_x,
         qh_y,
-        31.0,
+        mode_w,
         16.0,
         "brim-ai-detail-toggle",
         if is_detail {
@@ -537,15 +540,15 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         theme::BTN_HOVER,
     );
     b_mode.text(
-        quota_x + quota_w - 74.5,
+        mode_x + mode_w * 0.5,
         qh_y + 11.2,
-        if is_detail { "详细" } else { "简略" },
+        &b_mode.fit(mode_lbl, 8.2, W::Semibold, mode_w - 6.0),
         8.2,
         W::Semibold,
         if is_detail { theme::WHITE } else { theme::GRAY },
         H::Center,
     );
-    if r_mode.on_hover_text("切换 AI 额度简略/详细展示").clicked() {
+    if r_mode.on_hover_text(crate::locale::tx("切换 AI 额度简略/详细展示")).clicked() {
         let next_m = if is_detail { 0 } else { 1 };
         crate::auralsle_ai_status::config::update(|k| k.ai_quota_detail_mode = next_m);
     }
@@ -560,16 +563,40 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         Color32::from_white_alpha(12),
         theme::BTN_HOVER,
     );
-    b_ref.text(
-        quota_x + quota_w - 30.0,
-        qh_y + 11.2,
-        if app.quota.brim.busy.is_empty() { "↻" } else { "…" },
-        8.6,
-        W::Bold,
-        theme::GRAY,
-        H::Center,
-    );
-    if r_ref.on_hover_text("刷新 AI 额度").clicked() {
+    {
+        let rcx = quota_x + quota_w - 30.0;
+        let rcy = qh_y + 8.0;
+        let busy = !app.quota.brim.busy.is_empty();
+        let spin = if busy { (app.t as f32) * 5.0 } else { 0.0 };
+        let col = if busy { Color32::from_rgb(125, 211, 252) } else { theme::GRAY };
+        let rad = 3.8_f32;
+        let pts: Vec<(f32, f32)> = (0..=10)
+            .map(|i| {
+                let a = spin - 0.65 + (i as f32 / 10.0) * (std::f32::consts::TAU * 0.76);
+                (rcx + a.cos() * rad, rcy + a.sin() * rad)
+            })
+            .collect();
+        b_ref.path(&pts, 1.25, col);
+        let tip_a = spin - 0.65 + std::f32::consts::TAU * 0.76;
+        let tip = (rcx + tip_a.cos() * rad, rcy + tip_a.sin() * rad);
+        let tan_x = -tip_a.sin();
+        let tan_y = tip_a.cos();
+        let rad_x = tip_a.cos();
+        let rad_y = tip_a.sin();
+        b_ref.path(
+            &[
+                (tip.0 - tan_x * 2.2 - rad_x * 1.4, tip.1 - tan_y * 2.2 - rad_y * 1.4),
+                tip,
+                (tip.0 - tan_x * 2.0 + rad_x * 1.7, tip.1 - tan_y * 2.0 + rad_y * 1.7),
+            ],
+            1.2,
+            col,
+        );
+        if busy {
+            c.ui.ctx().request_repaint();
+        }
+    }
+    if r_ref.on_hover_text(crate::locale::tx("刷新 AI 额度")).clicked() {
         app.pending.push(Cmd::QuotaRefresh);
     }
 
@@ -584,7 +611,7 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         theme::BTN_HOVER,
     );
     b_cfg.text(quota_x + quota_w - 12.0, qh_y + 11.2, "⚙", 8.6, W::Bold, theme::GRAY, H::Center);
-    if r_cfg.on_hover_text("打开 AI 额度设置").clicked() {
+    if r_cfg.on_hover_text(crate::locale::tx("打开 AI 额度设置")).clicked() {
         app.settings_tab = 11;
         app.open_settings();
     }
@@ -885,7 +912,7 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
                         }
                     }
                 } else {
-                    ui.label(egui::RichText::new("尚无读数，点击上方 ↻ 刷新或 ⚙ 配置").size(9.5).color(theme::GRAY));
+                    ui.label(egui::RichText::new(crate::locale::tx("尚无读数，点击上方 ↻ 刷新或 ⚙ 配置")).size(9.5).color(theme::GRAY));
                 }
                 draw_usage_footer(ui, &mut app.quota.brim, &selected, brand, true);
             });
@@ -922,7 +949,7 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         theme::BTN_HOVER,
     );
     b_ag.text(status_x + status_w - 12.0, qh_y + 11.2, "⚙", 8.6, W::Bold, theme::GRAY, H::Center);
-    if r_ag.on_hover_text("打开 Agent 设置").clicked() {
+    if r_ag.on_hover_text(crate::locale::tx("打开 Agent 设置")).clicked() {
         app.settings_tab = 12;
         app.open_settings();
     }
@@ -947,49 +974,54 @@ fn draw_page_scheme1(app: &mut App, c: &Card) {
         .collect();
 
     // Top controls (refresh & settings)
+    let ref_lbl = if app.quota.brim.busy.is_empty() { "↻ 刷新" } else { "更新中" };
+    let cfg_w = (c.text_w("⚙ 设置", 8.2, W::Semibold) + 14.0).clamp(46.0, 74.0);
+    let ref_w = (c.text_w(ref_lbl, 8.2, W::Semibold) + 14.0).clamp(44.0, 78.0);
+    let cfg_x = 380.0 - cfg_w;
+    let ref_x = cfg_x - 4.0 - ref_w;
     let (r_ref, b_ref) = crate::paint::capsule(
         c,
-        286.0,
+        ref_x,
         -14.0,
-        44.0,
+        ref_w,
         18.0,
         "brim-page-refresh",
         Color32::from_white_alpha(14),
         theme::BTN_HOVER,
     );
     b_ref.text(
-        308.0,
+        ref_x + ref_w * 0.5,
         -2.0,
-        if app.quota.brim.busy.is_empty() { "↻ 刷新" } else { "更新中" },
+        &b_ref.fit(ref_lbl, 8.2, W::Semibold, ref_w - 8.0),
         8.2,
         W::Semibold,
         theme::WHITE,
         H::Center,
     );
-    if r_ref.on_hover_text("刷新所有已连接 AI 账号额度").clicked() {
+    if r_ref.on_hover_text(crate::locale::tx("刷新所有已连接 AI 账号额度")).clicked() {
         app.pending.push(Cmd::QuotaRefresh);
     }
 
     let (r_add, b_add) = crate::paint::capsule(
         c,
-        334.0,
+        cfg_x,
         -14.0,
-        46.0,
+        cfg_w,
         18.0,
         "brim-page-settings",
         Color32::from_white_alpha(14),
         theme::BTN_HOVER,
     );
     b_add.text(
-        357.0,
+        cfg_x + cfg_w * 0.5,
         -2.0,
-        "⚙ 设置",
+        &b_add.fit("⚙ 设置", 8.2, W::Semibold, cfg_w - 8.0),
         8.2,
         W::Semibold,
         theme::WHITE,
         H::Center,
     );
-    if r_add.on_hover_text("添加或管理 AI 额度来源 (Tab 11)").clicked() {
+    if r_add.on_hover_text(crate::locale::tx("添加或管理 AI 额度来源 (Tab 11)")).clicked() {
         app.settings_tab = 11;
         app.open_settings();
     }
@@ -1005,17 +1037,18 @@ fn draw_page_scheme1(app: &mut App, c: &Card) {
         c_s.stroke(card_x, card_y, card_w, card_h, 14.0, 1.0, Color32::from_white_alpha(24));
         c_s.text(cx, card_y + 42.0, "还没有添加 AI 额度来源", 13.5, W::Bold, theme::WHITE, H::Center);
         c_s.text(cx, card_y + 62.0, "支持 40 个本机与云端 AI 配额源", 10.2, W::Regular, theme::GRAY, H::Center);
+        let add_src_w = (c_s.text_w("＋ 添加额度源", 10.2, W::Bold) + 28.0).clamp(116.0, 220.0);
         let (r, b) = crate::paint::capsule(
             &c_s,
-            cx - 58.0,
+            cx - add_src_w * 0.5,
             card_y + 78.0,
-            116.0,
+            add_src_w,
             26.0,
             "brim-page-empty-add",
             Color32::from_rgba_unmultiplied(16, 185, 129, 56),
             Color32::from_rgba_unmultiplied(16, 185, 129, 86),
         );
-        b.text(cx, card_y + 95.0, "＋ 添加额度源", 10.2, W::Bold, Color32::from_rgb(209, 250, 229), H::Center);
+        b.text(cx, card_y + 95.0, &b.fit("＋ 添加额度源", 10.2, W::Bold, add_src_w - 12.0), 10.2, W::Bold, Color32::from_rgb(209, 250, 229), H::Center);
         if r.clicked() {
             app.settings_tab = 11;
             app.open_settings();
@@ -1191,8 +1224,8 @@ fn draw_page_scheme1(app: &mut App, c: &Card) {
             } else {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("尚无读数，可在设置中配置凭据或点击刷新。").size(11.0).color(theme::GRAY));
-                    if ui.button("去设置").clicked() {
+                    ui.label(egui::RichText::new(crate::locale::tx("尚无读数，可在设置中配置凭据或点击刷新。")).size(11.0).color(theme::GRAY));
+                    if ui.button(crate::locale::tx("去设置")).clicked() {
                         app.quota.brim.expanded_entry = Some(selected.id.clone());
                         app.settings_tab = 11;
                         app.open_settings();
@@ -1307,7 +1340,7 @@ fn draw_entry_header(
                 egui::Id::new(("brim-hdr-page", &entry.id, compact)),
                 egui::Sense::click(),
             )
-            .on_hover_text("切换配额分页");
+            .on_hover_text(crate::locale::tx("切换配额分页"));
         hc.fill(
             w - pw,
             2.0,
@@ -1789,7 +1822,7 @@ fn draw_inline_model_details(
     ui.add_space(4.0);
     let Some(sum) = brim.local_usage.get(&entry.source) else {
         ui.add(
-            egui::Label::new(egui::RichText::new("正在扫描本机会话记录…").size(10.0).color(theme::GRAY))
+            egui::Label::new(egui::RichText::new(crate::locale::tx("正在扫描本机会话记录…")).size(10.0).color(theme::GRAY))
                 .wrap(),
         );
         return;
@@ -1813,7 +1846,7 @@ fn draw_inline_model_details(
     if rows.is_empty() {
         ui.add(
             egui::Label::new(
-                egui::RichText::new("该时段内无本机 Token 用量记录。")
+                egui::RichText::new(crate::locale::tx("该时段内无本机 Token 用量记录。"))
                     .size(10.0)
                     .color(theme::GRAY),
             )
@@ -1859,7 +1892,7 @@ fn draw_inline_model_details(
 
 fn draw_usage_trend_graph(ui: &mut egui::Ui, buckets: &[TrendBucket], w: f32, brand: Color32) {
     if buckets.is_empty() {
-        ui.label(egui::RichText::new("暂无趋势数据").size(10.0).color(theme::GRAY));
+        ui.label(egui::RichText::new(crate::locale::tx("暂无趋势数据")).size(10.0).color(theme::GRAY));
         return;
     }
     let graph_h = 84.0_f32;
@@ -2041,7 +2074,7 @@ fn draw_tool_status_pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32
         .inner_margin(egui::Margin::symmetric(8, 2))
         .show(ui, |ui| {
             ui.add(
-                egui::Label::new(egui::RichText::new(text).size(11.5).color(fg))
+                egui::Label::new(egui::RichText::new(crate::locale::tx(text)).size(11.5).color(fg))
                     .selectable(false),
             );
         });
@@ -2107,7 +2140,7 @@ pub fn draw_settings(app: &mut App, ui: &mut egui::Ui) {
                 let resp = ui.add(
                     egui::Slider::new(&mut mins, 1.0..=30.0)
                         .step_by(1.0)
-                        .suffix(" 分钟"),
+                        .suffix(crate::locale::tx(" 分钟")),
                 );
                 if resp.changed() {
                     brim.config.refresh_interval_secs = (mins as u64).clamp(1, 30) * 60;
@@ -2161,7 +2194,7 @@ pub fn draw_settings(app: &mut App, ui: &mut egui::Ui) {
             ui.spacing_mut().item_spacing.x = 10.0;
             ui.add(
                 egui::Label::new(
-                    egui::RichText::new("工具")
+                    egui::RichText::new(crate::locale::tx("工具"))
                         .size(if cfg!(test) { 12.0 } else { 26.0 })
                         .color(header_title_col),
                 )
@@ -2522,11 +2555,11 @@ pub fn draw_settings(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         let more_btn = ui.add(
             egui::Button::new(
-                egui::RichText::new(if brim.add_picker_open {
+                egui::RichText::new(crate::locale::tx(if brim.add_picker_open {
                     "收起更多 AI 工具"
                 } else {
                     "在插件市场获取更多 AI 工具"
-                })
+                }))
                 .size(13.0)
                 .color(link_blue),
             )
@@ -2554,17 +2587,17 @@ fn draw_source_picker_panel(brim: &mut BrimQuotaState, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             settings_label(ui, "选择要添加的 AI 工具（共 40 个）");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("关闭").clicked() {
+                if ui.small_button(crate::locale::tx("关闭")).clicked() {
                     brim.add_picker_open = false;
                 }
             });
         });
         ui.horizontal(|ui| {
-            ui.label("搜索：");
+            ui.label(crate::locale::tx("搜索："));
             ui.add(
                 egui::TextEdit::singleline(&mut brim.add_search)
                     .desired_width(220.0)
-                    .hint_text("输入名称或标识，例如 豆包 / Kimi / New API…"),
+                    .hint_text(crate::locale::tx("输入名称或标识，例如 豆包 / Kimi / New API…")),
             );
         });
         ui.add_space(4.0);
@@ -2587,7 +2620,7 @@ fn draw_source_picker_panel(brim: &mut BrimQuotaState, ui: &mut egui::Ui) {
             .collect();
 
         if !auto_list.is_empty() {
-            ui.label(egui::RichText::new("自动读取与桌面 / 网页账号 (25)").size(12.0).strong());
+            ui.label(egui::RichText::new(crate::locale::tx("自动读取与桌面 / 网页账号 (25)")).size(12.0).strong());
             ui.horizontal_wrapped(|ui| {
                 for src in auto_list {
                     let btn = egui::Button::new(src.name()).corner_radius(6.0);
@@ -2601,7 +2634,7 @@ fn draw_source_picker_panel(brim: &mut BrimQuotaState, ui: &mut egui::Ui) {
         }
 
         if !manual_list.is_empty() {
-            ui.label(egui::RichText::new("手动密钥 / 中转站 / AK-SK / 自定义脚本 (15)").size(12.0).strong());
+            ui.label(egui::RichText::new(crate::locale::tx("手动密钥 / 中转站 / AK-SK / 自定义脚本 (15)")).size(12.0).strong());
             ui.horizontal_wrapped(|ui| {
                 for src in manual_list {
                     let btn = egui::Button::new(src.name()).corner_radius(6.0);
@@ -2636,14 +2669,14 @@ fn draw_expanded_entry_editor(
     let sec_title_col = ui.visuals().weak_text_color();
 
     // ── 分区一：连接 ──────────────────────────────────────────────────────────
-    ui.label(egui::RichText::new("连接").size(12.0).strong().color(sec_title_col));
+    ui.label(egui::RichText::new(crate::locale::tx("连接")).size(12.0).strong().color(sec_title_col));
     ui.add_space(4.0);
 
     // 站点地址 / HTTP / User-ID
     if source.needs_site() {
         let e = &mut brim.config.entries[pos];
         ui.horizontal(|ui| {
-            ui.label("站点地址：");
+            ui.label(crate::locale::tx("站点地址："));
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut e.site)
@@ -2654,18 +2687,18 @@ fn draw_expanded_entry_editor(
             {
                 *cfg_changed = true;
             }
-            if ui.small_button("规范化").clicked() {
+            if ui.small_button(crate::locale::tx("规范化")).clicked() {
                 e.site = BrimSource::normalize_site(&e.site, true);
                 *cfg_changed = true;
             }
-            if ui.checkbox(&mut e.allow_http, "允许 HTTP").changed() {
+            if ui.checkbox(&mut e.allow_http, crate::locale::tx("允许 HTTP")).changed() {
                 *cfg_changed = true;
             }
         });
         if source == BrimSource::NewApi {
             ui.horizontal(|ui| {
-                ui.label("User ID（可选）：")
-                    .on_hover_text("部分 New API 分支要求通过 New-Api-User 请求头携带用户数字 ID");
+                ui.label(crate::locale::tx("User ID（可选）："))
+                    .on_hover_text(crate::locale::tx("部分 New API 分支要求通过 New-Api-User 请求头携带用户数字 ID"));
                 if ui
                     .add(
                         egui::TextEdit::singleline(&mut e.user_id)
@@ -2691,7 +2724,7 @@ fn draw_expanded_entry_editor(
         let mut trigger_sign_out = false;
 
         ui.horizontal_wrapped(|ui| {
-            ui.label(format!("{} 账号：", source.name()));
+            ui.label(crate::locale::tx(&format!("{} 账号：", source.name())));
             if in_progress {
                 if twinkle_button(ui, "取消登录", false).clicked() {
                     trigger_cancel = true;
@@ -2699,13 +2732,13 @@ fn draw_expanded_entry_editor(
             } else {
                 let lbl = if signed_in { "重新登录" } else { "浏览器登录" };
                 if twinkle_button(ui, lbl, !signed_in)
-                    .on_hover_text("登录会话经 Windows DPAPI 加密后保存在本机 SecretVault 中，不写入明文 JSON")
+                    .on_hover_text(crate::locale::tx("登录会话经 Windows DPAPI 加密后保存在本机 SecretVault 中，不写入明文 JSON"))
                     .clicked()
                 {
                     trigger_login = true;
                 }
             }
-            if signed_in && ui.small_button("退出登录").clicked() {
+            if signed_in && ui.small_button(crate::locale::tx("退出登录")).clicked() {
                 trigger_sign_out = true;
             }
         });
@@ -2714,9 +2747,9 @@ fn draw_expanded_entry_editor(
             settings_status(ui, &flow.status, flow.failed);
             if let Some(ref code) = flow.device_code {
                 ui.horizontal(|ui| {
-                    ui.label("设备授权码：");
+                    ui.label(crate::locale::tx("设备授权码："));
                     ui.label(egui::RichText::new(code).monospace().strong().size(14.0));
-                    if ui.small_button("复制").clicked() {
+                    if ui.small_button(crate::locale::tx("复制")).clicked() {
                         ui.ctx().copy_text(code.clone());
                     }
                 });
@@ -2745,7 +2778,7 @@ fn draw_expanded_entry_editor(
                 .add(
                     egui::TextEdit::singleline(&mut draft_secrets.api_key)
                         .desired_width(220.0)
-                        .hint_text("可选，填写后优先于浏览器登录"),
+                        .hint_text(crate::locale::tx("可选，填写后优先于浏览器登录")),
                 )
                 .changed()
             {
@@ -2764,26 +2797,26 @@ fn draw_expanded_entry_editor(
             {
                 brim.secret_drafts.insert(entry_id.clone(), draft_secrets.clone());
             }
-            if ui.small_button("保存凭据").clicked() {
+            if ui.small_button(crate::locale::tx("保存凭据")).clicked() {
                 save_secret_now = true;
             }
         });
     } else if source.needs_api_key() {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label("API 密钥：");
+            ui.label(crate::locale::tx("API 密钥："));
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut draft_secrets.api_key)
                         .password(true)
                         .desired_width(240.0)
-                        .hint_text("DPAPI 加密保存于 SecretVault"),
+                        .hint_text(crate::locale::tx("DPAPI 加密保存于 SecretVault")),
                 )
                 .changed()
             {
                 brim.secret_drafts.insert(entry_id.clone(), draft_secrets.clone());
             }
-            if ui.small_button("保存密钥").clicked() {
+            if ui.small_button(crate::locale::tx("保存密钥")).clicked() {
                 save_secret_now = true;
             }
         });
@@ -2793,19 +2826,19 @@ fn draw_expanded_entry_editor(
     if matches!(source, BrimSource::Doubao | BrimSource::Dola | BrimSource::MiMo) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label("手动 Cookie（可选）：");
+            ui.label(crate::locale::tx("手动 Cookie（可选）："));
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut draft_secrets.session)
                         .password(true)
                         .desired_width(220.0)
-                        .hint_text("可直接粘贴 cookie 字段"),
+                        .hint_text(crate::locale::tx("可直接粘贴 cookie 字段")),
                 )
                 .changed()
             {
                 brim.secret_drafts.insert(entry_id.clone(), draft_secrets.clone());
             }
-            if ui.small_button("保存会话").clicked() {
+            if ui.small_button(crate::locale::tx("保存会话")).clicked() {
                 if !draft_secrets.session.trim().starts_with('{') {
                     let wrapped = serde_json::json!({ "cookie": draft_secrets.session.trim() }).to_string();
                     draft_secrets.session = wrapped.clone();
@@ -2822,9 +2855,9 @@ fn draw_expanded_entry_editor(
     if source == BrimSource::Custom {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("fetchUsage(ctx) 脚本：").strong())
-                .on_hover_text("脚本在 8MB 内存限制的 QuickJS 沙盒中运行，返回数组或 { metrics }");
-            if ui.small_button("载入示例").clicked() {
+            ui.label(egui::RichText::new(crate::locale::tx("fetchUsage(ctx) 脚本：")).strong())
+                .on_hover_text(crate::locale::tx("脚本在 8MB 内存限制的 QuickJS 沙盒中运行，返回数组或 { metrics }"));
+            if ui.small_button(crate::locale::tx("载入示例")).clicked() {
                 brim.config.entries[pos].script = EXAMPLE_CHINESE.to_owned();
                 *cfg_changed = true;
             }
@@ -2860,7 +2893,7 @@ fn draw_expanded_entry_editor(
             let _ = brim.save_entry_secrets(&entry_id, latest);
             *to_test = Some(entry_id.clone());
         }
-        if ui.small_button("立即刷新").clicked() {
+        if ui.small_button(crate::locale::tx("立即刷新")).clicked() {
             *to_refresh = Some(entry_id.clone());
         }
     });
@@ -2881,19 +2914,19 @@ fn draw_expanded_entry_editor(
 
     // ── 分区二：额度 ──────────────────────────────────────────────────────────
     ui.add_space(10.0);
-    ui.label(egui::RichText::new("额度").size(12.0).strong().color(sec_title_col));
+    ui.label(egui::RichText::new(crate::locale::tx("额度")).size(12.0).strong().color(sec_title_col));
     ui.add_space(4.0);
 
     {
         let e = &mut brim.config.entries[pos];
         ui.horizontal_wrapped(|ui| {
-            if ui.checkbox(&mut e.pinned, "固定到灵动岛").changed() {
+            if ui.checkbox(&mut e.pinned, crate::locale::tx("固定到灵动岛")).changed() {
                 *cfg_changed = true;
             }
             if source.has_online_switch() {
                 if ui
                     .checkbox(&mut e.quota_online, "在线查询账号额度")
-                    .on_hover_text("关闭后仅读取本机桌面端保留的用量记录与缓存，不发送网络请求")
+                    .on_hover_text(crate::locale::tx("关闭后仅读取本机桌面端保留的用量记录与缓存，不发送网络请求"))
                     .changed()
                 {
                     *cfg_changed = true;
@@ -2903,7 +2936,7 @@ fn draw_expanded_entry_editor(
             if source == BrimSource::Antigravity {
                 if ui
                     .checkbox(&mut e.antigravity_cli, "通过 agy CLI 读取")
-                    .on_hover_text("当桌面版和 IDE 都未运行时，调用本机 agy -p /usage 获取额度")
+                    .on_hover_text(crate::locale::tx("当桌面版和 IDE 都未运行时，调用本机 agy -p /usage 获取额度"))
                     .changed()
                 {
                     *cfg_changed = true;
@@ -2913,7 +2946,7 @@ fn draw_expanded_entry_editor(
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label("名称备注：");
+            ui.label(crate::locale::tx("名称备注："));
             if ui
                 .add(egui::TextEdit::singleline(&mut e.alias).desired_width(180.0))
                 .changed()
@@ -2936,12 +2969,12 @@ fn draw_expanded_entry_editor(
             .map(|v| format!("{v}"))
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.label("账户余额目标值（用于环形比例）：");
+            ui.label(crate::locale::tx("账户余额目标值（用于环形比例）："));
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut target_str)
                         .desired_width(90.0)
-                        .hint_text("例如 100"),
+                        .hint_text(crate::locale::tx("例如 100")),
                 )
                 .changed()
             {
@@ -2956,9 +2989,9 @@ fn draw_expanded_entry_editor(
         let choices = QuotaRing::ordered_choices(&snap.metrics);
         if !choices.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                ui.label("环显示指标：");
+                ui.label(crate::locale::tx("环显示指标："));
                 let cur_single = &brim.config.entries[pos].single_ring_quota;
-                if ui.selectable_label(cur_single.is_empty(), "自动排序").clicked() {
+                if ui.selectable_label(cur_single.is_empty(), crate::locale::tx("自动排序")).clicked() {
                     brim.config.entries[pos].single_ring_quota.clear();
                     brim.config.entries[pos].ring_quotas.clear();
                     *cfg_changed = true;
@@ -2966,7 +2999,7 @@ fn draw_expanded_entry_editor(
                 for m in &choices {
                     let is_sel = brim.config.entries[pos].single_ring_quota == m.id
                         || brim.config.entries[pos].ring_quotas.contains(&m.id);
-                    if ui.selectable_label(is_sel, &m.label).clicked() {
+                    if ui.selectable_label(is_sel, crate::locale::tx(&m.label)).clicked() {
                         if brim.config.ring_style == QuotaRingStyle::Single {
                             brim.config.entries[pos].single_ring_quota = m.id.clone();
                         } else {

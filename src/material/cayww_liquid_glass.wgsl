@@ -182,12 +182,14 @@ fn material(i : MaterialIn) -> vec4<f32> {
     col += tint * bleed * (lobe_a * 0.16 + lobe_b * 0.085 + 0.050);
     col += NEUTRAL_TINT * 0.05 * bleed;
 
+    let aa = 1.0 - smoothstep(-1.0, 0.8, distance);
+    let inside_mask = 1.0 - smoothstep(-0.8, 0.0, distance);
     let sigma = max(optics.edge_width, 0.3) * 0.365;
-    let lq = (distance + sigma * 0.55) / sigma;
-    let line = exp(-lq * lq) * mix(0.40, 1.0, pow(max(dot(normal, light), 0.0), 1.5));
-    let gq = (distance + 1.0) / max(3.2 * optics.edge_width / 1.5, 0.8);
-    let glow = exp(-gq * gq) * 0.04;
-    let line_weight = optics.edge_opacity * mix(0.69, 1.02, smoothstep(0.60, 0.92, lum));
+    let lq = (distance + sigma * 0.75) / sigma;
+    let line = exp(-lq * lq) * mix(0.32, 0.85, pow(max(dot(normal, light), 0.0), 1.5)) * inside_mask;
+    let gq = (distance + 1.2) / max(3.2 * optics.edge_width / 1.5, 0.8);
+    let glow = exp(-gq * gq) * 0.03 * inside_mask;
+    let line_weight = optics.edge_opacity * mix(0.48, 0.76, smoothstep(0.60, 0.92, lum));
     col = mix(col, vec3<f32>(1.0), clamp(line * line_weight + glow, 0.0, 1.0));
 
     let hit = pick_control(p);
@@ -196,9 +198,8 @@ fn material(i : MaterialIn) -> vec4<f32> {
         col = mix(col, control.rgb, control.a);
     }
 
-    let aa = 1.0 - smoothstep(-1.2, 1.2, distance);
-    let coverage = clamp(max(aa, line * optics.edge_opacity), 0.0, 1.0);
+    let coverage = aa;
     let dither = (hash21(p) - 0.5) * (1.7 / 255.0);
-    let color = mix(edge_bg, col, coverage) + vec3<f32>(dither);
+    let color = col + vec3<f32>(dither);
     return vec4<f32>(color * coverage, coverage);
 }

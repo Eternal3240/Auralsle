@@ -1875,7 +1875,7 @@ pub fn draw_settings(ui: &mut eframe::egui::Ui) {
     settings_card(ui, |ui| {
         if list.is_empty() {
             settings_status(ui, note().unwrap_or_else(|| "正在检测显示器…".to_owned()).as_str(), false);
-            if ui.small_button("重新检测").clicked() {
+            if ui.small_button(crate::locale::tx("重新检测")).clicked() {
                 request_refresh();
             }
             return;

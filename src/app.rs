@@ -42,6 +42,8 @@ pub const PERFORMANCE_PAGE: usize = 9;
 pub const WEATHER_PAGE: usize = 10;
 pub const BLUETOOTH_PAGE: usize = 13;
 pub const BATTERY_PAGE: usize = 15;
+pub const DAOZAI_HOUSE_PAGE: usize = 16;
+pub const TIME_ISLAND_PAGE: usize = 17;
 pub(crate) const WEATHER_H: f32 = 232.0;
 pub(crate) const CALENDAR_H: f32 = 216.0;
 pub const BAR_W: f32 = 163.0; // 收起药丸宽
@@ -94,11 +96,12 @@ fn pill_shadow(painter:&egui::Painter,rect:Rect,radius:f32,strength:f32){
         }
     }
 }
-pub(crate) const BUILTIN_PAGE_COUNT: usize = 16;
+pub(crate) const BUILTIN_PAGE_COUNT: usize = 18;
 pub(crate) const PAGE_NAMES: [&str; 10] = ["音乐", "专注", "饮水", "置物架", "待办", "邮箱", "AI 额度", "日程", "AI 工作", "系统性能"];
 pub(crate) const PAGE_SHORTCUT_KEYS: [&str; BUILTIN_PAGE_COUNT] = [
     "music", "focus", "health", "shelf", "tasks", "mail", "quota", "calendar", "ai_work",
-    "performance", "weather", "translate", "clipboard", "wireless", "brightness", "battery",
+    "performance", "weather", "translate", "clipboard", "wireless", "brightness", "battery", "daozai_house",
+    "time_island",
 ];
 pub(crate) const PAGE_SETTINGS_TABS: [usize; 10] = [1, 2, 3, 5, 4, 7, 11, 8, 12, 13];
 const PAGE_SHORTCUT_ROW_H: f32 = 24.0;
@@ -1116,7 +1119,7 @@ pub struct App {
     pub(crate) minimal_stage1: bool,
     pub(crate) orb_hovered: bool,
     pub(crate) hover_since: Option<f64>,
-    leave_since: Option<f64>,
+    pub(crate) leave_since: Option<f64>,
     last_leave_page: Option<usize>,
     last_leave_collapse_at: f64,
     /// 前台切换导致的强制收起：光标离开前不再自动展开。
@@ -1209,6 +1212,11 @@ pub struct App {
     oppo_orb_a: f32,
     oppo_orb_hover_a: f32,
     oppo_orb_rect: Option<Rect>,
+    outside_pet_rect: Option<Rect>,
+    outside_pet_pos: Option<Pos2>,
+    pub(crate) time_island: crate::time_island::State,
+    #[cfg(windows)]
+    pub(crate) shelf_tools: crate::shelf_tools::Tools,
     oppo_orb_hold_until: f64,
     oppo_sending: bool,
     oppo_progress: f32,
@@ -1451,6 +1459,13 @@ pub struct App {
     #[cfg(test)]
     pub(crate) runtime_mail_ui_test: bool,
     pub(crate) hidden_display_mode_test: Option<u8>,
+    pub(crate) quick_timer_end: Option<f64>,
+    pub(crate) quick_timer_total: f64,
+    pub(crate) last_captured_clip_img: Option<String>,
+    pub(crate) pet_interact: crate::pet_interact::PetInteractState,
+    pub(crate) display_guard: crate::stability::DisplayGuard,
+    pub(crate) offline_state: crate::stability::OfflineState,
+    kb_nav_prev: u16,
 }
 
 impl App {
@@ -1466,6 +1481,7 @@ impl App {
         ctx.set_visuals(egui::Visuals::dark());
         ctx.style_mut(|s| {
             s.interaction.selectable_labels = false;
+            s.interaction.tooltip_delay = 1e9;
             s.visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
             s.visuals.text_cursor.blink = true;
             s.visuals.text_cursor.stroke = egui::Stroke::new(1.6_f32, Color32::WHITE);
@@ -1622,6 +1638,11 @@ impl App {
             oppo_orb_a: 0.0,
             oppo_orb_hover_a: 0.0,
             oppo_orb_rect: None,
+            outside_pet_rect: None,
+            outside_pet_pos: None,
+            time_island: Default::default(),
+            #[cfg(windows)]
+            shelf_tools: Default::default(),
             oppo_orb_hold_until: -10.0,
             oppo_sending: false,
             oppo_progress: 0.0,
@@ -1776,6 +1797,534 @@ impl App {
             #[cfg(test)]
             runtime_mail_ui_test: false,
             hidden_display_mode_test: None,
+            quick_timer_end: None,
+            quick_timer_total: 0.0,
+            last_captured_clip_img: None,
+            pet_interact: crate::pet_interact::PetInteractState::default(),
+            display_guard: crate::stability::DisplayGuard::default(),
+            offline_state: crate::stability::OfflineState::default(),
+            kb_nav_prev: 0,
+        }
+    }
+
+    pub fn is_dnd_active(&self) -> bool {
+        if cfg!(test) {
+            return false;
+        }
+        let cfg = crate::auralsle_ai_status::config::get();
+        cfg.dnd_mode
+            || (cfg.dnd_auto_focus
+                && ((self.pomo.running && self.pomo.phase == Phase::Focus) || self.fullscreen_avoid_active))
+    }
+
+    pub fn idle_poll_multiplier(&self) -> f64 {
+        if cfg!(test) {
+            return 1.0;
+        }
+        let cfg = crate::auralsle_ai_status::config::get();
+        if !cfg.idle_low_power_enabled || self.open {
+            return 1.0;
+        }
+        if self.fullscreen_avoid_active || self.temp_avoid_active || !self.resident_power.1 {
+            3.0
+        } else {
+            1.0
+        }
+    }
+
+    pub fn start_quick_timer(&mut self, minutes: u32) {
+        let secs = (minutes.max(1) as f64) * 60.0;
+        self.quick_timer_total = secs;
+        self.quick_timer_end = Some(self.t + secs);
+    }
+
+    pub fn cancel_quick_timer(&mut self) {
+        self.quick_timer_end = None;
+        self.quick_timer_total = 0.0;
+    }
+
+    pub fn quick_timer_remaining(&self) -> Option<f64> {
+        self.quick_timer_end.map(|end| (end - self.t).max(0.0))
+    }
+
+    fn tick_quick_timer_and_screenshot_shelf(&mut self) {
+        if cfg!(test) {
+            return;
+        }
+        if let Some(end) = self.quick_timer_end {
+            if self.t >= end {
+                self.quick_timer_end = None;
+                self.quick_timer_total = 0.0;
+                self.say("临时倒计时结束");
+                crate::notice_sound::player().play_once(crate::notice_sound::SoundKind::Short.default_id(), 80);
+            }
+        }
+        let cfg = crate::auralsle_ai_status::config::get();
+        if cfg.shelf_auto_capture_screenshots {
+            let top_img = {
+                let h = self.clipboard.lock();
+                h.items.first().map(|c| c.text.clone())
+            };
+            if let Some(txt) = top_img {
+                if crate::clipboard::is_image_clip(&txt)
+                    && self.last_captured_clip_img.as_deref() != Some(txt.as_str())
+                {
+                    self.last_captured_clip_img = Some(txt.clone());
+                    if let Some((_, _, path)) = crate::clipboard::parse_image_clip(&txt) {
+                        if path.exists() {
+                            let _ = self.shelf.add(&path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_island_keyboard_nav(&mut self, ctx: &egui::Context) {
+        if cfg!(test)
+            || !self.open
+            || self.inline_input_focused
+            || self.settings_editing
+            || ctx.wants_keyboard_input()
+            || !crate::auralsle_ai_status::config::get().island_keyboard_nav_enabled
+        {
+            self.kb_nav_prev = 0;
+            return;
+        }
+        let (mut left, mut right, mut esc, mut space, mut digit) = ctx.input(|i| {
+            let digit = [
+                egui::Key::Num1, egui::Key::Num2, egui::Key::Num3,
+                egui::Key::Num4, egui::Key::Num5, egui::Key::Num6,
+                egui::Key::Num7, egui::Key::Num8, egui::Key::Num9,
+            ]
+            .iter()
+            .position(|&k| i.key_pressed(k));
+            (
+                i.key_pressed(egui::Key::ArrowLeft),
+                i.key_pressed(egui::Key::ArrowRight),
+                i.key_pressed(egui::Key::Escape),
+                i.key_pressed(egui::Key::Space),
+                digit,
+            )
+        });
+        // 灵屿主窗体采用 WS_EX_NOACTIVATE，未聚焦文本框时收不到 WM_KEYDOWN；
+        // 补充 Win32 GetAsyncKeyState 上升沿检测（仅在展开且鼠标悬停岛体上时生效，避免干扰其他软件打字）。
+        #[cfg(windows)]
+        {
+            use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+            let down = |vk: i32| unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 };
+            let mut mask: u16 = 0;
+            if down(0x25) { mask |= 1 << 0; } // VK_LEFT
+            if down(0x27) { mask |= 1 << 1; } // VK_RIGHT
+            if down(0x1B) { mask |= 1 << 2; } // VK_ESCAPE
+            if down(0x20) { mask |= 1 << 3; } // VK_SPACE
+            for d in 0..9u16 {
+                if down(0x31 + d as i32) { mask |= 1 << (4 + d); } // '1'..'9'
+            }
+            let rising = mask & !self.kb_nav_prev;
+            self.kb_nav_prev = mask;
+            let pointer_in = ctx.input(|i| i.pointer.hover_pos().is_some());
+            let ctrl_or_alt = down(0x11) || down(0x12) || down(0x5B) || down(0x5C);
+            if pointer_in && !ctrl_or_alt && rising != 0 {
+                if rising & (1 << 0) != 0 { left = true; }
+                if rising & (1 << 1) != 0 { right = true; }
+                if rising & (1 << 2) != 0 { esc = true; }
+                if rising & (1 << 3) != 0 { space = true; }
+                if digit.is_none() {
+                    for d in 0..9u16 {
+                        if rising & (1 << (4 + d)) != 0 {
+                            digit = Some(d as usize);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if esc {
+            if self.top_tab_drawer_open {
+                self.top_tab_drawer_open = false;
+            } else {
+                self.hold_open = false;
+                self.hover_lock = false;
+                self.open = false;
+            }
+            return;
+        }
+        let order: Vec<usize> = self
+            .active_page_order()
+            .into_iter()
+            .filter(|&p| self.is_page_currently_visible(p))
+            .collect();
+        if order.len() >= 2 {
+            if left || right {
+                if let Some(pos) = order.iter().position(|&p| p == self.page) {
+                    let next_pos = if left {
+                        (pos + order.len() - 1) % order.len()
+                    } else {
+                        (pos + 1) % order.len()
+                    };
+                    self.navigate_to_page_in(order[next_pos], &order);
+                }
+            } else if let Some(idx) = digit {
+                if let Some(&target) = order.get(idx) {
+                    self.navigate_to_page_in(target, &order);
+                }
+            }
+        }
+        if space && self.page == FOCUS_PAGE {
+            self.pomo.completion_pending = false;
+            if self.pomo.remaining <= 0.0 {
+                self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
+            }
+            self.pomo.running = !self.pomo.running;
+        }
+    }
+
+    pub fn pet_prop(&self) -> crate::pet_interact::PetProp {
+        let cond = self
+            .weather
+            .snapshot
+            .as_ref()
+            .and_then(|sn| sn.condition.as_deref());
+        let music = self.media.playing && self.media.is_music();
+        let focus = self.pomo.running && self.pomo.phase == Phase::Focus;
+        let sleep = matches!(self.pet_state(), PetState::Sleeping | PetState::Dozing);
+        crate::pet_interact::PetProp::from_live(cond, music, focus, sleep)
+    }
+
+    fn tick_pet_interact(&mut self, env: &Env, hovering_files: bool) {
+        if cfg!(test) || !self.pet_enabled() {
+            return;
+        }
+        let cfg = crate::auralsle_ai_status::config::get();
+        self.offline_state.update(env.network, self.t);
+        if let Some(scr) = env.screen {
+            if self.display_guard.check_changed(scr.min.x, scr.min.y, scr.width(), scr.height(), 1.0) {
+                self.w.target = if self.open { self.expanded_width() } else { self.base_size().0 };
+                self.h.target = if self.open { self.expanded_height() } else { BAR_H };
+            }
+        }
+        self.pet_interact.clear_expired(self.t);
+        if !cfg.mascot_interact_enabled {
+            self.pet_interact.mic_active_calm = false;
+            return;
+        }
+        // #M8 每日时段 / 节日问候彩蛋（仅首次）
+        if !self.open {
+            self.pet_interact.poll_daily_greeting(self.t);
+        }
+        // #M2 拖拽文件悬停时盯住光标 + 开启动画反馈
+        self.pet_interact.hovering_files_feed = hovering_files && !self.open;
+        if self.pet_interact.hovering_files_feed {
+            if self.pet.expressions.current() != Some(crate::pet_expressions::Expression::Scan) {
+                self.pet.expressions.play(crate::pet_expressions::Expression::Scan);
+            }
+        }
+        // #M4 专注最后 1 分钟冲刺鼓励
+        if self.pomo.running && self.pomo.phase == Phase::Focus {
+            if self.pomo.remaining <= 60.0 && self.pomo.remaining > 1.0 && !self.pet_interact.focus_last_min_notified {
+                self.pet_interact.focus_last_min_notified = true;
+                self.pet.expressions.play(crate::pet_expressions::Expression::Delighted);
+                self.pet_interact.show_bubble(
+                    crate::locale::tx("最后 1 分钟，冲呀！"),
+                    crate::pet_interact::BubbleAction::None,
+                    4.0,
+                    self.t,
+                );
+            }
+        } else {
+            self.pet_interact.focus_last_min_notified = false;
+        }
+        // #M5 麦克风隐私状态 & AI Agent 演戏
+        if cfg.privacy_indicator_enabled {
+            let snap = crate::audio_privacy::snapshot();
+            self.pet_interact.mic_active_calm = snap.mic_active && !snap.mic_muted;
+            if snap.mic_muted && !self.pet_interact.last_mic_muted {
+                self.pet.expressions.play(crate::pet_expressions::Expression::Wink);
+            }
+            self.pet_interact.last_mic_muted = snap.mic_muted;
+        } else {
+            self.pet_interact.mic_active_calm = false;
+        }
+        let ai_busy = crate::agent::center::center()
+            .all_sessions()
+            .iter()
+            .any(|sess| matches!(sess.state, crate::agent::sessions::AgentState::Working));
+        if ai_busy && !self.pet_interact.last_ai_busy {
+            self.pet.expressions.play(crate::pet_expressions::Expression::Search);
+        } else if !ai_busy && self.pet_interact.last_ai_busy {
+            self.pet.expressions.play(crate::pet_expressions::Expression::Heart);
+            self.pet.react(PetState::Happy);
+            self.pet_interact.record_interaction(2);
+            self.pet_interact.show_bubble(
+                crate::locale::tx("AI 任务完成啦！"),
+                crate::pet_interact::BubbleAction::None,
+                3.5,
+                self.t,
+            );
+        }
+        self.pet_interact.last_ai_busy = ai_busy;
+        // #M6 睡醒问候
+        if self.pet.waking_until > self.t && self.t - self.pet_interact.last_waking_greet_t > 60.0 {
+            self.pet_interact.last_waking_greet_t = self.t;
+            self.pet_interact.show_bubble(
+                crate::locale::tx("欢迎回来~"),
+                crate::pet_interact::BubbleAction::None,
+                3.0,
+                self.t,
+            );
+        }
+        // #M4 饮水 / 久坐提醒到达时的探头可点气泡
+        if !self.open && self.t - self.pet_interact.last_water_nudge_t > 20.0 {
+            if self.health_pending[crate::extras::HealthReminder::Water as usize] {
+                self.pet_interact.last_water_nudge_t = self.t;
+                self.pet.expressions.play(crate::pet_expressions::Expression::Peek);
+                self.pet_interact.show_bubble(
+                    crate::locale::tx("该喝口水啦 · 点我打卡"),
+                    crate::pet_interact::BubbleAction::DrinkWater,
+                    5.5,
+                    self.t,
+                );
+            } else if self.health_pending[crate::extras::HealthReminder::Sit as usize] {
+                self.pet_interact.last_water_nudge_t = self.t;
+                self.pet.expressions.play(crate::pet_expressions::Expression::ShyPeek);
+                self.pet_interact.show_bubble(
+                    crate::locale::tx("起来活动一下 · 点我打卡"),
+                    crate::pet_interact::BubbleAction::StandUp,
+                    5.5,
+                    self.t,
+                );
+            }
+        }
+        let _ = env;
+    }
+
+    fn handle_and_draw_pet_interact(&mut self, card: &Card, pet_x: f32, bar_h: f32, env: &Env) {
+        if cfg!(test) || self.open || !self.pet_enabled() {
+            return;
+        }
+        let cfg = crate::auralsle_ai_status::config::get();
+        if !cfg.mascot_interact_enabled {
+            return;
+        }
+        let hit = card
+            .hit(pet_x - 17.0, 1.0, 34.0, bar_h - 2.0, "pet-direct-interact")
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let active_prop = self.pet_prop();
+        crate::auralsle_ai_status::aora_face::draw_live_prop_on_pill(
+            card,
+            pet_x,
+            bar_h,
+            self.pet.y,
+            self.pet.gaze,
+            active_prop,
+            self.t,
+            self.pet.state == PetState::Music,
+        );
+        let in_zone = hit.hovered();
+        self.pet_interact.hovering_pet_zone = in_zone;
+        if in_zone || hit.clicked() || hit.secondary_clicked() || self.pet_interact.menu_open {
+            self.pet_interact.suppress_expand_until = self.t + 0.55;
+        }
+        // #M2 拖文件投喂悬停脉冲光环 + “喂我~”提示胶囊（仅绘制细腻外环，严格收在胶囊高度内且不覆盖脸部配色）
+        if self.pet_interact.hovering_files_feed {
+            let pulse = ((self.t as f32 * 6.5).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+            let max_r = (bar_h * 0.5 - 2.0).max(11.0);
+            let r_aura = (11.2 + pulse * 1.6).min(max_r);
+            let cy_pet = bar_h * 0.5;
+            card.ring(
+                pet_x,
+                cy_pet,
+                r_aura,
+                1.25,
+                Color32::from_rgba_unmultiplied(125, 211, 252, (95.0 + pulse * 110.0) as u8),
+            );
+            let by = bar_h + 6.0 + (1.0 - pulse) * 2.0;
+            let label = crate::locale::tx("喂我~");
+            let tw = (label.chars().count() as f32 * 8.5 + 18.0).clamp(48.0, 120.0);
+            card.fill(pet_x - tw * 0.5, by, tw, 20.0, 10.0, Color32::from_rgba_unmultiplied(14, 116, 144, 232));
+            card.stroke(pet_x - tw * 0.5, by, tw, 20.0, 10.0, 1.0, Color32::from_rgba_unmultiplied(125, 211, 252, 200));
+            card.text(pet_x, by + 13.5, &label, 9.2, theme::W::Semibold, theme::WHITE, paint::H::Center);
+            card.ui.ctx().request_repaint();
+        }
+        // #M2 投喂成功扩散波纹与星光粒子爆开动画
+        if self.t < self.pet_interact.feed_celebrate_until {
+            let left_s = (self.pet_interact.feed_celebrate_until - self.t).clamp(0.0, 1.6) as f32;
+            let p = 1.0 - left_s / 1.6;
+            let ease = 1.0 - (1.0 - p).powi(3);
+            let alpha = ((1.0 - p) * 220.0) as u8;
+            let cy_pet = bar_h * 0.5;
+            card.ring(
+                pet_x,
+                cy_pet,
+                10.0 + ease * 22.0,
+                1.8 * (1.0 - p * 0.6),
+                Color32::from_rgba_unmultiplied(253, 224, 71, alpha),
+            );
+            for k in 0..6 {
+                let ang = k as f32 * (std::f32::consts::TAU / 6.0) + ease * 1.1;
+                let dist = 10.0 + ease * 18.0;
+                let sx = pet_x + ang.cos() * dist;
+                let sy = cy_pet + ang.sin() * dist;
+                let col = if k % 2 == 0 {
+                    Color32::from_rgba_unmultiplied(253, 224, 71, alpha)
+                } else {
+                    Color32::from_rgba_unmultiplied(244, 114, 182, alpha)
+                };
+                card.circle(sx, sy, (2.6 * (1.0 - p * 0.5)).max(0.8), col);
+            }
+            card.ui.ctx().request_repaint();
+        }
+        // #M1 摸头检测（光标在岛仔区域左右揉动）
+        let cursor_local_x = env.cursor.map(|p| p.x - card.origin.x);
+        if self.pet_interact.track_head_rub(cursor_local_x, in_zone, self.t) {
+            self.pet.react(PetState::Happy);
+            self.pet.expressions.play(crate::pet_expressions::Expression::Blush);
+            crate::auralsle_ai_status::aora_face::trigger_mascot_event(30, 3.5);
+            self.pet_interact.record_interaction(2);
+            self.pet_interact.show_bubble(
+                crate::locale::tx("嘿嘿，被摸头好开心~"),
+                crate::pet_interact::BubbleAction::None,
+                3.2,
+                self.t,
+            );
+        }
+        // #M1 左键戳一戳连击
+        if hit.clicked() {
+            self.pet_interact.menu_open = false;
+            self.pet_interact.forced_sleep = false;
+            let combo = self.pet_interact.register_poke(self.t);
+            let (affinity, _) = self.pet_interact.record_interaction(1);
+            if combo >= 4 {
+                self.pet.expressions.play(crate::pet_expressions::Expression::SideGlance);
+                self.pet_interact.show_bubble(
+                    crate::locale::tx("别戳啦，快去干活~"),
+                    crate::pet_interact::BubbleAction::None,
+                    3.2,
+                    self.t,
+                );
+            } else {
+                let expr = match combo {
+                    1 => if affinity >= 30 { crate::pet_expressions::Expression::Heart } else { crate::pet_expressions::Expression::Wink },
+                    2 => crate::pet_expressions::Expression::Giggle,
+                    _ => if affinity >= 30 { crate::pet_expressions::Expression::Smug } else { crate::pet_expressions::Expression::ShyPeek },
+                };
+                self.pet.expressions.play(expr);
+                self.pet.react(PetState::Happy);
+                if !cfg!(test) { self.pet_interact.record_interaction(5); }
+                crate::auralsle_ai_status::aora_face::trigger_mascot_event(30, 2.5);
+            }
+        }
+        // #M3 右键快捷互动菜单
+        if hit.secondary_clicked() {
+            self.pet_interact.menu_open = !self.pet_interact.menu_open;
+            self.pet_interact.menu_opened_at = self.t;
+        }
+        // 绘制 #M3 右键快捷菜单（置于胶囊下方）
+        if self.pet_interact.menu_open {
+            let my = bar_h + 6.0;
+            let sleep_lbl = if self.pet_interact.forced_sleep { "叫醒" } else { "哄睡" };
+            let items = [("夸夸", 0u8), (sleep_lbl, 1u8), ("抽签", 2u8)];
+            let item_w = 42.0;
+            let gap = 4.0;
+            let total_w = items.len() as f32 * item_w + (items.len() - 1) as f32 * gap + 10.0;
+            let mx0 = pet_x - total_w * 0.5;
+            card.fill(mx0, my, total_w, 22.0, 11.0, Color32::from_rgba_unmultiplied(24, 24, 28, 236));
+            card.stroke(mx0, my, total_w, 22.0, 11.0, 0.8, Color32::from_white_alpha(32));
+            for (idx, (lbl, act)) in items.into_iter().enumerate() {
+                let bx = mx0 + 5.0 + idx as f32 * (item_w + gap);
+                let br = card
+                    .hit(bx, my + 2.0, item_w, 18.0, ("pet-menu-item", act))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (bh, _) = card.hover_t(&br);
+                if bh > 0.02 {
+                    card.fill(bx, my + 2.0, item_w, 18.0, 9.0, Color32::from_white_alpha((bh * 36.0) as u8));
+                }
+                card.text(bx + item_w * 0.5, my + 14.5, lbl, 9.2, theme::W::Semibold, theme::WHITE, paint::H::Center);
+                if br.clicked() {
+                    self.pet_interact.menu_open = false;
+                    match act {
+                        0 => {
+                            self.pet_interact.forced_sleep = false;
+                            self.pet.react(PetState::Happy);
+                            self.pet.expressions.play(crate::pet_expressions::Expression::Praised);
+                            self.pet_interact.record_interaction(3);
+                            let reply = crate::pet_interact::PetInteractState::praise_reply(self.t);
+                            self.pet_interact.show_bubble(crate::locale::tx(reply), crate::pet_interact::BubbleAction::None, 3.5, self.t);
+                        }
+                        1 => {
+                            self.pet_interact.forced_sleep = !self.pet_interact.forced_sleep;
+                            if self.pet_interact.forced_sleep {
+                                self.pet_interact.show_bubble(crate::locale::tx("晚安，我先眯一会儿…"), crate::pet_interact::BubbleAction::None, 2.6, self.t);
+                            } else {
+                                self.pet.waking_until = self.t + 2.2;
+                                self.pet_interact.show_bubble(crate::locale::tx("早呀，我醒啦~"), crate::pet_interact::BubbleAction::None, 2.8, self.t);
+                            }
+                        }
+                        _ => {
+                            self.pet_interact.forced_sleep = false;
+                            self.pet.expressions.play(crate::pet_expressions::Expression::Smug);
+                            self.pet_interact.record_interaction(1);
+                            let fortune = crate::pet_interact::PetInteractState::draw_fortune(self.t);
+                            self.pet_interact.show_bubble(crate::locale::tx(fortune), crate::pet_interact::BubbleAction::None, 4.5, self.t);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        // 绘制 #M4 / #M8 迷你气泡（可点击打卡）
+        if let Some(bub) = self.pet_interact.active_bubble(self.t).cloned() {
+            let by = bar_h + 6.0;
+            let text_w = (bub.text.chars().count() as f32 * 8.2 + 20.0).clamp(64.0, 210.0);
+            let bx0 = pet_x - text_w * 0.5;
+            let clickable = bub.action != crate::pet_interact::BubbleAction::None;
+            let br = card.hit(bx0, by, text_w, 21.0, "pet-bubble-hit");
+            let br = if clickable { br.on_hover_cursor(egui::CursorIcon::PointingHand) } else { br };
+            let bg = if clickable {
+                Color32::from_rgba_unmultiplied(30, 41, 59, 238)
+            } else {
+                Color32::from_rgba_unmultiplied(24, 24, 28, 232)
+            };
+            card.fill(bx0, by, text_w, 21.0, 10.5, bg);
+            card.stroke(
+                bx0,
+                by,
+                text_w,
+                21.0,
+                10.5,
+                0.8,
+                if clickable { Color32::from_rgba_unmultiplied(56, 189, 248, 120) } else { Color32::from_white_alpha(28) },
+            );
+            card.text(bx0 + text_w * 0.5, by + 13.8, &bub.text, 9.0, theme::W::Semibold, theme::WHITE, paint::H::Center);
+            if br.clicked() {
+                match bub.action {
+                    crate::pet_interact::BubbleAction::DrinkWater => {
+                        let ml = self.settings.serving_ml;
+                        let hr = (env.hour() as usize).min(23);
+                        self.water.drunk_ml = self.water.drunk_ml.saturating_add(ml);
+                        self.water.hours[hr] = self.water.hours[hr].saturating_add(ml);
+                        self.water.save();
+                        self.last_reminder = self.t;
+                        self.health_pending[crate::extras::HealthReminder::Water as usize] = false;
+                        self.pet.react(PetState::Satisfied);
+                        self.pet.expressions.play(crate::pet_expressions::Expression::Heart);
+                        self.pet_interact.record_interaction(3);
+                        self.pet_interact.show_bubble(crate::locale::tx("喝水打卡成功！"), crate::pet_interact::BubbleAction::None, 2.5, self.t);
+                    }
+                    crate::pet_interact::BubbleAction::StandUp => {
+                        self.sit_start = self.t;
+                        self.health_pending[crate::extras::HealthReminder::Sit as usize] = false;
+                        self.pet.react(PetState::Happy);
+                        self.pet.expressions.play(crate::pet_expressions::Expression::Heart);
+                        self.pet_interact.record_interaction(3);
+                        self.pet_interact.show_bubble(crate::locale::tx("已起身活动，赞！"), crate::pet_interact::BubbleAction::None, 2.5, self.t);
+                    }
+                    crate::pet_interact::BubbleAction::None => {
+                        self.pet_interact.bubble = None;
+                    }
+                }
+            }
         }
     }
 
@@ -2657,6 +3206,8 @@ impl App {
             13 => "无线设备",
             14 => "亮度",
             BATTERY_PAGE => "笔记本电池",
+            DAOZAI_HOUSE_PAGE => "岛仔小屋",
+            TIME_ISLAND_PAGE => "时光岛",
             _ => "设置",
         }
     }
@@ -2685,6 +3236,8 @@ impl App {
             13 => "设备",
             14 => "亮度",
             BATTERY_PAGE => "电池",
+            DAOZAI_HOUSE_PAGE => "岛仔",
+            TIME_ISLAND_PAGE => "时光",
             _ => "插件",
         }
     }
@@ -2740,6 +3293,10 @@ impl App {
             20
         } else if page == BATTERY_PAGE {
             13
+        } else if page == DAOZAI_HOUSE_PAGE {
+            17
+        } else if page == TIME_ISLAND_PAGE {
+            18
         } else {
             crate::extras::SETTINGS_TAB_PAGES
         }
@@ -2924,7 +3481,7 @@ impl App {
         Some(Color32::from_rgb(r, g, b))
     }
 
-    fn navigate_to_page_in(&mut self, target: usize, pages: &[usize]) {
+    pub(crate) fn navigate_to_page_in(&mut self, target: usize, pages: &[usize]) {
         let cur_idx = pages.iter().position(|&p| p == self.page).unwrap_or(0);
         let next_idx = pages.iter().position(|&p| p == target).unwrap_or(cur_idx);
         let dir = if next_idx >= cur_idx { 1.0 } else { -1.0 };
@@ -2997,6 +3554,8 @@ impl App {
             13 => !cfg.merge_battery_and_wireless && cfg.mod_bt_devices_enabled && (cfg.show_bt_battery_on_island || self.settings.show_bluetooth) && cfg.device_page_visible && (cfg.device_display_mode == 1 || cfg.device_display_mode == 2) && (!cfg.device_auto_hide_when_empty || self.has_connected_wireless_devices()),
             14 => cfg.mod_display_brightness_enabled && cfg.brightness_page_visible,
             BATTERY_PAGE => (cfg.notebook_battery_enabled && cfg.notebook_battery_page_visible) || (cfg.merge_battery_and_wireless && cfg.mod_bt_devices_enabled && (cfg.show_bt_battery_on_island || self.settings.show_bluetooth) && cfg.device_page_visible),
+            DAOZAI_HOUSE_PAGE => cfg.mod_daozai_house_enabled,
+            TIME_ISLAND_PAGE => cfg.mod_time_island_enabled,
             _ => page >= BUILTIN_PAGE_COUNT && page - BUILTIN_PAGE_COUNT < self.status_page_count(),
         }
     }
@@ -3025,7 +3584,7 @@ impl App {
                 builtin.push(p);
             }
         }
-        for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15] {
+        for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17] {
             if !builtin.contains(&def_p) {
                 builtin.push(def_p);
             }
@@ -3073,6 +3632,8 @@ impl App {
                 13 => mcfg.mod_bt_devices_enabled,
                 14 => mcfg.mod_display_brightness_enabled,
                 BATTERY_PAGE => mcfg.notebook_battery_enabled,
+                DAOZAI_HOUSE_PAGE => mcfg.mod_daozai_house_enabled,
+                TIME_ISLAND_PAGE => mcfg.mod_time_island_enabled,
                 _ => page >= BUILTIN_PAGE_COUNT && page - BUILTIN_PAGE_COUNT < self.status_page_count(),
             };
             if !mod_enabled {
@@ -3219,6 +3780,8 @@ impl App {
             13 => cfg.mod_bt_devices_enabled,
             14 => cfg.mod_display_brightness_enabled,
             BATTERY_PAGE => cfg.notebook_battery_enabled,
+            DAOZAI_HOUSE_PAGE => cfg.mod_daozai_house_enabled,
+            TIME_ISLAND_PAGE => cfg.mod_time_island_enabled,
             _ => true,
         }
     }
@@ -3292,6 +3855,12 @@ impl App {
                     c.notebook_battery_enabled = true;
                     c.notebook_battery_page_visible = true;
                 }
+                DAOZAI_HOUSE_PAGE => {
+                    c.mod_daozai_house_enabled = true;
+                }
+                TIME_ISLAND_PAGE => {
+                    c.mod_time_island_enabled = true;
+                }
                 _ => {}
             }
             c.mod_focus_health_enabled = c.mod_focus_enabled || c.mod_health_enabled;
@@ -3315,7 +3884,7 @@ impl App {
             if page >= BUILTIN_PAGE_COUNT {
                 return page - BUILTIN_PAGE_COUNT < self.status_page_count();
             }
-            if page == WEATHER_PAGE || page == BLUETOOTH_PAGE || page == BATTERY_PAGE {
+            if page == WEATHER_PAGE || page == BLUETOOTH_PAGE || page == BATTERY_PAGE || page == DAOZAI_HOUSE_PAGE || page == TIME_ISLAND_PAGE {
                 return true;
             }
             return self.settings.visible_pages.get(page).copied().unwrap_or(false);
@@ -3338,6 +3907,8 @@ impl App {
             13 => cfg.mod_bt_devices_enabled,
             14 => cfg.mod_display_brightness_enabled,
             BATTERY_PAGE => cfg.notebook_battery_enabled,
+            DAOZAI_HOUSE_PAGE => cfg.mod_daozai_house_enabled,
+            TIME_ISLAND_PAGE => cfg.mod_time_island_enabled,
             _ => page >= BUILTIN_PAGE_COUNT && page - BUILTIN_PAGE_COUNT < self.status_page_count(),
         };
         if !mod_ok {
@@ -3363,6 +3934,9 @@ impl App {
         }
         if page == BATTERY_PAGE {
             return cfg.notebook_battery_page_visible;
+        }
+        if page == DAOZAI_HOUSE_PAGE || page == TIME_ISLAND_PAGE {
+            return true;
         }
         self.settings.visible_pages.get(page).copied().unwrap_or(false)
     }
@@ -4426,6 +5000,9 @@ impl App {
         } else {
             0.0
         };
+        if self.page == TIME_ISLAND_PAGE {
+            return crate::time_island::HEIGHT + if bottom_tabs_on { 28.0 } else { shortcuts_pad };
+        }
         #[cfg(feature="sdk-js")]
         if let Some(index) = self.page.checked_sub(BUILTIN_PAGE_COUNT) {
             let page = self.status_pages.get(index);
@@ -4470,7 +5047,7 @@ impl App {
                 236.0
             } else if self.page == WEATHER_PAGE {
                 WEATHER_H
-            } else if self.page==3||self.page==12||self.page==CALENDAR_PAGE||self.page==5||self.page==6||self.page==8||self.page==9||self.page==10||self.page==11||self.page==BATTERY_PAGE {
+            } else if self.page==3||self.page==12||self.page==CALENDAR_PAGE||self.page==5||self.page==6||self.page==8||self.page==9||self.page==10||self.page==11||self.page==BATTERY_PAGE||self.page==DAOZAI_HOUSE_PAGE {
                 CALENDAR_H
             } else {
                 PH
@@ -4541,9 +5118,11 @@ impl App {
         if ctx.style().visuals.interact_cursor != Some(egui::CursorIcon::PointingHand)
             || !ctx.style().visuals.text_cursor.blink
             || ctx.style().visuals.text_cursor.stroke.width < 1.0
+            || ctx.style().interaction.tooltip_delay < 1e8
         {
             ctx.style_mut(|s| {
                 s.interaction.selectable_labels = false;
+                s.interaction.tooltip_delay = 1e9;
                 s.visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
                 s.visuals.text_cursor.blink = true;
                 s.visuals.text_cursor.stroke = egui::Stroke::new(1.6_f32, Color32::WHITE);
@@ -4582,6 +5161,7 @@ impl App {
         let elapsed = self.last_t.map(|at| (env.t - at).max(0.0) as f32).unwrap_or(0.0);
         self.last_t = Some(env.t);
         self.t = env.t;
+        self.tick_quick_timer_and_screenshot_shelf();
         self.quota_tick();
         self.weather_tick();
         // [需求 8：取消编辑课程岛时课程岛常驻屏幕的功能]
@@ -4823,7 +5403,7 @@ impl App {
         self.tick_codex_live(&ctx, env);
         #[cfg(feature="sdk-js")]
         if self.plugins.watch_files_enabled() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            ctx.request_repaint_after(std::time::Duration::from_millis((200.0 * self.idle_poll_multiplier()) as u64));
         }
         self.sync_device(env);
         self.update_mail_code_alerts(env);
@@ -4900,8 +5480,10 @@ impl App {
             self.network_online = online;
         }
         let mcfg_pill = if cfg!(test) { None } else { Some(crate::auralsle_ai_status::config::get()) };
-        let sys_power_wanted = self.settings.show_performance
-            && (self.settings.performance_metrics & crate::performance::Metric::SystemPower.bit() != 0);
+        let sys_power_wanted = (self.settings.show_performance
+            && (self.settings.performance_metrics & crate::performance::Metric::SystemPower.bit() != 0))
+            || (self.open && self.page == PERFORMANCE_PAGE)
+            || (self.settings_open && self.settings_tab == 13);
         let nb_st = mcfg_pill
             .as_ref()
             .filter(|c| c.notebook_battery_enabled || sys_power_wanted)
@@ -5048,6 +5630,7 @@ impl App {
             )
         }) };
         let drag_cursor = drag_ptr.or(env.cursor);
+        self.tick_pet_interact(env, any_hovering_files);
         let was_oppo_drag = self.oppo_drag_hot;
         self.oppo_drag_hot = oppo_mod_on && any_hovering_files;
         if self.oppo_drag_hot && !was_oppo_drag {
@@ -5239,7 +5822,7 @@ impl App {
         let notice_top = if bottom { win.bottom() - if pill { PILL_GAP } else { 0.0 } - BAR_H } else { top };
         let notice_banner_active = !self.open && !self.compact_notices() && self.notice.is_some();
         let on_notice=env.cursor.is_some_and(|c|self.messenger_badge_rect(win,self.island_rect(win,self.w.pos,self.h.pos)).is_some_and(|r|r.contains(c)) || self.notice_rect(cx,notice_top).is_some_and(|r|r.contains(c))||self.notice_details_rect(cx,notice_top).is_some_and(|r|r.contains(c)));
-        if inside && !self.drag_hot && copy_active_now && !notice_banner_active && !on_notice && !self.is_temp_avoiding() {
+        if inside && !self.drag_hot && !self.pet_interact.hovering_pet_zone && !self.pet_interact.menu_open && self.t >= self.pet_interact.suppress_expand_until && copy_active_now && !notice_banner_active && !on_notice && !self.is_temp_avoiding() {
             // 检测到在复制后 N 秒窗口内移入/打开岛体：直接默认第一展开「剪贴板」页面（Page 12）
             if self.page != 12 {
                 self.go(12, 1.0);
@@ -5393,11 +5976,12 @@ impl App {
                 if down {
                     if let Some(p) = pos {
                         let local_y = p.y - self.content_origin(win).y;
-                        // 避开音乐进度条与亮度控制页滑块区域的水平拖拽，防止调亮度/进度时被误判成左右翻页手势
+                        // 避开音乐进度条、亮度控制页滑块与时光岛时间轴区域的水平拖拽，防止被误判成左右翻页手势
                         let on_music_seek = self.page == 0 && (72.0..142.0).contains(&local_y);
                         let on_brightness_drag = self.page == 14 && local_y >= 32.0;
+                        let on_time_island_scrub = self.page == TIME_ISLAND_PAGE && local_y >= 150.0;
                         let on_widget_drag = ctx.dragged_id().is_some() || ctx.drag_started_id().is_some();
-                        if on_music_seek || on_brightness_drag || on_widget_drag {
+                        if on_music_seek || on_brightness_drag || on_time_island_scrub || on_widget_drag {
                             self.swipe_start_x = None;
                         } else {
                             let sx = *self.swipe_start_x.get_or_insert(p.x);
@@ -5443,6 +6027,7 @@ impl App {
                 };
                 expanded_r.contains(c) || gap_bridge.contains(c)
             }) || crate::auralsle_ai_status::ui::pill_hover_rects().iter().any(|r| r.expand(4.0).contains(c))
+                || self.outside_pet_rect.is_some_and(|r| r.expand(10.0).contains(c))
         });
         let inside_all = inside || on_course_island;
         if inside_all {
@@ -5573,10 +6158,15 @@ impl App {
                 self.last_capsule_click = Some((self.t, cp));
             }
         }
+        let base_dbl_delay = if cfg!(test) {
+            DOUBLE_CLICK_EXPAND_DELAY
+        } else {
+            0.34
+        };
         let defer_delay = if self.browser_minimal_active {
             0.36
         } else {
-            DOUBLE_CLICK_EXPAND_DELAY
+            base_dbl_delay
         };
         let defer_single_expand = temp_avoid_cfg_on || self.browser_minimal_active || can_restore_dismissed_avoid;
         if self.open || self.is_temp_avoiding() || self.drag_hot || notice_banner_active || on_notice || !defer_single_expand {
@@ -5736,9 +6326,15 @@ impl App {
         let minimal_click_only = self.effective_minimal()
             && !self.open
             && (!cfg!(test) || self.hidden_display_mode_test.is_some());
+        let dbl_click_guard = !self.open
+            && dbl_enabled
+            && (ctx.input(|i| i.pointer.primary_down())
+                || self.pending_single_click_expand.is_some()
+                || self.last_capsule_click.is_some_and(|(pt, _)| self.t - pt <= base_dbl_delay + 0.08));
         let hover_wants_open = (inside_all || self.page_scroll_area.is_some() || (self.open && opening_area_hovered))
             && !on_pinned_entry
             && !minimal_click_only
+            && !dbl_click_guard
             && self.pending_single_click_expand.is_none()
             && !self.hover_lock
             && (self.compact_notices() || self.notice.is_none() || self.open);
@@ -5775,6 +6371,9 @@ impl App {
         // 长条收窄后仍认原来的悬停位置，实际点击和滚轮继续按展开面板命中。
         if can_keep_hover && !was_open && self.open && hover_wants_open && !self.drag_hot {
             self.hover_open_area = Some(hit.translate(-win.center().to_vec2()));
+        }
+        if !self.open && self.progress() < 0.12 {
+            self.outside_pet_rect = None;
         }
         if !self.open {
             self.top_tab_drawer_open = false;
@@ -6137,6 +6736,25 @@ impl App {
                 self.media.playing,
                 dcfg.salt_flow_bg,
             );
+        }
+        self.time_island.repaint_after = None;
+        if pc > 0.45 && (self.page == TIME_ISLAND_PAGE || (self.page_from == TIME_ISLAND_PAGE && self.page_e() < 0.42)) {
+            self.time_island.backdrop = Some(crate::time_island::Backdrop {
+                slot: painter.add(egui::Shape::Noop),
+                rect: panel,
+                radius,
+                dock,
+                shoulder: (!pill).then_some((flare, flare_h)),
+                palette,
+                translucent: self.settings.skin.is_glass() || self.glassy() || matches!(self.settings.skin, model::Skin::Fluid | model::Skin::LiquidGlass),
+            });
+        }
+        #[cfg(windows)]
+        self.poll_shelf_tools();
+        if !self.open {
+            if self.page == TIME_ISLAND_PAGE { self.time_island = Default::default(); }
+            #[cfg(windows)]
+            { self.shelf_tools.selection = None; }
         }
         if lifted > 0.01 {self.paint_lift_halo(&painter, body, flare, flare_h, radius, lifted.min(1.0));}
         let arrival=1.0-smoothstep(0.0,0.12,(self.t-self.crossed_at) as f32);
@@ -6514,6 +7132,7 @@ impl App {
                     .scaled(cx - origin.x, BAR_H * 0.5, fit * hover_s)
                     .faded(pet_alpha);
                 self.pet.draw(&pet_card, pet_draw_x, self.t, self.skin_palette());
+                self.handle_and_draw_pet_interact(&pet_card, pet_draw_x, BAR_H, env);
             } else {
                 let main_hover_s = if !cfg!(test) && !self.open && !banner && pc < 0.02 {
                     let base_w = self.base_size().0.max(1.0);
@@ -6531,6 +7150,7 @@ impl App {
                     .scaled(cx - origin.x, BAR_H * 0.5, fit * main_hover_s)
                     .faded(pet_alpha);
                 self.pet.draw(&pet_card, pet_x, self.t, self.skin_palette());
+                self.handle_and_draw_pet_interact(&pet_card, pet_x, BAR_H, env);
             }
             if crate::auralsle_ai_status::config::get().islo_face && (!cfg!(test) || (self.pet.state!=PetState::Music && self.pet.expressions.current().is_none())) {
                 keep_colors.push((pet_from,crate::skin_paint::shape_count(&ctx,layer)));
@@ -6558,6 +7178,9 @@ impl App {
             if auralsle_glow_strength > 0.01 && !minimal_pill {
                 crate::auralsle_music::paint_inner_glow(&painter, body, radius, auralsle_glow_col, auralsle_glow_strength);
             }
+            let outside_pet_from = crate::skin_paint::shape_count(&ctx, layer);
+            self.draw_outside_jumping_pet(ui, &painter, win, panel, pc, actual_course_rect, outside_badge, env);
+            keep_colors.push((outside_pet_from, crate::skin_paint::shape_count(&ctx, layer)));
             let toast_y = if !cfg!(test) && self.expanded_height() >= 190.0 {
                 self.expanded_height() - 52.0
             } else {
@@ -6593,7 +7216,7 @@ impl App {
                 cmds.push(Cmd::Focus);
             }
             if wants_kb && self.open {
-                ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                ctx.request_repaint_after(std::time::Duration::from_millis((120.0 * self.idle_poll_multiplier()) as u64));
             }
             if ctx.data_mut(|d| {
                 let f = d.get_temp::<bool>(egui::Id::new("auralsle_island_inline_focus")).unwrap_or(false);
@@ -6715,6 +7338,9 @@ impl App {
             if pill_item.fade > 0.01 {
                 region = region.union(pill_item.rect.expand(4.0));
             }
+        }
+        if let Some(opr) = self.outside_pet_rect {
+            region = region.union(opr.expand(36.0));
         }
         if let Some((orb_r, label_r)) = oppo_orb_geom {
             let pad = if self.oppo_drag_hot { 24.0 } else { 12.0 };
@@ -7226,7 +7852,7 @@ impl App {
             plugin_action_changed: self.plugins.take_action_update(),
             #[cfg(not(feature="sdk-js"))]
             plugin_action_changed: false,
-            repaint_after,
+            repaint_after: repaint_after.min(self.time_island.repaint_after.unwrap_or(std::time::Duration::MAX)),
             cmds,
             #[cfg(windows)]
             material_layer,
@@ -8234,7 +8860,7 @@ impl App {
                         .hit(orb_left, 0.0, d, height, "min-pill-floating-orb")
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
                     let orb_btn = if cfg!(test) {
-                        orb_btn.on_hover_text("点击展开消息岛查看最近消息")
+                        orb_btn.on_hover_text(crate::locale::tx("点击展开消息岛查看最近消息"))
                     } else {
                         orb_btn
                     };
@@ -8346,7 +8972,7 @@ impl App {
                             .hit(orb_left, 0.0, d, height, ("oppo-orb", orb_item.pkg.as_str()))
                             .on_hover_cursor(egui::CursorIcon::PointingHand);
                         let button = if cfg!(test) {
-                            button.on_hover_text(format!("{} · 点击消除悬浮球", orb_item.app_name))
+                            button.on_hover_text(crate::locale::tx(&format!("{} · 点击消除悬浮球", orb_item.app_name)))
                         } else {
                             button
                         };
@@ -8551,7 +9177,7 @@ impl App {
                 .hit(0.0, cy - slot / 2.0, width, slot, ("oppo-orb-v", orb_item.pkg.as_str()))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             let button = if cfg!(test) {
-                btn_raw.on_hover_text(format!("{} · 点击消除悬浮球", orb_item.app_name))
+                btn_raw.on_hover_text(crate::locale::tx(&format!("{} · 点击消除悬浮球", orb_item.app_name)))
             } else {
                 btn_raw
             };
@@ -8701,7 +9327,7 @@ impl App {
             let total_msgs = count + oppo_total;
             let btn_raw = c.hit(0.0,0.0,w,h,"messenger-stack").on_hover_cursor(egui::CursorIcon::PointingHand);
             let button = if cfg!(test) {
-                btn_raw.on_hover_text(format!("{total_msgs} 条未读 · 展开挑选"))
+                btn_raw.on_hover_text(crate::locale::tx(&format!("{total_msgs} 条未读 · 展开挑选")))
             } else {
                 btn_raw
             };
@@ -8960,6 +9586,9 @@ impl App {
 
     /// 毛玻璃边缘高光：未开启自定义描边时保持透明。
     pub(crate) fn glass_rim(&self)->Color32 {
+        if !crate::auralsle_ai_status::outline_enabled() {
+            return Color32::TRANSPARENT;
+        }
         if self.settings.skin == model::Skin::LiquidGlass {
             return if !cfg!(test) && self.notice_general.has_liquid_motion(self.t) {
                 Color32::TRANSPARENT
@@ -9929,7 +10558,8 @@ impl App {
                         self.notice.as_ref().and_then(|n| n.dedupe_key.as_deref()),
                     )
                 };
-                if !self.open && (self.hold_open || self.drag_hot || t < self.forced_open_until || (hover_opens && t - since >= intent)) {
+                let pet_busy = !cfg!(test) && (self.pet_interact.hovering_pet_zone || self.pet_interact.menu_open || t < self.pet_interact.suppress_expand_until);
+                if !self.open && (self.hold_open || self.drag_hot || t < self.forced_open_until || (!pet_busy && hover_opens && t - since >= intent)) {
                     if !cfg!(test) && self.clip_copy_override && !self.drag_hot {
                         self.page_from = 12;
                         self.page = 12;
@@ -9960,7 +10590,7 @@ impl App {
                         }
                         self.h.vel = self.h.vel.max(260.0);
                     }
-                } else if !self.open {
+                } else if !self.open && self.pending_single_click_expand.is_none() {
                     self.w.tune(SWELL_K.0, SWELL_K.1);
                     self.h.tune(SWELL_K.0, SWELL_K.1);
                     let (mut sw, sh) = if self.side() { (SWELL.1, SWELL.0) } else { SWELL };
@@ -10251,6 +10881,9 @@ impl App {
                 && !self.open
                 && !self.temp_avoid_debounce_active()
                 && !ai_clicked_lyric
+                && !self.pet_interact.hovering_pet_zone
+                && !self.pet_interact.menu_open
+                && self.t >= self.pet_interact.suppress_expand_until
                 && c.hit(left, 0.0, live_content_w, BAR_H, "island-lyric-capsule-hit")
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
@@ -10329,19 +10962,30 @@ impl App {
             && env.battery.is_some()
             && nb_cfg.as_ref().map_or(true, |c| !c.notebook_battery_enabled || nb_readout.is_some() || m > 0.15);
 
-        // 顶栏终点布局：[电池][日期][时钟] 作为一组整体居中
+        // 药丸起点布局
+        let has_music = self.media.is_music() && nb_cfg.as_ref().map_or(true, |c| c.mod_music_enabled);
+        let expanded_music_x = if cfg!(test) {
+            367.0 - self.right_header_shift()
+        } else {
+            // 与右侧 设置(396) / 图钉(371) / 勿扰(346) / 麦克风(321) 保持严格 25px 等距
+            let has_mic = nb_cfg.as_ref().map_or(true, |c| c.privacy_indicator_enabled);
+            if has_mic { 296.0 } else { 321.0 }
+        };
+        // 顶栏终点布局：[电池][日期][时钟] 作为一组整体居中；播放音乐且显示秒数时自动左移避让音律条。
         let date_w = base.text_w(&env.date, size::DATE, W::Regular);
         let clock_w = paint::clock_width(base,&clock,size::CLOCK);
         let battery_space=if show_battery {24.0}else{0.0};
         let group = battery_space + date_w + 8.0 + clock_w;
         let gx = local_cx - group / 2.0 + if show_battery {6.0}else{0.0};
-        // 健康/日程页左侧还有分段切换或新增按钮，顶栏从操作区右侧开始，避免较长文字挤到按钮上。
-        let gx = if matches!(self.page, 2 | CALENDAR_PAGE) { gx.max(158.0) } else { gx };
+        let gx = if !cfg!(test) && has_music {
+            let max_gx = (expanded_music_x - 16.0 - group).max(100.0);
+            gx.clamp(100.0, 146.0).min(max_gx)
+        } else {
+            gx.clamp(124.0, 146.0)
+        };
         let hb = (gx + 8.5, 18.6);
         let hd = gx + battery_space;
         let hc = hd + date_w + 8.0;
-        // 药丸起点布局
-        let has_music = self.media.is_music() && nb_cfg.as_ref().map_or(true, |c| c.mod_music_enabled);
         let layout=self.resident.current();
         let pb=(local_cx+layout.x[bar::BATTERY].unwrap_or(0.0),15.0);
         let pcx = match layout.x[bar::CLOCK] {
@@ -10441,7 +11085,7 @@ impl App {
                     if p >= 0.12
                         && base
                             .hit(bpos.0 - 11.0, bpos.1 - 12.0, 22.0, 24.0, "header-battery-jump")
-                            .on_hover_text("打开笔记本电池页")
+                            .on_hover_text(crate::locale::tx("打开笔记本电池页"))
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .clicked()
                     {
@@ -10509,7 +11153,7 @@ impl App {
                 let left=hd.max(150.0);let right=(hc+clock_w).min(303.0);
                 if right>left {
                     // Windows 没有「抓手」光标，Grab 会变成四向箭头；保持普通箭头，改用岛体内的把手提示。
-                    let response=base.hit_drag(left,4.0,right-left,26.0,"island-position"); let response=if cfg!(test){response.on_hover_text("按住拖动位置")}else{response};
+                    let response=base.hit_drag(left,4.0,right-left,26.0,"island-position"); let response=if cfg!(test){response.on_hover_text(crate::locale::tx("按住拖动位置"))}else{response};
                     let (_,press)=base.hover_t(&response);
                     // 停留才显现：划过（< 0.3 s）什么都不出现；先露出把手，再慢慢浮起底色；按下立即到位，移开快速淡出。
                     let dwell=(if response.hovered() {self.t-*self.grip_hover_since.get_or_insert(self.t)}else{self.grip_hover_since=None;0.0}) as f32;
@@ -10537,11 +11181,11 @@ impl App {
             }
         }
         if has_music && (p>0.1 || layout.x[bar::MUSIC].is_some()) {
-            let x=lerp(local_cx+layout.x[bar::MUSIC].unwrap_or(0.0),367.0-self.right_header_shift(),m);
+            let x=lerp(local_cx+layout.x[bar::MUSIC].unwrap_or(0.0),expanded_music_x,m);
             let y=lerp(15.0,18.0,m);
             paint::playback_bars(base,x,y,self.t,self.media.playing,theme::WHITE);
             if ((self.open && reveal>0.6) || (!cfg!(test) && !self.open && p < 0.12)) && base.hit(x-13.0,y-14.0,26.0,28.0,"header-music")
-                .on_hover_text(if self.settings.visible_pages[0]{"打开音乐播放页"}else{"打开音乐设置"})
+                .on_hover_text(crate::locale::tx(if self.settings.visible_pages[0]{"打开音乐播放页"}else{"打开音乐设置"}))
                 .on_hover_cursor(egui::CursorIcon::PointingHand).clicked(){
                     if self.open { self.show_page(0); } else { self.trigger_collapsed_shortcut(0); }
                 }
@@ -10630,7 +11274,8 @@ impl App {
         }
         self.pet.last_idle = idle;
         self.pet.hovered = env.cursor.is_some_and(|p| (p.x-cx).abs() <= BAR_W/2.0+24.0 && (0.0..70.0).contains(&p.y));
-        self.pet.worried = self.settings.show_battery && env.battery.is_some_and(|v|v<=20) && !env.charging || env.network == Some(false);
+        let low_battery = self.settings.show_battery && env.battery.is_some_and(|v| v <= 20) && !env.charging;
+        self.pet.worried = low_battery || env.network == Some(false);
         let allowed = self.pet_enabled();
         if !allowed { self.pet.reaction = None; self.pet.waking_until = 0.0; self.pet.expressions.clear(); }
         let available = allowed && !self.open && !self.drag_hot;
@@ -10639,8 +11284,19 @@ impl App {
         let visible = available && self.pet_a > 0.7 && self.progress() < 0.1;
         self.pet.advance(self.dt, visible);
         let state = self.pet_state();
-        let gaze = env.cursor.map(|p| [((p.x-cx)/52.0).clamp(-3.2,3.2), ((p.y-18.0)/55.0).clamp(-1.4,2.0)])
-            .unwrap_or([(self.t as f32 * 0.35).sin()*0.8, 0.0]);
+        let temperatures = if allowed && self.settings.performance_temperature && self.module_on(PERFORMANCE_PAGE) {
+            [self.performance.latest.cpu_temp, self.performance.latest.gpu_temp]
+        } else {
+            [None, None]
+        };
+        let cur_hour = chrono::Timelike::hour(&chrono::Local::now()) as usize;
+        self.pet.environment(low_battery, temperatures, cur_hour);
+        let speed = self.drag_glide
+            .filter(|_| available && bar::animations_enabled())
+            .map_or(0.0, |glide| glide.vel / model::ISLAND_OFFSET_MAX as f32);
+        self.pet.follow_drag(speed, self.dt);
+        let gaze = env.cursor.map(|p| crate::pet::pointer_gaze(p.x - cx, p.y - 18.0))
+            .unwrap_or([(self.t as f32 * 0.35).sin() * 0.8, 0.0]);
         self.pet.step(state, self.t, self.dt, gaze, visible);
     }
 
@@ -10690,13 +11346,13 @@ impl App {
         // 声波先让出位置，再显示图钉；收回时按相反顺序。
         let alpha = smoothstep(if self.media.is_music() { 0.65 } else { 0.0 }, 1.0, self.hold_slot);
         if alpha <= 0.001 { return; }
-        let pin_cx = 367.0;
+        let pin_cx = 371.0;
         let Some(button) = c.edge_control(pin_cx - 13.0, 5.0, 25.0, 26.0) else { return; };
         let visible = self.shows_hold_open();
         let button = button.faded(alpha);
         let button = if visible && alpha > 0.8 { button } else { button.ghost() };
-        let response = button.hit(pin_cx - 13.0, 5.0, 25.0, 26.0, "hold-open")
-            .on_hover_text(if self.hold_open { "取消保持展开" } else { "保持展开" })
+        let response = button.hit(pin_cx - 12.0, 6.0, 24.0, 24.0, "hold-open")
+            .on_hover_text(crate::locale::tx(if self.hold_open { "取消保持展开" } else { "保持展开" }))
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if response.clicked() {
             self.hold_open = !self.hold_open;
@@ -10706,18 +11362,138 @@ impl App {
         }
         let (hover, press) = button.hover_t(&response);
         let active = button.ui.ctx().animate_bool_with_time(egui::Id::new("hold-open-active"), self.hold_open, 0.12);
-        let bg = paint::mix(Color32::from_white_alpha((hover * 30.0) as u8), Color32::from_rgb(35, 77, 65), active);
-        let fg = paint::mix(paint::mix(theme::GRAY, theme::WHITE, hover), Color32::from_rgb(181, 244, 220), active);
-        button.circle(pin_cx, 18.0, 10.5, bg);
-        paint::hold_pin(&button.scaled(pin_cx, 18.0, 1.0 - press * 0.1), pin_cx, 18.0, active, fg);
+        #[cfg(windows)]
+        let glass_ctrl = self.glass_controls_ready();
+        #[cfg(not(windows))]
+        let glass_ctrl = false;
+        let pin_mag = if cfg!(test) {
+            Vec2::ZERO
+        } else {
+            crate::auralsle_ai_status::ui::magnet_offset(self.cursor_local, Pos2::new(pin_cx, 18.0), 26.0, 3.2)
+        };
+        let px = pin_cx + pin_mag.x;
+        let py = 18.0 + pin_mag.y;
+        // 常驻图钉按下/激活背景与前景严格跟随当前主题强调色，并复刻设置按钮的磁吸与按压弹性动效
+        let theme_acc = if cfg!(test) {
+            theme::BLUE
+        } else {
+            crate::auralsle_ai_status::plugins::active_accent_color()
+        };
+        let pin_active_bg = Color32::from_rgba_unmultiplied(theme_acc.r(), theme_acc.g(), theme_acc.b(), 76);
+        let pin_active_fg = paint::mix(theme_acc, theme::WHITE, 0.52);
+        let bg = paint::mix(Color32::from_white_alpha((hover * 28.0) as u8), pin_active_bg, active);
+        let fg = paint::mix(paint::mix(theme::GRAY, theme::WHITE, hover), pin_active_fg, active);
+        let pin_scale = self.glass_control_scale(&response, press);
+        #[cfg(windows)]
+        if glass_ctrl && active <= 0.05 {
+            button.material_circle_with_role(&response, px, py, 11.0, crate::material::ControlRole::Gear);
+        }
+        let pc = button.scaled(px, py, pin_scale);
+        if !glass_ctrl || active > 0.02 {
+            pc.circle(px, py, 11.0, bg);
+        }
+        paint::hold_pin(&pc, px, py, active, fg);
+
+        // 顶栏勿扰切换（月牙图标）与麦克风静音 / 隐私状态指示灯（均统一应用磁吸微偏移 + 玻璃按压动效，无外描边且跟随主题强调色）
+        if !cfg!(test) && alpha > 0.8 {
+            let dnd_cx = pin_cx - 25.0;
+            let dnd_on = self.is_dnd_active();
+            let dnd_r = button
+                .hit(dnd_cx - 12.0, 6.0, 24.0, 24.0, "top-dnd-toggle")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (dh, dp) = button.hover_t(&dnd_r);
+            let dnd_mag = crate::auralsle_ai_status::ui::magnet_offset(self.cursor_local, Pos2::new(dnd_cx, 18.0), 26.0, 3.2);
+            let dx = dnd_cx + dnd_mag.x;
+            let dy = 18.0 + dnd_mag.y;
+            let dnd_scale = self.glass_control_scale(&dnd_r, dp);
+            let dnd_bg = if dnd_on {
+                Color32::from_rgba_unmultiplied(theme_acc.r(), theme_acc.g(), theme_acc.b(), 76)
+            } else {
+                Color32::from_white_alpha((dh * 28.0) as u8)
+            };
+            let dnd_fg = if dnd_on {
+                paint::mix(theme_acc, theme::WHITE, 0.52)
+            } else {
+                paint::mix(theme::GRAY, theme::WHITE, dh)
+            };
+            #[cfg(windows)]
+            if glass_ctrl && !dnd_on {
+                button.material_circle_with_role(&dnd_r, dx, dy, 11.0, crate::material::ControlRole::Gear);
+            }
+            let dc = button.scaled(dx, dy, dnd_scale);
+            if !glass_ctrl || dnd_on {
+                dc.circle(dx, dy, 11.0, dnd_bg);
+            }
+            paint::dnd_moon(&dc, dx, dy, dnd_fg);
+            if dnd_on {
+                dc.circle(dx + 6.2, dy - 6.2, 2.2, paint::mix(theme_acc, theme::WHITE, 0.35));
+            }
+            if dnd_r.clicked() {
+                let mut next = false;
+                crate::auralsle_ai_status::config::update(|cfg| {
+                    cfg.dnd_mode = !cfg.dnd_mode;
+                    next = cfg.dnd_mode;
+                });
+                self.say(if next { "勿扰模式已开启" } else { "勿扰模式已关闭" });
+            }
+
+            if crate::auralsle_ai_status::config::get().privacy_indicator_enabled {
+                let priv_snap = crate::audio_privacy::snapshot();
+                let mic_cx = dnd_cx - 25.0;
+                let mic_r = button
+                    .hit(mic_cx - 12.0, 6.0, 24.0, 24.0, "top-mic-privacy")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (mh, mp) = button.hover_t(&mic_r);
+                let mic_mag = crate::auralsle_ai_status::ui::magnet_offset(self.cursor_local, Pos2::new(mic_cx, 18.0), 26.0, 3.2);
+                let mx = mic_cx + mic_mag.x;
+                let my = 18.0 + mic_mag.y;
+                let mic_scale = self.glass_control_scale(&mic_r, mp);
+                let mic_special = priv_snap.mic_muted || priv_snap.mic_active || priv_snap.cam_active;
+                let mic_bg = if priv_snap.mic_muted {
+                    Color32::from_rgba_unmultiplied(239, 68, 68, 68)
+                } else if priv_snap.mic_active || priv_snap.cam_active {
+                    Color32::from_rgba_unmultiplied(245, 158, 11, 58)
+                } else {
+                    Color32::from_white_alpha((mh * 28.0) as u8)
+                };
+                let mic_fg = if priv_snap.mic_muted {
+                    Color32::from_rgb(252, 165, 165)
+                } else if priv_snap.mic_active {
+                    Color32::from_rgb(251, 191, 36)
+                } else {
+                    paint::mix(theme::GRAY, theme::WHITE, mh)
+                };
+                #[cfg(windows)]
+                if glass_ctrl && !mic_special {
+                    button.material_circle_with_role(&mic_r, mx, my, 11.0, crate::material::ControlRole::Gear);
+                }
+                let mc = button.scaled(mx, my, mic_scale);
+                if !glass_ctrl || mic_special {
+                    mc.circle(mx, my, 11.0, mic_bg);
+                }
+                paint::mic_icon(&mc, mx, my, priv_snap.mic_muted, mic_fg, Color32::from_rgb(248, 113, 113));
+                if priv_snap.cam_active {
+                    mc.circle(mx + 6.2, my - 5.8, 2.3, Color32::from_rgb(34, 197, 94));
+                } else if priv_snap.mic_active && !priv_snap.mic_muted {
+                    mc.circle(mx + 6.2, my - 5.8, 2.3, Color32::from_rgb(249, 115, 22));
+                }
+                if mic_r.clicked() {
+                    let muted = crate::audio_privacy::toggle_mic_mute();
+                    self.say(if muted { "麦克风已静音" } else { "麦克风已取消静音" });
+                } else if mic_r.secondary_clicked() {
+                    crate::audio_privacy::open_audio_output_switcher();
+                }
+            }
+        }
     }
 
     fn panel_body(&mut self, c: &Card, env: &Env, cmds: &mut Vec<Cmd>) {
+        self.handle_island_keyboard_nav(c.ui.ctx());
         if !self.auralsle_music_island_active() {
-            let base_gx = 394.0;
+            let base_gx = 396.0;
             #[cfg(windows)]
             self.draw_tray_shortcut(c, base_gx);
-            let settings=c.hit(base_gx - 14.0,4.0,28.0,28.0,"page-settings"); let settings=if cfg!(test){settings.on_hover_text(format!("打开{}设置窗口",self.navigation_page_name(self.page)))}else{settings};
+            let settings=c.hit(base_gx - 12.0,6.0,24.0,24.0,"page-settings"); let settings=if cfg!(test){settings.on_hover_text(crate::locale::tx(&format!("打开{}设置窗口",self.navigation_page_name(self.page))))}else{settings};
             let (hover,press)=c.hover_t(&settings);
             // [React Bits · Magnet] 顶栏齿轮图标磁吸指针微偏移
             let gear_mag = if cfg!(test) {
@@ -10733,19 +11509,19 @@ impl App {
             let glass_ctrl = false;
             #[cfg(windows)]
             if glass_ctrl {
-                c.material_circle_with_role(&settings, gx, gy, 13.0, crate::material::ControlRole::Gear);
+                c.material_circle_with_role(&settings, gx, gy, 11.0, crate::material::ControlRole::Gear);
             }
-            let gear_scale = 0.8 * self.glass_control_scale(&settings, press);
+            let gear_scale = self.glass_control_scale(&settings, press);
             if self.page == 0 && !cfg!(test) {
                 let dcfg = crate::auralsle_ai_status::config::get();
                 let (pal, _) = crate::auralsle_music::resolve_palette(&dcfg, self.music_artwork.as_ref().map(|(img, _)| img.as_ref()));
                 if !glass_ctrl && hover > 0.01 {
-                    crate::auralsle_music::paint_music_trigger_circle(c, gx, gy, 13.0, pal.accent, hover, false);
+                    crate::auralsle_music::paint_music_trigger_circle(c, gx, gy, 11.0, pal.accent, hover, false);
                 }
                 paint::gear(&c.scaled(gx, gy, gear_scale), gx, gy, paint::mix(pal.accent, theme::WHITE, hover * 0.45));
             } else {
                 if !glass_ctrl {
-                    c.circle(gx, gy, 13.0, Color32::from_white_alpha((hover*24.0) as u8));
+                    c.circle(gx, gy, 11.0, Color32::from_white_alpha((hover*28.0) as u8));
                 }
                 paint::gear(&c.scaled(gx, gy, gear_scale), gx, gy, paint::mix(theme::GRAY,theme::WHITE,hover));
             }
@@ -10771,6 +11547,8 @@ impl App {
                         c.ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("auraisle_sysmon_subtab"), 1usize));
                         self.pending_sysmon_subtab = Some(1);
                         13
+                    } else if self.page == DAOZAI_HOUSE_PAGE {
+                        17
                     } else {
                         5
                     };
@@ -11129,6 +11907,8 @@ impl App {
             13 => Color32::from_rgb(56, 189, 248),  // 设备岛：冰晶蓝
             14 => Color32::from_rgb(251, 191, 36),  // 亮度：琥珀金
             BATTERY_PAGE => crate::notebook_battery::ACCENT, // 笔记本电池：柔翠绿 #8fd9a8
+            DAOZAI_HOUSE_PAGE => Color32::from_rgb(125, 211, 252), // 岛仔小屋：晴空蓝
+            TIME_ISLAND_PAGE => Color32::from_rgb(56, 189, 248),   // 时光岛：海湾蓝
             _ => theme::WHITE,
         }
     }
@@ -11177,17 +11957,25 @@ impl App {
             } else {
                 ("笔记本", "电池")
             },
+            DAOZAI_HOUSE_PAGE => ("岛仔", "小屋"),
+            TIME_ISLAND_PAGE => ("时光", "岛"),
             _ => ("灵屿", "设置"),
         };
         // [需求 1]：将所有展开岛左上角文字与下方显示内容左边缘严格对齐（x = 38.0 / 40.0，含通知岛与剪贴板一致）
-        let title_x = if cfg!(test) {
+        let perf_detail_back = !cfg!(test)
+            && page == 9
+            && self
+                .performance
+                .view
+                .is_some_and(|v| v != crate::performance::View::Overview);
+        let title_x: f32 = if cfg!(test) {
             15.0
         } else if page == 9 {
-            // 系统性能页下方三张硬件卡与进程卡左缘位于 37.0
-            37.0
+            // 系统性能页下方三张硬件卡与进程卡左缘位于 37.0；进入子页时左侧留出返回箭头胶囊位
+            if perf_detail_back { 62.0 } else { 37.0 }
         } else if page == 10 {
             34.0
-        } else if matches!(page, 5 | 8 | 12 | 13 | 14) {
+        } else if matches!(page, 5 | 8 | 12 | 13 | 14 | DAOZAI_HOUSE_PAGE | TIME_ISLAND_PAGE) {
             38.0
         } else {
             40.0
@@ -11199,16 +11987,46 @@ impl App {
         } else {
             1.0
         };
-        let wa = c.text(title_x, base, a, size::TITLE, W::Bold, theme::WHITE, H::Left);
-        let end_x = if !b.is_empty() {
-            let bx = title_x + wa + 1.5 + (1.0 - stagger_b) * 6.0 * self.page_dir;
+        let is_zh = matches!(
+            crate::locale::current(),
+            crate::locale::Language::Chinese | crate::locale::Language::TraditionalChinese
+        );
+        let (part_a, part_b, gap): (String, String, f32) = if is_zh {
+            (a.to_owned(), b.to_owned(), 1.5)
+        } else {
+            let full = format!("{a}{b}");
+            let tr = crate::locale::translate_text(&full).into_owned();
+            if let Some((l, r)) = tr.rsplit_once(' ') {
+                (l.to_owned(), r.to_owned(), 3.5)
+            } else {
+                (tr, String::new(), 0.0)
+            }
+        };
+        // 顶栏电池图标从约 x=138 起绘；健康页在标题与电池之间预留固定位置放置 [💧|🪑] 切换胶囊
+        let max_title_w = if cfg!(test) {
+            240.0
+        } else if self.page == WATER_PAGE {
+            (124.0 - title_x).max(60.0)
+        } else {
+            (124.0 - title_x).max(60.0)
+        };
+        let raw_w = c.text_w(&part_a, size::TITLE, W::Bold)
+            + if !part_b.is_empty() { gap + c.text_w(&part_b, size::TITLE, W::Bold) } else { 0.0 };
+        let title_sz = if raw_w > max_title_w && raw_w > 1.0 {
+            (size::TITLE * (max_title_w / raw_w)).max(10.5)
+        } else {
+            size::TITLE
+        };
+        let wa = c.text(title_x, base, &part_a, title_sz, W::Bold, theme::WHITE, H::Left);
+        let end_x = if !part_b.is_empty() {
+            let bx = title_x + wa + gap + (1.0 - stagger_b) * 6.0 * self.page_dir;
             let by = base + (1.0 - stagger_b) * 3.0;
             if stagger_b < 0.96 {
                 let ghost_col = paint::alpha(col, (1.0 - stagger_b) * 0.35);
-                c.text(bx + 1.8 * self.page_dir, by, b, size::TITLE, W::Bold, ghost_col, H::Left);
+                c.text(bx + 1.8 * self.page_dir, by, &part_b, title_sz, W::Bold, ghost_col, H::Left);
             }
-            let wb = c.text(bx, by, b, size::TITLE, W::Bold, paint::alpha(col, stagger_b.clamp(0.2, 1.0)), H::Left);
-            title_x + wa + 1.5 + wb
+            let wb = c.text(bx, by, &part_b, title_sz, W::Bold, paint::alpha(col, stagger_b.clamp(0.2, 1.0)), H::Left);
+            title_x + wa + gap + wb
         } else {
             title_x + wa
         };
@@ -11597,7 +12415,14 @@ impl App {
         let bar_h = 18.0_f32;
         let bar_y = (self.h.pos - 22.5).max(34.0);
         let half_w = strip_w * 0.5;
-        let slot_step = 48.0_f32;
+        let max_tab_w = pages
+            .iter()
+            .map(|&p| {
+                let lbl = self.tab_short_label_for(p);
+                c.text_w(&lbl, 9.2, W::Bold) + 26.0
+            })
+            .fold(48.0_f32, f32::max);
+        let slot_step = max_tab_w.clamp(48.0, 86.0);
         let style = self.top_drawer_style();
 
         let dt = self.dt.max(1.0 / 120.0);
@@ -12011,13 +12836,22 @@ impl App {
                 style.text_idle
             };
             let lbl = self.tab_short_label_for(p);
+            let lbl_w = if active { W::Bold } else { W::Semibold };
+            let avail_lbl_w = (chip_w - 15.0).max(18.0);
+            let raw_lbl_w = dc.text_w(&lbl, 9.4, lbl_w);
+            let lbl_sz = if raw_lbl_w > avail_lbl_w && raw_lbl_w > 1.0 {
+                (9.4 * (avail_lbl_w / raw_lbl_w)).clamp(7.5, 9.4)
+            } else {
+                9.4
+            };
+            let lbl_fit = dc.fit(&lbl, lbl_sz, lbl_w, avail_lbl_w);
             let txt_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
             dc.centered_text(
-                cx_chip + 14.0,
+                cx_chip + 13.5,
                 cy_chip + chip_h * 0.5,
-                &lbl,
-                9.4,
-                if active { W::Bold } else { W::Semibold },
+                &lbl_fit,
+                lbl_sz,
+                lbl_w,
                 label_col,
                 H::Left,
             );
@@ -12072,6 +12906,8 @@ impl App {
             13 => "app:render_page_13_devices",
             14 => "app:render_page_14_brightness",
             BATTERY_PAGE => "app:render_page_15_battery",
+            DAOZAI_HOUSE_PAGE => "app:render_page_16_daozai_house",
+            TIME_ISLAND_PAGE => "app:render_page_17_time_island",
             _ => "app:render_page_other",
         });
         #[cfg(all(windows, feature="sdk-js"))]
@@ -12142,7 +12978,7 @@ impl App {
             }
             return;
         }
-        let c_body = if cfg!(test) || matches!(page, 0 | 9 | 13 | BATTERY_PAGE) {
+        let c_body = if cfg!(test) || matches!(page, 0 | 9 | 13 | BATTERY_PAGE | DAOZAI_HOUSE_PAGE | TIME_ISLAND_PAGE) {
             c.clone()
         } else if matches!(page, 1 | 2) {
             c.shifted(0.0, 14.0)
@@ -12245,12 +13081,361 @@ impl App {
                 }
             }
             CALENDAR_PAGE => self.page_calendar(c,env),
+            DAOZAI_HOUSE_PAGE => self.page_daozai_house(c),
+            TIME_ISLAND_PAGE => self.page_time_island(c, c, env, cmds),
             _ => self.page_settings(c),
         }
     }
 
     /// 独立展开态「亮度控制岛」页面 (`Page 14`)：
     /// 一键预设、逐屏滑条、-5%/+5% 步进与外接 DDC/CI + 笔记本内置 LCD 控制。
+    /// 展开岛后让岛仔跳出岛外、长出四肢并与当前页面及副岛（课程岛 / 通知球 / 设备胶囊）智能避让与联动；
+    /// 岛体收起时沿抛物线顺滑缩回原位。
+    #[allow(clippy::too_many_arguments)]
+    fn draw_outside_jumping_pet(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        win: Rect,
+        panel: Rect,
+        pc: f32,
+        actual_course_rect: Option<Rect>,
+        outside_badge: Option<Rect>,
+        _env: &Env,
+    ) {
+        if cfg!(test) || self.side() || !self.pet_enabled() || matches!(self.page, DAOZAI_HOUSE_PAGE | TIME_ISLAND_PAGE) {
+            self.outside_pet_rect = None;
+            self.outside_pet_pos = None;
+            return;
+        }
+        let cfg = crate::auralsle_ai_status::config::get();
+        if !cfg.mascot_jump_out_enabled || pc <= 0.08 {
+            self.outside_pet_rect = None;
+            self.outside_pet_pos = None;
+            return;
+        }
+
+        // 检测左右两侧是否已有副岛（课程岛、通知球、设备胶囊等），实现智能避让与联动姿态选择
+        let pill_rects = crate::auralsle_ai_status::ui::pill_hover_rects();
+        let left_pill = pill_rects.iter().copied().find(|r| r.center().x < panel.center().x);
+        let right_pill = pill_rects.iter().copied().find(|r| r.center().x > panel.center().x);
+        let left_course = actual_course_rect.filter(|r| r.center().x < panel.center().x);
+        let right_course = actual_course_rect.filter(|r| r.center().x > panel.center().x);
+        let left_busy = left_course.is_some() || left_pill.is_some();
+        let right_busy = outside_badge.is_some() || right_pill.is_some() || right_course.is_some();
+        let left_room = panel.left() - win.left() >= 44.0;
+        let right_room = win.right() - panel.right() >= 44.0;
+
+        let page_link = if self.drag_hot || matches!(self.page, 3 | 12) {
+            crate::auralsle_ai_status::aora_face::OutsideLink::CatchDrop
+        } else if self.page == 0 || (self.media.playing && self.media.is_music()) {
+            crate::auralsle_ai_status::aora_face::OutsideLink::MusicDance
+        } else if self.page == 1 && self.pomo.running {
+            crate::auralsle_ai_status::aora_face::OutsideLink::FocusStudy
+        } else if self.page == 2
+            || self.health_pending[crate::extras::HealthReminder::Water as usize]
+            || self.health_pending[crate::extras::HealthReminder::Sit as usize]
+        {
+            crate::auralsle_ai_status::aora_face::OutsideLink::HealthNudge
+        } else if matches!(self.page, 9 | 13 | BATTERY_PAGE) {
+            crate::auralsle_ai_status::aora_face::OutsideLink::TechPulse
+        } else {
+            crate::auralsle_ai_status::aora_face::OutsideLink::IdleWave
+        };
+
+        // 优先停在岛体中上肩部附近（视觉更灵动自然，不再沉在每个岛最底边）
+        let side_y = (panel.top() + 62.0).min(panel.center().y.max(panel.top() + 46.0)).max(panel.top() + 44.0);
+        let (target_pos, facing_dir, link) = if left_busy && !right_busy && right_room {
+            // 左侧有课程岛/副胶囊 -> 智能避让到主岛右侧，眼神朝左联动课程岛
+            let lk = if left_course.is_some() {
+                crate::auralsle_ai_status::aora_face::OutsideLink::CourseBuddy
+            } else {
+                page_link
+            };
+            (Pos2::new(panel.right() + 24.0, side_y), -1.0_f32, lk)
+        } else if right_busy && !left_busy && left_room {
+            // 右侧有通知球/设备胶囊 -> 智能避让到主岛左侧，朝右招手联动
+            let lk = if outside_badge.is_some() {
+                crate::auralsle_ai_status::aora_face::OutsideLink::NoticeWave
+            } else if right_pill.is_some() {
+                crate::auralsle_ai_status::aora_face::OutsideLink::DeviceSpark
+            } else {
+                page_link
+            };
+            (Pos2::new(panel.left() - 24.0, side_y), 1.0_f32, lk)
+        } else if left_busy && right_busy {
+            // 两侧均有副岛 -> 俏皮跳到课程岛顶部边缘坐下晃脚，或错位停在右侧副岛下方
+            if let Some(cr) = left_course.filter(|r| r.top() - win.top() >= 28.0) {
+                (
+                    Pos2::new(cr.center().x, cr.top() - 16.0),
+                    1.0_f32,
+                    crate::auralsle_ai_status::aora_face::OutsideLink::CourseRoof,
+                )
+            } else if right_room {
+                let below_y = outside_badge
+                    .or(right_pill)
+                    .map(|r| (r.bottom() + 26.0).min(panel.bottom() - 18.0))
+                    .unwrap_or(side_y);
+                (
+                    Pos2::new(panel.right() + 24.0, below_y),
+                    -1.0_f32,
+                    crate::auralsle_ai_status::aora_face::OutsideLink::NoticeWave,
+                )
+            } else {
+                (Pos2::new(panel.left() - 24.0, side_y), 1.0_f32, page_link)
+            }
+        } else if left_room {
+            (Pos2::new(panel.left() - 24.0, side_y), 1.0_f32, page_link)
+        } else if right_room {
+            (Pos2::new(panel.right() + 24.0, side_y), -1.0_f32, page_link)
+        } else {
+            self.outside_pet_rect = None;
+            return;
+        };
+
+        // 起跳起点：收起态主胶囊左侧原位；切页/换边时平滑滑行过渡 + 落地 Q 弹缓冲
+        let smoothed_target = match self.outside_pet_pos {
+            Some(prev) => {
+                let k = (1.0 - (-self.dt * 11.5).exp()).clamp(0.05, 1.0);
+                Pos2::new(lerp(prev.x, target_pos.x, k), lerp(prev.y, target_pos.y, k))
+            }
+            None => target_pos,
+        };
+        self.outside_pet_pos = Some(smoothed_target);
+        let home_pos = Pos2::new(panel.center().x - BAR_W * 0.5 + 24.0, panel.top() + BAR_H * 0.5);
+        let u = smoothstep(0.08, 0.90, pc);
+        let arc_h = 4.0 * u * (1.0 - u) * 30.0;
+        let land_t = smoothstep(0.76, 1.0, pc);
+        let land_bounce = (land_t * std::f32::consts::PI).sin() * 2.6 * (1.0 - land_t * 0.65);
+        let idle_bob = (self.t as f32 * 2.6).sin() * 1.5 * u;
+        let cur_x = lerp(home_pos.x, smoothed_target.x, u);
+        let cur_y = lerp(home_pos.y, smoothed_target.y, u) - arc_h - land_bounce + idle_bob;
+        let alpha = smoothstep(0.08, 0.30, pc);
+        let limb_t = smoothstep(0.32, 0.84, pc);
+        let body_r = lerp(12.8, 15.0, u) * (cfg.aora_scale as f32 / 100.0).clamp(0.75, 1.3);
+
+        let pet_rect = Rect::from_center_size(Pos2::new(cur_x, cur_y + 2.0), Vec2::new(40.0, 44.0));
+        self.outside_pet_rect = if u > 0.3 { Some(pet_rect) } else { None };
+
+        let mut pet_card = Card::new(ui, Pos2::new(cur_x - 36.0, cur_y - 36.0), win.expand(40.0)).faded(alpha);
+        pet_card.live = u > 0.55;
+        let hit = pet_card
+            .hit(16.0, 14.0, 40.0, 44.0, "outside-jumping-pet")
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let hovered = hit.hovered();
+        let active_prop = self.pet_prop();
+
+        crate::auralsle_ai_status::aora_face::draw_daozai_outside_with_limbs(
+            &pet_card,
+            36.0,
+            36.0,
+            body_r,
+            limb_t,
+            self.t,
+            hovered,
+            self.pet_interact.forced_sleep,
+            facing_dir,
+            link,
+            active_prop,
+        );
+
+        // 点击岛外岛仔：健康待办直接打卡，其余触发摸头/联动气泡 + 亲密度 +2
+        if hit.clicked() {
+            if self.health_pending[crate::extras::HealthReminder::Water as usize] {
+                self.health_pending[crate::extras::HealthReminder::Water as usize] = false;
+                self.pet.react(PetState::Satisfied);
+                self.pet_interact.record_interaction(2);
+                self.pet_interact.show_bubble(crate::locale::tx("干杯！喝水打卡完成~"), crate::pet_interact::BubbleAction::None, 3.2, self.t);
+            } else if self.health_pending[crate::extras::HealthReminder::Sit as usize] {
+                self.health_pending[crate::extras::HealthReminder::Sit as usize] = false;
+                self.pet.react(PetState::Happy);
+                self.pet_interact.record_interaction(2);
+                self.pet_interact.show_bubble(crate::locale::tx("伸个懒腰，起身打卡完成~"), crate::pet_interact::BubbleAction::None, 3.2, self.t);
+            } else {
+                self.pet_interact.forced_sleep = false;
+                self.pet.react(PetState::Happy);
+                self.pet.expressions.play(crate::pet_expressions::Expression::Blush);
+                self.pet_interact.record_interaction(2);
+                self.pet_interact.show_bubble(crate::locale::tx(link.tap_bubble()), crate::pet_interact::BubbleAction::None, 3.4, self.t);
+            }
+        }
+
+        // 岛外岛仔上方气泡
+        if let Some(bub) = self.pet_interact.active_bubble(self.t) {
+            if u > 0.7 {
+                let tw = (bub.text.chars().count() as f32 * 8.6 + 18.0).clamp(64.0, 176.0);
+                let bx = (cur_x - tw * 0.5).clamp(win.left() + 8.0, win.right() - tw - 8.0);
+                let by = (cur_y - body_r - 28.0).max(win.top() + 4.0);
+                let bub_card = Card::new(ui, Pos2::new(bx, by), win.expand(40.0)).faded(alpha);
+                bub_card.fill(0.0, 0.0, tw, 20.0, 10.0, Color32::from_rgba_unmultiplied(15, 23, 42, 232));
+                bub_card.stroke(0.0, 0.0, tw, 20.0, 10.0, 0.9, Color32::from_rgba_unmultiplied(125, 211, 252, 180));
+                bub_card.centered_text(tw * 0.5, 10.0, &bub.text, 8.8, theme::W::Semibold, theme::WHITE, paint::H::Center);
+            }
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(45));
+    }
+
+    /// 展开态「岛仔小屋」岛页（`DAOZAI_HOUSE_PAGE = 16`，默认关闭、按需在「功能模块」中开启）。
+    fn page_daozai_house(&mut self, c: &Card) {
+        let mcfg = crate::auralsle_ai_status::config::get();
+        let active_prop = self.pet_prop();
+        let mood = crate::pet_interact::PetMood::from_stats(
+            mcfg.mascot_today_interactions,
+            mcfg.mascot_affinity,
+        );
+        let level = (mcfg.mascot_affinity / 50) + 1;
+        let level_pct = ((mcfg.mascot_affinity % 50) as f32 / 50.0).clamp(0.0, 1.0);
+        let acc = Color32::from_rgb(125, 211, 252);
+
+        // 左侧岛仔大舞台（避让左右翻页箭头 x=12..34 / 385..407，展示当前真实身体形态 + 实时小道具，点击可摸摸头）
+        let sx = 38.0_f32;
+        let sy = 40.0_f32;
+        let sw = 126.0_f32;
+        let sh = 114.0_f32;
+        c.fill(sx, sy, sw, sh, 14.0, Color32::from_rgba_unmultiplied(15, 23, 42, 165));
+        c.stroke(sx, sy, sw, sh, 14.0, 0.9, Color32::from_white_alpha(26));
+        let stage_hit = c
+            .hit(sx, sy, sw, sh, "daozai-house-stage")
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let pet_cx = sx + sw * 0.5;
+        let pet_cy = sy + sh * 0.46;
+        c.circle(pet_cx, pet_cy + 4.0, 30.0, Color32::from_rgba_unmultiplied(56, 189, 248, 22));
+        let pet_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+        crate::auralsle_ai_status::aora_face::draw_daozai_showcase(
+            c,
+            pet_cx,
+            pet_cy,
+            21.5,
+            self.t,
+            self.pet_interact.forced_sleep,
+            active_prop,
+        );
+        self.panel_keep_ranges.push((pet_from, crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id())));
+        let prop_lbl = crate::locale::tx(active_prop.label());
+        let pw = (prop_lbl.chars().count() as f32 * 8.0 + 16.0).clamp(54.0, 112.0);
+        c.fill(pet_cx - pw * 0.5, sy + sh - 21.0, pw, 16.0, 8.0, Color32::from_white_alpha(18));
+        c.centered_text(pet_cx, sy + sh - 13.0, &prop_lbl, 8.8, theme::W::Semibold, Color32::from_rgb(253, 224, 71), paint::H::Center);
+
+        // 右侧养成状态与 6 键快捷互动区（右缘 381.0，留出右侧翻页箭头间距）
+        let rx = 174.0_f32;
+        let rw = 207.0_f32;
+        let header = format!("Lv.{level} · {}", crate::locale::tx(mood.label()));
+        c.text(rx, sy + 13.0, &header, 11.5, theme::W::Semibold, acc, paint::H::Left);
+        let days_txt = format!("{} {}", mcfg.mascot_companion_days.max(1), crate::locale::tx("天"));
+        c.text(rx + rw, sy + 13.0, &days_txt, 9.5, theme::W::Semibold, theme::GRAY, paint::H::Right);
+
+        // 亲密度进度条
+        let bar_y = sy + 22.0;
+        c.fill(rx, bar_y, rw, 7.0, 3.5, Color32::from_white_alpha(22));
+        let fill_w = (rw * level_pct).max(if level_pct > 0.0 { 7.0 } else { 0.0 });
+        if fill_w > 0.0 {
+            c.fill(rx, bar_y, fill_w, 7.0, 3.5, acc);
+        }
+        let aff_txt = format!("{}: {} / {}", crate::locale::tx("累计亲密度"), mcfg.mascot_affinity, level * 50);
+        c.text(rx, bar_y + 18.0, &aff_txt, 8.6, theme::W::Regular, Color32::from_white_alpha(175), paint::H::Left);
+
+        // 实时对话气泡条
+        let bub_y = sy + 44.0;
+        let bub_h = 22.0;
+        c.fill(rx, bub_y, rw, bub_h, 8.0, Color32::from_white_alpha(14));
+        c.stroke(rx, bub_y, rw, bub_h, 8.0, 0.7, Color32::from_white_alpha(22));
+        let bub_text = self
+            .pet_interact
+            .active_bubble(self.t)
+            .map(|b| b.text.clone())
+            .unwrap_or_else(|| crate::locale::tx("点点我，或者选个小动作一起玩~"));
+        c.centered_text(rx + 8.0, bub_y + bub_h * 0.5, &bub_text, 9.0, theme::W::Regular, theme::WHITE, paint::H::Left);
+
+        // 2x3 快捷互动按钮网格：摸摸头 / 一键投喂 / 夸夸 / 哄睡·叫醒 / 抽签 / 换表情
+        let sleep_lbl = if self.pet_interact.forced_sleep { "叫醒" } else { "哄睡" };
+        let actions: [(u8, &str); 6] = [
+            (0, "摸摸头"),
+            (4, "一键投喂"),
+            (1, "夸夸"),
+            (2, sleep_lbl),
+            (3, "抽签"),
+            (5, "换表情"),
+        ];
+        let mut clicked_act: Option<u8> = if stage_hit.clicked() { Some(0) } else { None };
+        let gap_x = 6.0_f32;
+        let gap_y = 6.0_f32;
+        let btn_w = (rw - gap_x * 2.0) / 3.0;
+        let btn_h = 21.0_f32;
+        let grid_y = sy + 72.0;
+        for (i, (act_id, label)) in actions.into_iter().enumerate() {
+            let col = (i % 3) as f32;
+            let row = (i / 3) as f32;
+            let bx = rx + col * (btn_w + gap_x);
+            let by = grid_y + row * (btn_h + gap_y);
+            let resp = c
+                .hit(bx, by, btn_w, btn_h, ("daozai-house-btn", act_id))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (bh, bp) = c.hover_t(&resp);
+            let bc = c.scaled(bx + btn_w * 0.5, by + btn_h * 0.5, 1.0 - bp * 0.05);
+            bc.fill(bx, by, btn_w, btn_h, 8.0, Color32::from_white_alpha((18.0 + bh * 24.0) as u8));
+            bc.stroke(bx, by, btn_w, btn_h, 8.0, 0.7, Color32::from_rgba_unmultiplied(125, 211, 252, (40.0 + bh * 90.0) as u8));
+            bc.centered_text(bx + btn_w * 0.5, by + btn_h * 0.5, label, 9.2, theme::W::Semibold, theme::WHITE, paint::H::Center);
+            if resp.clicked() {
+                clicked_act = Some(act_id);
+            }
+        }
+
+        if let Some(act) = clicked_act {
+            match act {
+                0 => {
+                    self.pet.react(PetState::Happy);
+                    self.pet.expressions.play(crate::pet_expressions::Expression::Blush);
+                    self.pet_interact.record_interaction(2);
+                    self.pet_interact.show_bubble(crate::locale::tx("嘿嘿，被摸头好开心~"), crate::pet_interact::BubbleAction::None, 3.2, self.t);
+                }
+                1 => {
+                    self.pet_interact.forced_sleep = false;
+                    self.pet.react(PetState::Happy);
+                    self.pet.expressions.play(crate::pet_expressions::Expression::Praised);
+                    self.pet_interact.record_interaction(3);
+                    let reply = crate::pet_interact::PetInteractState::praise_reply(self.t);
+                    self.pet_interact.show_bubble(crate::locale::tx(reply), crate::pet_interact::BubbleAction::None, 4.0, self.t);
+                }
+                2 => {
+                    self.pet_interact.forced_sleep = !self.pet_interact.forced_sleep;
+                    if self.pet_interact.forced_sleep {
+                        self.pet_interact.show_bubble(crate::locale::tx("晚安，我去打个盹 zZ"), crate::pet_interact::BubbleAction::None, 3.2, self.t);
+                    } else {
+                        self.pet.react(PetState::Waking);
+                        self.pet_interact.show_bubble(crate::locale::tx("精神满满醒来啦！"), crate::pet_interact::BubbleAction::None, 3.2, self.t);
+                    }
+                }
+                3 => {
+                    self.pet_interact.forced_sleep = false;
+                    self.pet.react(PetState::Curious);
+                    self.pet.expressions.play(crate::pet_expressions::Expression::Peek);
+                    self.pet_interact.record_interaction(2);
+                    let f = crate::pet_interact::PetInteractState::daily_fortune();
+                    self.pet_interact.show_bubble(crate::locale::tx(f), crate::pet_interact::BubbleAction::None, 4.8, self.t);
+                }
+                4 => {
+                    self.pet_interact.forced_sleep = false;
+                    self.pet.react(PetState::Satisfied);
+                    self.pet.expressions.play(crate::pet_expressions::Expression::Heart);
+                    self.pet_interact.record_interaction(3);
+                    self.pet_interact.feed_celebrate_until = self.t + 1.4;
+                    self.pet_interact.show_bubble(crate::locale::tx("真好吃！能量满满~"), crate::pet_interact::BubbleAction::None, 3.6, self.t);
+                }
+                5 => {
+                    self.pet_interact.forced_sleep = false;
+                    let idx = (self.pet_interact.poke_count as usize) % crate::pet_expressions::Expression::ALL.len();
+                    self.pet_interact.poke_count = self.pet_interact.poke_count.wrapping_add(1);
+                    let expr = crate::pet_expressions::Expression::ALL[idx];
+                    self.pet.expressions.play(expr);
+                    self.pet_interact.record_interaction(1);
+                    self.pet_interact.show_bubble(crate::locale::tx("换个新表情给你看~"), crate::pet_interact::BubbleAction::None, 2.8, self.t);
+                }
+                _ => {}
+            }
+        }
+        c.ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
+    }
+
     fn page_brightness_island(&mut self, c: &Card, env: &Env) {
         let cfg = crate::auralsle_ai_status::config::get();
         let mod_on = cfg.mod_display_brightness_enabled;
@@ -12262,8 +13447,20 @@ impl App {
         let amber = Color32::from_rgb(251, 191, 36);
 
         let ctrl_cnt = devs.iter().filter(|m| m.controllable()).count();
-        // 统一次顶栏 (y = 11..30)
-        c.fill(38.0, 11.0, 128.0, 19.0, 7.0, Color32::from_white_alpha(12));
+        // 统一次顶栏 (y = 11..30)：右侧按钮按译文宽度自适应，左侧状态胶囊填满余量
+        let ref_lbl = if mod_on { "刷新" } else { "开启" };
+        let set_lbl = "设置";
+        let set_w = (c.text_w(set_lbl, 8.2, W::Semibold) + 14.0).clamp(34.0, 62.0);
+        let ref_w = (c.text_w(ref_lbl, 8.2, W::Semibold) + 14.0).clamp(34.0, 62.0);
+        let set_x = 382.0 - set_w;
+        let ref_x = set_x - 4.0 - ref_w;
+        let pre_w = 29.0_f32;
+        let pre_gap = 3.0_f32;
+        let pre_total = pre_w * 4.0 + pre_gap * 3.0;
+        let pre_start_x = (ref_x - 5.0 - pre_total).max(132.0);
+        let status_w = (pre_start_x - 5.0 - 38.0).max(88.0);
+
+        c.fill(38.0, 11.0, status_w, 19.0, 7.0, Color32::from_white_alpha(12));
         c.circle(47.5, 20.5, 2.4, if !devs.is_empty() { amber } else { Color32::from_gray(145) });
         let status_txt = if !mod_on {
             "显示模块已停用".to_owned()
@@ -12274,22 +13471,23 @@ impl App {
         } else {
             format!("{} 台设备 · {} 台可调", devs.len(), ctrl_cnt)
         };
-        c.text(54.0, 23.8, &status_txt, 8.2, W::Semibold, Color32::from_gray(205), H::Left);
+        let status_fit = c.fit(&status_txt, 8.2, W::Semibold, (status_w - 20.0).max(40.0));
+        c.text(54.0, 23.8, &status_fit, 8.2, W::Semibold, Color32::from_gray(205), H::Left);
 
         let _ = env;
         let ptr_in_island = c.live && c.ui.rect_contains_pointer(c.rect(0.0, 0.0, PW, self.h.pos));
 
         // 快捷亮度预设：25% / 50% / 80% / 100%
-        let mut px = 171.0_f32;
+        let mut px = pre_start_x;
         for pct in [25u32, 50, 80, 100] {
             let lbl = format!("{pct}%");
             let id = format!("br-pre-{pct}");
-            let (pr, pb) = paint::capsule(c, px, 11.0, 31.0, 19.0, &id, theme::BTN, theme::BTN_HOVER);
+            let (pr, pb) = paint::capsule(c, px, 11.0, pre_w, 19.0, &id, theme::BTN, theme::BTN_HOVER);
             pb.text(
-                px + 15.5,
+                px + pre_w * 0.5,
                 23.6,
                 &lbl,
-                8.2,
+                8.0,
                 W::Semibold,
                 if ctrl_cnt > 0 { theme::WHITE } else { theme::GRAY },
                 H::Center,
@@ -12302,12 +13500,12 @@ impl App {
                     }
                 }
             }
-            px += 34.0;
+            px += pre_w + pre_gap;
         }
 
         // 刷新 + 设置按钮
-        let (rr, rb) = paint::capsule(c, 310.0, 11.0, 34.0, 19.0, "br-refresh", theme::BTN, theme::BTN_HOVER);
-        rb.text(327.0, 23.6, if mod_on { "刷新" } else { "开启" }, 8.2, W::Semibold, theme::WHITE, H::Center);
+        let (rr, rb) = paint::capsule(c, ref_x, 11.0, ref_w, 19.0, "br-refresh", theme::BTN, theme::BTN_HOVER);
+        rb.text(ref_x + ref_w * 0.5, 23.6, ref_lbl, 8.2, W::Semibold, theme::WHITE, H::Center);
         if rr.clicked() {
             if mod_on {
                 self.displays = crate::display_layout::connected();
@@ -12317,8 +13515,8 @@ impl App {
                 self.open_settings();
             }
         }
-        let (sr, sb) = paint::capsule(c, 348.0, 11.0, 34.0, 19.0, "br-settings", theme::BTN, theme::BTN_HOVER);
-        sb.text(365.0, 23.6, "设置", 8.2, W::Semibold, theme::WHITE, H::Center);
+        let (sr, sb) = paint::capsule(c, set_x, 11.0, set_w, 19.0, "br-settings", theme::BTN, theme::BTN_HOVER);
+        sb.text(set_x + set_w * 0.5, 23.6, set_lbl, 8.2, W::Semibold, theme::WHITE, H::Center);
         if sr.clicked() {
             self.settings_tab = 20;
             self.open_settings();
@@ -13262,7 +14460,16 @@ impl App {
         if added>0 {
             self.pet.react(PetState::Happy);
             if !cfg!(test) {
+                self.pet.expressions.play(crate::pet_expressions::Expression::Delighted);
+                self.pet_interact.feed_celebrate_until = self.t + 1.6;
                 crate::auralsle_ai_status::aora_face::trigger_mascot_event(30, 4.5);
+                self.pet_interact.record_interaction(2);
+                self.pet_interact.show_bubble(
+                    crate::locale::tx("已帮你收好啦~"),
+                    crate::pet_interact::BubbleAction::None,
+                    3.0,
+                    self.t,
+                );
             }
             self.shelf_first = self.shelf.items.len().saturating_sub(5);
         }
@@ -13281,7 +14488,7 @@ impl App {
             .font(theme::font(size::BODY, W::Regular))
             .desired_width(rect.width());
         if cfg!(test) {
-            te = te.hint_text(egui::RichText::new("要做点什么？回车保存").color(theme::DIM).font(theme::font(size::BODY, W::Regular)));
+            te = te.hint_text(egui::RichText::new(crate::locale::tx("要做点什么？回车保存")).color(theme::DIM).font(theme::font(size::BODY, W::Regular)));
         }
         let resp = ui.put(rect, te);
         if !cfg!(test) {

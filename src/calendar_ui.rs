@@ -93,7 +93,7 @@ fn merge_entries<'a>(items: impl IntoIterator<Item=(&'a mail::Meeting, Source<'a
     events
 }
 
-fn entry_key(event:&mail::Meeting)->String {
+pub(crate) fn entry_key(event:&mail::Meeting)->String {
     if event.uid.is_empty(){format!("{}|{}",event.start,event.title.trim())}else{calendar::dedupe_key(event)}
 }
 pub(crate) fn has_ended(event:&mail::Meeting,now:i64)->bool {
@@ -305,6 +305,15 @@ impl App {
         self.request_calendar_month(false);
     }
 
+    pub(crate) fn island_entries(&self, day: NaiveDate, start: i64, end: i64) -> Vec<Entry<'_>> {
+        let month = calendar::month_start(day);
+        let next = day.succ_opt().map(calendar::month_start).filter(|&m| m != month);
+        let entries = self.calendar_sources(month, Some((day, day))).chain(next.into_iter().flat_map(|m| self.calendar_sources(m, Some((day, day)))));
+        merge_entries(entries.filter(|(e, _)| {
+            e.start <= end && (e.start >= start || e.end.is_some_and(|t| t > start) || (e.all_day && occurs_on(e, day)))
+        }))
+    }
+
     pub(crate) fn select_calendar_day(&mut self, day:NaiveDate) {
         self.calendar.view.day=day;
         self.calendar.view.show_ended=day<chrono::Local::now().date_naive();
@@ -418,37 +427,42 @@ impl App {
             c.fill(37.0,btn_y,54.0,18.0,8.0,Color32::from_rgb(30,30,33));
             source_icon(c,Source::Calendar(None),43.0,13.0,10.0);
             c.centered_text(69.0,18.0,"日程",10.0,W::Semibold,theme::WHITE,H::Center);
-            if c.hit(37.0,btn_y,54.0,18.0,"calendar-today").on_hover_text("回到今天").clicked(){
+            if c.hit(37.0,btn_y,54.0,18.0,"calendar-today").on_hover_text(crate::locale::tx("回到今天")).clicked(){
                 if self.calendar.agenda {self.show_calendar_agenda(current_month);}
                 else {self.select_calendar_day(today);}
             }
         } else {
-            let (today_r, today_b) = paint::capsule(c, 40.0, btn_y, 56.0, 18.0, "calendar-today", Color32::from_white_alpha(14), theme::BTN_HOVER);
-            today_b.centered_text(68.0, btn_y + 9.0, "回到今天", 8.8, W::Semibold, accent, H::Center);
-            if today_r.on_hover_text("点击回到今天").clicked() {
+            let today_w = (c.text_w("回到今天", 8.8, W::Semibold) + 14.0).clamp(52.0, 92.0);
+            let (today_r, today_b) = paint::capsule(c, 40.0, btn_y, today_w, 18.0, "calendar-today", Color32::from_white_alpha(14), theme::BTN_HOVER);
+            today_b.centered_text(40.0 + today_w * 0.5, btn_y + 9.0, &today_b.fit("回到今天", 8.8, W::Semibold, today_w - 8.0), 8.8, W::Semibold, accent, H::Center);
+            if today_r.on_hover_text(crate::locale::tx("点击回到今天")).clicked() {
                 if self.calendar.agenda {self.show_calendar_agenda(current_month);}
                 else {self.select_calendar_day(today);}
             }
         }
-        let add_x = if cfg!(test) { 101.0 } else { 102.0 };
-        let (add,b)=paint::capsule(c,add_x,btn_y,46.0,18.0,"calendar-add-local",theme::BTN,theme::BTN_HOVER);
+        let today_end = if cfg!(test) { 101.0 } else { 40.0 + (c.text_w("回到今天", 8.8, W::Semibold) + 14.0).clamp(52.0, 92.0) + 6.0 };
+        let add_x = today_end;
+        let add_w = if cfg!(test) { 46.0 } else { (c.text_w("＋ 新增", 9.0, W::Semibold) + 14.0).clamp(46.0, 82.0) };
+        let (add,b)=paint::capsule(c,add_x,btn_y,add_w,18.0,"calendar-add-local",theme::BTN,theme::BTN_HOVER);
         #[cfg(windows)]
         if self.glass_controls_ready() {
-            c.material_control(&add, c.rect(add_x, btn_y, 46.0, 18.0), 9.0, crate::material::ControlRole::CalAdd);
+            c.material_control(&add, c.rect(add_x, btn_y, add_w, 18.0), 9.0, crate::material::ControlRole::CalAdd);
         }
-        b.centered_text(add_x + 23.0,btn_y + 9.0,"＋ 新增",9.0,W::Semibold,theme::WHITE,H::Center);
+        b.centered_text(add_x + add_w * 0.5,btn_y + 9.0,&b.fit("＋ 新增", 9.0, W::Semibold, add_w - 8.0),9.0,W::Semibold,theme::WHITE,H::Center);
         if add.clicked(){self.open_calendar_editor(None);return;}
 
         let c_shifted = c.shifted(0.0, if cfg!(test) { 0.0 } else { 15.0 });
         let c = &c_shifted;
-        c.fill(34.0,33.0,92.0,18.0,9.0,theme::CARD);
-        for (agenda,label,x) in [(false,"日历",36.0),(true,"列表",80.0)] {
+        let toggle_w = if cfg!(test) { 92.0 } else { 108.0 };
+        let half_w = (toggle_w - 4.0) * 0.5;
+        c.fill(34.0,33.0,toggle_w,18.0,9.0,theme::CARD);
+        for (agenda,label,x) in [(false,"日历",36.0),(true,"列表",36.0 + half_w)] {
             let active=self.calendar.agenda==agenda;
-            let tab=c.hit(x,33.0,44.0,18.0,("calendar-view",agenda));
+            let tab=c.hit(x,33.0,half_w,18.0,("calendar-view",agenda));
             if active || tab.hovered() {
-                c.fill(x,35.0,44.0,14.0,7.0,if active {theme::BTN_HOVER}else{theme::BTN});
+                c.fill(x,35.0,half_w,14.0,7.0,if active {theme::BTN_HOVER}else{theme::BTN});
             }
-            c.centered_text(x+22.0,42.0,label,9.5,W::Semibold,if active{theme::WHITE}else{theme::GRAY},H::Center);
+            c.centered_text(x+half_w*0.5,42.0,&c.fit(label,9.2,W::Semibold,half_w - 6.0),9.2,W::Semibold,if active{theme::WHITE}else{theme::GRAY},H::Center);
             if tab.clicked() && !active {
                 if agenda {self.show_calendar_agenda(current_month);}
                 else {
@@ -468,9 +482,11 @@ impl App {
         let day=self.calendar.view.day;
         let weekday=["星期一","星期二","星期三","星期四","星期五","星期六","星期日"][day.weekday().num_days_from_monday() as usize];
         let date_width=c.text(34.0,65.0,&format!("{}月{}日",day.month(),day.day()),13.0,W::Semibold,theme::WHITE,H::Left);
-        c.text(40.0+date_width,65.0,weekday,8.0,W::Regular,accent,H::Left);
-        if let Some(lunar)=crate::lunar_calendar::for_date(day) {
-            draw_calendar_annotation(c,&lunar);
+        c.text(40.0+date_width,65.0,&c.fit(weekday,8.0,W::Regular,(151.0 - (40.0 + date_width)).max(24.0)),8.0,W::Regular,accent,H::Left);
+        if matches!(crate::locale::current(), crate::locale::Language::Chinese | crate::locale::Language::TraditionalChinese) {
+            if let Some(lunar)=crate::lunar_calendar::for_date(day) {
+                draw_calendar_annotation(c,&lunar);
+            }
         }
         #[cfg(feature="sdk-js")]
         if let Some(marker)=self.plugins.calendar_annotation(&env.today).filter(|_|day==today) {
@@ -496,7 +512,13 @@ impl App {
         }
         let column_width=17.0;
         let column_x=|i:usize|43.0+i as f32*column_width;
-        for (i,label) in ["一","二","三","四","五","六","日"].iter().enumerate(){c.centered_text(column_x(i),weekday_y,label,9.0,W::Regular,muted,H::Center);}
+        let wd_headers: [&str; 7] = match crate::locale::current() {
+            crate::locale::Language::English => ["M","T","W","T","F","S","S"],
+            crate::locale::Language::Japanese => ["月","火","水","木","金","土","日"],
+            crate::locale::Language::Korean => ["월","화","수","목","금","토","일"],
+            _ => ["一","二","三","四","五","六","日"],
+        };
+        for (i,label) in wd_headers.iter().enumerate(){c.centered_text(column_x(i),weekday_y,label,8.8,W::Regular,muted,H::Center);}
         let grid=calendar::month_grid(self.calendar.view.month);
         let mut dots=HashMap::<NaiveDate,Vec<Source<'_>>>::new();
         for (event,source) in self.calendar_sources(self.calendar.view.month,Some((grid[0],grid[41]))) {
@@ -542,8 +564,10 @@ impl App {
             let message=if self.calendar.view.loading && events.is_empty(){"正在获取日程…"}else if !self.calendar.view.error.is_empty() && events.is_empty(){"暂时无法获取日程"}else if !self.calendar.view.warning.is_empty() && events.is_empty(){"部分日程未同步"}else if ended_count>0 && events.is_empty(){"当天日程已结束"}else if events.is_empty(){"当天暂无日程"}else{"暂无待开始的定时日程"};
             c.centered_text(271.0,76.0,message,11.0,W::Regular,theme::GRAY,H::Center);
             if events.is_empty(){
-                let (button,b)=paint::capsule(c,214.0,93.0,70.0,20.0,"calendar-empty-add",theme::BTN,theme::BTN_HOVER);
-                b.centered_text(249.0,103.0,"＋ 添加日程",9.0,W::Regular,theme::WHITE,H::Center);
+                let add_ev_w = (c.text_w("＋ 添加日程", 9.0, W::Regular) + 18.0).clamp(70.0, 120.0);
+                let add_ev_x = if self.calendar_configs().is_empty() { 286.0 - add_ev_w } else { 271.0 - add_ev_w * 0.5 };
+                let (button,b)=paint::capsule(c,add_ev_x,93.0,add_ev_w,20.0,"calendar-empty-add",theme::BTN,theme::BTN_HOVER);
+                b.centered_text(add_ev_x + add_ev_w * 0.5,103.0,&b.fit("＋ 添加日程", 9.0, W::Regular, add_ev_w - 8.0),9.0,W::Regular,theme::WHITE,H::Center);
                 if button.clicked(){add_local=true;}
                 if self.calendar_configs().is_empty(){
                     c.centered_text(326.0,103.0,"连接日历",9.0,W::Regular,muted,H::Center);
@@ -612,7 +636,7 @@ impl App {
                 if c.hit(354.0,cy-8.0,23.0,16.0,("calendar-edit-local",event.uid.as_str())).clicked(){edit_local=Some(event.uid.clone());}
             }
             if can_ignore {
-                let button=c.hit(357.0,cy-8.0,18.0,16.0,("calendar-ignore-mail",entry_key(event))).on_hover_text("忽略此邮件日程；可在邮件详情恢复");
+                let button=c.hit(357.0,cy-8.0,18.0,16.0,("calendar-ignore-mail",entry_key(event))).on_hover_text(crate::locale::tx("忽略此邮件日程；可在邮件详情恢复"));
                 paint::close(c,366.0,cy,3.0,if button.hovered(){theme::WHITE}else{muted});
                 if button.clicked(){ignored=Some(event.clone());}
             }

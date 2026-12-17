@@ -55,31 +55,30 @@ pub fn kind(code: u8, day: bool) -> Kind {
 /// WMO 天气代码 → 中文描述。
 pub fn describe(code: u8) -> &'static str {
     match code {
-        0 => "晴",
-        1 => "晴间多云",
-        2 => "多云",
-        3 => "阴",
-        45 | 48 => "雾",
-        51 => "毛毛雨",
-        53 => "毛毛雨",
-        55 => "强毛毛雨",
-        56 | 57 | 66 | 67 => "冻雨",
-        61 => "小雨",
-        63 => "中雨",
-        65 => "大雨",
-        71 => "小雪",
-        73 => "中雪",
-        75 => "大雪",
-        77 => "米雪",
-        80 => "阵雨",
-        81 => "强阵雨",
-        82 => "暴雨",
-        85 => "阵雪",
-        86 => "强阵雪",
-        95 => "雷阵雨",
-        97 => "强雷阵雨",
-        96 | 99 => "雷暴伴冰雹",
-        _ => "多云",
+        0 => crate::tr!("晴", "Clear"),
+        1 => crate::tr!("晴间多云", "Mostly clear"),
+        2 => crate::tr!("多云", "Partly cloudy"),
+        3 => crate::tr!("阴", "Overcast"),
+        45 | 48 => crate::tr!("雾", "Fog"),
+        51 | 53 => crate::tr!("毛毛雨", "Drizzle"),
+        55 => crate::tr!("强毛毛雨", "Heavy drizzle"),
+        56 | 57 | 66 | 67 => crate::tr!("冻雨", "Freezing rain"),
+        61 => crate::tr!("小雨", "Light rain"),
+        63 => crate::tr!("中雨", "Rain"),
+        65 => crate::tr!("大雨", "Heavy rain"),
+        71 => crate::tr!("小雪", "Light snow"),
+        73 => crate::tr!("中雪", "Snow"),
+        75 => crate::tr!("大雪", "Heavy snow"),
+        77 => crate::tr!("米雪", "Snow grains"),
+        80 => crate::tr!("阵雨", "Showers"),
+        81 => crate::tr!("强阵雨", "Heavy showers"),
+        82 => crate::tr!("暴雨", "Torrential rain"),
+        85 => crate::tr!("阵雪", "Snow showers"),
+        86 => crate::tr!("强阵雪", "Heavy snow showers"),
+        95 => crate::tr!("雷阵雨", "Thunderstorm"),
+        97 => crate::tr!("强雷阵雨", "Severe thunderstorm"),
+        96 | 99 => crate::tr!("雷暴伴冰雹", "Thunderstorm with hail"),
+        _ => crate::tr!("多云", "Partly cloudy"),
     }
 }
 
@@ -180,7 +179,7 @@ impl Snapshot {
     }
 
     pub fn description(&self)->&str {
-        if crate::locale::is_english() { describe(self.code) }
+        if crate::locale::current() != crate::locale::Language::Chinese { describe(self.code) }
         else { self.condition.as_deref().unwrap_or_else(||describe(self.code)) }
     }
 }
@@ -405,7 +404,7 @@ pub fn search_cities(agent: &ureq::Agent, name: &str) -> Result<Vec<Position>, S
     let mut error=None;
     for query in city_queries(name) {
         let mut url=url::Url::parse("https://geocoding-api.open-meteo.com/v1/search").map_err(|_|"定位服务地址无效")?;
-        url.query_pairs_mut().append_pair("name",&query).append_pair("count","10").append_pair("language","zh").append_pair("format","json");
+        url.query_pairs_mut().append_pair("name",&query).append_pair("count","10").append_pair("language",crate::locale::current().open_meteo_lang()).append_pair("format","json");
         match get(agent,&url,"城市搜索") {
             Ok(value)=>found.extend(city_candidates(&value)),
             Err(message)=>error=Some(message),

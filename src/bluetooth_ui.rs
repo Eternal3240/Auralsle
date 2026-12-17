@@ -842,7 +842,7 @@ fn draw_brim_color_swatch(
     ui.painter().circle_stroke(c, 11.5, eframe::egui::Stroke::new(1.2_f32, ring_stroke));
     ui.painter().circle_filled(c, 8.4, fill);
     let resp = resp
-        .on_hover_text(format!("{label}颜色（点击修改）"))
+        .on_hover_text(crate::locale::tx(&format!("{label}颜色（点击修改）")))
         .on_hover_cursor(eframe::egui::CursorIcon::PointingHand);
     if resp.clicked() {
         is_open = !is_open;
@@ -868,7 +868,7 @@ fn draw_brim_color_swatch(
                     .inner_margin(eframe::egui::Margin::same(10))
                     .show(ui, |ui| {
                         ui.set_width(148.0);
-                        ui.label(eframe::egui::RichText::new(format!("{label}颜色")).size(11.5).color(Color32::from_gray(175)));
+                        ui.label(eframe::egui::RichText::new(crate::locale::tx(&format!("{label}颜色"))).size(11.5).color(Color32::from_gray(175)));
                         ui.add_space(6.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = eframe::egui::vec2(6.0, 6.0);
@@ -887,7 +887,7 @@ fn draw_brim_color_swatch(
                             }
                         });
                         ui.add_space(6.0);
-                        if ui.small_button("恢复默认").clicked() {
+                        if ui.small_button(crate::locale::tx("恢复默认")).clicked() {
                             if current.is_some() {
                                 *current = None;
                                 changed = true;
@@ -968,7 +968,7 @@ impl App {
         settings_card(ui, |ui| {
             let mut show_digits = self.settings.bluetooth_resident_style == 0;
             ui.horizontal(|ui| {
-                ui.label(RichText::new("显示数字").size(14.5).strong().color(text_primary));
+                ui.label(RichText::new(crate::locale::tx("显示数字")).size(14.5).strong().color(text_primary));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if switch(ui, &mut show_digits) {
                         self.settings.bluetooth_resident_style = if show_digits { 0 } else { 1 };
@@ -980,12 +980,12 @@ impl App {
 
         // ── 2. 电量阈值 + 电量时间估计 ──────────────────────────────────────
         ui.add_space(6.0);
-        ui.label(RichText::new("电量阈值").size(12.0).color(text_secondary));
+        ui.label(RichText::new(crate::locale::tx("电量阈值")).size(12.0).color(text_secondary));
         ui.add_space(4.0);
         settings_card(ui, |ui| {
             // 预警阈值
             ui.horizontal(|ui| {
-                ui.label(RichText::new("预警阈值").size(14.0).strong().color(text_primary));
+                ui.label(RichText::new(crate::locale::tx("预警阈值")).size(14.0).strong().color(text_primary));
                 draw_help_badge_i(ui, "设备电量低于此比例时，电量环变为预警色（默认 25%）。");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let low = self.settings.device_low_pct;
@@ -1011,7 +1011,7 @@ impl App {
 
             // 告警阈值
             ui.horizontal(|ui| {
-                ui.label(RichText::new("告警阈值").size(14.0).strong().color(text_primary));
+                ui.label(RichText::new(crate::locale::tx("告警阈值")).size(14.0).strong().color(text_primary));
                 draw_help_badge_i(ui, "设备电量低于此比例时，电量环变为告警色并触发低电提醒（默认 15%）。");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let low_opts: [(u8, &str); 5] = [(5, "5%"), (10, "10%"), (15, "15%"), (20, "20%"), (25, "25%")];
@@ -1031,7 +1031,7 @@ impl App {
 
             // 电量时间估计 + 清除历史读数
             ui.horizontal(|ui| {
-                ui.label(RichText::new("电量时间估计").size(14.0).strong().color(text_primary));
+                ui.label(RichText::new(crate::locale::tx("电量时间估计")).size(14.0).strong().color(text_primary));
                 draw_help_badge_i(ui, "根据历史电量变化曲线估算设备剩余续航或充满时间。");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if switch(ui, &mut self.settings.device_battery_estimates) {
@@ -1039,7 +1039,7 @@ impl App {
                     }
                     ui.add_space(10.0);
                     let clear_btn = ui.add(
-                        egui::Button::new(RichText::new("清除历史读数").size(12.0).color(text_secondary))
+                        egui::Button::new(RichText::new(crate::locale::tx("清除历史读数")).size(12.0).color(text_secondary))
                             .frame(false),
                     );
                     if clear_btn.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1052,11 +1052,11 @@ impl App {
 
         // ── 3. 提示 ─────────────────────────────────────────────────────────
         ui.add_space(6.0);
-        ui.label(RichText::new("提示").size(12.0).color(text_secondary));
+        ui.label(RichText::new(crate::locale::tx("提示")).size(12.0).color(text_secondary));
         ui.add_space(4.0);
         settings_card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("设备接入时提示").size(14.0).strong().color(text_primary));
+                ui.label(RichText::new(crate::locale::tx("设备接入时提示")).size(14.0).strong().color(text_primary));
                 draw_help_badge_i(ui, "蓝牙或 2.4GHz 无线外设连接/断开时在灵动岛弹出提示。");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if switch(ui, &mut self.settings.bluetooth_notifications) {
@@ -1066,7 +1066,7 @@ impl App {
             });
             twinkle_card_break(ui);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("电量提示").size(14.0).strong().color(text_primary));
+                ui.label(RichText::new(crate::locale::tx("电量提示")).size(14.0).strong().color(text_primary));
                 draw_help_badge_i(ui, "外设开始充电、充满或电量跌破阈值时在灵动岛提醒。");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if switch(ui, &mut self.settings.bluetooth_battery_notifications) {
@@ -1078,7 +1078,7 @@ impl App {
 
         // ── 4. 设备列表表格（图 1 完整列布局） ──────────────────────────────
         ui.add_space(6.0);
-        ui.label(RichText::new("设备").size(12.0).color(text_secondary));
+        ui.label(RichText::new(crate::locale::tx("设备")).size(12.0).color(text_secondary));
         ui.add_space(4.0);
 
         const COL_SWATCH: f32 = 44.0;
@@ -1107,47 +1107,47 @@ impl App {
             // 表头
             ui.horizontal(|ui| {
                 ui.add_space(62.0);
-                ui.label(RichText::new("名称").size(11.5).color(text_secondary));
+                ui.label(RichText::new(crate::locale::tx("名称")).size(11.5).color(text_secondary));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = COL_GAP;
                     cell_center(ui, COL_TOGGLE, 22.0, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 3.0;
-                            ui.label(RichText::new("读取").size(11.5).color(text_secondary));
+                            ui.label(RichText::new(crate::locale::tx("读取")).size(11.5).color(text_secondary));
                             draw_help_badge_i(ui, "仅针对需主动通信读取电量的 USB / 2.4GHz HID 设备；关闭后停止轮询该设备。");
                         });
                     });
                     cell_center(ui, COL_TOGGLE, 22.0, |ui| {
-                        ui.label(RichText::new("展开页").size(11.5).color(text_secondary));
+                        ui.label(RichText::new(crate::locale::tx("展开页")).size(11.5).color(text_secondary));
                     });
                     cell_center(ui, COL_TOGGLE, 22.0, |ui| {
-                        ui.label(RichText::new("收起时").size(11.5).color(text_secondary));
+                        ui.label(RichText::new(crate::locale::tx("收起时")).size(11.5).color(text_secondary));
                     });
                     cell_center(ui, COL_SWATCH, 22.0, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
-                            ui.label(RichText::new("告警").size(11.5).color(text_secondary));
+                            ui.label(RichText::new(crate::locale::tx("告警")).size(11.5).color(text_secondary));
                             draw_help_badge_i(ui, "电量低于告警阈值时电量环显示的颜色。");
                         });
                     });
                     cell_center(ui, COL_SWATCH, 22.0, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
-                            ui.label(RichText::new("预警").size(11.5).color(text_secondary));
+                            ui.label(RichText::new(crate::locale::tx("预警")).size(11.5).color(text_secondary));
                             draw_help_badge_i(ui, "电量低于预警阈值时电量环显示的颜色。");
                         });
                     });
                     cell_center(ui, COL_SWATCH, 22.0, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
-                            ui.label(RichText::new("充电").size(11.5).color(text_secondary));
+                            ui.label(RichText::new(crate::locale::tx("充电")).size(11.5).color(text_secondary));
                             draw_help_badge_i(ui, "设备充电中时电量环显示的颜色。");
                         });
                     });
                     cell_center(ui, COL_SWATCH, 22.0, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
-                            ui.label(RichText::new("主题").size(11.5).color(text_secondary));
+                            ui.label(RichText::new(crate::locale::tx("主题")).size(11.5).color(text_secondary));
                             draw_help_badge_i(ui, "电量正常时电量环的主色。");
                         });
                     });
@@ -1158,9 +1158,9 @@ impl App {
                 twinkle_card_break(ui);
                 ui.vertical_centered(|ui| {
                     ui.add_space(16.0);
-                    ui.label(RichText::new("还没有检测到无线设备").size(13.0).color(text_secondary));
+                    ui.label(RichText::new(crate::locale::tx("还没有检测到无线设备")).size(13.0).color(text_secondary));
                     ui.add_space(4.0);
-                    ui.label(RichText::new("连接蓝牙设备或插入 2.4GHz 接收器后会自动出现在这里").size(11.5).color(Color32::from_gray(120)));
+                    ui.label(RichText::new(crate::locale::tx("连接蓝牙设备或插入 2.4GHz 接收器后会自动出现在这里")).size(11.5).color(Color32::from_gray(120)));
                     ui.add_space(16.0);
                 });
             } else {
@@ -1270,7 +1270,7 @@ impl App {
                                         .sense(egui::Sense::click()),
                                     )
                                     .on_hover_cursor(egui::CursorIcon::Text)
-                                    .on_hover_text("单击重命名设备");
+                                    .on_hover_text(crate::locale::tx("单击重命名设备"));
                                 if title_resp.clicked() {
                                     renaming_id = Some(row_id.clone());
                                 }
@@ -1363,7 +1363,7 @@ impl App {
                             if !online {
                                 if ui
                                     .add(
-                                        egui::Button::new(RichText::new("忘记").size(11.5).color(text_secondary))
+                                        egui::Button::new(RichText::new(crate::locale::tx("忘记")).size(11.5).color(text_secondary))
                                             .frame(false),
                                     )
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)

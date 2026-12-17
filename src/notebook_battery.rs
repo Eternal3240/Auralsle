@@ -248,6 +248,33 @@ impl BatterySnapshot {
 }
 
 /// 电源直供（插电）时的总输入功率估算（mW）：电池充电功率 + 整机功耗；满电/养护时等于整机功耗。
+/// 统一对外提供与「电池岛」完全一致的实时整机/放电功率（单位：W，非负绝对值），供性能页与常驻整机功率直接复用。
+pub fn island_display_power_watts(st: &BatteryState) -> Option<f32> {
+    let snap = &st.snapshot;
+    let supply = snap.supply_mode();
+    let ac_chg_mw = st.estimate.rate_mw.filter(|&r| r > 0).map(|r| r as u32);
+    let ac_total_mw = ac_input_power_mw(snap, &st.estimate);
+    match supply {
+        SupplyMode::AcDirect => {
+            // 插电时：与电池岛显示保持一致，优先使用已校准的整机功耗，再回退输入功率/充电功率
+            snap.system_power_mw
+                .filter(|&v| v > 0)
+                .or_else(|| ac_total_mw.filter(|&v| v > 0))
+                .or_else(|| ac_chg_mw.filter(|&v| v > 0))
+                .map(|mw| mw as f32 / 1000.0)
+        }
+        SupplyMode::BatteryDirect | SupplyMode::Unknown => {
+            // 电池供电时：与电池岛主读数严格一致——优先校准平滑后的电池放电功率 estimate.rate_mw，再回退 system_power_mw
+            st.estimate
+                .rate_mw
+                .map(|r| r.unsigned_abs())
+                .filter(|&v| v > 0)
+                .or_else(|| snap.system_power_mw.filter(|&v| v > 0))
+                .map(|mw| mw as f32 / 1000.0)
+        }
+    }
+}
+
 pub fn ac_input_power_mw(snap: &BatterySnapshot, est: &PowerEstimate) -> Option<u32> {
     if snap.supply_mode() != SupplyMode::AcDirect {
         return None;
@@ -2156,7 +2183,7 @@ pub fn draw_settings_section(ui: &mut egui::Ui) {
                     108.0,
                     28.0,
                     |ui| {
-                        let btn = egui::Button::new(egui::RichText::new("立即清空").size(12.5))
+                        let btn = egui::Button::new(egui::RichText::new(crate::locale::tx("立即清空")).size(12.5))
                             .corner_radius(egui::CornerRadius::same(6))
                             .min_size(egui::vec2(92.0, 26.0));
                         if ui
@@ -2176,7 +2203,7 @@ pub fn draw_settings_section(ui: &mut egui::Ui) {
             } else {
                 "自动依据 SMBIOS / 电池电压识别单电芯或双电芯；若实际功耗偏低一半可手动切换".to_owned()
             };
-            ui.label(egui::RichText::new("电池电芯类型与功率校准").size(13.5).strong());
+            ui.label(egui::RichText::new(crate::locale::tx("电池电芯类型与功率校准")).size(13.5).strong());
             ui.label(
                 egui::RichText::new(detected)
                     .size(11.5)

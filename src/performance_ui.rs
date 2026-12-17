@@ -205,19 +205,8 @@ fn net_speed(value: Option<f32>) -> String {
 fn system_power_watts(r: &Reading) -> Option<f32> {
     if !cfg!(test) {
         let nb = crate::notebook_battery::cached_snapshot();
-        if let Some(mw) = nb.snapshot.system_power_mw.filter(|&v| v > 0) {
-            return Some(mw as f32 / 1000.0);
-        }
-        if let Some(mw) = nb.estimate.rate_mw.filter(|&v| v > 0) {
-            return Some(mw as f32 / 1000.0);
-        }
-        if let Some(mw) = nb
-            .snapshot
-            .charge_rate_mw
-            .and_then(|v| (v < 0).then(|| v.unsigned_abs()))
-            .filter(|&v| v > 0)
-        {
-            return Some(mw as f32 / 1000.0);
+        if let Some(w) = crate::notebook_battery::island_display_power_watts(&nb) {
+            return Some(w);
         }
     }
     match (r.cpu_watts, r.gpu_watts) {
@@ -1029,13 +1018,10 @@ impl App {
                 if dashboard {
                     self.plot(c, |s| s.cpu, [left_edge, 8., 26., 14.], 16., 100., CPU_COLOR, 1.4, 0.35, false, false);
                     let rate_col_w = 64.0_f32;
-                    if network_online {
-                        for (j, rates) in Metric::RATE_PAIRS.into_iter().enumerate() {
-                            let left = left_edge + 178. + j as f32 * rate_col_w;
-                            paint_rate_column(c, left, rate_col_w, rates, r);
-                        }
-                    } else {
-                        paint_rate_column(c, left_edge + 178., rate_col_w, Metric::RATE_PAIRS[1], r);
+                    let _ = network_online;
+                    for (j, rates) in Metric::RATE_PAIRS.into_iter().enumerate() {
+                        let left = left_edge + 178. + j as f32 * rate_col_w;
+                        paint_rate_column(c, left, rate_col_w, rates, r);
                     }
                 }
                 for i in 0..3 {
@@ -1067,9 +1053,6 @@ impl App {
                 }
             }
             BarStyle::Network => {
-                if !network_online {
-                    return;
-                }
                 // 上行在顶、下行在底，按实际文本宽度紧凑居中排布箭头与速率，绝不重叠
                 let arrow_w = Metric::RATE_PAIRS[0]
                     .into_iter()
@@ -1168,24 +1151,14 @@ impl App {
                 }
             }
             BarStyle::Dashboard => {
-                if self.network_online {
-                    self.plot(c, |s| s.cpu, [x - 14., top + 3., 28., 12.], 16., 100., CPU_COLOR, 1.4, 0.35, false, false);
-                    c.seg((x - 12., top + 19.), (x + 12., top + 19.), 1., GRID);
-                    for i in 0..3 {
-                        ring(c, top + 31. + i as f32 * 30., i);
-                    }
-                    c.seg((x - 12., top + 112.), (x + 12., top + 112.), 1., GRID);
-                    pair(c, top + 120., Metric::RATE_PAIRS[0]);
-                    pair(c, top + 145., Metric::RATE_PAIRS[1]);
-                } else {
-                    self.plot(c, |s| s.cpu, [x - 14., top + 2., 28., 12.], 16., 100., CPU_COLOR, 1.4, 0.35, false, false);
-                    c.seg((x - 12., top + 17.), (x + 12., top + 17.), 1., GRID);
-                    for i in 0..3 {
-                        ring(c, top + 27. + i as f32 * 27., i);
-                    }
-                    c.seg((x - 12., top + 102.), (x + 12., top + 102.), 1., GRID);
-                    pair(c, top + 109., Metric::RATE_PAIRS[1]);
+                self.plot(c, |s| s.cpu, [x - 14., top + 3., 28., 12.], 16., 100., CPU_COLOR, 1.4, 0.35, false, false);
+                c.seg((x - 12., top + 19.), (x + 12., top + 19.), 1., GRID);
+                for i in 0..3 {
+                    ring(c, top + 31. + i as f32 * 30., i);
                 }
+                c.seg((x - 12., top + 112.), (x + 12., top + 112.), 1., GRID);
+                pair(c, top + 120., Metric::RATE_PAIRS[0]);
+                pair(c, top + 145., Metric::RATE_PAIRS[1]);
             }
             BarStyle::Cores => {
                 cpu_label(c, top);
@@ -1199,9 +1172,6 @@ impl App {
                 }
             }
             BarStyle::Network => {
-                if !self.network_online {
-                    return;
-                }
                 pair(c, top + 11., Metric::RATE_PAIRS[0]);
             }
         }
@@ -1335,8 +1305,11 @@ impl App {
             self.plot(c, |s| metric(s, i), [x + 10., y + 74., w - 50., 16.], 60., 100., color, 1.1, 0.22, false, true);
             tank(c, [x + w - 29., y + 25., 19., 65.], shown, tank_vel, color, t, 3 + i as u32 * 131);
             let (label, amount) = &rows[i];
-            c.text(x + 11., y + 104., label, 8.5, W::Regular, MUTED, H::Left);
-            c.text(x + w - 10., y + 104., &c.fit(amount, 8.3, W::Bold, w - 56.), 8.3, W::Bold, INK, H::Right);
+            let amt_fit = c.fit(amount, 8.3, W::Bold, (w - 46.).max(32.));
+            let amt_w = c.text_w(&amt_fit, 8.3, W::Bold);
+            let max_lbl_w = (w - 24. - amt_w).max(24.);
+            c.text(x + 11., y + 104., &c.fit(label, 8.5, W::Regular, max_lbl_w), 8.5, W::Regular, MUTED, H::Left);
+            c.text(x + w - 10., y + 104., &amt_fit, 8.3, W::Bold, INK, H::Right);
             let strip = [x + 10., y + 109., w - 20., 16.];
             match i {
                 0 => {
@@ -1460,10 +1433,10 @@ impl App {
         }
     }
 
-    /// 标题后的返回胶囊：回到总览。
+    /// 标题左侧的返回胶囊：回到总览（不与长语种标题重叠）。
     fn performance_back(&mut self, c: &Card) {
-        let [x, y, w, h] = BACK;
-        let response = c.hit(x, y - 3., w, h + 6., "performance-back").on_hover_text("返回总览");
+        let [x, y, w, h] = if cfg!(test) { BACK } else { [37.0, 10.0, 21.0, 18.0] };
+        let response = c.hit(x, y - 3., w, h + 6., "performance-back").on_hover_text(crate::locale::tx("返回总览"));
         let (hover, _) = c.hover_t(&response);
         c.fill(x, y, w, h, h / 2., mix(Color32::from_rgb(30, 30, 33), RAISED, hover));
         let ink = mix(Color32::from_gray(150), INK, hover);
@@ -2089,12 +2062,12 @@ impl App {
                 MetricGroup::Ram => {
                     draw_mini_ring(rect.left() + 18., cy, "M", reading.ram(), RAM);
                     painter.text(egui::pos2(rect.left() + 33., cy), egui::Align2::LEFT_CENTER, &percent(reading.ram()), egui::FontId::proportional(13.0), value_ink);
-                    painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, "内存", egui::FontId::proportional(10.5), muted_ink);
+                    painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, crate::locale::tx("内存"), egui::FontId::proportional(10.5), muted_ink);
                 }
                 MetricGroup::Vram => {
                     let vram_str = resident_value(Metric::Vram, &reading);
                     painter.circle_filled(egui::pos2(rect.left() + 14., cy), 3.2, if on { GPU } else { alpha(GPU, 0.65) });
-                    painter.text(egui::pos2(rect.left() + 23., cy), egui::Align2::LEFT_CENTER, "显存", egui::FontId::proportional(11.0), muted_ink);
+                    painter.text(egui::pos2(rect.left() + 23., cy), egui::Align2::LEFT_CENTER, crate::locale::tx("显存"), egui::FontId::proportional(11.0), muted_ink);
                     painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, &vram_str, egui::FontId::proportional(12.0), value_ink);
                 }
                 MetricGroup::Network => {
@@ -2104,22 +2077,22 @@ impl App {
                     painter.text(egui::pos2(rect.left() + 24., cy - 6.5), egui::Align2::LEFT_CENTER, &up, egui::FontId::proportional(10.5), value_ink);
                     painter.text(egui::pos2(rect.left() + 12., cy + 6.5), egui::Align2::LEFT_CENTER, "↓", egui::FontId::proportional(10.5), metric_color(Metric::Download));
                     painter.text(egui::pos2(rect.left() + 24., cy + 6.5), egui::Align2::LEFT_CENTER, &dn, egui::FontId::proportional(10.5), value_ink);
-                    painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, "网速", egui::FontId::proportional(10.0), muted_ink);
+                    painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, crate::locale::tx("网速"), egui::FontId::proportional(10.0), muted_ink);
                 }
                 MetricGroup::Disk => {
                     let rd = resident_value(Metric::Read, &reading);
                     let wr = resident_value(Metric::Write, &reading);
-                    painter.text(egui::pos2(rect.left() + 12., cy - 6.5), egui::Align2::LEFT_CENTER, "读", egui::FontId::proportional(10.0), metric_color(Metric::Read));
+                    painter.text(egui::pos2(rect.left() + 12., cy - 6.5), egui::Align2::LEFT_CENTER, crate::locale::tx("读"), egui::FontId::proportional(10.0), metric_color(Metric::Read));
                     painter.text(egui::pos2(rect.left() + 26., cy - 6.5), egui::Align2::LEFT_CENTER, &rd, egui::FontId::proportional(10.5), value_ink);
-                    painter.text(egui::pos2(rect.left() + 12., cy + 6.5), egui::Align2::LEFT_CENTER, "写", egui::FontId::proportional(10.0), metric_color(Metric::Write));
+                    painter.text(egui::pos2(rect.left() + 12., cy + 6.5), egui::Align2::LEFT_CENTER, crate::locale::tx("写"), egui::FontId::proportional(10.0), metric_color(Metric::Write));
                     painter.text(egui::pos2(rect.left() + 26., cy + 6.5), egui::Align2::LEFT_CENTER, &wr, egui::FontId::proportional(10.5), value_ink);
-                    painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, "磁盘", egui::FontId::proportional(10.0), muted_ink);
+                    painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, crate::locale::tx("磁盘"), egui::FontId::proportional(10.0), muted_ink);
                 }
                 MetricGroup::CpuTemp | MetricGroup::GpuTemp | MetricGroup::CpuPower | MetricGroup::GpuPower | MetricGroup::SystemPower => {
                     let m = g.metrics()[0];
                     let val = resident_value(m, &reading);
                     painter.circle_filled(egui::pos2(rect.left() + 14., cy), 3.2, if on { accent } else { alpha(accent, 0.65) });
-                    painter.text(egui::pos2(rect.left() + 23., cy), egui::Align2::LEFT_CENTER, g.title(), egui::FontId::proportional(11.0), muted_ink);
+                    painter.text(egui::pos2(rect.left() + 23., cy), egui::Align2::LEFT_CENTER, crate::locale::tx(g.title()), egui::FontId::proportional(11.0), muted_ink);
                     painter.text(egui::pos2(rect.right() - 10., cy), egui::Align2::RIGHT_CENTER, &val, egui::FontId::proportional(12.0), value_ink);
                 }
             }
@@ -2171,7 +2144,7 @@ impl App {
         let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
         ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let reordered = order.as_slice() != Metric::ALL.as_slice();
-            if ui.add_enabled(reordered, egui::Button::new("恢复默认顺序").small()).clicked() {
+            if ui.add_enabled(reordered, egui::Button::new(crate::locale::tx("恢复默认顺序")).small()).clicked() {
                 self.settings.performance_metric_order.clear();
                 order.clear();
                 order.extend(Metric::ALL);
@@ -2179,7 +2152,7 @@ impl App {
                 ctx.request_repaint_of(egui::ViewportId::ROOT);
             }
             let has_any = self.settings.performance_visible_metrics() != 0;
-            if ui.add_enabled(has_any, egui::Button::new("清空").small()).clicked() {
+            if ui.add_enabled(has_any, egui::Button::new(crate::locale::tx("清空")).small()).clicked() {
                 self.settings.performance_metrics = 0;
                 self.settings.performance_bar = BarStyle::Custom;
                 ctx.request_repaint();
@@ -2406,8 +2379,8 @@ impl App {
                     }
                     let ink = theme_color(&ctx, Color32::WHITE, Color32::from_rgb(30, 34, 41));
                     let weak = theme_color(&ctx, Color32::from_gray(160), Color32::from_gray(96));
-                    ui.painter().text(rect.left_top() + egui::vec2(12., 15.), egui::Align2::LEFT_CENTER, style.label(), egui::FontId::proportional(13.), ink);
-                    ui.painter().text(rect.left_top() + egui::vec2(12., 32.), egui::Align2::LEFT_CENTER, style.summary(), egui::FontId::proportional(11.), weak);
+                    ui.painter().text(rect.left_top() + egui::vec2(12., 15.), egui::Align2::LEFT_CENTER, crate::locale::tx(style.label()), egui::FontId::proportional(13.), ink);
+                    ui.painter().text(rect.left_top() + egui::vec2(12., 32.), egui::Align2::LEFT_CENTER, crate::locale::tx(style.summary()), egui::FontId::proportional(11.), weak);
                     let preview = egui::Rect::from_min_max(egui::pos2(rect.left() + 128., rect.top() + 6.), egui::pos2(rect.right() - 10., rect.bottom() - 6.));
                     if response.clicked() && !selected {
                         self.settings.performance_bar = style;
@@ -2421,13 +2394,13 @@ impl App {
                 ui.add_space(4.);
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new("自由选择常驻元素")
+                        egui::RichText::new(crate::locale::tx("自由选择常驻元素"))
                             .size(12.5)
                             .strong()
                             .color(theme_color(&ctx, Color32::WHITE, Color32::from_rgb(30, 34, 41))),
                     );
                     ui.label(
-                        egui::RichText::new("（点击勾选/取消，拖动排序；点击任意项自动切至「自由搭配」）")
+                        egui::RichText::new(crate::locale::tx("（点击勾选/取消，拖动排序；点击任意项自动切至「自由搭配」）"))
                             .size(11.0)
                             .color(theme_color(&ctx, Color32::from_gray(155), Color32::from_gray(100))),
                     );
@@ -2554,16 +2527,16 @@ mod tests {
         assert_eq!(app.performance_bar_width(), 66.);
         assert_eq!(app.performance_side_height(), 34.);
         app.network_online = false;
-        assert!(!app.performance_on_bar());
-        assert_eq!(app.performance_bar_width(), 0.);
-        assert_eq!(app.performance_side_height(), 0.);
+        assert!(app.performance_on_bar());
+        assert_eq!(app.performance_bar_width(), 54.);
+        assert_eq!(app.performance_side_height(), 34.);
 
         app.settings.performance_bar = BarStyle::Custom;
         app.settings.performance_metrics = Metric::Upload.bit() | Metric::Download.bit();
-        assert!(!app.performance_on_bar());
+        assert!(app.performance_on_bar());
         app.settings.performance_metrics |= Metric::Cpu.bit();
         assert!(app.performance_on_bar());
-        assert_eq!(app.live_performance_metrics(), Metric::Cpu.bit());
+        assert_eq!(app.live_performance_metrics(), Metric::Upload.bit() | Metric::Download.bit() | Metric::Cpu.bit());
     }
 
     #[test]

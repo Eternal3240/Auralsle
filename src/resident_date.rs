@@ -76,9 +76,10 @@ impl ResidentDay {
 
     pub(crate) fn group_width(&self, ctx: &egui::Context, clock: Option<&str>) -> f32 {
         let measure = |text: &str, size: f32, weight: W| {
+            let tr = crate::locale::translate_text(text);
             ctx.fonts(|fonts| {
                 fonts
-                    .layout_no_wrap(text.to_owned(), theme::font(size, weight), theme::WHITE)
+                    .layout_no_wrap(tr.into_owned(), theme::font(size, weight), theme::WHITE)
                     .size()
                     .x
             })

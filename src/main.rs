@@ -2091,6 +2091,7 @@ fn apply_autostart_launch_policy() {
 }
 
 fn main() -> std::process::ExitCode {
+    auralsle::stability::install_panic_hook();
     #[cfg(windows)]
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--pawnio-helper") {
         return auralsle::performance::run_pawnio_helper();

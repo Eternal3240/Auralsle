@@ -202,6 +202,11 @@ impl Lyrics {
     pub fn index_at(&self, secs: f32) -> Option<usize> {
         self.lines.iter().rposition(|line|line.t<=secs)
     }
+
+    /// 是否包含逐字时间轴（YRC / KRC / Enhanced LRC）。
+    pub fn has_word_timings(&self) -> bool {
+        self.lines.iter().any(|line| !line.words.is_empty())
+    }
 }
 
 fn parse_time(tag: &str) -> Option<f32> {
@@ -912,14 +917,17 @@ fn write_cache(path:&std::path::Path,lyrics:&Lyrics) {
         if line.words.is_empty() {
             format!("[{}]{}\n", fmt_tag_ms(ms), line.text)
         } else {
-            let body = line
-                .words
-                .iter()
-                .map(|w| {
-                    let wms = (f64::from(w.start.max(0.0)) * 1000.0).round() as u64;
-                    format!("<{}>{}", fmt_tag_ms(wms), w.text)
-                })
-                .collect::<String>();
+            let mut body = String::new();
+            for (wi, w) in line.words.iter().enumerate() {
+                let wms = (f64::from(w.start.max(0.0)) * 1000.0).round() as u64;
+                let end_s = (w.start.max(0.0) + w.duration.max(0.05));
+                let ems = (f64::from(end_s) * 1000.0).round() as u64;
+                body.push_str(&format!("<{}>{}", fmt_tag_ms(wms), w.text));
+                let need_end = line.words.get(wi + 1).is_none_or(|nxt| nxt.start > end_s + 0.04);
+                if need_end && ems > wms {
+                    body.push_str(&format!("<{}>", fmt_tag_ms(ems)));
+                }
+            }
             format!("[{}]{body}\n", fmt_tag_ms(ms))
         }
     }).collect::<String>();
@@ -1092,7 +1100,8 @@ fn fetch_with_sources_parallel(
                         fast_synced = Some((idx, lyrics.clone()));
                     }
                     if deadline.is_none() {
-                        deadline = Some(std::time::Instant::now() + std::time::Duration::from_millis(220));
+                        let wait_ms = if lyrics.has_word_timings() { 220 } else { 650 };
+                        deadline = Some(std::time::Instant::now() + std::time::Duration::from_millis(wait_ms));
                     }
                 }
             }
@@ -1327,7 +1336,15 @@ fn fetch_netease_song(base:&str,id:u64)->Result<Lyrics,FetchError>{
     let result=request_json(&format!("{base}/api/song/lyric?id={id}&lv=-1&kv=-1&tv=-1&yv=-1"),base)?;
     if result.get("code").and_then(|v|v.as_i64())!=Some(200){return Err(FetchError::Unavailable("网易云取词未成功".into()));}
     if result.get("nolyric").and_then(|v|v.as_bool())==Some(true) || result.get("uncollected").and_then(|v|v.as_bool())==Some(true){return Err(FetchError::NotFound);}
-    let yrc = result.pointer("/yrc/lyric").and_then(|v| v.as_str()).and_then(parse_netease_yrc);
+    let mut yrc = result.pointer("/yrc/lyric").and_then(|v| v.as_str()).and_then(parse_netease_yrc);
+    if yrc.is_none() && !cfg!(test) {
+        if let Ok(v1) = request_json(
+            &format!("{base}/api/song/lyric/v1?id={id}&cp=false&tv=0&lv=0&rv=0&kv=0&yv=0&ytv=0&yrv=0"),
+            base,
+        ) {
+            yrc = v1.pointer("/yrc/lyric").and_then(|v| v.as_str()).and_then(parse_netease_yrc);
+        }
+    }
     let mut lyrics = if let Some(y) = yrc {
         y
     } else {

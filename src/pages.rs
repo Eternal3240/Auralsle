@@ -644,6 +644,7 @@ impl App {
         let live_w = self.w.pos.max(w);
         let base_r = if self.settings.island_shape == crate::model::IslandShape::Pill { 26.0 } else { 14.0 };
         let card_radius = (live_w.min(live_h) * 0.5).min(base_r);
+        let k_pos_card = self.karaoke_position();
         let events = auralsle_music::paint_auralsle_music_card(
             c,
             &cfg,
@@ -662,6 +663,8 @@ impl App {
                 lyric: &cur_line,
                 secondary: &sec_line,
                 highlight,
+                lyric_words: self.ly.lyrics.as_ref().filter(|l| l.synced).and_then(|l| l.lines.get(line_idx)).filter(|ln| !ln.words.is_empty() && crate::lyrics::normalize_lyric_whitespace(&ln.text) == cur_line).map(|ln| ln.words.as_slice()),
+                karaoke_secs: k_pos_card,
                 lyric_age_phase: age_phase,
                 artwork: self.music_artwork.as_ref(),
                 artwork_tint: fallback_tint,
@@ -1023,7 +1026,7 @@ impl App {
             } else {
                 for (idx, mins) in [5u32, 10, 15].into_iter().enumerate() {
                     let qx = 198.0 + idx as f32 * 45.0;
-                    let add_id = format!("quick-timer-add-{mins}"); let (qr, qc) = capsule(c, qx, 14.0, 40.0, 17.0, &add_id, Color32::from_white_alpha(12), Color32::from_white_alpha(26));
+                    let (qr, qc) = capsule(c, qx, 14.0, 40.0, 17.0, ("quick-timer-add", mins), Color32::from_white_alpha(12), Color32::from_white_alpha(26));
                     qc.text(qx + 20.0, 25.5, &format!("+{mins}m"), 8.4, W::Semibold, Color32::from_gray(205), H::Center);
                     if qr.clicked() {
                         self.start_quick_timer(mins);
@@ -5161,8 +5164,18 @@ impl App {
                             let act_lbl = if auto_p { "粘贴" } else { "复制" };
                             let act_w = 24.0_f32;
                             let act_x = cx + card_w - 19.0 - act_w;
-                            rc.fill(act_x, cy + 4.0, act_w, 11.6, 4.0, type_col.gamma_multiply(0.22));
+                            let act_hit = rc.hit(act_x, cy + 3.0, act_w, 13.6, ("bd-smart-paste", orig_idx))
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let act_bg = if act_hit.hovered() {
+                                type_col.gamma_multiply(0.42)
+                            } else {
+                                type_col.gamma_multiply(0.22)
+                            };
+                            rc.fill(act_x, cy + 4.0, act_w, 11.6, 4.0, act_bg);
                             rc.centered_text(act_x + act_w * 0.5, hdr_cy, act_lbl, 7.0, W::Bold, type_col, H::Center);
+                            if act_hit.clicked() {
+                                smart_act = Some(0);
+                            }
                             if kind == 2 {
                                 let sh_w = 24.0_f32;
                                 let sh_x = act_x - 3.5 - sh_w;
@@ -5281,6 +5294,8 @@ impl App {
             match act {
                 0 => {
                     if let Some(text) = key_txt {
+                        c.ui.ctx().memory_mut(|m| m.surrender_focus(egui::Id::new("bd-clip-search-in")));
+                        self.inline_input_focused = false;
                         crate::clipboard::paste_clip_to_active_window(c.ui.ctx(), &text, auto_p);
                         self.clip_first = 0;
                         self.apply_clipboard_post_paste_mode(auto_p, false);

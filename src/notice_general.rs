@@ -674,6 +674,169 @@ impl NoticeGeneralRuntime {
 
     /// 绘制胶囊外圈连续高斯呼吸灯效果（均匀环绕整个胶囊外圈，柔和明暗呼吸）。
     #[allow(clippy::too_many_arguments)]
+    /// 当前是否有活跃的通知呼吸光效正在展示。
+    pub fn is_light_active(&self, now_app: f64) -> bool {
+        self.fx.as_ref().is_some_and(|fx| {
+            now_app < fx.expires_at && fx.effect.flags().1
+        })
+    }
+
+    /// 通用柔和呼吸光效（通知提醒、专辑封面跟随呼吸光边、高功耗暖色呼吸共享此渲染通道）。
+    /// 胶囊模式下自动收紧扩散半径并钳制顶部边界，避免光晕超出屏幕顶边。
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint_breathing_glow(
+        &self,
+        painter: &egui::Painter,
+        body: Rect,
+        radius: f32,
+        base_col: Color32,
+        breath: f32,
+        env: f32,
+        seed: u32,
+        dark_surface: bool,
+        is_mini: bool,
+        is_notch: bool,
+    ) {
+        if body.width() < 12.0 || body.height() < 6.0 {
+            return;
+        }
+        let g = (0.35 + 0.65 * breath) * env;
+        if g <= 0.005 {
+            return;
+        }
+        let luma = (0.299 * base_col.r() as f32 + 0.587 * base_col.g() as f32 + 0.114 * base_col.b() as f32) / 255.0;
+        let strength = if dark_surface { 1.0 } else { 0.88 };
+        let clip = painter.clip_rect();
+        let top_avail_px = (body.top() - clip.top() - 1.2).max(0.0);
+        let bot_avail_px = (clip.bottom() - body.bottom() - 1.2).max(0.0);
+        let left_avail_px = (body.left() - clip.left() - 1.2).max(0.0);
+        let right_avail_px = (clip.right() - body.right() - 1.2).max(0.0);
+        let is_expanded_card = body.height() > 64.0;
+        // 通知、音乐与高温呼吸统一复用同一套连续高斯网格渲染，四边自动钳制防裁切
+        let reach_scale = 0.78 + 0.26 * breath;
+        let max_reach_dip = if is_mini { 5.6 } else if is_expanded_card { 8.6 } else { 7.4 } * reach_scale;
+
+        self.with_liquid_model(body, radius, seed, false, |model, k| {
+            let n = model.outline.len();
+            if n < 8 {
+                return;
+            }
+            let emit_ring_mesh = |mesh_col: Color32, peak_alpha: f32, max_reach: f32| {
+                const FRACS: &[f32] = &[-0.02, 0.04, 0.12, 0.24, 0.40, 0.58, 0.76, 0.90, 1.0];
+                let mut mesh = Mesh::default();
+                let rings = FRACS.len();
+                mesh.vertices.reserve(rings * n);
+                mesh.indices.reserve((rings - 1) * n * 6);
+                for &frac in FRACS {
+                    for pt in &model.outline {
+                        let mut dist_dip = frac * max_reach;
+                        if k > 0.01 {
+                            if !is_notch && pt.ny < -0.08 {
+                                let max_up_dip = (top_avail_px / (k * (-pt.ny).max(0.15))).min(max_reach);
+                                dist_dip = dist_dip.min(max_up_dip);
+                            }
+                            if pt.ny > 0.08 {
+                                let max_dn_dip = (bot_avail_px / (k * pt.ny.max(0.15))).min(max_reach);
+                                dist_dip = dist_dip.min(max_dn_dip);
+                            }
+                            if pt.nx < -0.08 {
+                                let max_l_dip = (left_avail_px / (k * (-pt.nx).max(0.15))).min(max_reach);
+                                dist_dip = dist_dip.min(max_l_dip);
+                            }
+                            if pt.nx > 0.08 {
+                                let max_r_dip = (right_avail_px / (k * pt.nx.max(0.15))).min(max_reach);
+                                dist_dip = dist_dip.min(max_r_dip);
+                            }
+                        }
+                        let px = (body.left() + (pt.x + pt.nx * dist_dip) * k).clamp(clip.left() + 0.8, clip.right() - 0.8);
+                        let mut py = (body.top() + (pt.y + pt.ny * dist_dip) * k).clamp(clip.top() + 0.8, clip.bottom() - 0.8);
+                        let edge_fade = if is_notch && pt.ny < -0.35 {
+                            if py < body.top() {
+                                py = body.top();
+                            }
+                            smoothstep(0.0, 5.5, pt.y) * 0.35 + 0.15
+                        } else if !is_notch && pt.ny < -0.12 {
+                            smoothstep(0.0, 4.5, top_avail_px) * 0.65 + 0.35
+                        } else if pt.ny > 0.12 {
+                            smoothstep(0.0, 4.5, bot_avail_px) * 0.72 + 0.28
+                        } else {
+                            1.0
+                        };
+                        let pos = Pos2::new(px, py);
+                        let rad_w = if frac >= 0.999 {
+                            0.0
+                        } else {
+                            let u = (frac.max(0.0) / 0.38).min(2.8);
+                            (-u * u).exp()
+                        };
+                        let a = (peak_alpha * edge_fade * rad_w * 255.0)
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                        let col = Color32::from_rgba_unmultiplied(mesh_col.r(), mesh_col.g(), mesh_col.b(), a);
+                        mesh.colored_vertex(pos, col);
+                    }
+                }
+                for r_i in 0..(rings - 1) {
+                    let row0 = (r_i * n) as u32;
+                    let row1 = ((r_i + 1) * n) as u32;
+                    for i in 0..n {
+                        let j = (i + 1) % n;
+                        let i = i as u32;
+                        let j = j as u32;
+                        mesh.add_triangle(row0 + i, row1 + i, row1 + j);
+                        mesh.add_triangle(row0 + i, row1 + j, row0 + j);
+                    }
+                }
+                painter.add(egui::Shape::mesh(mesh));
+            };
+
+            if !dark_surface && luma > 0.55 {
+                emit_ring_mesh(Color32::BLACK, g * 0.18 * luma, max_reach_dip * 0.82);
+            }
+            let mesh_gain = if is_expanded_card { 0.36 } else { 0.44 };
+            emit_ring_mesh(base_col, g * mesh_gain * strength, max_reach_dip);
+        });
+
+        // 外圈极细柔光边（柔和融入高斯光晕，不形成生硬线框）
+        let rim_scale = if is_expanded_card { 0.55 } else { 0.75 };
+        let rim_a = ((0.12 + 0.30 * breath) * env * strength * rim_scale * 255.0)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        if rim_a > 2 {
+            let rim_col = if !dark_surface && luma > 0.72 {
+                Color32::from_rgba_unmultiplied(40, 48, 64, (rim_a as f32 * 0.65) as u8)
+            } else {
+                Color32::from_rgba_unmultiplied(base_col.r(), base_col.g(), base_col.b(), rim_a)
+            };
+            let rim_w = 0.85 + 0.30 * breath;
+            if !is_notch {
+                let rim_rect = body.expand(0.5);
+                let rim_r = (radius + 0.5).min(rim_rect.width().min(rim_rect.height()) * 0.5);
+                painter.rect_stroke(rim_rect, rim_r, Stroke::new(rim_w, rim_col), egui::StrokeKind::Middle);
+            } else {
+                self.with_liquid_model(body, radius, seed, false, |model, k| {
+                    let mut seg = Vec::with_capacity(model.outline.len());
+                    for pt in &model.outline {
+                        let px = body.left() + (pt.x + pt.nx * 0.6) * k;
+                        let py = body.top() + (pt.y + pt.ny * 0.6) * k;
+                        if pt.ny < -0.35 && py <= body.top() + 1.0 * k {
+                            if seg.len() > 1 {
+                                painter.add(egui::Shape::line(std::mem::take(&mut seg), Stroke::new(rim_w, rim_col)));
+                            } else {
+                                seg.clear();
+                            }
+                        } else {
+                            seg.push(Pos2::new(px, py));
+                        }
+                    }
+                    if seg.len() > 1 {
+                        painter.add(egui::Shape::line(seg, Stroke::new(rim_w, rim_col)));
+                    }
+                });
+            }
+        }
+    }
+
     pub fn paint_outer_glow(
         &self,
         painter: &egui::Painter,
@@ -699,107 +862,8 @@ impl NoticeGeneralRuntime {
             return;
         }
         let base_col = Color32::from_rgb(fx.color_rgb[0], fx.color_rgb[1], fx.color_rgb[2]);
-        let luma = (0.299 * base_col.r() as f32 + 0.587 * base_col.g() as f32 + 0.114 * base_col.b() as f32) / 255.0;
-        let strength = if dark_surface { 1.0 } else { 0.88 };
-        let reach_scale = 0.78 + 0.32 * breath;
-        let max_reach_dip = if is_mini { 11.5 } else { 14.5 } * reach_scale;
-
-        self.with_liquid_model(body, radius, fx.seed, false, |model, k| {
-            let n = model.outline.len();
-            if n < 8 {
-                return;
-            }
-            let emit_ring_mesh = |mesh_col: Color32, peak_alpha: f32, max_reach: f32| {
-                const FRACS: &[f32] = &[-0.02, 0.04, 0.12, 0.24, 0.40, 0.58, 0.76, 0.90, 1.0];
-                let mut mesh = Mesh::default();
-                let rings = FRACS.len();
-                mesh.vertices.reserve(rings * n);
-                mesh.indices.reserve((rings - 1) * n * 6);
-                for &frac in FRACS {
-                    for pt in &model.outline {
-                        let dist_dip = frac * max_reach;
-                        let mut py = body.top() + (pt.y + pt.ny * dist_dip) * k;
-                        let top_fade = if is_notch && pt.ny < -0.35 {
-                            if py < body.top() {
-                                py = body.top();
-                            }
-                            smoothstep(0.0, 5.5, pt.y) * 0.35 + 0.15
-                        } else {
-                            1.0
-                        };
-                        let pos = Pos2::new(body.left() + (pt.x + pt.nx * dist_dip) * k, py);
-                        let rad_w = if frac >= 0.999 {
-                            0.0
-                        } else {
-                            let u = (frac.max(0.0) / 0.38).min(2.8);
-                            (-u * u).exp()
-                        };
-                        let a = (peak_alpha * top_fade * rad_w * 255.0)
-                            .round()
-                            .clamp(0.0, 255.0) as u8;
-                        let col = Color32::from_rgba_unmultiplied(mesh_col.r(), mesh_col.g(), mesh_col.b(), a);
-                        mesh.colored_vertex(pos, col);
-                    }
-                }
-                for r_i in 0..(rings - 1) {
-                    let row0 = (r_i * n) as u32;
-                    let row1 = ((r_i + 1) * n) as u32;
-                    for i in 0..n {
-                        let j = (i + 1) % n;
-                        let i = i as u32;
-                        let j = j as u32;
-                        mesh.add_triangle(row0 + i, row1 + i, row1 + j);
-                        mesh.add_triangle(row0 + i, row1 + j, row0 + j);
-                    }
-                }
-                painter.add(egui::Shape::mesh(mesh));
-            };
-
-            if !dark_surface && luma > 0.55 {
-                emit_ring_mesh(Color32::BLACK, g * 0.20 * luma, max_reach_dip * 0.85);
-            }
-            emit_ring_mesh(base_col, g * 0.54 * strength, max_reach_dip);
-        });
-
-        // 外圈纤细呼吸灯亮环（紧贴胶囊外缘随呼吸脉动）
-        let rim_a = ((0.24 + 0.60 * breath) * env * strength * 255.0)
-            .round()
-            .clamp(0.0, 255.0) as u8;
-        if rim_a > 2 {
-            let rim_col = if !dark_surface && luma > 0.72 {
-                Color32::from_rgba_unmultiplied(40, 48, 64, (rim_a as f32 * 0.65) as u8)
-            } else {
-                Color32::from_rgba_unmultiplied(base_col.r(), base_col.g(), base_col.b(), rim_a)
-            };
-            let rim_w = 1.15 + 0.65 * breath;
-            if !is_notch {
-                let rim_rect = body.expand(0.75);
-                let rim_r = (radius + 0.75).min(rim_rect.width().min(rim_rect.height()) * 0.5);
-                painter.rect_stroke(rim_rect, rim_r, Stroke::new(rim_w, rim_col), egui::StrokeKind::Middle);
-            } else {
-                self.with_liquid_model(body, radius, fx.seed, false, |model, k| {
-                    let mut seg = Vec::with_capacity(model.outline.len());
-                    for pt in &model.outline {
-                        let px = body.left() + (pt.x + pt.nx * 0.75) * k;
-                        let py = body.top() + (pt.y + pt.ny * 0.75) * k;
-                        if pt.ny < -0.35 && py <= body.top() + 1.0 * k {
-                            if seg.len() > 1 {
-                                painter.add(egui::Shape::line(std::mem::take(&mut seg), Stroke::new(rim_w, rim_col)));
-                            } else {
-                                seg.clear();
-                            }
-                        } else {
-                            seg.push(Pos2::new(px, py));
-                        }
-                    }
-                    if seg.len() > 1 {
-                        painter.add(egui::Shape::line(seg, Stroke::new(rim_w, rim_col)));
-                    }
-                });
-            }
-        }
+        self.paint_breathing_glow(painter, body, radius, base_col, breath, env, fx.seed, dark_surface, is_mini, is_notch);
     }
-
     /// 液态动效已按用户需求移除；保留空方法签名以兼容调用方。
     #[allow(clippy::too_many_arguments)]
     pub fn paint_liquid_overlay(

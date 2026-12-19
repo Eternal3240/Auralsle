@@ -185,7 +185,7 @@ impl<'a> Card<'a> {
                 .unwrap_or(size * self.s)
         };
         let pos = self.pos(x, cy_or_base) - Vec2::new(dx, dy);
-        self.karaoke_galley_smooth_with_fade(
+        self.karaoke_galley_timed_with_fade(
             pos,
             base_galley,
             size,
@@ -194,6 +194,61 @@ impl<'a> Card<'a> {
             unlit_color,
             glow_color,
             fade_clip,
+            None,
+            0.0,
+        );
+    }
+
+    /// 精确逐字时间戳驱动的卡拉 OK 文字：直接按每个字在 Galley 中的真实像素边界扫光并微浮当前演唱字。
+    #[allow(clippy::too_many_arguments)]
+    pub fn karaoke_text_timed_fade(
+        &self,
+        x: f32,
+        cy_or_base: f32,
+        text: &str,
+        size: f32,
+        w: W,
+        h: H,
+        progress: f32,
+        lit_color: Color32,
+        unlit_color: Color32,
+        glow_color: Option<Color32>,
+        centered: bool,
+        fade_clip: Option<(f32, f32, f32)>,
+        words: Option<&[crate::lyrics::LyricWord]>,
+        karaoke_secs: f32,
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        let base_galley = self.galley(text, size, w, Color32::WHITE);
+        let dx = match h {
+            H::Left => 0.0,
+            H::Center => base_galley.size().x / 2.0,
+            H::Right => base_galley.size().x,
+        };
+        let dy = if centered {
+            base_galley.mesh_bounds.center().y
+        } else {
+            base_galley
+                .rows
+                .first()
+                .and_then(|r| r.glyphs.first())
+                .map(|g| g.pos.y)
+                .unwrap_or(size * self.s)
+        };
+        let pos = self.pos(x, cy_or_base) - Vec2::new(dx, dy);
+        self.karaoke_galley_timed_with_fade(
+            pos,
+            base_galley,
+            size,
+            progress,
+            lit_color,
+            unlit_color,
+            glow_color,
+            fade_clip,
+            words,
+            karaoke_secs,
         );
     }
 
@@ -232,11 +287,44 @@ impl<'a> Card<'a> {
         glow_color: Option<Color32>,
         fade_clip: Option<(f32, f32, f32)>,
     ) {
+        self.karaoke_galley_timed_with_fade(
+            pos,
+            base_galley,
+            size,
+            progress,
+            lit_color,
+            unlit_color,
+            glow_color,
+            fade_clip,
+            None,
+            0.0,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn karaoke_galley_timed_with_fade(
+        &self,
+        pos: Pos2,
+        base_galley: std::sync::Arc<egui::Galley>,
+        size: f32,
+        progress: f32,
+        lit_color: Color32,
+        unlit_color: Color32,
+        glow_color: Option<Color32>,
+        fade_clip: Option<(f32, f32, f32)>,
+        words: Option<&[crate::lyrics::LyricWord]>,
+        karaoke_secs: f32,
+    ) {
         if base_galley.is_empty() {
             return;
         }
         let hi = progress.clamp(0.0, 1.0);
-        let feather_px = (size * self.s * 0.72).clamp(9.0 * self.s, 22.0 * self.s);
+        let timed_words = words.filter(|ws| !ws.is_empty());
+        let feather_px = if timed_words.is_some() {
+            (size * self.s * 0.24).clamp(2.2 * self.s, 5.5 * self.s)
+        } else {
+            (size * self.s * 0.34).clamp(3.0 * self.s, 8.0 * self.s)
+        };
         let total_galley_w = base_galley.size().x;
         let edge_bounds = fade_clip.map(|(clip_l, clip_r, fade_w)| {
             let gl_l = self.pos(clip_l, 0.0).x - pos.x;
@@ -263,7 +351,80 @@ impl<'a> Card<'a> {
             la * ra
         };
 
-        let build_row_edges = |base: &egui::Galley| -> Vec<(f32, f32)> {
+        // (edge_x, row_w, active_word_span: Option<(x0, x1, frac)>)
+        let build_row_edges = |base: &egui::Galley| -> Vec<(f32, f32, Option<(f32, f32, f32)>)> {
+            if let Some(ws) = timed_words {
+                // 将每个 LyricWord 直接映射到 Galley 中对应字符的真实像素区间 [w_x0, w_x1]
+                let mut per_row: Vec<(f32, f32, Option<(f32, f32, f32)>)> = base
+                    .rows
+                    .iter()
+                    .map(|r| (-feather_px * 1.5, r.rect.width().max(1.0), None))
+                    .collect();
+                // 扁平化每个字形：(row_idx, x0, x1)
+                let mut flat_glyphs: Vec<(usize, f32, f32)> = Vec::new();
+                for (ri, r) in base.rows.iter().enumerate() {
+                    for g in &r.glyphs {
+                        let gx0 = g.pos.x;
+                        let gx1 = g.pos.x + g.advance_width.max(0.5);
+                        flat_glyphs.push((ri, gx0, gx1));
+                    }
+                }
+                let mut g_cursor = 0usize;
+                for w in ws {
+                    let n_chars = w.text.chars().count();
+                    if n_chars == 0 || g_cursor >= flat_glyphs.len() {
+                        continue;
+                    }
+                    let g_end = (g_cursor + n_chars).min(flat_glyphs.len());
+                    let slice = &flat_glyphs[g_cursor..g_end];
+                    g_cursor = g_end;
+                    if slice.is_empty() {
+                        continue;
+                    }
+                    let dur = w.duration.max(0.05);
+                    if karaoke_secs < w.start {
+                        break;
+                    }
+                    let frac = ((karaoke_secs - w.start) / dur).clamp(0.0, 1.0);
+                    let active = karaoke_secs >= w.start && karaoke_secs < w.start + dur;
+                    // 按行汇总该词覆盖的真实像素范围
+                    let first_ri = slice[0].0;
+                    let last_ri = slice[slice.len() - 1].0;
+                    for ri in first_ri..=last_ri {
+                        let mut wx0 = f32::INFINITY;
+                        let mut wx1 = f32::NEG_INFINITY;
+                        for &(gri, gx0, gx1) in slice {
+                            if gri == ri {
+                                wx0 = wx0.min(gx0);
+                                wx1 = wx1.max(gx1);
+                            }
+                        }
+                        if wx0.is_finite() && wx1 >= wx0 {
+                            let edge_x = if ri < last_ri || !active {
+                                wx1
+                            } else {
+                                wx0 + (wx1 - wx0) * frac
+                            };
+                            if let Some(slot) = per_row.get_mut(ri) {
+                                slot.0 = slot.0.max(edge_x);
+                                if active {
+                                    slot.2 = Some((wx0, wx1, frac));
+                                }
+                            }
+                        }
+                    }
+                }
+                // 若整句已唱完最后一个字，确保尾字完全点亮
+                if let Some(last_w) = ws.last() {
+                    if karaoke_secs >= last_w.start + last_w.duration.max(0.05) {
+                        for slot in &mut per_row {
+                            slot.0 = slot.1 + feather_px;
+                            slot.2 = None;
+                        }
+                    }
+                }
+                return per_row;
+            }
             let widths: Vec<f32> = base.rows.iter().map(|r| r.rect.width().max(1.0)).collect();
             let total_w: f32 = widths.iter().sum::<f32>().max(1.0);
             let mut acc = 0.0_f32;
@@ -274,8 +435,14 @@ impl<'a> Card<'a> {
                     let u1 = (acc + rw) / total_w;
                     acc += rw;
                     let local_hi = if u1 > u0 { ((hi - u0) / (u1 - u0)).clamp(0.0, 1.0) } else { hi };
-                    let edge_x = -feather_px + local_hi * (rw + 2.0 * feather_px);
-                    (edge_x, rw)
+                    let edge_x = if local_hi <= 0.001 {
+                        -feather_px * 1.2
+                    } else if local_hi >= 0.999 {
+                        rw + feather_px * 1.2
+                    } else {
+                        local_hi * rw
+                    };
+                    (edge_x, rw, None)
                 })
                 .collect()
         };
@@ -286,7 +453,7 @@ impl<'a> Card<'a> {
             let mut total_verts = 0usize;
             let mut total_indices = 0usize;
             for (r_idx, row) in g.rows.iter_mut().enumerate() {
-                let (edge_x, _) = row_edges.get(r_idx).copied().unwrap_or((-feather_px, row.rect.width()));
+                let (edge_x, _, active_span) = row_edges.get(r_idx).copied().unwrap_or((-feather_px, row.rect.width(), None));
                 let f_min = edge_x - feather_px;
                 let f_max = edge_x + feather_px;
                 let factor_at = |vx: f32| crate::anim::smoothstep(f_max, f_min, vx);
@@ -342,6 +509,14 @@ impl<'a> Card<'a> {
                             uv_b = uv_b.max(v.uv.y);
                         }
                         let q_w = (max_x - min_x).max(1e-4);
+                        if let Some((ax0, ax1, afrac)) = active_span {
+                            let q_cx = (min_x + max_x) * 0.5;
+                            if q_cx >= ax0 - 0.5 && q_cx <= ax1 + 0.5 {
+                                let lift = (afrac * std::f32::consts::PI).sin() * (1.25 * self.s);
+                                min_y -= lift;
+                                max_y -= lift;
+                            }
+                        }
                         let mut xs = [min_x; 9];
                         let mut n_xs = 1usize;
                         for &sx in extra_splits {
@@ -398,7 +573,11 @@ impl<'a> Card<'a> {
                     * (1.0 - 0.30 * crate::anim::smoothstep(0.95, 1.0, hi))
                     * edge_fade_at(total_galley_w * hi);
                 let text_w = base_galley.size().x / self.s;
-                let gx_local = ((pos.x - self.origin.x) / self.s) + text_w * hi;
+                let glow_x_galley = row_edges
+                    .first()
+                    .map(|(ex, rw, _)| ex.clamp(0.0, *rw))
+                    .unwrap_or(total_galley_w * hi);
+                let gx_local = ((pos.x - self.origin.x) / self.s) + (glow_x_galley / self.s).min(text_w);
                 let gy_local = ((pos.y + base_galley.size().y * 0.5 - self.origin.y) / self.s);
                 self.glow(gx_local, gy_local, size * 0.85, alpha(glow_col, 0.14 * glow_env));
 
@@ -817,7 +996,7 @@ pub fn capsule<'a>(
     y: f32,
     w: f32,
     h: f32,
-    id: &str,
+    id: impl std::hash::Hash,
     base: Color32,
     hover: Color32,
 ) -> (Response, Card<'a>) {
@@ -1157,7 +1336,7 @@ pub fn gear(c: &Card, x: f32, y: f32, color: Color32) {
 /// 顶栏勿扰月牙：解析双圆交点构造平滑闭合 C 型月牙（高 10.2px），1.35px 等宽描边。
 pub fn dnd_moon(c: &Card, cx: f32, cy: f32, color: Color32) {
     let ox = cx + 0.35;
-    let oy = cy + 0.1;
+    let oy = cy - 0.18;
     let r_out = 5.1_f32;
     let dx = 2.7_f32;
     let dy = -1.3_f32;
@@ -1204,20 +1383,20 @@ pub fn dnd_moon(c: &Card, cx: f32, cy: f32, color: Color32) {
 
 /// 顶栏麦克风：圆润胶囊头 + 平滑半圆 U 托 + 立柱底座（高 10.4px），1.35px 等宽描边。
 pub fn mic_icon(c: &Card, cx: f32, cy: f32, muted: bool, color: Color32, mute_color: Color32) {
-    // 光学居中微调：胶囊头顶 cy - 5.25，底座 cy + 4.85，与齿轮/月牙/图钉中线严格对齐
-    c.fill(cx - 1.8, cy - 5.25, 3.6, 5.5, 1.8, color);
-    let cup_cy = cy - 1.35;
-    let cup_r = 3.45_f32;
+    // 光学居中微调：整体上移 0.45px（头顶 cy - 5.45，底座 cy + 4.40），与齿轮/月牙/图钉严格同水平中线
+    c.fill(cx - 1.8, cy - 5.45, 3.6, 5.4, 1.8, color);
+    let cup_cy = cy - 1.65;
+    let cup_r = 3.40_f32;
     let mut cup = [(0.0_f32, 0.0_f32); 13];
     for (i, slot) in cup.iter_mut().enumerate() {
         let ang = std::f32::consts::PI * (i as f32 / 12.0);
         *slot = (cx + cup_r * ang.cos(), cup_cy + cup_r * ang.sin());
     }
     c.path(&cup, 1.35, color);
-    c.seg((cx, cup_cy + cup_r), (cx, cy + 4.85), 1.35, color);
-    c.seg((cx - 2.25, cy + 4.85), (cx + 2.25, cy + 4.85), 1.35, color);
+    c.seg((cx, cup_cy + cup_r), (cx, cy + 4.40), 1.35, color);
+    c.seg((cx - 2.25, cy + 4.40), (cx + 2.25, cy + 4.40), 1.35, color);
     if muted {
-        c.seg((cx - 4.6, cy + 4.3), (cx + 4.6, cy - 4.3), 1.45, mute_color);
+        c.seg((cx - 4.6, cy + 4.0), (cx + 4.6, cy - 4.4), 1.45, mute_color);
     }
 }
 
@@ -1411,7 +1590,8 @@ pub fn clock(c:&Card,x:f32,y:f32,text:&str,size:f32) {
 /// 顶栏图钉由倾斜轮廓转为竖直实心（高 10.4px，闭合折线 1.35px 描边），剪贴板行内图标保持独立。
 pub fn hold_pin(c: &Card, cx: f32, cy: f32, active: f32, color: Color32) {
     let (sin, cos) = ((1.0 - active) * 0.55).sin_cos();
-    let point = |x: f32, y: f32| (cx + x * cos - y * sin, cy + x * sin + y * cos);
+    let oy = cy + (1.0 - active) * 0.52;
+    let point = |x: f32, y: f32| (cx + x * cos - y * sin, oy + x * sin + y * cos);
     let head = [
         point(-2.3, -4.85),
         point(2.3, -4.85),

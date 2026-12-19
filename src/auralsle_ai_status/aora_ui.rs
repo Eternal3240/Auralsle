@@ -341,6 +341,8 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
 
             let halo_col = if body_shape == BodyShape::Islo && look.color_idx <= 1 {
                 egui::Color32::from_rgba_unmultiplied(120, 175, 255, 38)
+            } else if body_shape.is_ai_agent() {
+                aora_face::ai_agent_preview_meta(body_shape).0
             } else {
                 let [br, bg_c, bb, _] = body_color.to_srgba_unmultiplied();
                 egui::Color32::from_rgba_unmultiplied(br, bg_c, bb, 40)
@@ -383,13 +385,50 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     egui::FontId::proportional(9.2),
                     egui::Color32::from_gray(155),
                 );
+            } else if body_shape.is_ai_agent() {
+                let stage_state = if aora_face::ai_mascot_demo_active() {
+                    aora_face::active_ai_mascot_state(now as f64, &cfg).unwrap_or(preview_state)
+                } else {
+                    preview_state
+                };
+                let mood = aora_face::aora_idx_to_clawd_mood(stage_state, "Awake");
+                let radius = 42.0 * k * scale_fit;
+                let col = aora_face::resolve_ai_agent_color(body_shape, body_color, 0, false);
+                aora_face::draw_ai_agent_mascot(&card, cx, cy, radius, body_shape, mood, now, [0.0, 0.0], col, None, true);
+                let (_, default_col_name, sub_tag) = aora_face::ai_agent_preview_meta(body_shape);
+
+                let st = &STATES[stage_state];
+                let title = format!("「{}」 · {}", crate::locale::tx(st.label_zh), crate::locale::tx(body_shape.label_zh()));
+                ui.painter().text(
+                    egui::pos2(rect.center().x, rect.bottom() - 25.0),
+                    egui::Align2::CENTER_CENTER,
+                    title,
+                    egui::FontId::proportional(11.5),
+                    egui::Color32::WHITE,
+                );
+                let meta = format!(
+                    "{} · {} · {}",
+                    crate::locale::tx(mood.label_zh()),
+                    crate::locale::tx(default_col_name),
+                    crate::locale::tx(sub_tag)
+                );
+                ui.painter().text(
+                    egui::pos2(rect.center().x, rect.bottom() - 10.5),
+                    egui::Align2::CENTER_CENTER,
+                    meta,
+                    egui::FontId::proportional(9.2),
+                    egui::Color32::from_gray(155),
+                );
             } else {
                 let stage_state = if aora_face::ai_mascot_demo_active() {
                     aora_face::active_ai_mascot_state(now as f64, &cfg).unwrap_or(preview_state)
                 } else {
                     preview_state
                 };
-                let radius = 42.0 * k * scale_fit;
+                let (norm_k, norm_dy) = aora_face::shape_visual_norm(body_shape);
+                let base_radius = 42.0 * k * scale_fit;
+                let radius = base_radius * norm_k;
+                let cy = cy + norm_dy * base_radius;
                 aora_face::draw_shape_dual(&card, cx, cy, radius, body_shape, body_color, outline_override, art_style);
                 let ink = if custom_ink_on {
                     egui::Color32::from_rgba_unmultiplied(
@@ -410,7 +449,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     &card,
                     cx + fx * radius,
                     cy + fy * radius,
-                    1.98 * k * scale_fit * eye_fit,
+                    1.98 * k * scale_fit * norm_k * eye_fit,
                     stage_state,
                     ink,
                     face_style,
@@ -1673,7 +1712,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
 
         // 2) 全部 72 款 Aora Bot 官方身体形态与分类筛选网格（保留 0..=10 原序号兼容旧配置，新增 11..=71 全量形态）
         let shape_cat_id = egui::Id::new("aora_shape_family_filter");
-        let mut shape_cat = ui.data(|d| d.get_temp::<usize>(shape_cat_id)).unwrap_or(0).min(6);
+        let mut shape_cat = ui.data(|d| d.get_temp::<usize>(shape_cat_id)).unwrap_or(0).min(7);
         let cur_shape_obj = BodyShape::ALL[shape_idx];
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
@@ -1687,8 +1726,11 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 .strong()
                 .color(if dark { egui::Color32::from_gray(220) } else { egui::Color32::from_rgb(51, 51, 51) }),
             );
+            let all_label = format!("全部 {}", BodyShape::ALL.len());
+            let ai_label = format!("AI 专属 {}", BodyShape::ALL.len().saturating_sub(72));
             for (ci, clabel) in [
-                (0usize, "全部 72"),
+                (0usize, all_label.as_str()),
+                (7, ai_label.as_str()),
                 (1, "基础"),
                 (2, "花叶/田园"),
                 (3, "水果/美食"),
@@ -1719,31 +1761,35 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
         ui.data_mut(|d| d.insert_temp(shape_cat_id, shape_cat));
         ui.add_space(3.0);
 
+        let is_featured = |i: usize| i == 10 || i >= 72;
         let filtered_shapes: Vec<usize> = match shape_cat {
             0 => {
                 let mut v = Vec::with_capacity(BodyShape::ALL.len());
-                v.push(10); // 初代 islo 置顶展示
+                v.push(10); // 初代 islo + 全部 26 款 AI Agent 岛仔置顶展示
+                v.extend(72..BodyShape::ALL.len());
                 for idx in 0..BodyShape::ALL.len() {
-                    if idx != 10 {
+                    if !is_featured(idx) {
                         v.push(idx);
                     }
                 }
                 v
             }
+            7 => (72..BodyShape::ALL.len()).collect(),
             1 => {
                 let mut v = vec![10];
+                v.extend(72..BodyShape::ALL.len());
                 for idx in 0..BodyShape::ALL.len() {
-                    if idx != 10 && matches!(BodyShape::ALL[idx].family_idx(), 0..=2) {
+                    if !is_featured(idx) && matches!(BodyShape::ALL[idx].family_idx(), 0..=2) {
                         v.push(idx);
                     }
                 }
                 v
             }
-            2 => (0..BodyShape::ALL.len()).filter(|&i| i != 10 && matches!(BodyShape::ALL[i].family_idx(), 3 | 4)).collect(),
-            3 => (0..BodyShape::ALL.len()).filter(|&i| i != 10 && matches!(BodyShape::ALL[i].family_idx(), 5 | 6)).collect(),
-            4 => (0..BodyShape::ALL.len()).filter(|&i| i != 10 && matches!(BodyShape::ALL[i].family_idx(), 7 | 8)).collect(),
-            5 => (0..BodyShape::ALL.len()).filter(|&i| i != 10 && matches!(BodyShape::ALL[i].family_idx(), 9 | 10)).collect(),
-            _ => (0..BodyShape::ALL.len()).filter(|&i| i != 10 && matches!(BodyShape::ALL[i].family_idx(), 11 | 12)).collect(),
+            2 => (0..BodyShape::ALL.len()).filter(|&i| !is_featured(i) && matches!(BodyShape::ALL[i].family_idx(), 3 | 4)).collect(),
+            3 => (0..BodyShape::ALL.len()).filter(|&i| !is_featured(i) && matches!(BodyShape::ALL[i].family_idx(), 5 | 6)).collect(),
+            4 => (0..BodyShape::ALL.len()).filter(|&i| !is_featured(i) && matches!(BodyShape::ALL[i].family_idx(), 7 | 8)).collect(),
+            5 => (0..BodyShape::ALL.len()).filter(|&i| !is_featured(i) && matches!(BodyShape::ALL[i].family_idx(), 9 | 10)).collect(),
+            _ => (0..BodyShape::ALL.len()).filter(|&i| !is_featured(i) && matches!(BodyShape::ALL[i].family_idx(), 11 | 12)).collect(),
         };
         let shape_cols: usize = if avail_w >= 620.0 {
             9
@@ -1850,6 +1896,10 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     cur_color
                 };
                 islo_face::draw_custom(&icon_card, mid_x, mid_y, 0.74, IsloFace::Happy, 0.0, [0.0, 0.0], islo_ink);
+            } else if shape.is_ai_agent() {
+                let body_r = (shape_card_h * 0.23).clamp(9.5, 13.5);
+                let col = aora_face::resolve_ai_agent_color(shape, cur_color, 0, false);
+                aora_face::draw_ai_agent_mascot(&icon_card, mid_x, mid_y, body_r, shape, aora_face::ClawdMood::Idle, 0.0, [0.0, 0.0], col, None, false);
             } else {
                 let cur_fill = if custom_fill_on {
                     egui::Color32::from_rgba_unmultiplied(
@@ -1869,7 +1919,10 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         custom_outline_a,
                     )
                 });
-                let body_r = (shape_card_h * 0.23).clamp(9.5, 13.5);
+                let (norm_k, norm_dy) = aora_face::shape_visual_norm(shape);
+                let base_r = (shape_card_h * 0.23).clamp(9.5, 13.5);
+                let body_r = base_r * norm_k;
+                let mid_y = mid_y + norm_dy * base_r;
                 aora_face::draw_shape_dual(
                     &icon_card,
                     mid_x,
@@ -1895,7 +1948,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     &icon_card,
                     mid_x + fx * body_r,
                     mid_y + fy * body_r,
-                    0.50 * eye_fit,
+                    0.50 * norm_k * eye_fit,
                     0,
                     mini_ink,
                     FaceStyle::ALL[face_idx],
@@ -1972,6 +2025,99 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
         ui.add_space(6.0);
         crate::extras::twinkle_card_break(ui);
         ui.add_space(2.0);
+
+        // 2.5) wangzhaode/clawdicons 全量 65 态动作与表情徽章选择器（Tools 10 / Dev 21 / States 12 / Life 22）
+        {
+            let ci_cat_id = egui::Id::new("clawd_icons_cat_filter");
+            let mut ci_cat = ui.data(|d| d.get_temp::<usize>(ci_cat_id)).unwrap_or(0).min(4);
+            let mut cur_ci = cfg.clawd_icon_fixed.min(65);
+            let cur_ci_name = if cur_ci == 0 {
+                "自动跟随 AI 状态"
+            } else {
+                super::clawd_icons::ClawdIconKind::from_u8(cur_ci - 1)
+                    .map(|k| k.label_zh())
+                    .unwrap_or("自动")
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
+                ui.label(
+                    egui::RichText::new(crate::locale::tx(&format!(
+                        "ClawdIcons 动作与徽章（65 态 · 当前：{}）",
+                        cur_ci_name
+                    )))
+                    .size(11.0)
+                    .strong()
+                    .color(if dark { egui::Color32::from_gray(220) } else { egui::Color32::from_rgb(51, 51, 51) }),
+                );
+                for (tab_i, tab_lbl) in [
+                    (0usize, "全部 65"),
+                    (1, "工具 10"),
+                    (2, "开发 21"),
+                    (3, "状态 12"),
+                    (4, "生活 22"),
+                ] {
+                    let on = ci_cat == tab_i;
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(crate::locale::tx(tab_lbl))
+                                    .size(9.8)
+                                    .color(if on { egui::Color32::WHITE } else { text_idle }),
+                            )
+                            .fill(if on { egui::Color32::from_rgb(10, 132, 255) } else { card_idle })
+                            .corner_radius(egui::CornerRadius::same(5))
+                            .min_size(egui::vec2(0.0, 20.0)),
+                        )
+                        .clicked()
+                    {
+                        ci_cat = tab_i;
+                    }
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(ci_cat_id, ci_cat));
+            ui.add_space(3.0);
+
+            let ci_items: Vec<Option<super::clawd_icons::ClawdIconKind>> = {
+                let mut list = vec![None]; // 0 = 自动
+                for kind in super::clawd_icons::ClawdIconKind::ALL {
+                    if ci_cat == 0 || kind.category() + 1 == ci_cat {
+                        list.push(Some(kind));
+                    }
+                }
+                list
+            };
+            egui::ScrollArea::vertical()
+                .id_salt("clawd_icons_65_scroll")
+                .max_height(116.0)
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                        for item in &ci_items {
+                            let val: u8 = item.map(|k| k as u8 + 1).unwrap_or(0);
+                            let selected = cur_ci == val;
+                            let lbl = item.map(|k| k.label_zh()).unwrap_or("自动");
+                            let btn = ui.add(
+                                egui::Button::new(
+                                    egui::RichText::new(crate::locale::tx(lbl))
+                                        .size(9.5)
+                                        .color(if selected { egui::Color32::WHITE } else { text_idle }),
+                                )
+                                .fill(if selected { egui::Color32::from_rgb(10, 132, 255) } else { card_idle })
+                                .corner_radius(egui::CornerRadius::same(5))
+                                .min_size(egui::vec2(54.0, 22.0)),
+                            );
+                            if btn.clicked() {
+                                cur_ci = val;
+                                config::update(|c| {
+                                    c.clawd_icon_fixed = val;
+                                });
+                            }
+                        }
+                    });
+                });
+            ui.add_space(4.0);
+            crate::extras::twinkle_card_break(ui);
+        }
 
         // 3) 当前表情动作响应式矩阵（静息 6 状态 + 自动 = 7 项时一行 7 列均分，彻底告别图二 6+1 孤立换行）
         let expr_gap = 4.5_f32;
@@ -2182,6 +2328,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
     // ════════════════════════════════════════════════════════════════════════
     ui.add_space(6.0);
     let mut ai_link = cfg.ai_mascot_link;
+    let mut ai_auto_shape = cfg.aora_auto_agent_shape;
     let mut ai_mode = cfg.ai_mascot_mode;
     let mut ai_intv = cfg.ai_mascot_interval;
     let mut ai_changed = false;
@@ -2208,6 +2355,27 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 );
             }
         });
+        if cfg.ai_work_display_mode == 0 {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if crate::extras::switch(ui, &mut ai_auto_shape) {
+                    ai_changed = true;
+                }
+                ui.label(
+                    egui::RichText::new(crate::locale::tx("按活跃 AI 工具自动切换形象"))
+                        .size(11.8)
+                        .strong()
+                        .color(text_idle),
+                );
+                if avail_w >= 420.0 {
+                    ui.label(
+                        egui::RichText::new(crate::locale::tx("仅普通工作提示模式生效：AI 运行时岛仔自动变身"))
+                            .size(10.2)
+                            .color(sub_text),
+                    );
+                }
+            });
+        }
         if ai_link {
             ui.add_space(4.0);
             let btn_w = ((avail_w - 76.0) * 0.5).clamp(115.0, 205.0);
@@ -2255,6 +2423,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
     if ai_changed {
         config::update(|c| {
             c.ai_mascot_link = ai_link;
+            c.aora_auto_agent_shape = ai_auto_shape;
             c.ai_mascot_mode = ai_mode;
             c.ai_mascot_interval = ai_intv;
         });

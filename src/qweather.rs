@@ -9,6 +9,7 @@ use chrono::{Datelike,TimeZone,Timelike};
 pub(crate) const LIMIT:u32=5000;
 pub(crate) const CURRENT_INTERVAL:i64=3600;
 pub(crate) const DAILY_INTERVAL:i64=21600;
+pub(crate) const ATTRIBUTION_URL:&str="https://www.qweather.com/";
 
 #[derive(Clone,Copy,Default,PartialEq,Eq,Serialize,Deserialize)]
 pub(crate) enum Provider {#[default] OpenMeteo,Qweather}

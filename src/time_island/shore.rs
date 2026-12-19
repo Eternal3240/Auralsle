@@ -123,7 +123,18 @@ fn ribbon<const N: usize>(c: &Card, cols: impl Iterator<Item = (f32, [(f32, Colo
     c.painter.add(egui::Shape::mesh(mesh));
 }
 
-pub(super) fn draw(c: &Card, s: Scene, t: f32, body: Backdrop, light: bool, cache: &mut Option<Cache>) {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw(
+    c: &Card,
+    s: Scene,
+    t: f32,
+    body: Backdrop,
+    light: bool,
+    cache: &mut Option<Cache>,
+    forced_sleep: bool,
+    active_prop: crate::pet_interact::PetProp,
+    weather_outfit: crate::pet_interact::WeatherOutfit,
+) {
     use crate::anim::smoothstep;
     let day = [0x2482dc, 0xfff4d8, 0x6fbfd5, 0x3379a4, 0x153654, 0x64844c];
     let sunset = [0x674997, 0xffb967, 0xffa469, 0x844c75, 0x281d40, 0xa95348];
@@ -514,72 +525,43 @@ pub(super) fn draw(c: &Card, s: Scene, t: f32, body: Backdrop, light: bool, cach
             }
         }
     }
-    companion(c, &s, t);
+    companion(c, &s, t, forced_sleep, active_prop, weather_outfit);
 }
 
-fn companion(c: &Card, s: &Scene, t: f32) {
+fn companion(
+    c: &Card,
+    s: &Scene,
+    t: f32,
+    forced_sleep: bool,
+    active_prop: crate::pet_interact::PetProp,
+    weather_outfit: crate::pet_interact::WeatherOutfit,
+) {
     let lean = -s.wind * (3. + (t * 5.).sin() * 2.5);
     let hop = 5. * (PI * ((t + 6.) % 10. / 0.72).min(1.)).sin() * (1. - s.rain);
     let c = &c.shifted(256. + lean, 101. - hop);
-    for x in [-9., 9.] {
-        c.fill(x - 4., 10., 8., 6., 3., rgb(0x181628));
-    }
-    let c = &c.shifted(0., 0.83 * (t * 2.6).sin());
-    if s.rain > 0.01 {
-        let open = (s.rain * 3.).min(1.);
-        let umbrella = c.scaled(-12., -17., 0.55 + open * 0.45).faded(open);
-        umbrella.seg((-12., 7.), (-16., -47.), 2.4, SUN);
-        let canopy: [_; 25] = std::array::from_fn(|i| {
-            let a = PI + i as f32 * PI / 24.;
-            (-15. + 25. * a.cos(), -18. + 25. * a.sin())
-        });
-        umbrella.poly(&canopy, SUN);
-        let middle: [_; 17] = std::array::from_fn(|i| {
-            let a = PI + i as f32 * PI / 16.;
-            (-15. + 11. * a.cos(), -18. + 25. * a.sin())
-        });
-        umbrella.poly(&middle, SUN_LIGHT);
-        for dx in [-22., -12., 0., 12., 22.] {
-            umbrella.circle(-15. + dx, -18., 1.3, if dx == 0. { SUN_LIGHT } else { SUN });
-        }
-    }
-    c.vgrad(-22., -13., 44., 26., 13., rgb(0x282538), rgb(0x090a14));
-    c.stroke(-22., -13., 44., 26., 13., 0.8, Color32::from_white_alpha(98));
-    for d in [-1., 1.] {
-        let x = d * 7. - 1. + 1.4 * (1. - crate::anim::smoothstep(0.45, 1.05, ((t % 8.) - 4.).abs()));
-        if (t + 1.6) % 4.7 < 0.16 {
-            c.fill(x - 2.6, -1., 5.2, 1.7, 0.85, Color32::WHITE);
-        } else if s.rain + s.wind > 0.12 {
-            c.fill(x - 1.9, -5., 3.8, 8., 1.9, Color32::WHITE);
-        } else {
-            c.arc(x, -0.3, 3., PI, TAU, 2., Color32::WHITE);
-        }
-        c.fill(d * 12. - 3., 3., 5., 2.7, 1.3, rgb(0xff8da2));
-    }
+    let effective_outfit = if weather_outfit != crate::pet_interact::WeatherOutfit::None {
+        weather_outfit
+    } else if s.snow > 0.15 {
+        crate::pet_interact::WeatherOutfit::SnowWinter
+    } else if s.rain > 0.15 {
+        crate::pet_interact::WeatherOutfit::RainUmbrella
+    } else {
+        crate::pet_interact::WeatherOutfit::None
+    };
+    // 统一使用与外部完全一致的岛仔形象、实时道具（耳机/睡帽/书桌）与实时天气装扮（穿衣/戴帽/打伞）
+    c.fill(-14.0, 12.5, 28.0, 4.2, 2.1, Color32::from_black_alpha(64));
+    crate::auralsle_ai_status::aora_face::draw_daozai_showcase_ex(
+        c,
+        0.0,
+        -2.0,
+        17.5,
+        t as f64,
+        forced_sleep,
+        active_prop,
+        effective_outfit,
+    );
     if s.snow > 0.01 {
         let c = &c.faded(s.snow);
-        // 雪沿两侧圆角垂下，左边堆得更厚，右边留一小簇垂雪。
-        let cap = [
-            (-20.5, -7.5, -6.7), (-20., -9.5, -6.1), (-19.2, -11., -6.),
-            (-18.3, -12.2, -6.6), (-17.4, -13.1, -8.2), (-16., -14., -9.3),
-            (-14., -14.7, -9.8), (-12., -14.9, -9.6), (-10., -15.4, -9.8),
-            (-8., -16.6, -10.5), (-6., -17.3, -10.7), (-4., -17.5, -10.4),
-            (-2., -17.2, -9.8), (0., -16.5, -9.6), (2., -15.9, -10.),
-            (4., -15.8, -10.7), (6., -16.2, -11.), (8., -16.6, -10.8),
-            (10., -16.5, -10.1), (11., -16.2, -9.2), (11.5, -16., -7.6),
-            (12.3, -15.7, -7.), (13., -15.4, -7.2), (13.7, -15., -8.6),
-            (14.5, -14.5, -9.2), (16., -13.7, -9.1), (17.5, -12.4, -8.3),
-            (18.8, -10.8, -7.9), (19.7, -9., -8.2),
-        ];
-        ribbon(c, cap.into_iter().map(|(x, top, bottom)| {
-            (x, [
-                (top - 0.45, Color32::TRANSPARENT),
-                (top + 0.35, Color32::WHITE),
-                (top + (bottom - top) * 0.72, Color32::WHITE),
-                (bottom, rgb(0xb8daf7)),
-                (bottom + 0.6, Color32::TRANSPARENT),
-            ])
-        }));
         c.circle(36., 7., 9., SNOW);
         c.circle(36., -5., 6., Color32::WHITE);
         c.circle(34., -6., 1., Color32::BLACK);

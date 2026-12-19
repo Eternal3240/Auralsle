@@ -88,6 +88,90 @@ pub struct PetInteractState {
     // #M2 拖文件投喂动画状态
     pub hovering_files_feed: bool,
     pub feed_celebrate_until: f64,
+    // #M9 岛内/岛外缓慢行走与元素双向互动对话状态
+    pub roam_target_idx: usize,
+    pub roam_dir: i8,
+    pub roam_last_switch_t: f64,
+    pub roam_x: Option<f32>,
+    pub roam_facing: f32,
+    pub roam_active_target: Option<IslandRoamTarget>,
+    pub roam_walking: bool,
+    pub pill_walk_x: Option<f32>,
+    pub pill_walk_moving: bool,
+    pub elem_dialogue: Option<ElementDialogue>,
+    pub last_dialogue_t: f64,
+    // #M10 自由拖动放置与三击缓慢走回家状态
+    pub dragged_pos: Option<[f32; 2]>,
+    pub dragging: bool,
+    pub returning_home: bool,
+    pub triple_click_times: [f64; 3],
+    pub spin_until: f64,
+    // #M11 独立 AI 仔平滑坐标与停靠侧（与日常岛仔彻底解耦，绝不瞬移或强行贴身）
+    pub ai_buddy_pos: Option<[f32; 2]>,
+    pub ai_buddy_side_right: Option<bool>,
+    pub ai_buddy_was_working: bool,
+    pub ai_buddy_celebrate_until: f64,
+    pub ai_buddy_cheer_until: f64,
+    pub ai_buddy_wave_until: f64,
+    // #M12 Mintu 风格日常互动：喂饼干 / 递暖茶 / 接流星
+    pub mintu_cookie_until: f64,
+    pub mintu_tea_until: f64,
+    pub mintu_star_start: f64,
+    pub mintu_star_until: f64,
+    pub mintu_stars_caught: u32,
+    // #M13 抛掷重力反弹物理（Mintu / Shimeji2 风格）
+    pub throw_vel: [f32; 2],
+    pub throw_active: bool,
+    pub last_drag_sample: Option<([f32; 2], f64)>,
+    // #M14 昼夜节律与熬夜/久坐主动关怀
+    pub last_care_nudge_t: f64,
+    pub session_start_t: f64,
+    /// 双仔微剧场：长任务计时、递冰美式冷却与生效期、报错拍拍肩安慰、下班伸懒腰小盹
+    pub ai_work_streak_start_t: f64,
+    pub ai_last_coffee_supply_t: f64,
+    pub ai_coffee_supply_until: f64,
+    pub ai_buddy_was_error: bool,
+    pub ai_buddy_was_done: bool,
+    pub ai_comfort_until: f64,
+    /// AI 仔工作时岛仔走过去照顾状态：1=端冰美式，2=递矿泉水，3=拿毛巾擦汗，4=举彩球加油
+    pub care_kind: u8,
+    pub care_start_t: f64,
+    pub care_until: f64,
+    pub care_cycle_idx: u8,
+    /// AI 仔入场与退场动画状态
+    pub ai_buddy_prev_count: usize,
+    pub ai_buddy_enter_t: f64,
+    pub ai_buddy_exit_t: f64,
+    pub ai_buddy_last_pos: Option<[f32; 2]>,
+    /// 用户拖拽松手时间与 AI 仔独立自由拖拽状态
+    pub drag_settle_t: f64,
+    pub ai_buddy_dragging: bool,
+    pub ai_buddy_dragged_pos: Option<[f32; 2]>,
+    pub ai_buddy_drag_settle_t: f64,
+    pub ai_last_done_t: f64,
+    pub ai_last_terminal_counted: bool,
+    /// 今日陪伴时长累计（满 60 秒写入持久化配置）
+    pub daily_focus_accum_secs: f32,
+    /// 全屏扒边偷看时鼠标靠近害羞缩回平滑系数 (0.0..=1.0)
+    pub fullscreen_peek_shy: f32,
+    /// 场景感知模式：0=日常态，1=编码态，2=专注阅读态
+    pub scene_mode: u8,
+    pub scene_last_poll_t: f64,
+    pub scene_badge_until: f64,
+    pub scene_last_notify_t: f64,
+    /// 文件拖拽悬停在 AI 仔上（Drop-to-AI 快车道）
+    pub ai_buddy_drop_hovered: bool,
+    /// 高功耗/高温呼吸边与岛仔扇风状态
+    pub high_thermal_active: bool,
+    /// 剪贴板时间/链接/报错智能胶囊：0=无，1=链接，2=时间待办，3=报错堆栈
+    pub clip_smart_kind: u8,
+    pub clip_smart_text: String,
+    pub clip_smart_until: f64,
+    /// 多显示器跨屏巡逻与鼠标引力：-1.0=左侧副屏，0.0=当前屏，1.0=右侧副屏
+    pub cross_screen_dir: f32,
+    pub cross_screen_target_id: Option<String>,
+    pub cross_screen_stay_secs: f32,
+    pub mouse_gravity_x: f32,
 }
 
 impl PetInteractState {
@@ -100,6 +184,9 @@ impl PetInteractState {
     }
 
     pub fn active_bubble(&self, now: f64) -> Option<&PetBubble> {
+        if !crate::auralsle_ai_status::config::get().mascot_bubble_enabled {
+            return None;
+        }
         self.bubble.as_ref().filter(|b| b.until > now)
     }
 
@@ -107,9 +194,24 @@ impl PetInteractState {
         if self.bubble.as_ref().is_some_and(|b| b.until <= now) {
             self.bubble = None;
         }
+        if self.elem_dialogue.as_ref().is_some_and(|d| now >= d.started_at + d.duration) {
+            self.elem_dialogue = None;
+        }
         if self.menu_open && now - self.menu_opened_at > 8.0 {
             self.menu_open = false;
         }
+    }
+
+    /// 记录点击时间并判断是否在 0.78 秒内完成三击（用于三击缓慢走回原位 / 原地转圈彩蛋）。
+    pub fn record_click_and_check_triple(&mut self, now: f64) -> bool {
+        self.triple_click_times[0] = self.triple_click_times[1];
+        self.triple_click_times[1] = self.triple_click_times[2];
+        self.triple_click_times[2] = now;
+        let ok = self.triple_click_times[0] > 0.0 && (now - self.triple_click_times[0]) <= 0.78;
+        if ok {
+            self.triple_click_times = [0.0; 3];
+        }
+        ok
     }
 
     /// 增加亲密度与今日互动次数，并自动维护陪伴天数（零联网本地持久化）。
@@ -206,20 +308,6 @@ impl PetInteractState {
             "今日宜：早点收工，灵感留给明天",
         ];
         let idx = ((now * 100.0) as usize + Local::now().second() as usize) % FORTUNES.len();
-        FORTUNES[idx]
-    }
-
-    /// #M3 今日抽签文案（按当日日期确定性轮换，一天一签，五语通过 `locale::tx` 翻译）。
-    pub fn daily_fortune() -> &'static str {
-        const FORTUNES: [&str; 6] = [
-            "今日宜：喝杯水再继续写",
-            "今日宜：小步重构，一次只改一处",
-            "今日宜：专注 25 分钟再奖励自己",
-            "今日宜：起来伸个懒腰护护颈椎",
-            "今日宜：听一首喜欢的歌换换脑子",
-            "今日宜：早点收工，灵感留给明天",
-        ];
-        let idx = Local::now().ordinal() as usize % FORTUNES.len();
         FORTUNES[idx]
     }
 
@@ -407,6 +495,157 @@ pub fn draw_prop_on_card(
                 cap,
             );
             sc.circle(cx + 7.4, cy - 9.6, 1.9, pom);
+        }
+    }
+}
+
+/// 岛仔在岛上自由走动时可造访并互动的岛上实时元素。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IslandRoamTarget {
+    Battery,
+    Clock,
+    Weather,
+    Performance,
+    Agent,
+    Music,
+    LeftEdge,
+    RightEdge,
+}
+
+/// 岛仔实时天气互动装扮（自动根据天气状况、温度与风速切换穿衣/戴帽/打伞/围巾/墨镜）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeatherOutfit {
+    None,
+    RainUmbrella,
+    SnowWinter,
+    ColdCoat,
+    CoolScarf,
+    HotSun,
+    WindyScarf,
+}
+
+impl WeatherOutfit {
+    pub fn from_live(condition: Option<&str>, temp_c: Option<f32>, wind_kmh: Option<f32>) -> Self {
+        if let Some(cond) = condition {
+            let low = cond.to_ascii_lowercase();
+            if cond.contains('雪')
+                || low.contains("snow")
+                || low.contains("sleet")
+                || low.contains("blizzard")
+            {
+                return Self::SnowWinter;
+            }
+            if cond.contains('雨')
+                || cond.contains('雷')
+                || low.contains("rain")
+                || low.contains("drizzle")
+                || low.contains("shower")
+                || low.contains("storm")
+            {
+                return Self::RainUmbrella;
+            }
+        }
+        if let Some(t) = temp_c {
+            if t <= 10.0 {
+                return Self::ColdCoat;
+            }
+            if t >= 28.0 {
+                return Self::HotSun;
+            }
+            if let Some(cond) = condition {
+                let low = cond.to_ascii_lowercase();
+                if t >= 25.0 && (cond.contains('晴') || low.contains("sun") || low.contains("clear")) {
+                    return Self::HotSun;
+                }
+            }
+        }
+        if let Some(cond) = condition {
+            let low = cond.to_ascii_lowercase();
+            if cond.contains('风')
+                || cond.contains('沙')
+                || cond.contains('尘')
+                || low.contains("wind")
+                || low.contains("gale")
+                || low.contains("dust")
+            {
+                return Self::WindyScarf;
+            }
+        }
+        if wind_kmh.is_some_and(|w| w >= 26.0) {
+            return Self::WindyScarf;
+        }
+        if let Some(t) = temp_c {
+            if t <= 16.0 {
+                return Self::CoolScarf;
+            }
+        }
+        Self::None
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "日常轻装",
+            Self::RainUmbrella => "雨衣小伞",
+            Self::SnowWinter => "冬日羽绒",
+            Self::ColdCoat => "暖衣毛帽",
+            Self::CoolScarf => "保暖围巾",
+            Self::HotSun => "墨镜草帽",
+            Self::WindyScarf => "防风围巾",
+        }
+    }
+
+    pub fn bubble_tip(self, temp_c: Option<f32>, condition: Option<&str>) -> String {
+        let cond_txt = condition.unwrap_or("天气");
+        let temp_txt = temp_c.map(|t| format!("{:.0}°C ", t)).unwrap_or_default();
+        match self {
+            Self::RainUmbrella => format!("外面{temp_txt}{cond_txt}，我把小伞和雨衣穿好啦~"),
+            Self::SnowWinter => format!("外面{temp_txt}{cond_txt}，戴好毛线帽看雪啦！"),
+            Self::ColdCoat => format!("外面才 {temp_txt}{cond_txt}，我穿好棉衣戴好帽子啦，你也注意保暖~"),
+            Self::CoolScarf => format!("现在 {temp_txt}{cond_txt}有点微凉，围上小围巾刚刚好~"),
+            Self::HotSun => format!("外面 {temp_txt}{cond_txt}好晒呀，墨镜草帽已就位！"),
+            Self::WindyScarf => format!("外面起风啦（{temp_txt}{cond_txt}），抓紧小围巾别被吹跑~"),
+            Self::None => format!("现在 {temp_txt}{cond_txt}，天气很舒服呢~"),
+        }
+    }
+}
+
+/// 岛仔与岛上相邻元素的双向迷你对话（前半段岛仔发问，后半段对应元素在自身下方回复）。
+#[derive(Clone, Debug)]
+pub struct ElementDialogue {
+    pub pet_line: String,
+    pub elem_line: String,
+    pub elem_slot: usize,
+    pub started_at: f64,
+    pub duration: f64,
+}
+
+/// 岛仔待机时的随机小动作与微表情（每约 11 秒自然轮换一次，保持鲜活陪伴感）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdleAction {
+    None,
+    Stretch,
+    Yawn,
+    LookAround,
+    SipTea,
+    StarGaze,
+    Wave,
+}
+
+impl IdleAction {
+    pub fn current(now: f64) -> Self {
+        let cycle = 11.5_f64;
+        let phase = now % cycle;
+        if phase < 7.2 {
+            return Self::None;
+        }
+        let slot = ((now / cycle) as usize) % 6;
+        match slot {
+            0 => Self::SipTea,
+            1 => Self::LookAround,
+            2 => Self::Stretch,
+            3 => Self::StarGaze,
+            4 => Self::Yawn,
+            _ => Self::Wave,
         }
     }
 }

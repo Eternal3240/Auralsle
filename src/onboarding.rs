@@ -380,46 +380,16 @@ pub fn draw_daozai_house(
                 egui::Stroke::new(1.0, egui::Color32::from_white_alpha(24)),
                 egui::StrokeKind::Inside,
             );
-            let bounce = (now_t as f32 * 2.4).sin() * 2.2;
-            let ctr = egui::pos2(stage.center().x, stage.center().y + 6.0 + bounce);
-            // 身体
-            p.circle_filled(ctr, 24.0, egui::Color32::from_rgb(38, 42, 54));
-            p.circle_stroke(ctr, 24.0, egui::Stroke::new(1.8, egui::Color32::from_rgba_unmultiplied(125, 211, 252, 150)));
-            // 腮红
-            let blush = egui::Color32::from_rgba_unmultiplied(244, 114, 182, 110);
-            p.circle_filled(egui::pos2(ctr.x - 12.5, ctr.y + 4.5), 4.2, blush);
-            p.circle_filled(egui::pos2(ctr.x + 12.5, ctr.y + 4.5), 4.2, blush);
-            // 眼睛（随睡眠状态变化）
-            if pet_interact.forced_sleep {
-                p.line_segment([egui::pos2(ctr.x - 10.5, ctr.y - 2.0), egui::pos2(ctr.x - 4.5, ctr.y - 2.0)], egui::Stroke::new(2.2, egui::Color32::WHITE));
-                p.line_segment([egui::pos2(ctr.x + 4.5, ctr.y - 2.0), egui::pos2(ctr.x + 10.5, ctr.y - 2.0)], egui::Stroke::new(2.2, egui::Color32::WHITE));
-            } else {
-                let blink = (now_t % 4.2) > 4.05;
-                let eh = if blink { 1.4 } else { 5.2 };
-                p.rect_filled(egui::Rect::from_center_size(egui::pos2(ctr.x - 7.5, ctr.y - 2.5), egui::vec2(5.2, eh * 2.0)), 2.6, egui::Color32::WHITE);
-                p.rect_filled(egui::Rect::from_center_size(egui::pos2(ctr.x + 7.5, ctr.y - 2.5), egui::vec2(5.2, eh * 2.0)), 2.6, egui::Color32::WHITE);
-            }
-            // 放大版小道具
-            match active_prop {
-                crate::pet_interact::PetProp::Headphones => {
-                    p.circle_stroke(ctr, 27.0, egui::Stroke::new(3.0, egui::Color32::from_rgb(125, 211, 252)));
-                    p.rect_filled(egui::Rect::from_center_size(egui::pos2(ctr.x - 27.0, ctr.y + 1.0), egui::vec2(8.0, 16.0)), 4.0, egui::Color32::from_rgb(56, 189, 248));
-                    p.rect_filled(egui::Rect::from_center_size(egui::pos2(ctr.x + 27.0, ctr.y + 1.0), egui::vec2(8.0, 16.0)), 4.0, egui::Color32::from_rgb(56, 189, 248));
-                }
-                crate::pet_interact::PetProp::Umbrella => {
-                    p.line_segment([egui::pos2(ctr.x + 20.0, ctr.y + 10.0), egui::pos2(ctr.x + 20.0, ctr.y - 31.0)], egui::Stroke::new(2.2, egui::Color32::from_rgb(203, 213, 225)));
-                    p.rect_filled(egui::Rect::from_center_size(egui::pos2(ctr.x + 4.0, ctr.y - 32.0), egui::vec2(48.0, 11.0)), 5.5, egui::Color32::from_rgb(96, 165, 250));
-                }
-                crate::pet_interact::PetProp::Desk => {
-                    p.rect_filled(egui::Rect::from_center_size(egui::pos2(ctr.x, ctr.y + 25.0), egui::vec2(64.0, 7.0)), 3.5, egui::Color32::from_rgb(180, 140, 100));
-                    p.rect_filled(egui::Rect::from_center_size(egui::pos2(ctr.x, ctr.y + 16.0), egui::vec2(26.0, 11.0)), 2.5, egui::Color32::from_rgb(148, 163, 184));
-                }
-                crate::pet_interact::PetProp::SleepCap => {
-                    p.circle_filled(egui::pos2(ctr.x + 22.0, ctr.y - 24.0), 5.0, egui::Color32::from_rgb(241, 245, 249));
-                    p.rect_filled(egui::Rect::from_center_size(egui::pos2(ctr.x, ctr.y - 22.0), egui::vec2(34.0, 10.0)), 5.0, egui::Color32::from_rgb(165, 180, 252));
-                }
-                crate::pet_interact::PetProp::None => {}
-            }
+            let stage_card = crate::paint::Card::new(ui, stage.min, stage);
+            crate::auralsle_ai_status::aora_face::draw_daozai_showcase(
+                &stage_card,
+                stage.width() * 0.5,
+                stage.height() * 0.52,
+                28.0,
+                now_t,
+                pet_interact.forced_sleep,
+                active_prop,
+            );
             ctx.request_repaint_after(std::time::Duration::from_millis(80));
             ui.add_space(6.0);
             ui.add(

@@ -114,20 +114,19 @@ pub fn draw_tool_badge(
 ) {
     let base_col = harness_color(harness);
     let r = diam * 0.5;
-    c.circle(cx, cy, r, Color32::from_rgb(26, 30, 38));
-    c.circle(cx, cy, r - 0.8, base_col.gamma_multiply(0.18));
 
     let ctx = c.ui.ctx();
     let ppp = ctx.pixels_per_point();
-    let px = ((diam * 0.66) * c.s * ppp).round().max(1.0) as u32;
+    let draw_diam = (diam * 0.94).max(1.0);
+    let tex_px = ((draw_diam * c.s * ppp * 2.0).round() as u32).clamp(64, 256);
     let icon_key = match harness {
         "qoder-cn" => "qoder",
         "workbuddy-ai" => "workbuddy",
         "trae-cn" => "trae",
         other => other,
     };
-    if let Some(tex) = crate::auralsle_ai_status::ui::icon_texture(ctx, icon_key, px) {
-        let half = (px as f32 / ppp) * 0.5;
+    if let Some(tex) = crate::auralsle_ai_status::ui::icon_texture(ctx, icon_key, tex_px) {
+        let half = (draw_diam * c.s) * 0.5;
         let center = c.pos(cx, cy);
         let rect = Rect::from_min_size(center - Vec2::splat(half), Vec2::splat(half * 2.0));
         c.painter.image(
@@ -137,6 +136,7 @@ pub fn draw_tool_badge(
             Color32::WHITE,
         );
     } else {
+        c.circle(cx, cy, r, Color32::from_rgb(26, 30, 38));
         let ch: String = tool_name
             .chars()
             .find(|ch| !ch.is_whitespace())
@@ -194,7 +194,7 @@ pub fn compact_strip_width(strip_agents: bool, strip_icons: bool) -> f32 {
         return 0.0;
     }
     let cfg = crate::auralsle_ai_status::config::get();
-    if !cfg.enabled || !cfg.compact || !cfg.mod_ai_status_enabled {
+    if !cfg.enabled || !cfg.compact || !cfg.mod_ai_status_enabled || cfg.ai_work_display_mode == 1 {
         return 0.0;
     }
     let now_unix = chrono::Utc::now().timestamp();
@@ -226,7 +226,7 @@ pub fn draw_compact_strip(
         return;
     }
     let cfg = crate::auralsle_ai_status::config::get();
-    if !cfg.enabled || !cfg.compact || !cfg.mod_ai_status_enabled {
+    if !cfg.enabled || !cfg.compact || !cfg.mod_ai_status_enabled || cfg.ai_work_display_mode == 1 {
         return;
     }
     let now_unix = chrono::Utc::now().timestamp();
@@ -282,7 +282,7 @@ pub fn draw_compact_strip(
 
 pub fn draw_compact_icon_only(c: &Card, cx: f32, cy: f32, alpha: f32, t: f64) {
     let cfg = crate::auralsle_ai_status::config::get();
-    if !cfg.enabled || alpha <= 0.004 {
+    if !cfg.enabled || cfg.ai_work_display_mode == 1 || alpha <= 0.004 {
         return;
     }
     let now_unix = chrono::Utc::now().timestamp();

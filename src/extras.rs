@@ -9284,7 +9284,21 @@ impl App {
                         let prev_scheme = mcfg_ai.ai_island_scheme;
                         let prev_right = mcfg_ai.ai_quota_on_right;
                         let prev_detail = mcfg_ai.ai_quota_detail_mode;
+                        let prev_work_mode = mcfg_ai.ai_work_display_mode;
                         settings_card(ui, |ui| {
+                            settings_control_row_right(ui, "AI 工作显示方式", |ui| {
+                                settings_segmented(
+                                    ui,
+                                    &mut mcfg_ai.ai_work_display_mode,
+                                    &[
+                                        (0u8, "普通工作提示"),
+                                        (1u8, "AI 仔"),
+                                        (2u8, "同时显示"),
+                                    ],
+                                    96.0,
+                                );
+                            });
+                            twinkle_card_break(ui);
                             settings_control_row_right(ui, "灵动岛 AI 界面方案", |ui| {
                                 settings_segmented(
                                     ui,
@@ -9323,14 +9337,17 @@ impl App {
                         if mcfg_ai.ai_island_scheme != prev_scheme
                             || mcfg_ai.ai_quota_on_right != prev_right
                             || mcfg_ai.ai_quota_detail_mode != prev_detail
+                            || mcfg_ai.ai_work_display_mode != prev_work_mode
                         {
                             let next_s = mcfg_ai.ai_island_scheme;
                             let next_r = mcfg_ai.ai_quota_on_right;
                             let next_d = mcfg_ai.ai_quota_detail_mode;
+                            let next_w = mcfg_ai.ai_work_display_mode;
                             crate::auralsle_ai_status::config::update(|c| {
                                 c.ai_island_scheme = next_s;
                                 c.ai_quota_on_right = next_r;
                                 c.ai_quota_detail_mode = next_d;
+                                c.ai_work_display_mode = next_w;
                             });
                         }
                         ui.add_space(6.0);
@@ -9471,7 +9488,23 @@ impl App {
                         ui.add_space(6.0);
                         ui.add_enabled_ui(self.settings.pet, |ui| {
                             let mut mcfg_pet = crate::auralsle_ai_status::config::get();
-                            let prev_mi = (mcfg_pet.mascot_interact_enabled, mcfg_pet.mascot_greeting_enabled, mcfg_pet.mascot_jump_out_enabled);
+                            let prev_mi = (
+                                mcfg_pet.mascot_interact_enabled,
+                                mcfg_pet.mascot_greeting_enabled,
+                                mcfg_pet.mascot_jump_out_enabled,
+                                mcfg_pet.mascot_music_dance_enabled,
+                                mcfg_pet.mascot_stay_outside_enabled,
+                                mcfg_pet.mascot_island_roam_enabled,
+                                mcfg_pet.mascot_weather_interact_enabled,
+                                mcfg_pet.mascot_mini_outside_enabled,
+                                mcfg_pet.mascot_bubble_enabled,
+                                mcfg_pet.mascot_bubble_style,
+                                mcfg_pet.mascot_headphone_style,
+                                mcfg_pet.mascot_hat_style,
+                                mcfg_pet.ai_work_display_mode,
+                                mcfg_pet.mascot_dual_ai_buddy_enabled,
+                                mcfg_pet.mascot_multi_ai_squad_enabled,
+                            );
                             let mood = crate::pet_interact::PetMood::from_stats(
                                 mcfg_pet.mascot_today_interactions,
                                 mcfg_pet.mascot_affinity,
@@ -9542,43 +9575,249 @@ impl App {
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "{}: {}   |   {}: {}   |   {}: {}",
+                                            "{}: {}   |   {}: {}   |   {}: {}   |   今日并肩完工: {} 次",
                                             crate::locale::tx("陪伴天数"),
                                             mcfg_pet.mascot_companion_days.max(1),
                                             crate::locale::tx("今日互动"),
                                             mcfg_pet.mascot_today_interactions,
                                             crate::locale::tx("累计亲密度"),
-                                            mcfg_pet.mascot_affinity
+                                            mcfg_pet.mascot_affinity,
+                                            mcfg_pet.ai_daily_tasks_done
                                         ))
                                         .size(11.5)
                                         .color(ui.visuals().weak_text_color()),
                                     );
                                 });
-                                ui.add_space(4.0);
+                                ui.add_space(6.0);
+                                twinkle_card_break(ui);
                                 setting_row(
                                     ui,
                                     "岛仔主动互动",
-                                    "支持收起态摸头、戳一戳连击、右键快捷菜单、拖文件投喂与专注/饮水气泡打卡",
+                                    "支持摸头、戳一戳连击、右键菜单、拖文件投喂与打卡",
                                     &mut mcfg_pet.mascot_interact_enabled,
                                 );
+                                if mcfg_pet.mascot_interact_enabled {
+                                    twinkle_card_break(ui);
+                                    setting_row(
+                                        ui,
+                                        "  └ 每日时段与节日问候",
+                                        "每日首次唤醒展示轻量早/中/晚或节日问候",
+                                        &mut mcfg_pet.mascot_greeting_enabled,
+                                    );
+                                }
+                                twinkle_card_break(ui);
                                 setting_row(
                                     ui,
-                                    "每日时段与节日问候",
-                                    "每日首次唤醒时根据早中晚时段或节日展示一次轻量问候气泡",
-                                    &mut mcfg_pet.mascot_greeting_enabled,
+                                    "岛仔文字气泡提醒",
+                                    "控制互动气泡与元素小对话是否弹出",
+                                    &mut mcfg_pet.mascot_bubble_enabled,
                                 );
+                                if mcfg_pet.mascot_bubble_enabled {
+                                    twinkle_card_break(ui);
+                                    settings_control_row_right(ui, "  └ 气泡样式", |ui| {
+                                        settings_segmented(
+                                            ui,
+                                            &mut mcfg_pet.mascot_bubble_style,
+                                            &[
+                                                (0u8, "玻璃胶囊"),
+                                                (1u8, "漫画尖角"),
+                                                (2u8, "云朵泡"),
+                                                (3u8, "霓虹微光"),
+                                            ],
+                                            72.0,
+                                        );
+                                    });
+                                }
+                            });
+                            ui.add_space(6.0);
+                            settings_card(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(crate::locale::tx("位置与外显"))
+                                        .size(13.0)
+                                        .strong(),
+                                );
+                                ui.add_space(4.0);
                                 setting_row(
                                     ui,
-                                    "展开时跳出岛外",
-                                    "展开主岛时岛仔长出四肢跳到岛外，智能避让课程岛、通知球与设备胶囊并联动互动，收起时自动跳回原位",
-                                    &mut mcfg_pet.mascot_jump_out_enabled,
+                                    "岛仔常驻岛外",
+                                    "收起与展开态均常驻岛外陪伴，自动避让副岛与悬浮球",
+                                    &mut mcfg_pet.mascot_stay_outside_enabled,
+                                );
+                                if mcfg_pet.mascot_stay_outside_enabled {
+                                    twinkle_card_break(ui);
+                                    setting_row(
+                                        ui,
+                                        "  └ 极简岛下在岛外显示岛仔",
+                                        "极简模式下依然在岛外显示岛仔",
+                                        &mut mcfg_pet.mascot_mini_outside_enabled,
+                                    );
+                                } else {
+                                    twinkle_card_break(ui);
+                                    setting_row(
+                                        ui,
+                                        "展开时跳出岛外",
+                                        "展开主岛时跳到岛外陪伴并避让副岛",
+                                        &mut mcfg_pet.mascot_jump_out_enabled,
+                                    );
+                                    twinkle_card_break(ui);
+                                    setting_row(
+                                        ui,
+                                        "岛仔在岛内自由走动",
+                                        "沿左/中/右缓慢行走并与胶囊元素互动",
+                                        &mut mcfg_pet.mascot_island_roam_enabled,
+                                    );
+                                }
+                                twinkle_card_break(ui);
+                                setting_row(
+                                    ui,
+                                    "听歌时跳出歌词岛随节奏舞动",
+                                    "播放音乐时在歌词岛旁随节拍摇摆并飘出音符",
+                                    &mut mcfg_pet.mascot_music_dance_enabled,
                                 );
                             });
-                            if (mcfg_pet.mascot_interact_enabled, mcfg_pet.mascot_greeting_enabled, mcfg_pet.mascot_jump_out_enabled) != prev_mi {
+                            ui.add_space(6.0);
+                            settings_card(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(crate::locale::tx("AI 仔与工作提示"))
+                                        .size(13.0)
+                                        .strong(),
+                                );
+                                ui.add_space(4.0);
+                                settings_control_row_right(ui, "AI 工作显示方式", |ui| {
+                                    settings_segmented(
+                                        ui,
+                                        &mut mcfg_pet.ai_work_display_mode,
+                                        &[
+                                            (0u8, "普通工作提示"),
+                                            (1u8, "AI 仔"),
+                                            (2u8, "同时显示"),
+                                        ],
+                                        96.0,
+                                    );
+                                });
+                                if mcfg_pet.ai_work_display_mode != 0 {
+                                    twinkle_card_break(ui);
+                                    setting_row(
+                                        ui,
+                                        "  └ 多 AI 并发时多只 AI 仔出场",
+                                        "按实际运行的 AI 工具精准匹配造型，最多同屏 4 只",
+                                        &mut mcfg_pet.mascot_multi_ai_squad_enabled,
+                                    );
+                                    twinkle_card_break(ui);
+                                    setting_row(
+                                        ui,
+                                        "  └ 无 AI 任务时常驻 AI 仔陪伴",
+                                        "空闲时在独立工位待命，支持丰富双仔闲置互动",
+                                        &mut mcfg_pet.mascot_dual_ai_buddy_enabled,
+                                    );
+                                }
+                                twinkle_card_break(ui);
+                                let mut th_w = mcfg_pet.thermal_power_watts;
+                                let mut th_cpu = mcfg_pet.thermal_cpu_temp;
+                                let mut th_gpu = mcfg_pet.thermal_gpu_temp;
+                                setting_number(ui, "高功耗暖琥珀光边 / 扇风阈值", &mut th_w, 25, 220, " W", 1.0);
+                                setting_number(ui, "CPU 高温触发阈值", &mut th_cpu, 50, 105, " ℃", 1.0);
+                                setting_number(ui, "GPU 高温触发阈值", &mut th_gpu, 50, 105, " ℃", 1.0);
+                                if th_w != mcfg_pet.thermal_power_watts
+                                    || th_cpu != mcfg_pet.thermal_cpu_temp
+                                    || th_gpu != mcfg_pet.thermal_gpu_temp
+                                {
+                                    mcfg_pet.thermal_power_watts = th_w;
+                                    mcfg_pet.thermal_cpu_temp = th_cpu;
+                                    mcfg_pet.thermal_gpu_temp = th_gpu;
+                                    crate::auralsle_ai_status::config::update(|c| {
+                                        c.thermal_power_watts = th_w;
+                                        c.thermal_cpu_temp = th_cpu;
+                                        c.thermal_gpu_temp = th_gpu;
+                                    });
+                                }
+                            });
+                            ui.add_space(6.0);
+                            settings_card(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(crate::locale::tx("外观装扮"))
+                                        .size(13.0)
+                                        .strong(),
+                                );
+                                ui.add_space(4.0);
+                                setting_row(
+                                    ui,
+                                    "岛仔与实时天气互动换装",
+                                    "按实时天气与温度自动穿衣、戴帽、围围巾或打伞",
+                                    &mut mcfg_pet.mascot_weather_interact_enabled,
+                                );
+                                twinkle_card_break(ui);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(egui::RichText::new("耳机样式").size(12.5).strong());
+                                    ui.add_space(6.0);
+                                    for (idx, name) in [
+                                        (0u8, "经典蓝白"),
+                                        (1u8, "赛博霓虹"),
+                                        (2u8, "复古焦糖"),
+                                        (3u8, "萌系猫耳"),
+                                        (4u8, "极简曜石"),
+                                    ] {
+                                        if ui.selectable_label(mcfg_pet.mascot_headphone_style == idx, name).clicked() {
+                                            mcfg_pet.mascot_headphone_style = idx;
+                                        }
+                                    }
+                                });
+                                twinkle_card_break(ui);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(egui::RichText::new("帽子样式").size(12.5).strong());
+                                    ui.add_space(6.0);
+                                    for (idx, name) in [
+                                        (0u8, "跟随天气/自动"),
+                                        (1u8, "暖冬毛线帽"),
+                                        (2u8, "魔法尖顶帽"),
+                                        (3u8, "活力棒球帽"),
+                                        (4u8, "小皇冠"),
+                                        (5u8, "画家贝雷帽"),
+                                        (6u8, "晴雨渔夫帽"),
+                                    ] {
+                                        if ui.selectable_label(mcfg_pet.mascot_hat_style == idx, name).clicked() {
+                                            mcfg_pet.mascot_hat_style = idx;
+                                        }
+                                    }
+                                });
+                            });
+                            if (
+                                mcfg_pet.mascot_interact_enabled,
+                                mcfg_pet.mascot_greeting_enabled,
+                                mcfg_pet.mascot_jump_out_enabled,
+                                mcfg_pet.mascot_music_dance_enabled,
+                                mcfg_pet.mascot_stay_outside_enabled,
+                                mcfg_pet.mascot_island_roam_enabled,
+                                mcfg_pet.mascot_weather_interact_enabled,
+                                mcfg_pet.mascot_mini_outside_enabled,
+                                mcfg_pet.mascot_bubble_enabled,
+                                mcfg_pet.mascot_bubble_style,
+                                mcfg_pet.mascot_headphone_style,
+                                mcfg_pet.mascot_hat_style,
+                            ) != (
+                                prev_mi.0, prev_mi.1, prev_mi.2, prev_mi.3,
+                                prev_mi.4, prev_mi.5, prev_mi.6, prev_mi.7,
+                                prev_mi.8, prev_mi.9, prev_mi.10, prev_mi.11,
+                            ) || mcfg_pet.ai_work_display_mode != prev_mi.12
+                                || mcfg_pet.mascot_dual_ai_buddy_enabled != prev_mi.13
+                                || mcfg_pet.mascot_multi_ai_squad_enabled != prev_mi.14
+                            {
                                 crate::auralsle_ai_status::config::update(|c| {
+                                    c.ai_work_display_mode = mcfg_pet.ai_work_display_mode;
                                     c.mascot_interact_enabled = mcfg_pet.mascot_interact_enabled;
                                     c.mascot_greeting_enabled = mcfg_pet.mascot_greeting_enabled;
                                     c.mascot_jump_out_enabled = mcfg_pet.mascot_jump_out_enabled;
+                                    c.mascot_music_dance_enabled = mcfg_pet.mascot_music_dance_enabled;
+                                    c.mascot_stay_outside_enabled = mcfg_pet.mascot_stay_outside_enabled;
+                                    c.mascot_island_roam_enabled = mcfg_pet.mascot_island_roam_enabled;
+                                    c.mascot_weather_interact_enabled = mcfg_pet.mascot_weather_interact_enabled;
+                                    c.mascot_mini_outside_enabled = mcfg_pet.mascot_mini_outside_enabled;
+                                    c.mascot_bubble_enabled = mcfg_pet.mascot_bubble_enabled;
+                                    c.mascot_bubble_style = mcfg_pet.mascot_bubble_style;
+                                    c.mascot_headphone_style = mcfg_pet.mascot_headphone_style;
+                                    c.mascot_hat_style = mcfg_pet.mascot_hat_style;
+                                    c.mascot_dual_ai_buddy_enabled = mcfg_pet.mascot_dual_ai_buddy_enabled;
+                                    c.mascot_multi_ai_squad_enabled = mcfg_pet.mascot_multi_ai_squad_enabled;
                                 });
                             }
                             ui.add_space(6.0);

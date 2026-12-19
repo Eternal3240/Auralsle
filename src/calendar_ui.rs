@@ -308,7 +308,8 @@ impl App {
     pub(crate) fn island_entries(&self, day: NaiveDate, start: i64, end: i64) -> Vec<Entry<'_>> {
         let month = calendar::month_start(day);
         let next = day.succ_opt().map(calendar::month_start).filter(|&m| m != month);
-        let entries = self.calendar_sources(month, Some((day, day))).chain(next.into_iter().flat_map(|m| self.calendar_sources(m, Some((day, day)))));
+        let course_range = Some((day, day.succ_opt().unwrap_or(day)));
+        let entries = self.calendar_sources(month, course_range).chain(next.into_iter().flat_map(|m| self.calendar_sources(m, course_range)));
         merge_entries(entries.filter(|(e, _)| {
             e.start <= end && (e.start >= start || e.end.is_some_and(|t| t > start) || (e.all_day && occurs_on(e, day)))
         }))

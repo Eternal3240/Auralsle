@@ -15,6 +15,7 @@ pub mod course_import;
 pub mod course_ui;
 pub mod aora_shapes_data;
 pub mod aora_face;
+pub mod clawd_icons;
 pub mod aora_ui;
 pub mod islo_face;
 pub mod plugins;

@@ -226,20 +226,120 @@ impl BodyShape {
     pub const Hexagon: Self = Self(8);
     pub const Rice: Self = Self(9);
     pub const Islo: Self = Self(10);
+    /// Claude Code 官方像素小螃蟹（Clawd），融合 GitHub 社区动作与表情体系。
+    pub const Clawd: Self = Self(72);
+    /// OpenAI / GPT Codex 螺旋云宝（Cloudling），融合 44 态岛仔表情与 AI 工作动效。
+    pub const Codex: Self = Self(73);
+    /// Google Gemini 蓝紫四芒星精灵（Sparkle），融合 44 态岛仔表情与星光动效。
+    pub const Gemini: Self = Self(74);
+    /// DeepSeek 蓝白小鲸鱼（Whale-chan）。
+    pub const DeepSeek: Self = Self(75);
+    /// GitHub Copilot 飞行员护目镜机器人。
+    pub const Copilot: Self = Self(76);
+    /// Cursor 暗黑 3D 立方光标精灵。
+    pub const Cursor: Self = Self(77);
+    /// AWS Kiro 圆润小幽灵。
+    pub const Kiro: Self = Self(78);
+    /// Moonshot Kimi 星月灵。
+    pub const Kimi: Self = Self(79);
+    /// 字节跳动豆包萌团。
+    pub const Doubao: Self = Self(80);
+    /// xAI Grok 黑洞星环。
+    pub const Grok: Self = Self(81);
+    /// 通义千问 Qwen Code 卡皮巴拉（源自 erha19/ping-island）。
+    pub const Qwen: Self = Self(82);
+    /// Hermes Agent 飞翼信使狐（源自 erha19/ping-island）。
+    pub const Hermes: Self = Self(83);
+    /// Pi Agent 终端云朵（源自 erha19/ping-island）。
+    pub const PiAgent: Self = Self(84);
+    /// Oh My Pi (OMP) 橙色像素吉祥物（源自 erha19/ping-island）。
+    pub const OhMyPi: Self = Self(85);
+    /// OpenClaw 珊瑚红小龙虾（源自 erha19/ping-island）。
+    pub const OpenClaw: Self = Self(86);
+    /// OpenCode 极简嵌套终端核（源自 erha19/ping-island）。
+    pub const OpenCode: Self = Self(87);
+    /// Qoder 量子代码核（源自 erha19/ping-island）。
+    pub const Qoder: Self = Self(88);
+    /// CodeBuddy / WorkBuddy 天蓝伙伴机（源自 erha19/ping-island）。
+    pub const CodeBuddy: Self = Self(89);
+    /// Windsurf 青绿浪潮（源自 lobehub/lobe-icons）。
+    pub const Windsurf: Self = Self(90);
+    /// Trae 翠绿脉冲棱块（源自 lobehub/lobe-icons）。
+    pub const Trae: Self = Self(91);
+    /// Cline 双天线圆头机甲（源自 lobehub/lobe-icons）。
+    pub const Cline: Self = Self(92);
+    /// Roo Code 深紫小袋鼠（源自 lobehub/lobe-icons）。
+    pub const RooCode: Self = Self(93);
+    /// Aider 森林绿终端精灵（源自 lobehub/lobe-icons）。
+    pub const Aider: Self = Self(94);
+    /// Ollama 纯白小羊驼（源自 lobehub/lobe-icons）。
+    pub const Ollama: Self = Self(95);
+    /// Perplexity 青黛八角棱星（源自 lobehub/lobe-icons）。
+    pub const Perplexity: Self = Self(96);
+    /// Mistral 三色像素小猫（源自 lobehub/lobe-icons）。
+    pub const Mistral: Self = Self(97);
+    /// Antigravity 反重力核（源自 erha19/ping-island）。
+    pub const Antigravity: Self = Self(98);
+    /// Kimi CLI 蓝色键盘球（源自 erha19/ping-island）。
+    pub const KimiKeyboard: Self = Self(99);
+    /// 智谱 GLM 蓝核（源自 lobehub/lobe-icons）。
+    pub const Zhipu: Self = Self(100);
+    /// MiniMax 彩波棱柱（源自 lobehub/lobe-icons）。
+    pub const MiniMax: Self = Self(101);
+    /// Meta Llama 无限环（源自 lobehub/lobe-icons）。
+    pub const MetaLlama: Self = Self(102);
+    /// HuggingFace 抱抱脸（源自 lobehub/lobe-icons）。
+    pub const HuggingFace: Self = Self(103);
+    /// OpenAI 经典花结（源自 lobehub/lobe-icons）。
+    pub const OpenAi: Self = Self(104);
+    /// Anthropic 暖沙星芒（源自 lobehub/lobe-icons）。
+    pub const Anthropic: Self = Self(105);
+    /// Vercel v0 极简光棱（源自 lobehub/lobe-icons）。
+    pub const VercelV0: Self = Self(106);
+    /// Bolt.new 电光闪电（源自 lobehub/lobe-icons）。
+    pub const BoltNew: Self = Self(107);
+    /// Lovable 渐变彩心（源自 lobehub/lobe-icons）。
+    pub const Lovable: Self = Self(108);
+    /// Replit 橙色阶梯（源自 lobehub/lobe-icons）。
+    pub const Replit: Self = Self(109);
+    /// Devin 青碧极光核（源自 lobehub/lobe-icons）。
+    pub const Devin: Self = Self(110);
+    /// Augment 靛紫棱镜（源自 lobehub/lobe-icons）。
+    pub const Augment: Self = Self(111);
+    /// Zed AI 闪电方框（源自 lobehub/lobe-icons）。
+    pub const ZedAi: Self = Self(112);
+    /// Continue 墨青循环环（源自 lobehub/lobe-icons）。
+    pub const ContinueDev: Self = Self(113);
+    /// Goose 纯白大鹅（源自 lobehub/lobe-icons）。
+    pub const Goose: Self = Self(114);
+    /// 扣子 Coze 紫纽扣（源自 lobehub/lobe-icons）。
+    pub const Coze: Self = Self(115);
+    /// Dify 蓝方流光（源自 lobehub/lobe-icons）。
+    pub const Dify: Self = Self(116);
+    /// n8n 珊瑚工作流节点（源自 lobehub/lobe-icons）。
+    pub const N8n: Self = Self(117);
+    /// AWS Bedrock 琥珀晶石（源自 lobehub/lobe-icons）。
+    pub const Bedrock: Self = Self(118);
+    /// Azure AI 天蓝折纸（源自 lobehub/lobe-icons）。
+    pub const AzureAi: Self = Self(119);
 
-    pub const COUNT: usize = 72; // 10 基础 + 1 初代 islo + 61 完整 Aora Bot 核心身体形态 = 72
-    pub const ALL: [Self; 72] = {
-        let mut arr = [Self(0); 72];
+    pub const COUNT: usize = 120; // 10 基础 + 1 初代 islo + 61 Aora 核心 + 48 AI Agent 专属 = 120
+    pub const ALL: [Self; 120] = {
+        let mut arr = [Self(0); 120];
         let mut i = 0;
-        while i < 72 {
+        while i < 120 {
             arr[i] = Self(i);
             i += 1;
         }
         arr
     };
 
+    pub fn is_ai_agent(self) -> bool {
+        self.0 >= 72
+    }
+
     pub fn data(self) -> Option<&'static AoraShapeData> {
-        if self.0 == 10 {
+        if self.0 == 10 || self.0 >= 72 {
             None
         } else if self.0 < 10 {
             aora_shapes_data::AORA_SHAPES.get(self.0)
@@ -249,27 +349,117 @@ impl BodyShape {
     }
 
     pub fn label_zh(self) -> &'static str {
-        if self.0 == 10 {
-            "初代 islo"
-        } else if let Some(d) = self.data() {
-            d.label_zh
-        } else {
-            "未知"
+        match self.0 {
+            10 => "初代 islo",
+            72 => "Claude 螃蟹",
+            73 => "GPT 云宝",
+            74 => "Gemini 星灵",
+            75 => "DeepSeek 鲸鱼",
+            76 => "Copilot 飞行员",
+            77 => "Cursor 立方",
+            78 => "Kiro 小幽灵",
+            79 => "Kimi 月灵",
+            80 => "豆包萌团",
+            81 => "Grok 星环",
+            82 => "Qwen 水豚",
+            83 => "Hermes 飞翼狐",
+            84 => "Pi 终端云",
+            85 => "OMP 橙像素",
+            86 => "OpenClaw 龙虾",
+            87 => "OpenCode 终端",
+            88 => "Qoder 量子核",
+            89 => "CodeBuddy 伙伴",
+            90 => "Windsurf 浪潮",
+            91 => "Trae 脉冲",
+            92 => "Cline 机甲",
+            93 => "Roo 袋鼠",
+            94 => "Aider 绿端",
+            95 => "Ollama 羊驼",
+            96 => "Perplexity 棱星",
+            97 => "Mistral 像素猫",
+            98 => "Antigravity 反重力",
+            99 => "Kimi 键盘球",
+            100 => "智谱 GLM",
+            101 => "MiniMax 彩波",
+            102 => "Meta Llama",
+            103 => "抱抱脸 HF",
+            104 => "OpenAI 花结",
+            105 => "Anthropic 星芒",
+            106 => "Vercel v0",
+            107 => "Bolt 闪电",
+            108 => "Lovable 彩心",
+            109 => "Replit 阶梯",
+            110 => "Devin 极光",
+            111 => "Augment 棱镜",
+            112 => "Zed 闪电框",
+            113 => "Continue 环",
+            114 => "Goose 大鹅",
+            115 => "扣子 Coze",
+            116 => "Dify 蓝方",
+            117 => "n8n 节点",
+            118 => "AWS Bedrock",
+            119 => "Azure AI",
+            _ => self.data().map(|d| d.label_zh).unwrap_or("未知"),
         }
     }
 
     pub fn id(self) -> &'static str {
-        if self.0 == 10 {
-            "islo"
-        } else if let Some(d) = self.data() {
-            d.id
-        } else {
-            "mochi"
+        match self.0 {
+            10 => "islo",
+            72 => "clawd",
+            73 => "codex",
+            74 => "gemini",
+            75 => "deepseek",
+            76 => "copilot",
+            77 => "cursor",
+            78 => "kiro",
+            79 => "kimi",
+            80 => "doubao",
+            81 => "grok",
+            82 => "qwen",
+            83 => "hermes",
+            84 => "pi_agent",
+            85 => "omp",
+            86 => "openclaw",
+            87 => "opencode",
+            88 => "qoder",
+            89 => "codebuddy",
+            90 => "windsurf",
+            91 => "trae",
+            92 => "cline",
+            93 => "roocode",
+            94 => "aider",
+            95 => "ollama",
+            96 => "perplexity",
+            97 => "mistral",
+            98 => "antigravity",
+            99 => "kimi_keyboard",
+            100 => "zhipu",
+            101 => "minimax",
+            102 => "meta_llama",
+            103 => "huggingface",
+            104 => "openai_knot",
+            105 => "anthropic_star",
+            106 => "vercel_v0",
+            107 => "bolt_new",
+            108 => "lovable",
+            109 => "replit",
+            110 => "devin",
+            111 => "augment",
+            112 => "zed_ai",
+            113 => "continue_dev",
+            114 => "goose",
+            115 => "coze",
+            116 => "dify",
+            117 => "n8n",
+            118 => "bedrock",
+            119 => "azure_ai",
+            _ => self.data().map(|d| d.id).unwrap_or("mochi"),
         }
     }
 
     pub fn family_idx(self) -> u8 {
-        if self.0 == 10 {
+        if self.0 == 10 || self.0 >= 72 {
             0
         } else {
             self.data().map(|d| d.family_idx).unwrap_or(0)
@@ -285,6 +475,57 @@ pub fn shape_face_fit(shape: BodyShape) -> ([f32; 2], f32) {
         ([0.0, 0.0], 1.0)
     }
 }
+
+/// 统一计算全部 82 种岛仔造型的视觉归一化缩放系数与垂直居中偏移 `(norm_scale, norm_y_offset_r)`：
+/// 覆盖 `body` 轮廓与所有 `parts`（耳朵/触角/帽子/尾巴/茎叶等），保证所有样式在相同缩放百分比下视觉大小一致且不超出胶囊边界。
+pub fn shape_visual_norm(shape: BodyShape) -> (f32, f32) {
+    if shape == BodyShape::Islo || shape.is_ai_agent() {
+        return (1.0, 0.0);
+    }
+    let Some(data) = shape.data() else {
+        // 0..9 基础参数化形态
+        let pts = shape_points(shape);
+        let (mut min_x, mut max_x, mut min_y, mut max_y) = (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
+        for &(px, py) in &pts {
+            min_x = min_x.min(px);
+            max_x = max_x.max(px);
+            min_y = min_y.min(py);
+            max_y = max_y.max(py);
+        }
+        if !min_x.is_finite() {
+            return (1.0, 0.0);
+        }
+        let half_h = ((max_y - min_y) * 0.5).max(0.68);
+        let half_w = ((max_x - min_x) * 0.5).max(0.68);
+        let k = (0.86 / half_h).min(0.96 / half_w).clamp(0.66, 1.04);
+        let mid_y = (min_y + max_y) * 0.5;
+        return (k, -mid_y * k);
+    };
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
+    for &(px, py) in data.body {
+        min_x = min_x.min(px);
+        max_x = max_x.max(px);
+        min_y = min_y.min(py);
+        max_y = max_y.max(py);
+    }
+    for part in data.parts {
+        for &(px, py) in part.pts {
+            min_x = min_x.min(px);
+            max_x = max_x.max(px);
+            min_y = min_y.min(py);
+            max_y = max_y.max(py);
+        }
+    }
+    if !min_x.is_finite() {
+        return (1.0, 0.0);
+    }
+    let half_h = ((max_y - min_y) * 0.5).max(0.68);
+    let half_w = ((max_x - min_x) * 0.5).max(0.68);
+    let k = (0.86 / half_h).min(0.96 / half_w).clamp(0.62, 1.04);
+    let mid_y = (min_y + max_y) * 0.5;
+    (k, -mid_y * k)
+}
+
 
 /// Aora Bot 的 16 种五官脸型（FACE_STYLES）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1247,6 +1488,73 @@ pub fn shape_points(shape: BodyShape) -> Vec<(f32, f32)> {
         match shape {
             // 1. 圆形 (circle)
             BodyShape::Round => (cos, sin),
+            BodyShape::Clawd => ray_rounded_poly(
+                cos, sin,
+                &[(-0.78, -0.46), (0.78, -0.46), (0.78, 0.46), (-0.78, 0.46)],
+                0.14,
+            ),
+            BodyShape::Codex => {
+                let puff = 1.0 + 0.08 * (3.0 * t).cos().abs();
+                (cos * 0.98 * puff, sin * 0.84 * puff)
+            }
+            BodyShape::Gemini => {
+                // 四芒星平滑星形轮廓（astroid-like sparkle）
+                let star_r = 0.56 + 0.46 * (2.0 * t).cos().abs().powf(1.8);
+                (cos * star_r, sin * star_r)
+            }
+            BodyShape::DeepSeek => (cos * 1.04, sin * 0.78),
+            BodyShape::Copilot => ray_rounded_poly(
+                cos, sin,
+                &[(-0.62, -0.58), (0.62, -0.58), (0.66, 0.50), (-0.66, 0.50)],
+                0.28,
+            ),
+            BodyShape::Cursor => {
+                let sector = ((t + PI / 6.0).rem_euclid(TAU / 6.0)) - PI / 6.0;
+                let r = 0.86 / sector.cos().max(0.75);
+                (cos * r, sin * r)
+            }
+            BodyShape::Kiro => (cos * 0.84, sin * 0.96),
+            BodyShape::Kimi
+            | BodyShape::Doubao
+            | BodyShape::Grok
+            | BodyShape::Qwen
+            | BodyShape::Hermes
+            | BodyShape::PiAgent
+            | BodyShape::OhMyPi
+            | BodyShape::OpenClaw
+            | BodyShape::OpenCode
+            | BodyShape::Qoder
+            | BodyShape::CodeBuddy
+            | BodyShape::Windsurf
+            | BodyShape::Trae
+            | BodyShape::Cline
+            | BodyShape::RooCode
+            | BodyShape::Aider
+            | BodyShape::Ollama
+            | BodyShape::Perplexity
+            | BodyShape::Mistral
+            | BodyShape::Antigravity
+            | BodyShape::KimiKeyboard
+            | BodyShape::Zhipu
+            | BodyShape::MiniMax
+            | BodyShape::MetaLlama
+            | BodyShape::HuggingFace
+            | BodyShape::OpenAi
+            | BodyShape::Anthropic
+            | BodyShape::VercelV0
+            | BodyShape::BoltNew
+            | BodyShape::Lovable
+            | BodyShape::Replit
+            | BodyShape::Devin
+            | BodyShape::Augment
+            | BodyShape::ZedAi
+            | BodyShape::ContinueDev
+            | BodyShape::Goose
+            | BodyShape::Coze
+            | BodyShape::Dify
+            | BodyShape::N8n
+            | BodyShape::Bedrock
+            | BodyShape::AzureAi => (cos * 0.92, sin * 0.92),
             // 2. 麻薯 (mochi)：顶部饱满圆润、底部平缓宽软的糯米团
             BodyShape::Mochi => ray_rounded_poly(
                 cos, sin,
@@ -1323,6 +1631,10 @@ pub fn shape_points(shape: BodyShape) -> Vec<(f32, f32)> {
 /// 画身体形状。`r` 是半径。完整还原 Aora Bot 的 7 种矢量画风变体（solid / outline / glass / sticker / paper / soft / riso）。
 pub fn draw_shape(c: &Card, cx: f32, cy: f32, r: f32, shape: BodyShape, color: Color32, style: ArtStyle) {
     if shape == BodyShape::Islo {
+        return;
+    }
+    if shape.is_ai_agent() {
+        draw_ai_agent_mascot(c, cx, cy, r, shape, ClawdMood::Idle, 0.0, [0.0, 0.0], color, None, false);
         return;
     }
     let raw = shape_points(shape);
@@ -1904,6 +2216,10 @@ pub fn draw_shape_dual(
     if shape == BodyShape::Islo {
         return;
     }
+    if shape.is_ai_agent() {
+        draw_ai_agent_mascot(c, cx, cy, r, shape, ClawdMood::Idle, 0.0, [0.0, 0.0], fill_color, outline_override, false);
+        return;
+    }
     if style == ArtStyle::Outline {
         if let Some(out_col) = outline_override {
             let raw = shape_points(shape);
@@ -1965,6 +2281,2722 @@ pub fn aora_idx_to_islo_face(idx: usize, state_name: &str) -> super::islo_face::
         _ => Face::from_index(Face::from_state_name(state_name)),
     }
 }
+
+/// Claude Code 标志性陶土珊瑚橙（#D97757）。
+pub const CLAWD_TERRACOTTA: Color32 = Color32::from_rgb(217, 119, 87);
+
+/// Claude 小螃蟹（Clawd）动作与表情状态，融合 GitHub 社区项目：
+/// `clawd-on-desk`、`crab-buddy`、`clawdagotchi`、`clawd-mochi`、`clawd-emotes-skill`、`claude-usage-widget`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClawdMood {
+    /// 待机：轻缓呼吸 + 周期眨眼 + 方块像素眼（clawdagotchi / clawd-mochi）
+    Idle,
+    /// 思考：眼神左右扫描 + 举钳托腮 + 浮动思考点（clawd-on-desk / clawdagotchi）
+    Thinking,
+    /// 工作中：四腿快步横走 + 钳子交替敲代码（clawd-on-desk / crab-buddy）
+    Working,
+    /// 多任务抛球/加载：双钳高举 + 头顶三色像素球旋转（clawd-on-desk）
+    Juggling,
+    /// 开心/完成：标志性 `> <` 眯眯笑眼 + 欢快小跳 + 腮红（clawd-mochi / clawdagotchi）
+    Happy,
+    /// 摸头/悬停：软弹压扁回弹 + `> <` 呼噜眼 + 飘升像素爱心与星光（crab-buddy）
+    Petted,
+    /// 听歌起舞：节奏摇摆 + 四腿高抬踢踏 + 音符飘动（crab-buddy / clawd-emotes-skill）
+    Dance,
+    /// 提醒/权限审批：警觉大眼 + 头顶闪烁像素 `!`（clawdagotchi / clawd-on-desk）
+    Alert,
+    /// 休眠/打盹：蜷缩低伏 + `- -` 闭眼 + 飘升 `z Z`（crab-buddy / claude-usage-widget）
+    Sleeping,
+    /// 报错/晕眩：`× ×` 晕眩像素眼 + 轻微晃动（crab-buddy / claude-usage-widget）
+    Dizzy,
+    /// 专注/喝咖啡：半睁专注眼 + 钳子端小咖啡杯与热气（clawd-emotes-skill）
+    Coffee,
+}
+
+impl ClawdMood {
+    pub fn label_zh(self) -> &'static str {
+        match self {
+            Self::Idle => "待机横走",
+            Self::Thinking => "思考扫描",
+            Self::Working => "敲码干活",
+            Self::Juggling => "多任务抛球",
+            Self::Happy => "开心眯眼",
+            Self::Petted => "摸头撒娇",
+            Self::Dance => "节奏起舞",
+            Self::Alert => "警觉提醒",
+            Self::Sleeping => "蜷缩打盹",
+            Self::Dizzy => "晕眩报错",
+            Self::Coffee => "咖啡专注",
+        }
+    }
+}
+
+/// 将 44 种岛仔状态索引及宠物状态名映射为 Claude 小螃蟹的专属动作与表情。
+pub fn aora_idx_to_clawd_mood(idx: usize, state_name: &str) -> ClawdMood {
+    if state_name == "Music" {
+        return ClawdMood::Dance;
+    }
+    if state_name == "Focused" {
+        return ClawdMood::Coffee;
+    }
+    if matches!(state_name, "Sleeping" | "Dozing") {
+        return ClawdMood::Sleeping;
+    }
+    match STATES[idx.min(STATES.len() - 1)].id {
+        "idle" | "waking" | "wake" => ClawdMood::Idle,
+        "sleeping" | "sleepy" | "bored" | "off" => ClawdMood::Sleeping,
+        "thinking" | "planning" | "reasoning" | "reflecting" | "searching" | "reading" | "browsing" | "inspecting" => ClawdMood::Thinking,
+        "coding" | "writing" | "running" | "executing" | "building" => ClawdMood::Working,
+        "loading" | "syncing" | "uploading" | "downloading" | "installing" => ClawdMood::Juggling,
+        "listening" => ClawdMood::Dance,
+        "happy" | "relieved" | "excited" | "celebrating" | "proud" | "laughing" | "playful" | "satisfied" => ClawdMood::Happy,
+        "loving" | "grateful" | "shy" => ClawdMood::Petted,
+        "surprised" | "shocked" | "warning" | "worried" | "anxious" => ClawdMood::Alert,
+        "error" | "angry" | "frustrated" | "confused" | "puzzled" | "sad" | "lonely" => ClawdMood::Dizzy,
+        _ => ClawdMood::Idle,
+    }
+}
+
+/// 解析 Claude 小螃蟹的主体配色：默认保留标志性陶土珊瑚橙 `#D97757`，若用户显式选择调色板或自定义填充色则平滑跟随。
+pub fn resolve_clawd_body_color(color: Color32, color_idx: usize, custom_fill_enabled: bool) -> Color32 {
+    if custom_fill_enabled || color_idx > 1 {
+        color
+    } else {
+        CLAWD_TERRACOTTA
+    }
+}
+
+/// 绘制 Claude Code 像素风小螃蟹（Clawd）：
+/// - 标志性方块身体 + 左右外伸像素钳子 + 底部 4 条独立动画像素腿
+/// - 融合 11 种 GitHub 社区动作与表情（`> <` 眯眯眼、四腿横走、摸头压扁飘爱心、抛球、喝咖啡、节奏舞动、蜷缩睡觉、警觉提醒、晕眩）
+#[allow(clippy::too_many_arguments)]
+pub fn draw_clawd_crab(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    mood: ClawdMood,
+    anim_t: f32,
+    gaze: [f32; 2],
+    body_color: Color32,
+    outline_override: Option<Color32>,
+    scuttling: bool,
+) {
+    let u = (body_r * 0.156).max(1.0);
+    let r_px = (u * 0.22).max(0.5);
+
+    // 动作弹性形变（squash & stretch）与整体位移
+    let (sx, sy, hop_y, sway_x) = match mood {
+        ClawdMood::Petted => {
+            let p = (anim_t * 6.5).sin();
+            (1.10 + p * 0.05, 0.88 - p * 0.04, 0.45 * u - p.abs() * 0.4 * u, 0.0)
+        }
+        ClawdMood::Happy => {
+            let hop = (anim_t * 7.0).sin().abs();
+            (1.0 - hop * 0.05, 1.0 + hop * 0.06, -hop * 1.15 * u, 0.0)
+        }
+        ClawdMood::Dance => {
+            let beat = (anim_t * 7.8).sin();
+            let bounce = (anim_t * 15.6).sin().abs();
+            (1.0 + bounce * 0.05, 1.0 - bounce * 0.04, -bounce * 0.85 * u, beat * 0.85 * u)
+        }
+        ClawdMood::Sleeping => {
+            let breath = (anim_t * 1.6).sin();
+            (1.05 + breath * 0.03, 0.86 - breath * 0.03, 0.95 * u, 0.0)
+        }
+        ClawdMood::Dizzy => {
+            let wob = (anim_t * 12.0).sin();
+            (1.0, 1.0, 0.0, wob * 0.55 * u)
+        }
+        ClawdMood::Working => {
+            let scuttle = (anim_t * 11.0).sin();
+            (1.02, 0.98, -scuttle.abs() * 0.38 * u, if scuttling { scuttle * 0.45 * u } else { 0.0 })
+        }
+        ClawdMood::Juggling => {
+            let b = (anim_t * 6.2).sin().abs();
+            (0.98, 1.03, -b * 0.6 * u, 0.0)
+        }
+        ClawdMood::Alert => {
+            let pulse = (anim_t * 10.0).sin().abs();
+            (0.98, 1.04, -pulse * 0.55 * u, 0.0)
+        }
+        _ => {
+            let b = (anim_t * 2.4).sin();
+            let sx_s = if scuttling { (anim_t * 7.5).sin() * 0.35 * u } else { 0.0 };
+            (1.0, 1.0 + b * 0.02, b * 0.22 * u, sx_s)
+        }
+    };
+
+    let bx = cx + sway_x;
+    let by = cy + hop_y - 0.35 * u;
+
+    // 色彩层次：主色 + 顶部像素高光 + 底部像素阴影 + 腿/钳微暗色
+    let body_hi = mix_rgb(body_color, Color32::WHITE, 0.18);
+    let body_sh = mix_rgb(body_color, Color32::BLACK, 0.17);
+    let leg_col = mix_rgb(body_color, Color32::BLACK, 0.10);
+    let eye_col = if luminance(body_color) < 55.0 {
+        Color32::from_rgb(245, 247, 252)
+    } else {
+        Color32::from_rgb(28, 24, 22)
+    };
+
+    let bw = 9.4 * u * sx;
+    let bh = 5.6 * u * sy;
+    let body_x0 = bx - bw * 0.5;
+    let body_y0 = by - bh * 0.5;
+
+    // 1) 底部 4 条标志性像素小腿（外左、内左、内右、外右）
+    let leg_w = 1.15 * u;
+    let leg_h = if mood == ClawdMood::Sleeping { 0.95 * u } else { 1.95 * u };
+    let leg_xs = [-3.45_f32, -1.45, 1.45, 3.45];
+    let walk_speed = match mood {
+        ClawdMood::Dance => 12.0,
+        ClawdMood::Working => 13.5,
+        ClawdMood::Happy | ClawdMood::Juggling => 9.0,
+        ClawdMood::Sleeping => 0.0,
+        _ => if scuttling { 9.5 } else { 3.2 },
+    };
+    let walk_amp = match mood {
+        ClawdMood::Dance => 0.95 * u,
+        ClawdMood::Working => 0.72 * u,
+        ClawdMood::Happy => 0.65 * u,
+        ClawdMood::Sleeping => 0.0,
+        _ => if scuttling { 0.68 * u } else { 0.18 * u },
+    };
+    for (i, &lx_u) in leg_xs.iter().enumerate() {
+        let phase = anim_t * walk_speed + (i as f32) * (PI * 0.55);
+        let lift = if walk_amp > 0.0 { phase.sin().max(0.0) * walk_amp } else { 0.0 };
+        let stride_x = if scuttling || matches!(mood, ClawdMood::Working | ClawdMood::Dance) {
+            phase.cos() * (walk_amp * 0.35)
+        } else {
+            0.0
+        };
+        let lx = bx + lx_u * u * sx - leg_w * 0.5 + stride_x;
+        let ly = body_y0 + bh - 0.18 * u - lift;
+        c.fill(lx, ly, leg_w, leg_h, r_px, leg_col);
+        if let Some(oc) = outline_override {
+            c.stroke(lx, ly, leg_w, leg_h, r_px, (0.45 * u).max(0.8), oc);
+        }
+    }
+
+    // 2) 左右外伸像素小钳子/手臂
+    let claw_w = 1.55 * u;
+    let claw_h = 1.85 * u;
+    let (l_arm_dy, r_arm_dy) = match mood {
+        ClawdMood::Working => {
+            let t1 = (anim_t * 14.0).sin();
+            (-0.35 * u + t1 * 0.65 * u, -0.35 * u - t1 * 0.65 * u)
+        }
+        ClawdMood::Dance => {
+            let t1 = (anim_t * 7.8).sin();
+            (-0.95 * u + t1 * 0.85 * u, -0.95 * u - t1 * 0.85 * u)
+        }
+        ClawdMood::Happy | ClawdMood::Juggling | ClawdMood::Alert => {
+            let t1 = (anim_t * 8.5).sin() * 0.35 * u;
+            (-1.25 * u + t1, -1.25 * u - t1)
+        }
+        ClawdMood::Thinking => (0.15 * u, -0.95 * u),
+        ClawdMood::Sleeping => (0.55 * u, 0.55 * u),
+        ClawdMood::Petted => (-0.55 * u, -0.55 * u),
+        ClawdMood::Coffee => (0.20 * u, -0.45 * u),
+        _ => {
+            let w = (anim_t * 3.0).sin() * 0.25 * u;
+            (w, -w)
+        }
+    };
+    let l_claw_x = body_x0 - claw_w + 0.15 * u;
+    let l_claw_y = by - claw_h * 0.5 + l_arm_dy;
+    let r_claw_x = body_x0 + bw - 0.15 * u;
+    let r_claw_y = by - claw_h * 0.5 + r_arm_dy;
+    c.fill(l_claw_x, l_claw_y, claw_w, claw_h, r_px, body_color);
+    c.fill(r_claw_x, r_claw_y, claw_w, claw_h, r_px, body_color);
+    if let Some(oc) = outline_override {
+        c.stroke(l_claw_x, l_claw_y, claw_w, claw_h, r_px, (0.5 * u).max(0.8), oc);
+        c.stroke(r_claw_x, r_claw_y, claw_w, claw_h, r_px, (0.5 * u).max(0.8), oc);
+    }
+
+    // 3) 方块主体 + 顶高光/底阴影像素条
+    c.fill(body_x0, body_y0, bw, bh, r_px * 1.4, body_color);
+    c.fill(body_x0 + 0.45 * u, body_y0 + 0.22 * u, bw - 0.9 * u, 0.65 * u, r_px, body_hi);
+    c.fill(body_x0 + 0.35 * u, body_y0 + bh - 0.72 * u, bw - 0.7 * u, 0.58 * u, r_px, body_sh);
+    if let Some(oc) = outline_override {
+        c.stroke(body_x0, body_y0, bw, bh, r_px * 1.4, (0.6 * u).max(1.0), oc);
+    }
+
+    // 4) 像素五官（融合 clawd-mochi / clawdagotchi / crab-buddy 标志性表情）
+    let scan_x = if mood == ClawdMood::Thinking {
+        (anim_t * 2.8).sin() * 0.95 * u
+    } else {
+        (gaze[0] * 0.28 * u).clamp(-0.9 * u, 0.9 * u)
+    };
+    let scan_y = (gaze[1] * 0.20 * u).clamp(-0.55 * u, 0.55 * u);
+    let eye_y = by - 0.42 * u + scan_y;
+    let eye_dx = 2.55 * u * sx;
+    let blink_cycle = anim_t % 3.9;
+    let natural_blink = !cfg!(test) && blink_cycle > 3.74;
+
+    match mood {
+        ClawdMood::Happy | ClawdMood::Petted | ClawdMood::Dance => {
+            // 标志性 `> <` 眯眯笑眼（clawd-mochi / clawdagotchi）
+            let sw = (0.72 * u).max(1.3);
+            let h = 0.78 * u;
+            let w = 0.92 * u;
+            // 左眼 `>`
+            let lx = bx - eye_dx + scan_x;
+            c.seg((lx - w * 0.5, eye_y - h), (lx + w * 0.5, eye_y), sw, eye_col);
+            c.seg((lx + w * 0.5, eye_y), (lx - w * 0.5, eye_y + h), sw, eye_col);
+            // 右眼 `<`
+            let rx = bx + eye_dx + scan_x;
+            c.seg((rx + w * 0.5, eye_y - h), (rx - w * 0.5, eye_y), sw, eye_col);
+            c.seg((rx - w * 0.5, eye_y), (rx + w * 0.5, eye_y + h), sw, eye_col);
+            // 像素粉红腮红
+            let blush = Color32::from_rgba_unmultiplied(255, 118, 148, 175);
+            for side in [-1.0_f32, 1.0] {
+                c.fill(bx + side * (eye_dx + 0.85 * u) - 0.65 * u, eye_y + 1.05 * u, 1.3 * u, 0.65 * u, r_px, blush);
+            }
+        }
+        ClawdMood::Sleeping => {
+            // `- -` 闭眼小睡
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx;
+                c.fill(ex - 0.85 * u, eye_y + 0.15 * u, 1.7 * u, 0.55 * u, r_px, eye_col);
+            }
+        }
+        ClawdMood::Dizzy => {
+            // `× ×` 晕眩眼
+            let sw = (0.68 * u).max(1.2);
+            let s = 0.72 * u;
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx;
+                c.seg((ex - s, eye_y - s), (ex + s, eye_y + s), sw, eye_col);
+                c.seg((ex + s, eye_y - s), (ex - s, eye_y + s), sw, eye_col);
+            }
+        }
+        ClawdMood::Alert => {
+            // 警觉大眼 + 白色高光点
+            let ew = 1.55 * u;
+            let eh = 1.95 * u;
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx + scan_x;
+                c.fill(ex - ew * 0.5, eye_y - eh * 0.5, ew, eh, r_px, eye_col);
+                c.fill(ex - ew * 0.25, eye_y - eh * 0.30, 0.45 * u, 0.45 * u, 0.0, Color32::WHITE);
+            }
+        }
+        ClawdMood::Coffee => {
+            // 专注半睁像素眼
+            let ew = 1.45 * u;
+            let eh = 1.15 * u;
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx + scan_x;
+                c.fill(ex - ew * 0.5, eye_y - eh * 0.35, ew, eh, r_px, eye_col);
+            }
+        }
+        _ => {
+            // 经典 Claude 方块像素眼（带自然眨眼）
+            let ew = 1.32 * u;
+            let eh = if natural_blink { 0.42 * u } else if mood == ClawdMood::Working { 1.85 * u } else { 1.65 * u };
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx + scan_x;
+                c.fill(ex - ew * 0.5, eye_y - eh * 0.5, ew, eh, r_px * 0.6, eye_col);
+                if !natural_blink && body_r >= 16.0 {
+                    c.fill(ex - ew * 0.28, eye_y - eh * 0.32, 0.38 * u, 0.38 * u, 0.0, Color32::from_white_alpha(200));
+                }
+            }
+        }
+    }
+
+    // 5) 专属动作情景特效（胶囊小尺寸时自动收入安全高度，杜绝顶边裁切）
+    if !cfg!(test) {
+        let compact_pill = body_r <= 18.0;
+        match mood {
+            ClawdMood::Petted => {
+                let rise = (anim_t * 2.8).fract();
+                let a = ((1.0 - rise) * 235.0) as u8;
+                let heart_col = Color32::from_rgba_unmultiplied(255, 105, 145, a);
+                if compact_pill {
+                    c.text(bx + 4.4 * u, by - (1.9 + rise * 0.9) * u, "♥", (2.8 * u).clamp(6.5, 10.0), W::Bold, heart_col, H::Center);
+                } else {
+                    let hy = body_y0 - (0.8 + rise * 2.4) * u;
+                    c.text(bx + 2.8 * u, hy, "♥", (3.2 * u).clamp(7.0, 14.0), W::Bold, heart_col, H::Center);
+                    let spark_col = Color32::from_rgba_unmultiplied(253, 224, 71, a);
+                    c.text(bx - 3.2 * u, hy + 0.6 * u, "✦", (2.6 * u).clamp(6.0, 12.0), W::Bold, spark_col, H::Center);
+                }
+            }
+            ClawdMood::Juggling => {
+                let cols = [
+                    Color32::from_rgb(96, 165, 250),
+                    Color32::from_rgb(250, 204, 21),
+                    Color32::from_rgb(52, 211, 153),
+                ];
+                for (k, col) in cols.iter().enumerate() {
+                    let ang = anim_t * 5.2 + (k as f32) * (TAU / 3.0);
+                    let (ox, oy) = if compact_pill {
+                        (bx + ang.cos() * 2.6 * u, body_y0 - 0.7 * u - ang.sin().abs() * 0.7 * u)
+                    } else {
+                        (bx + ang.cos() * 3.1 * u, body_y0 - 1.5 * u - ang.sin().abs() * 2.1 * u)
+                    };
+                    c.fill(ox - 0.5 * u, oy - 0.5 * u, 1.0 * u, 1.0 * u, r_px, *col);
+                }
+            }
+            ClawdMood::Thinking => {
+                for k in 0..3 {
+                    let phase = (anim_t * 3.6 - k as f32 * 0.45).sin() * 0.5 + 0.5;
+                    let a = (115.0 + phase * 135.0) as u8;
+                    let (dx, dy) = if compact_pill {
+                        (bx + (k as f32 - 1.0) * 1.4 * u, body_y0 - (0.75 + phase * 0.35) * u)
+                    } else {
+                        (bx + (k as f32 - 1.0) * 1.5 * u, body_y0 - (1.4 + phase * 0.85) * u)
+                    };
+                    c.fill(dx - 0.38 * u, dy - 0.38 * u, 0.76 * u, 0.76 * u, r_px, Color32::from_rgba_unmultiplied(255, 232, 185, a));
+                }
+            }
+            ClawdMood::Alert => {
+                let pulse = (anim_t * 8.0).sin() * 0.5 + 0.5;
+                let a = (150.0 + pulse * 105.0) as u8;
+                let badge = Color32::from_rgba_unmultiplied(251, 191, 36, a);
+                if compact_pill {
+                    let ax = bx + 4.5 * u;
+                    let ay = by - 2.0 * u;
+                    c.fill(ax - 0.38 * u, ay - 1.1 * u, 0.76 * u, 1.3 * u, r_px, badge);
+                    c.fill(ax - 0.38 * u, ay + 0.45 * u, 0.76 * u, 0.65 * u, r_px, badge);
+                } else {
+                    c.fill(bx - 0.45 * u, body_y0 - 3.3 * u, 0.9 * u, 1.8 * u, r_px, badge);
+                    c.fill(bx - 0.45 * u, body_y0 - 1.1 * u, 0.9 * u, 0.8 * u, r_px, badge);
+                }
+            }
+            ClawdMood::Coffee => {
+                // clawd-emotes-skill 小咖啡杯 + 袅袅热气
+                let cup_x = r_claw_x + 0.35 * u;
+                let cup_y = r_claw_y - 0.55 * u;
+                c.fill(cup_x, cup_y, 1.9 * u, 1.8 * u, r_px, Color32::from_rgb(245, 240, 232));
+                c.fill(cup_x + 0.25 * u, cup_y + 0.25 * u, 1.4 * u, 0.45 * u, 0.0, Color32::from_rgb(120, 72, 42));
+                let steam_y = cup_y - 0.8 * u - ((anim_t * 2.2).fract() * 1.1 * u);
+                c.fill(cup_x + 0.7 * u, steam_y, 0.42 * u, 0.75 * u, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 165));
+            }
+            ClawdMood::Sleeping => {
+                let zb = ((anim_t * 1.5).sin() + 1.0) * 0.55 * u;
+                c.text(bx + 3.6 * u, body_y0 - 0.8 * u - zb, "z", (2.6 * u).clamp(6.0, 12.0), W::Bold, Color32::from_rgba_unmultiplied(196, 181, 253, 210), H::Left);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// OpenAI / GPT Codex 标志性翡翠绿强调色（#10A37F）与云朵白基底。
+pub const CODEX_EMERALD: Color32 = Color32::from_rgb(16, 163, 127);
+pub const CODEX_CLOUD_BASE: Color32 = Color32::from_rgb(240, 248, 245);
+/// Google Gemini 标志性星灵蓝紫配色（#5C84FF / #9B72CB）。
+pub const GEMINI_BLUE: Color32 = Color32::from_rgb(92, 132, 255);
+pub const GEMINI_VIOLET: Color32 = Color32::from_rgb(155, 114, 203);
+
+pub fn resolve_codex_body_color(color: Color32, color_idx: usize, custom_fill_enabled: bool) -> Color32 {
+    if custom_fill_enabled || color_idx > 1 {
+        color
+    } else {
+        CODEX_CLOUD_BASE
+    }
+}
+
+pub fn resolve_gemini_body_color(color: Color32, color_idx: usize, custom_fill_enabled: bool) -> Color32 {
+    if custom_fill_enabled || color_idx > 1 {
+        color
+    } else {
+        GEMINI_BLUE
+    }
+}
+
+/// 共用的 11 态萌系五官与情景特效渲染器（供 GPT 云宝与 Gemini 星灵共享，与岛仔 44 态表情无缝合并）。
+#[allow(clippy::too_many_arguments)]
+fn draw_ai_spirit_face_and_fx(
+    c: &Card,
+    bx: f32,
+    by: f32,
+    body_r: f32,
+    mood: ClawdMood,
+    anim_t: f32,
+    gaze: [f32; 2],
+    eye_col: Color32,
+    accent_col: Color32,
+    top_y: f32,
+    right_hand: (f32, f32),
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let scan_x = if mood == ClawdMood::Thinking {
+        (anim_t * 2.8).sin() * 0.95 * u
+    } else {
+        (gaze[0] * 0.28 * u).clamp(-0.9 * u, 0.9 * u)
+    };
+    let scan_y = (gaze[1] * 0.20 * u).clamp(-0.55 * u, 0.55 * u);
+    let eye_y = by - 0.15 * u + scan_y;
+    let eye_dx = 2.05 * u;
+    let blink_cycle = anim_t % 3.9;
+    let natural_blink = !cfg!(test) && blink_cycle > 3.74;
+
+    match mood {
+        ClawdMood::Happy | ClawdMood::Petted | ClawdMood::Dance => {
+            let sw = (0.68 * u).max(1.3);
+            let h = 0.72 * u;
+            let w = 0.85 * u;
+            let lx = bx - eye_dx + scan_x;
+            c.seg((lx - w * 0.5, eye_y - h), (lx + w * 0.5, eye_y), sw, eye_col);
+            c.seg((lx + w * 0.5, eye_y), (lx - w * 0.5, eye_y + h), sw, eye_col);
+            let rx = bx + eye_dx + scan_x;
+            c.seg((rx + w * 0.5, eye_y - h), (rx - w * 0.5, eye_y), sw, eye_col);
+            c.seg((rx - w * 0.5, eye_y), (rx + w * 0.5, eye_y + h), sw, eye_col);
+            let blush = Color32::from_rgba_unmultiplied(255, 128, 162, 175);
+            for side in [-1.0_f32, 1.0] {
+                c.fill(bx + side * (eye_dx + 0.75 * u) - 0.6 * u, eye_y + 0.95 * u, 1.2 * u, 0.62 * u, 0.3 * u, blush);
+            }
+        }
+        ClawdMood::Sleeping => {
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx;
+                c.fill(ex - 0.8 * u, eye_y + 0.12 * u, 1.6 * u, 0.52 * u, 0.25 * u, eye_col);
+            }
+        }
+        ClawdMood::Dizzy => {
+            let sw = (0.64 * u).max(1.2);
+            let s = 0.68 * u;
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx;
+                c.seg((ex - s, eye_y - s), (ex + s, eye_y + s), sw, eye_col);
+                c.seg((ex + s, eye_y - s), (ex - s, eye_y + s), sw, eye_col);
+            }
+        }
+        ClawdMood::Alert => {
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx + scan_x;
+                c.circle(ex, eye_y, 0.92 * u, eye_col);
+                c.circle(ex - 0.28 * u, eye_y - 0.28 * u, 0.30 * u, Color32::WHITE);
+            }
+        }
+        ClawdMood::Coffee => {
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx + scan_x;
+                c.fill(ex - 0.72 * u, eye_y - 0.32 * u, 1.44 * u, 0.95 * u, 0.35 * u, eye_col);
+            }
+        }
+        _ => {
+            let ew = 1.25 * u;
+            let eh = if natural_blink { 0.38 * u } else if mood == ClawdMood::Working { 1.75 * u } else { 1.55 * u };
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx + scan_x;
+                c.fill(ex - ew * 0.5, eye_y - eh * 0.5, ew, eh, ew * 0.45, eye_col);
+                if !natural_blink && body_r >= 15.0 {
+                    c.circle(ex - 0.22 * u, eye_y - 0.32 * u, 0.28 * u, Color32::from_white_alpha(215));
+                }
+            }
+            // 微笑小嘴
+            if !matches!(mood, ClawdMood::Thinking) {
+                let my = eye_y + 1.35 * u;
+                c.seg((bx - 0.55 * u, my), (bx, my + 0.32 * u), (0.45 * u).max(1.0), eye_col);
+                c.seg((bx, my + 0.32 * u), (bx + 0.55 * u, my), (0.45 * u).max(1.0), eye_col);
+            }
+        }
+    }
+
+    if !cfg!(test) {
+        // 胶囊小尺寸（body_r <= 18）时，顶部上方空间受药丸高度限制，自动将浮动特效收进右上角安全区，彻底避免顶边裁切
+        let compact_pill = body_r <= 18.0;
+        match mood {
+            ClawdMood::Petted => {
+                let rise = (anim_t * 2.8).fract();
+                let a = ((1.0 - rise) * 235.0) as u8;
+                if compact_pill {
+                    c.text(bx + 4.3 * u, by - (2.0 + rise * 1.1) * u, "♥", (2.8 * u).clamp(6.5, 10.0), W::Bold, Color32::from_rgba_unmultiplied(255, 105, 145, a), H::Center);
+                } else {
+                    let hy = top_y - (0.6 + rise * 2.2) * u;
+                    c.text(bx + 2.6 * u, hy, "♥", (3.0 * u).clamp(7.0, 14.0), W::Bold, Color32::from_rgba_unmultiplied(255, 105, 145, a), H::Center);
+                    c.text(bx - 2.8 * u, hy + 0.5 * u, "✦", (2.5 * u).clamp(6.0, 12.0), W::Bold, Color32::from_rgba_unmultiplied(253, 224, 71, a), H::Center);
+                }
+            }
+            ClawdMood::Juggling => {
+                let cols = [accent_col, Color32::from_rgb(96, 165, 250), Color32::from_rgb(250, 204, 21)];
+                for (k, col) in cols.iter().enumerate() {
+                    let ang = anim_t * 5.2 + (k as f32) * (TAU / 3.0);
+                    let (ox, oy) = if compact_pill {
+                        (bx + 4.2 * u + ang.cos() * 1.1 * u, by - 1.6 * u + ang.sin() * 1.4 * u)
+                    } else {
+                        (bx + ang.cos() * 2.9 * u, top_y - 1.2 * u - ang.sin().abs() * 1.9 * u)
+                    };
+                    c.circle(ox, oy, 0.52 * u, *col);
+                }
+            }
+            ClawdMood::Thinking => {
+                let [ar, ag, ab, _] = accent_col.to_srgba_unmultiplied();
+                for k in 0..3 {
+                    let phase = (anim_t * 3.6 - k as f32 * 0.45).sin() * 0.5 + 0.5;
+                    let a = (115.0 + phase * 135.0) as u8;
+                    if compact_pill {
+                        let dx = bx + 4.4 * u;
+                        let dy = by - (2.4 - k as f32 * 1.25) * u;
+                        c.circle(dx, dy, 0.36 * u, Color32::from_rgba_unmultiplied(ar, ag, ab, a));
+                    } else {
+                        let dx = bx + (k as f32 - 1.0) * 1.45 * u;
+                        let dy = top_y - (1.1 + phase * 0.8) * u;
+                        c.circle(dx, dy, 0.44 * u, Color32::from_rgba_unmultiplied(ar, ag, ab, a));
+                    }
+                }
+            }
+            ClawdMood::Alert => {
+                let pulse = (anim_t * 8.0).sin() * 0.5 + 0.5;
+                let a = (155.0 + pulse * 100.0) as u8;
+                let badge = Color32::from_rgba_unmultiplied(251, 191, 36, a);
+                if compact_pill {
+                    let ax = bx + 4.5 * u;
+                    let ay = by - 2.2 * u;
+                    c.fill(ax - 0.36 * u, ay - 1.2 * u, 0.72 * u, 1.35 * u, 0.25 * u, badge);
+                    c.circle(ax, ay + 0.65 * u, 0.38 * u, badge);
+                } else {
+                    c.fill(bx - 0.42 * u, top_y - 3.0 * u, 0.84 * u, 1.65 * u, 0.3 * u, badge);
+                    c.circle(bx, top_y - 0.8 * u, 0.44 * u, badge);
+                }
+            }
+            ClawdMood::Coffee => {
+                let (cx_h, cy_h) = right_hand;
+                c.fill(cx_h, cy_h - 0.8 * u, 1.8 * u, 1.7 * u, 0.32 * u, Color32::from_rgb(245, 240, 232));
+                c.fill(cx_h + 0.25 * u, cy_h - 0.55 * u, 1.3 * u, 0.42 * u, 0.1 * u, Color32::from_rgb(120, 72, 42));
+                let steam_y = cy_h - 1.55 * u - ((anim_t * 2.2).fract() * 1.0 * u);
+                c.fill(cx_h + 0.65 * u, steam_y, 0.38 * u, 0.72 * u, 0.15 * u, Color32::from_rgba_unmultiplied(255, 255, 255, 175));
+            }
+            ClawdMood::Sleeping => {
+                let zb = ((anim_t * 1.5).sin() + 1.0) * 0.42 * u;
+                let zy = if compact_pill { by - 2.3 * u - zb * 0.5 } else { top_y - 0.4 * u - zb };
+                c.text(bx + 3.8 * u, zy, "z", (2.4 * u).clamp(6.0, 11.5), W::Bold, Color32::from_rgba_unmultiplied(196, 181, 253, 215), H::Left);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 绘制 OpenAI / GPT Codex 螺旋云宝（Cloudling）：
+/// 软萌云朵主体 + 翡翠绿灵光描边 + 头顶旋转六瓣 Codex 螺旋徽章 + 融合 11 种动作表情。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_codex_cloudling(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    mood: ClawdMood,
+    anim_t: f32,
+    gaze: [f32; 2],
+    body_color: Color32,
+    outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = match mood {
+        ClawdMood::Petted => {
+            let p = (anim_t * 6.5).sin();
+            (1.10 + p * 0.05, 0.88 - p * 0.04, 0.40 * u - p.abs() * 0.35 * u, 0.0)
+        }
+        ClawdMood::Happy => {
+            let hop = (anim_t * 6.8).sin().abs();
+            (0.96, 1.05, -hop * 1.05 * u, 0.0)
+        }
+        ClawdMood::Dance => {
+            let beat = (anim_t * 7.6).sin();
+            let b = (anim_t * 15.2).sin().abs();
+            (1.04, 0.96, -b * 0.8 * u, beat * 0.85 * u)
+        }
+        ClawdMood::Sleeping => {
+            let br = (anim_t * 1.5).sin();
+            (1.06 + br * 0.03, 0.85 - br * 0.03, 0.85 * u, 0.0)
+        }
+        ClawdMood::Dizzy => (1.0, 1.0, 0.0, (anim_t * 12.0).sin() * 0.55 * u),
+        _ => {
+            let b = (anim_t * 2.3).sin();
+            (1.0, 1.0 + b * 0.02, b * 0.32 * u, 0.0)
+        }
+    };
+
+    let bx = cx + sway_x;
+    let by = cy + hop_y;
+    let rim_col = outline_override.unwrap_or(CODEX_EMERALD);
+    let body_sh = mix_rgb(body_color, CODEX_EMERALD, 0.14);
+
+    // 1) 云朵蓬松外轮廓（底层翡翠光边 + 蓬松三团云瓣 + 圆润云底）
+    let puffs = [
+        (-2.55 * u * sx, 0.35 * u * sy, 2.75 * u),
+        (2.55 * u * sx, 0.35 * u * sy, 2.75 * u),
+        (-1.45 * u * sx, -1.65 * u * sy, 2.65 * u),
+        (1.45 * u * sx, -1.65 * u * sy, 2.65 * u),
+        (0.0, -2.15 * u * sy, 2.85 * u),
+    ];
+    let rim_pad = (0.55 * u).max(1.0);
+    for &(dx, dy, pr) in &puffs {
+        c.circle(bx + dx, by + dy, pr + rim_pad, rim_col);
+    }
+    c.fill(
+        bx - 4.7 * u * sx - rim_pad,
+        by - 0.6 * u * sy,
+        9.4 * u * sx + rim_pad * 2.0,
+        3.95 * u * sy + rim_pad,
+        2.0 * u,
+        rim_col,
+    );
+    // 云朵阴影与纯色云身
+    for &(dx, dy, pr) in &puffs {
+        c.circle(bx + dx, by + dy, pr, body_color);
+    }
+    c.fill(bx - 4.65 * u * sx, by - 0.6 * u * sy, 9.3 * u * sx, 3.85 * u * sy, 1.9 * u, body_color);
+    c.fill(bx - 3.9 * u * sx, by + 2.15 * u * sy, 7.8 * u * sx, 0.85 * u * sy, 0.42 * u, body_sh);
+
+    // 2) 左右小云手（随工作/跳舞/打招呼挥动）
+    let arm_wave = match mood {
+        ClawdMood::Working => (anim_t * 14.0).sin() * 0.6 * u,
+        ClawdMood::Dance | ClawdMood::Happy => -0.9 * u + (anim_t * 8.0).sin() * 0.7 * u,
+        ClawdMood::Alert | ClawdMood::Juggling => -1.1 * u,
+        _ => (anim_t * 2.8).sin() * 0.25 * u,
+    };
+    let l_hand = (bx - 5.3 * u * sx, by + 0.55 * u + arm_wave);
+    let r_hand = (bx + 5.3 * u * sx, by + 0.55 * u - arm_wave);
+    c.circle(l_hand.0, l_hand.1, 1.05 * u, rim_col);
+    c.circle(l_hand.0, l_hand.1, 0.78 * u, body_color);
+    c.circle(r_hand.0, r_hand.1, 1.05 * u, rim_col);
+    c.circle(r_hand.0, r_hand.1, 0.78 * u, body_color);
+
+    // 3) 头顶标志性六瓣 OpenAI / Codex 螺旋徽章（思考/工作时加速旋转）
+    let spin_speed = match mood {
+        ClawdMood::Working | ClawdMood::Juggling => 4.2,
+        ClawdMood::Thinking => 2.6,
+        ClawdMood::Dance => 3.5,
+        ClawdMood::Sleeping => 0.25,
+        _ => 0.9,
+    };
+    let badge_cx = bx;
+    let badge_cy = by - 3.15 * u * sy;
+    let badge_r = 1.25 * u;
+    let base_ang = anim_t * spin_speed;
+    for k in 0..6 {
+        let a = base_ang + (k as f32) * (TAU / 6.0);
+        let a2 = a + TAU / 6.0;
+        let p0 = (badge_cx + a.cos() * badge_r * 0.42, badge_cy + a.sin() * badge_r * 0.42);
+        let p1 = (badge_cx + a2.cos() * badge_r, badge_cy + a2.sin() * badge_r);
+        c.seg(p0, p1, (0.42 * u).max(0.9), CODEX_EMERALD);
+    }
+    c.circle(badge_cx, badge_cy, 0.36 * u, body_color);
+
+    // 4) 融合 11 态五官与情景特效
+    let eye_col = if luminance(body_color) < 55.0 {
+        Color32::from_rgb(240, 253, 248)
+    } else {
+        Color32::from_rgb(16, 48, 40)
+    };
+    draw_ai_spirit_face_and_fx(
+        c,
+        bx,
+        by + 0.45 * u,
+        body_r,
+        mood,
+        anim_t,
+        gaze,
+        eye_col,
+        CODEX_EMERALD,
+        by - 4.7 * u * sy,
+        (r_hand.0 + 0.1 * u, r_hand.1),
+    );
+}
+
+/// 绘制 Google Gemini 蓝紫四芒星精灵（Sparkle）：
+/// 标志性四芒星渐变灵体 + 环绕微星尘 + 融合 11 种动作表情与 AI 状态联动。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_gemini_sparkle(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    mood: ClawdMood,
+    anim_t: f32,
+    gaze: [f32; 2],
+    body_color: Color32,
+    outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = match mood {
+        ClawdMood::Petted => {
+            let p = (anim_t * 6.5).sin();
+            (1.10 + p * 0.05, 0.90 - p * 0.04, 0.35 * u - p.abs() * 0.35 * u, 0.0)
+        }
+        ClawdMood::Happy => {
+            let hop = (anim_t * 7.2).sin().abs();
+            (0.98, 1.05, -hop * 1.15 * u, 0.0)
+        }
+        ClawdMood::Dance => {
+            let beat = (anim_t * 7.8).sin();
+            let b = (anim_t * 15.6).sin().abs();
+            (1.04, 0.97, -b * 0.85 * u, beat * 0.9 * u)
+        }
+        ClawdMood::Sleeping => {
+            let br = (anim_t * 1.4).sin();
+            (1.02 + br * 0.02, 0.92 - br * 0.02, 0.75 * u, 0.0)
+        }
+        ClawdMood::Dizzy => (1.0, 1.0, 0.0, (anim_t * 12.0).sin() * 0.6 * u),
+        _ => {
+            let b = (anim_t * 2.5).sin();
+            (1.0 + b * 0.02, 1.0 - b * 0.02, b * 0.38 * u, 0.0)
+        }
+    };
+
+    let bx = cx + sway_x;
+    let by = cy + hop_y;
+
+    // 1) 生成四芒星多边形（内凹外尖的经典 Gemini Sparkle 轮廓）
+    let make_star = |rad: f32, scale_x: f32, scale_y: f32| -> Vec<(f32, f32)> {
+        let n = 40;
+        (0..n)
+            .map(|i| {
+                let a = (i as f32 / n as f32) * TAU;
+                let (ca, sa) = (a.cos(), a.sin());
+                // 四芒星曲线：轴向饱满延展，对角线优雅内收
+                let k = 0.54 + 0.48 * (2.0 * a).cos().abs().powf(1.85);
+                (bx + ca * rad * k * scale_x, by + sa * rad * k * scale_y)
+            })
+            .collect()
+    };
+
+    let star_outer = make_star(body_r * 0.82, sx, sy);
+    let star_inner = make_star(body_r * 0.58, sx, sy);
+    let violet_core = mix_rgb(body_color, GEMINI_VIOLET, 0.55);
+    let cyan_glow = mix_rgb(body_color, Color32::from_rgb(165, 232, 255), 0.58);
+
+    // 柔和外星辉
+    if !cfg!(test) {
+        let pulse = match mood {
+            ClawdMood::Working | ClawdMood::Dance => 1.0 + (anim_t * 8.0).sin() * 0.08,
+            ClawdMood::Sleeping => 0.85,
+            _ => 1.0 + (anim_t * 2.6).sin() * 0.04,
+        };
+        let [gr, gg, gb, _] = body_color.to_srgba_unmultiplied();
+        c.circle(bx, by, body_r * 0.92 * pulse, Color32::from_rgba_unmultiplied(gr, gg, gb, 42));
+    }
+
+    // 主体蓝紫双层四芒星 + 左上晶亮星光高光
+    fill_star(c, (bx, by), &star_outer, body_color);
+    fill_star(c, (bx, by), &star_inner, violet_core);
+    c.circle(bx - 1.35 * u * sx, by - 1.55 * u * sy, 1.05 * u, Color32::from_rgba_unmultiplied(235, 248, 255, 115));
+
+    if let Some(oc) = outline_override {
+        closed_path(c, &star_outer, (0.55 * u).max(1.0), oc);
+    } else {
+        closed_path(c, &star_outer, (0.42 * u).max(0.85), cyan_glow);
+    }
+
+    // 2) 环绕伴生迷你小星星（随思考/工作/起舞加速公转闪烁）
+    if !cfg!(test) {
+        let orbit_speed = match mood {
+            ClawdMood::Working | ClawdMood::Juggling => 3.8,
+            ClawdMood::Dance => 3.2,
+            ClawdMood::Thinking => 2.2,
+            ClawdMood::Sleeping => 0.35,
+            _ => 1.1,
+        };
+        for k in 0..2 {
+            let ang = anim_t * orbit_speed + (k as f32) * PI + 0.65;
+            let ox = bx + ang.cos() * (body_r * 0.82);
+            let oy = by + ang.sin() * (body_r * 0.64);
+            let tw = 0.65 + 0.35 * (anim_t * 5.2 + k as f32 * 2.1).sin().abs();
+            let sr = 0.95 * u * tw;
+            let scol = if k == 0 { cyan_glow } else { Color32::from_rgb(233, 213, 255) };
+            c.seg((ox - sr, oy), (ox + sr, oy), (0.38 * u).max(0.9), scol);
+            c.seg((ox, oy - sr), (ox, oy + sr), (0.38 * u).max(0.9), scol);
+        }
+    }
+
+    // 3) 融合 11 态五官与情景特效
+    let eye_col = if luminance(violet_core) < 155.0 {
+        Color32::from_rgb(248, 251, 255)
+    } else {
+        Color32::from_rgb(32, 26, 72)
+    };
+    draw_ai_spirit_face_and_fx(
+        c,
+        bx,
+        by + 0.1 * u,
+        body_r,
+        mood,
+        anim_t,
+        gaze,
+        eye_col,
+        cyan_glow,
+        by - body_r * 0.96 * sy,
+        (bx + 3.8 * u * sx, by + 0.6 * u),
+    );
+}
+
+/// 7 款新增主流 AI Agent 专属配色常量。
+pub const DEEPSEEK_BLUE: Color32 = Color32::from_rgb(77, 107, 254);
+pub const COPILOT_NAVY: Color32 = Color32::from_rgb(56, 86, 168);
+pub const CURSOR_DARK: Color32 = Color32::from_rgb(30, 34, 43);
+pub const KIRO_GHOST: Color32 = Color32::from_rgb(237, 233, 254);
+pub const KIMI_INDIGO: Color32 = Color32::from_rgb(31, 36, 51);
+pub const DOUBAO_SKY: Color32 = Color32::from_rgb(96, 165, 250);
+pub const GROK_VOID: Color32 = Color32::from_rgb(24, 26, 34);
+pub const QWEN_CAPYBARA: Color32 = Color32::from_rgb(174, 126, 86);
+pub const HERMES_GOLD: Color32 = Color32::from_rgb(235, 162, 54);
+pub const PI_CLOUD_TEAL: Color32 = Color32::from_rgb(28, 52, 68);
+pub const OMP_ORANGE: Color32 = Color32::from_rgb(249, 115, 22);
+pub const OPENCLAW_CORAL: Color32 = Color32::from_rgb(232, 74, 62);
+pub const OPENCODE_SLATE: Color32 = Color32::from_rgb(34, 38, 46);
+pub const QODER_VIOLET: Color32 = Color32::from_rgb(108, 76, 245);
+pub const CODEBUDDY_SKY: Color32 = Color32::from_rgb(56, 152, 255);
+pub const WINDSURF_MINT: Color32 = Color32::from_rgb(18, 198, 166);
+pub const TRAE_DARK: Color32 = Color32::from_rgb(22, 27, 25);
+pub const CLINE_STEEL: Color32 = Color32::from_rgb(54, 66, 86);
+pub const ROO_PURPLE: Color32 = Color32::from_rgb(112, 72, 228);
+pub const AIDER_GREEN: Color32 = Color32::from_rgb(26, 148, 86);
+pub const OLLAMA_WHITE: Color32 = Color32::from_rgb(246, 248, 252);
+pub const PERPLEXITY_TEAL: Color32 = Color32::from_rgb(32, 128, 141);
+pub const MISTRAL_AMBER: Color32 = Color32::from_rgb(245, 122, 34);
+pub const ANTIGRAVITY_INDIGO: Color32 = Color32::from_rgb(76, 98, 255);
+pub const KIMI_KEY_BLUE: Color32 = Color32::from_rgb(38, 124, 245);
+pub const ZHIPU_BLUE: Color32 = Color32::from_rgb(46, 92, 248);
+pub const MINIMAX_CORAL: Color32 = Color32::from_rgb(242, 82, 118);
+pub const META_BLUE: Color32 = Color32::from_rgb(6, 104, 225);
+pub const HF_YELLOW: Color32 = Color32::from_rgb(255, 210, 30);
+pub const OPENAI_EMERALD: Color32 = Color32::from_rgb(16, 163, 127);
+pub const ANTHROPIC_SAND: Color32 = Color32::from_rgb(217, 155, 114);
+pub const VERCEL_BLACK: Color32 = Color32::from_rgb(18, 18, 22);
+pub const BOLT_DARK: Color32 = Color32::from_rgb(22, 32, 56);
+pub const LOVABLE_ROSE: Color32 = Color32::from_rgb(244, 63, 118);
+pub const REPLIT_ORANGE: Color32 = Color32::from_rgb(242, 98, 7);
+pub const DEVIN_CYAN: Color32 = Color32::from_rgb(18, 184, 166);
+pub const AUGMENT_INDIGO: Color32 = Color32::from_rgb(79, 70, 229);
+pub const ZED_ROYAL: Color32 = Color32::from_rgb(24, 88, 226);
+pub const CONTINUE_TEAL: Color32 = Color32::from_rgb(24, 66, 82);
+pub const GOOSE_WHITE: Color32 = Color32::from_rgb(244, 246, 250);
+pub const COZE_LAVENDER: Color32 = Color32::from_rgb(124, 92, 250);
+pub const DIFY_BLUE: Color32 = Color32::from_rgb(21, 94, 239);
+pub const N8N_CORAL: Color32 = Color32::from_rgb(234, 75, 113);
+pub const BEDROCK_AMBER: Color32 = Color32::from_rgb(245, 158, 11);
+pub const AZURE_SKY: Color32 = Color32::from_rgb(0, 120, 212);
+
+/// 解析任意 AI Agent 岛仔的原始官方外观配色（不套用用户配色自定义，保持各 AI 品牌辨识度）。
+pub fn resolve_ai_agent_color(shape: BodyShape, _color: Color32, _color_idx: usize, _custom_fill_enabled: bool) -> Color32 {
+    match shape {
+        BodyShape::Clawd => CLAWD_TERRACOTTA,
+        BodyShape::Codex => CODEX_CLOUD_BASE,
+        BodyShape::Gemini => GEMINI_BLUE,
+        BodyShape::DeepSeek => DEEPSEEK_BLUE,
+        BodyShape::Copilot => COPILOT_NAVY,
+        BodyShape::Cursor => CURSOR_DARK,
+        BodyShape::Kiro => KIRO_GHOST,
+        BodyShape::Kimi => KIMI_INDIGO,
+        BodyShape::Doubao => DOUBAO_SKY,
+        BodyShape::Grok => GROK_VOID,
+        BodyShape::Qwen => QWEN_CAPYBARA,
+        BodyShape::Hermes => HERMES_GOLD,
+        BodyShape::PiAgent => PI_CLOUD_TEAL,
+        BodyShape::OhMyPi => OMP_ORANGE,
+        BodyShape::OpenClaw => OPENCLAW_CORAL,
+        BodyShape::OpenCode => OPENCODE_SLATE,
+        BodyShape::Qoder => QODER_VIOLET,
+        BodyShape::CodeBuddy => CODEBUDDY_SKY,
+        BodyShape::Windsurf => WINDSURF_MINT,
+        BodyShape::Trae => TRAE_DARK,
+        BodyShape::Cline => CLINE_STEEL,
+        BodyShape::RooCode => ROO_PURPLE,
+        BodyShape::Aider => AIDER_GREEN,
+        BodyShape::Ollama => OLLAMA_WHITE,
+        BodyShape::Perplexity => PERPLEXITY_TEAL,
+        BodyShape::Mistral => MISTRAL_AMBER,
+        BodyShape::Antigravity => ANTIGRAVITY_INDIGO,
+        BodyShape::KimiKeyboard => KIMI_KEY_BLUE,
+        BodyShape::Zhipu => ZHIPU_BLUE,
+        BodyShape::MiniMax => MINIMAX_CORAL,
+        BodyShape::MetaLlama => META_BLUE,
+        BodyShape::HuggingFace => HF_YELLOW,
+        BodyShape::OpenAi => OPENAI_EMERALD,
+        BodyShape::Anthropic => ANTHROPIC_SAND,
+        BodyShape::VercelV0 => VERCEL_BLACK,
+        BodyShape::BoltNew => BOLT_DARK,
+        BodyShape::Lovable => LOVABLE_ROSE,
+        BodyShape::Replit => REPLIT_ORANGE,
+        BodyShape::Devin => DEVIN_CYAN,
+        BodyShape::Augment => AUGMENT_INDIGO,
+        BodyShape::ZedAi => ZED_ROYAL,
+        BodyShape::ContinueDev => CONTINUE_TEAL,
+        BodyShape::Goose => GOOSE_WHITE,
+        BodyShape::Coze => COZE_LAVENDER,
+        BodyShape::Dify => DIFY_BLUE,
+        BodyShape::N8n => N8N_CORAL,
+        BodyShape::Bedrock => BEDROCK_AMBER,
+        BodyShape::AzureAi => AZURE_SKY,
+        _ => _color,
+    }
+}
+
+/// 将活跃 AI 工具标识（harness / provider_key / 名称）映射为对应 AI Agent 岛仔造型。
+pub fn map_provider_to_agent_shape(raw: &str) -> Option<BodyShape> {
+    let k = raw.to_ascii_lowercase();
+    if k.contains("openclaw") {
+        Some(BodyShape::OpenClaw)
+    } else if k.contains("opencode") {
+        Some(BodyShape::OpenCode)
+    } else if k.contains("claude") || k.contains("anthropic") {
+        Some(BodyShape::Clawd)
+    } else if k.contains("codex") || k.contains("openai") || k.contains("chatgpt") || k.contains("gpt") {
+        Some(BodyShape::Codex)
+    } else if k.contains("antigravity") || k == "agy" {
+        Some(BodyShape::Antigravity)
+    } else if k.contains("gemini") {
+        Some(BodyShape::Gemini)
+    } else if k.contains("deepseek") || k == "dsh" {
+        Some(BodyShape::DeepSeek)
+    } else if k.contains("copilot") {
+        Some(BodyShape::Copilot)
+    } else if k.contains("cursor") {
+        Some(BodyShape::Cursor)
+    } else if k.contains("kiro") {
+        Some(BodyShape::Kiro)
+    } else if k.contains("kimi") || k.contains("moonshot") {
+        Some(BodyShape::Kimi)
+    } else if k.contains("doubao") || raw.contains("豆包") {
+        Some(BodyShape::Doubao)
+    } else if k.contains("grok") || k.contains("xai") {
+        Some(BodyShape::Grok)
+    } else if k.contains("qwen") || k.contains("tongyi") || raw.contains("千问") || raw.contains("通义") {
+        Some(BodyShape::Qwen)
+    } else if k.contains("hermes") {
+        Some(BodyShape::Hermes)
+    } else if k.contains("oh-my-pi") || k.contains("oh_my_pi") || k == "omp" {
+        Some(BodyShape::OhMyPi)
+    } else if k.contains("pi-agent") || k.contains("pi_agent") || k == "pi" {
+        Some(BodyShape::PiAgent)
+    } else if k.contains("qoder") {
+        Some(BodyShape::Qoder)
+    } else if k.contains("codebuddy") || k.contains("workbuddy") || k.contains("codeagent") {
+        Some(BodyShape::CodeBuddy)
+    } else if k.contains("commandcode") {
+        Some(BodyShape::OpenCode)
+    } else if k.contains("mimo") {
+        Some(BodyShape::OhMyPi)
+    } else if k.contains("zcode") {
+        Some(BodyShape::Zhipu)
+    } else if k.contains("windsurf") || k.contains("codeium") {
+        Some(BodyShape::Windsurf)
+    } else if k.contains("trae") {
+        Some(BodyShape::Trae)
+    } else if k.contains("cline") {
+        Some(BodyShape::Cline)
+    } else if k.contains("roocode") || k.contains("roo-code") || k == "roo" {
+        Some(BodyShape::RooCode)
+    } else if k.contains("aider") {
+        Some(BodyShape::Aider)
+    } else if k.contains("ollama") {
+        Some(BodyShape::Ollama)
+    } else if k.contains("perplexity") || k == "pplx" {
+        Some(BodyShape::Perplexity)
+    } else if k.contains("mistral") || k.contains("codestral") {
+        Some(BodyShape::Mistral)
+    } else if k.contains("zhipu") || k.contains("glm") || raw.contains("智谱") {
+        Some(BodyShape::Zhipu)
+    } else if k.contains("minimax") {
+        Some(BodyShape::MiniMax)
+    } else if k.contains("llama") || k.contains("meta") {
+        Some(BodyShape::MetaLlama)
+    } else if k.contains("huggingface") || k.contains("hugging") {
+        Some(BodyShape::HuggingFace)
+    } else if k.contains("vercel") || k == "v0" {
+        Some(BodyShape::VercelV0)
+    } else if k.contains("bolt") {
+        Some(BodyShape::BoltNew)
+    } else if k.contains("lovable") {
+        Some(BodyShape::Lovable)
+    } else if k.contains("replit") {
+        Some(BodyShape::Replit)
+    } else if k.contains("devin") {
+        Some(BodyShape::Devin)
+    } else if k.contains("augment") {
+        Some(BodyShape::Augment)
+    } else if k.contains("zed") {
+        Some(BodyShape::ZedAi)
+    } else if k.contains("continue") {
+        Some(BodyShape::ContinueDev)
+    } else if k.contains("goose") {
+        Some(BodyShape::Goose)
+    } else if k.contains("coze") || raw.contains("扣子") {
+        Some(BodyShape::Coze)
+    } else if k.contains("dify") {
+        Some(BodyShape::Dify)
+    } else if k.contains("n8n") {
+        Some(BodyShape::N8n)
+    } else if k.contains("bedrock") {
+        Some(BodyShape::Bedrock)
+    } else if k.contains("azure") {
+        Some(BodyShape::AzureAi)
+    } else {
+        None
+    }
+}
+
+/// 若开启「按活跃 AI 工具自动切换形象」，根据当前活跃 Agent 会话返回对应造型。
+pub fn active_ai_agent_shape(cfg: &super::config::Config) -> Option<BodyShape> {
+    if !cfg.aora_auto_agent_shape || cfg!(test) {
+        return None;
+    }
+    let now_unix = chrono::Utc::now().timestamp();
+    let active_sessions = crate::agent::center::center().active_sessions(now_unix);
+    if let Some(stack) = crate::agent::sessions::AgentStack::of(&active_sessions, now_unix) {
+        if let Some(s) = map_provider_to_agent_shape(&stack.front.harness)
+            .or_else(|| map_provider_to_agent_shape(&stack.front.name))
+        {
+            return Some(s);
+        }
+    }
+    let (agents, _) = super::state::snapshot();
+    if let Some(agent) = agents.first() {
+        if let Some(s) = map_provider_to_agent_shape(&agent.provider_key)
+            .or_else(|| map_provider_to_agent_shape(&agent.name))
+        {
+            return Some(s);
+        }
+    }
+    None
+}
+
+/// AI 仔全身实体动作细分类（直接绑定真实调用的 AI 工具动作：干啥演啥）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiWorkActionKind {
+    Idle,
+    Auto,
+    Typing,
+    Reading,
+    Searching,
+    Terminal,
+    Thinking,
+    Alert,
+    Error,
+}
+
+impl AiWorkActionKind {
+    pub fn from_tool_hint(hint: &str) -> Self {
+        let k = hint.to_ascii_lowercase();
+        if k.is_empty() {
+            return Self::Auto;
+        }
+        if k.contains("edit") || k.contains("write") || k.contains("patch") || k.contains("create") || k.contains("notebook") {
+            Self::Typing
+        } else if k.contains("read") || k.contains("view") || k.contains("cat") || k.contains("open") || k.contains("list") {
+            Self::Reading
+        } else if k.contains("grep") || k.contains("glob") || k.contains("search") || k.contains("find") || k.contains("web") || k.contains("fetch") || k.contains("browse") {
+            Self::Searching
+        } else if k.contains("bash") || k.contains("shell") || k.contains("exec") || k.contains("run") || k.contains("cmd") || k.contains("term") || k.contains("build") || k.contains("test") {
+            Self::Terminal
+        } else if k.contains("think") || k.contains("plan") || k.contains("reason") || k.contains("todo") || k.contains("agent") {
+            Self::Thinking
+        } else {
+            Self::Auto
+        }
+    }
+
+    pub fn step_label_zh(self) -> &'static str {
+        match self {
+            Self::Idle => "工位待命中",
+            Self::Auto => "专注处理任务中",
+            Self::Typing => "正在编写 / 修改代码",
+            Self::Reading => "正在阅读文件内容",
+            Self::Searching => "正在检索代码与资料",
+            Self::Terminal => "正在执行终端命令",
+            Self::Thinking => "正在深度思考与规划",
+            Self::Alert => "等待你的审批或回复",
+            Self::Error => "执行遇到异常",
+        }
+    }
+}
+
+/// 单个活跃 AI 工具对应的独立 AI 仔条目（精准匹配实际运行的工具造型、名称、实时动作与耗时）。
+#[derive(Clone, Debug)]
+pub struct ActiveAiBuddyEntry {
+    pub shape: BodyShape,
+    pub tool_name: String,
+    pub mood: ClawdMood,
+    pub is_working: bool,
+    pub action: AiWorkActionKind,
+    pub step_text: String,
+    pub elapsed_secs: u64,
+    pub harness: String,
+    pub pid: Option<u32>,
+    pub project: String,
+    pub cwd: Option<String>,
+}
+
+/// 返回当前所有并发活跃的 AI 工具对应的精准 AI 仔列表（按 AgentStack 优先级排序、去重、最多 4 个）。
+pub fn active_ai_buddy_entries(_cfg: &super::config::Config) -> Vec<ActiveAiBuddyEntry> {
+    if cfg!(test) {
+        return Vec::new();
+    }
+    let mut out: Vec<ActiveAiBuddyEntry> = Vec::with_capacity(4);
+    let now_unix = chrono::Utc::now().timestamp();
+    let active_sessions = crate::agent::center::center().active_sessions(now_unix);
+    let ordered = crate::agent::sessions::AgentStack::order(&active_sessions);
+    for sess in ordered {
+        let shape = map_provider_to_agent_shape(&sess.harness)
+            .or_else(|| map_provider_to_agent_shape(&sess.name))
+            .unwrap_or(BodyShape::OpenCode);
+        if out.iter().any(|e| e.shape == shape && e.tool_name == sess.name) {
+            continue;
+        }
+        let (mood, is_working) = match sess.state {
+            crate::agent::sessions::AgentState::Approval
+            | crate::agent::sessions::AgentState::Question => (ClawdMood::Alert, true),
+            crate::agent::sessions::AgentState::Done => (ClawdMood::Happy, false),
+            crate::agent::sessions::AgentState::Idle
+            | crate::agent::sessions::AgentState::Ended => (ClawdMood::Idle, false),
+            crate::agent::sessions::AgentState::Working
+            | crate::agent::sessions::AgentState::Started => (ClawdMood::Working, true),
+        };
+        let label = if sess.name.trim().is_empty() {
+            shape.label_zh().to_owned()
+        } else {
+            sess.name.clone()
+        };
+        let call_hint = sess.call.as_deref().unwrap_or("");
+        let action = match sess.state {
+            crate::agent::sessions::AgentState::Approval
+            | crate::agent::sessions::AgentState::Question => AiWorkActionKind::Alert,
+            crate::agent::sessions::AgentState::Done
+            | crate::agent::sessions::AgentState::Idle
+            | crate::agent::sessions::AgentState::Ended => AiWorkActionKind::Idle,
+            _ => AiWorkActionKind::from_tool_hint(if !call_hint.is_empty() { call_hint } else { &sess.message }),
+        };
+        let step_text = if !call_hint.trim().is_empty() {
+            format!("{} · {}", action.step_label_zh(), call_hint.trim())
+        } else if !sess.message.trim().is_empty() {
+            sess.message.trim().chars().take(18).collect()
+        } else {
+            action.step_label_zh().to_owned()
+        };
+        let base_ts = if sess.since > 0 { sess.since } else { sess.started_at };
+        let elapsed_secs = if base_ts > 0 {
+            now_unix.saturating_sub(base_ts).max(0) as u64
+        } else {
+            0
+        };
+        out.push(ActiveAiBuddyEntry {
+            shape,
+            tool_name: label,
+            mood,
+            is_working,
+            action,
+            step_text,
+            elapsed_secs,
+            harness: sess.harness.clone(),
+            pid: sess.pid,
+            project: sess.project.clone(),
+            cwd: sess.cwd.clone(),
+        });
+        if out.len() >= 4 {
+            return out;
+        }
+    }
+    if out.is_empty() {
+        let (agents, _) = super::state::snapshot();
+        for agent in &agents {
+            let shape = map_provider_to_agent_shape(&agent.provider_key)
+                .or_else(|| map_provider_to_agent_shape(&agent.name))
+                .unwrap_or(BodyShape::OpenCode);
+            if out.iter().any(|e| e.shape == shape && e.tool_name == agent.name) {
+                continue;
+            }
+            let (mood, is_working) = match agent.phase {
+                super::state::Phase::Waiting | super::state::Phase::Error => (ClawdMood::Alert, true),
+                super::state::Phase::Done => (ClawdMood::Happy, false),
+                _ => (ClawdMood::Working, true),
+            };
+            let label = if agent.name.trim().is_empty() {
+                shape.label_zh().to_owned()
+            } else {
+                agent.name.clone()
+            };
+            let action = match agent.phase {
+                super::state::Phase::Waiting => AiWorkActionKind::Alert,
+                super::state::Phase::Error => AiWorkActionKind::Error,
+                super::state::Phase::Done => AiWorkActionKind::Idle,
+                super::state::Phase::Tool => AiWorkActionKind::from_tool_hint(&agent.name),
+                _ => AiWorkActionKind::Auto,
+            };
+            out.push(ActiveAiBuddyEntry {
+                shape,
+                tool_name: label,
+                mood,
+                is_working,
+                action,
+                step_text: action.step_label_zh().to_owned(),
+                elapsed_secs: 0,
+                harness: agent.provider_key.clone(),
+                pid: None,
+                project: String::new(),
+                cwd: None,
+            });
+            if out.len() >= 4 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// 返回当前所有并发活跃的 AI 工具对应的专属岛仔造型列表（去重，最多 4 个），用于多 AI 小分队出场。
+pub fn active_ai_agent_shapes(cfg: &super::config::Config) -> Vec<BodyShape> {
+    active_ai_buddy_entries(cfg).into_iter().map(|e| e.shape).collect()
+}
+
+/// 解析日常岛仔当前实际生效的造型：
+/// 当开启独立 AI 仔（`ai_work_display_mode != 0`）时，日常岛仔与 AI 仔完全分离，始终保持用户自选造型；
+/// 仅在纯「普通工作提示」模式下才允许按活跃 AI 工具自动切换岛仔造型。
+pub fn effective_body_shape(cfg: &super::config::Config) -> BodyShape {
+    if cfg.ai_work_display_mode == 0 {
+        if let Some(s) = active_ai_agent_shape(cfg) {
+            return s;
+        }
+    }
+    BodyShape::ALL[(cfg.aora_shape as usize).min(BodyShape::ALL.len() - 1)]
+}
+
+/// 返回 AI Agent 岛仔的预览光晕色、默认色名与副标题标签。
+pub fn ai_agent_preview_meta(shape: BodyShape) -> (Color32, &'static str, &'static str) {
+    match shape {
+        BodyShape::Clawd => (Color32::from_rgba_unmultiplied(217, 119, 87, 46), "经典陶土橙", "11 种像素螃蟹动作表情"),
+        BodyShape::Codex => (Color32::from_rgba_unmultiplied(16, 163, 127, 46), "翡翠云白", "11 种 Codex 云宝动作表情"),
+        BodyShape::Gemini => (Color32::from_rgba_unmultiplied(124, 108, 246, 52), "蓝紫星辉", "11 种四芒星灵动作表情"),
+        BodyShape::DeepSeek => (Color32::from_rgba_unmultiplied(77, 107, 254, 52), "深海鲸蓝", "11 种小鲸鱼喷水动作表情"),
+        BodyShape::Copilot => (Color32::from_rgba_unmultiplied(59, 130, 246, 50), "飞行护目蓝", "11 种飞行员扫描动作表情"),
+        BodyShape::Cursor => (Color32::from_rgba_unmultiplied(56, 189, 248, 48), "暗夜霓虹", "11 种立方光标动作表情"),
+        BodyShape::Kiro => (Color32::from_rgba_unmultiplied(139, 92, 246, 50), "幻紫幽白", "11 种小幽灵漂浮动作表情"),
+        BodyShape::Kimi => (Color32::from_rgba_unmultiplied(56, 189, 248, 50), "月影天蓝", "11 种星月灵动作表情"),
+        BodyShape::Doubao => (Color32::from_rgba_unmultiplied(96, 165, 250, 50), "晴空奶杏", "11 种豆包萌团动作表情"),
+        BodyShape::Grok => (Color32::from_rgba_unmultiplied(180, 195, 220, 44), "黑洞银环", "11 种星环脉冲动作表情"),
+        BodyShape::Qwen => (Color32::from_rgba_unmultiplied(94, 234, 212, 48), "薄荷暖棕", "Ping Island 通义水豚吉祥物"),
+        BodyShape::Hermes => (Color32::from_rgba_unmultiplied(245, 178, 64, 50), "信使流金", "Ping Island 飞翼信使狐"),
+        BodyShape::PiAgent => (Color32::from_rgba_unmultiplied(56, 189, 248, 48), "终端深青", "Ping Island 终端云朵吉祥物"),
+        BodyShape::OhMyPi => (Color32::from_rgba_unmultiplied(251, 146, 60, 52), "像素活力橙", "Ping Island OMP 橙色像素"),
+        BodyShape::OpenClaw => (Color32::from_rgba_unmultiplied(248, 113, 113, 50), "珊瑚龙虾红", "Ping Island OpenClaw 龙虾"),
+        BodyShape::OpenCode => (Color32::from_rgba_unmultiplied(148, 163, 184, 46), "炭灰终端银", "Ping Island OpenCode 终端核"),
+        BodyShape::Qoder => (Color32::from_rgba_unmultiplied(139, 92, 246, 52), "量子电紫", "Ping Island Qoder 量子核"),
+        BodyShape::CodeBuddy => (Color32::from_rgba_unmultiplied(96, 165, 250, 50), "伙伴晴空蓝", "Ping Island CodeBuddy 伙伴"),
+        BodyShape::Windsurf => (Color32::from_rgba_unmultiplied(45, 212, 191, 50), "海浪薄荷青", "Lobe Icons Windsurf 浪潮"),
+        BodyShape::Trae => (Color32::from_rgba_unmultiplied(52, 211, 153, 50), "暗夜翡翠绿", "Lobe Icons Trae 科技脉冲"),
+        BodyShape::Cline => (Color32::from_rgba_unmultiplied(96, 165, 250, 46), "钛灰机甲蓝", "Lobe Icons Cline 双天线机甲"),
+        BodyShape::RooCode => (Color32::from_rgba_unmultiplied(167, 139, 250, 50), "靛紫袋鼠", "Lobe Icons Roo Code 袋鼠"),
+        BodyShape::Aider => (Color32::from_rgba_unmultiplied(74, 222, 128, 48), "森林终端绿", "Lobe Icons Aider 绿端精灵"),
+        BodyShape::Ollama => (Color32::from_rgba_unmultiplied(226, 232, 240, 46), "奶白羊驼", "Lobe Icons Ollama 羊驼"),
+        BodyShape::Perplexity => (Color32::from_rgba_unmultiplied(45, 212, 191, 48), "青黛棱星", "Lobe Icons Perplexity 棱星"),
+        BodyShape::Mistral => (Color32::from_rgba_unmultiplied(251, 146, 60, 52), "彩虹像素橙", "Lobe Icons Mistral 像素猫"),
+        BodyShape::Antigravity => (Color32::from_rgba_unmultiplied(99, 102, 241, 52), "反重力星蓝", "Ping Island Antigravity 反重力核"),
+        BodyShape::KimiKeyboard => (Color32::from_rgba_unmultiplied(56, 189, 248, 52), "键盘晴空蓝", "Ping Island Kimi CLI 键盘球"),
+        BodyShape::Zhipu => (Color32::from_rgba_unmultiplied(59, 130, 246, 50), "智谱科技蓝", "Lobe Icons 智谱 GLM 蓝核"),
+        BodyShape::MiniMax => (Color32::from_rgba_unmultiplied(244, 114, 182, 50), "声波珊瑚粉", "Lobe Icons MiniMax 彩波"),
+        BodyShape::MetaLlama => (Color32::from_rgba_unmultiplied(37, 99, 235, 50), "Meta 宝蓝", "Lobe Icons Meta Llama 无限环"),
+        BodyShape::HuggingFace => (Color32::from_rgba_unmultiplied(250, 204, 21, 52), "抱抱明黄", "Lobe Icons HuggingFace 抱抱脸"),
+        BodyShape::OpenAi => (Color32::from_rgba_unmultiplied(16, 185, 129, 50), "翡翠花结", "Lobe Icons OpenAI 几何花结"),
+        BodyShape::Anthropic => (Color32::from_rgba_unmultiplied(217, 155, 114, 48), "暖沙星芒", "Lobe Icons Anthropic 星芒"),
+        BodyShape::VercelV0 => (Color32::from_rgba_unmultiplied(226, 232, 240, 44), "极简黑白", "Lobe Icons Vercel v0 光棱"),
+        BodyShape::BoltNew => (Color32::from_rgba_unmultiplied(250, 204, 21, 50), "电光闪电黄", "Lobe Icons Bolt.new 闪电"),
+        BodyShape::Lovable => (Color32::from_rgba_unmultiplied(244, 63, 118, 52), "渐变彩心", "Lobe Icons Lovable 爱心"),
+        BodyShape::Replit => (Color32::from_rgba_unmultiplied(249, 115, 22, 50), "活力阶梯橙", "Lobe Icons Replit 阶梯"),
+        BodyShape::Devin => (Color32::from_rgba_unmultiplied(45, 212, 191, 50), "极光青碧", "Lobe Icons Devin 极光核"),
+        BodyShape::Augment => (Color32::from_rgba_unmultiplied(129, 140, 248, 50), "靛紫折射", "Lobe Icons Augment 棱镜"),
+        BodyShape::ZedAi => (Color32::from_rgba_unmultiplied(59, 130, 246, 50), "皇家电光蓝", "Lobe Icons Zed 闪电框"),
+        BodyShape::ContinueDev => (Color32::from_rgba_unmultiplied(56, 189, 248, 48), "墨青循环", "Lobe Icons Continue 双环"),
+        BodyShape::Goose => (Color32::from_rgba_unmultiplied(251, 146, 60, 46), "纯白大鹅", "Lobe Icons Goose 大鹅"),
+        BodyShape::Coze => (Color32::from_rgba_unmultiplied(167, 139, 250, 50), "薰衣草紫", "Lobe Icons 扣子 Coze 纽扣"),
+        BodyShape::Dify => (Color32::from_rgba_unmultiplied(59, 130, 246, 50), "皇家数据蓝", "Lobe Icons Dify 蓝方"),
+        BodyShape::N8n => (Color32::from_rgba_unmultiplied(244, 114, 182, 50), "珊瑚流节点", "Lobe Icons n8n 节点"),
+        BodyShape::Bedrock => (Color32::from_rgba_unmultiplied(245, 158, 11, 50), "琥珀云晶", "Lobe Icons AWS Bedrock"),
+        BodyShape::AzureAi => (Color32::from_rgba_unmultiplied(56, 189, 248, 50), "微软晴空蓝", "Lobe Icons Azure AI"),
+        _ => (Color32::from_rgba_unmultiplied(120, 175, 255, 40), "默认配色", "11 种专属动作表情"),
+    }
+}
+
+/// 统一分发绘制全部 10 款 AI Agent 岛仔。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_ai_agent_mascot(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    shape: BodyShape,
+    mood: ClawdMood,
+    anim_t: f32,
+    gaze: [f32; 2],
+    body_color: Color32,
+    outline_override: Option<Color32>,
+    scuttling: bool,
+) {
+    let orig_col = resolve_ai_agent_color(shape, body_color, 0, false);
+    let _ = outline_override;
+    let fixed_clawd_icon = super::config::get().clawd_icon_fixed;
+    let chosen_clawd_icon = if fixed_clawd_icon > 0 {
+        super::clawd_icons::ClawdIconKind::from_u8(fixed_clawd_icon - 1)
+    } else {
+        None
+    };
+    let mood = if let Some(icon) = chosen_clawd_icon {
+        if !matches!(mood, ClawdMood::Sleeping | ClawdMood::Dance) {
+            icon.mood()
+        } else {
+            mood
+        }
+    } else {
+        mood
+    };
+    match shape {
+        BodyShape::Clawd => draw_clawd_crab(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None, scuttling),
+        BodyShape::Codex => draw_codex_cloudling(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Gemini => draw_gemini_sparkle(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::DeepSeek => draw_deepseek_whale(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Copilot => draw_copilot_aviator(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Cursor => draw_cursor_cube(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Kiro => draw_kiro_ghost(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Kimi => draw_kimi_moon(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Doubao => draw_doubao_buddy(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Grok => draw_grok_ring(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Qwen => draw_qwen_capybara(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Hermes => draw_hermes_fox(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::PiAgent => draw_pi_terminal_cloud(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::OhMyPi => draw_omp_pixel(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::OpenClaw => draw_openclaw_lobster(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::OpenCode => draw_opencode_terminal(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Qoder => draw_qoder_quantum(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::CodeBuddy => draw_codebuddy_bot(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Windsurf => draw_windsurf_wave(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Trae => draw_trae_pulse(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Cline => draw_cline_mech(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::RooCode => draw_roocode_roo(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Aider => draw_aider_terminal(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Ollama => draw_ollama_llama(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Perplexity => draw_perplexity_prism(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Mistral => draw_mistral_cat(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Antigravity => draw_antigravity_orb(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::KimiKeyboard => draw_kimi_keyboard_orb(c, cx, cy, body_r, mood, anim_t, gaze, orig_col, None),
+        BodyShape::Zhipu
+        | BodyShape::MiniMax
+        | BodyShape::MetaLlama
+        | BodyShape::HuggingFace
+        | BodyShape::OpenAi
+        | BodyShape::Anthropic
+        | BodyShape::VercelV0
+        | BodyShape::BoltNew
+        | BodyShape::Lovable
+        | BodyShape::Replit
+        | BodyShape::Devin
+        | BodyShape::Augment
+        | BodyShape::ZedAi
+        | BodyShape::ContinueDev
+        | BodyShape::Goose
+        | BodyShape::Coze
+        | BodyShape::Dify
+        | BodyShape::N8n
+        | BodyShape::Bedrock
+        | BodyShape::AzureAi => draw_lobe_icon_mascot(c, cx, cy, body_r, shape, mood, anim_t, gaze, orig_col),
+        _ => {}
+    }
+}
+
+/// 为独立 AI 仔绘制直观的「全身实体工作动作」道具（参考 ItzSkyeYT/clawd-pet 与 clawd-on-desk，取代看不清的右上角小圆标）：
+/// - `Working`：在身前交替演绎「疯狂敲迷你笔记本写代码（屏幕代码行滚动 + 双爪交替敲击）」与「举大号放大镜左右扫视搜代码」；
+/// - `Alert`：高举并大幅挥舞醒目琥珀/红三角小旗催促审批；
+/// - `Juggling` / `Thinking`：身前抛接 3 颗发光推理能量球；
+/// - `Dizzy`：身侧冒出轻烟与旋转晕星提示报错；
+/// - `Idle` / `Petted` / `Happy` / `Dance`：不画任何工作道具，保持清爽。
+/// 返回各 AI 仔形象的头部锚点 `(hat_brim_dy, hat_rx, hat_h, eye_dy)`（相对角色中心 `by`，按 `body_r` 比例缩放），
+/// 确保所有 AI 形象戴安全帽/阅读眼镜时都贴合头顶轮廓且不遮挡眼睛。
+fn ai_shape_head_anchor(shape: BodyShape, body_r: f32) -> (f32, f32, f32, f32) {
+    let (brim, rx, hh, eye) = match shape {
+        BodyShape::DeepSeek => (-0.26, 0.56, 0.34, 0.14),
+        BodyShape::OhMyPi | BodyShape::Mistral | BodyShape::Ollama | BodyShape::RooCode => {
+            (-0.32, 0.56, 0.35, 0.12)
+        }
+        BodyShape::Doubao
+        | BodyShape::Qwen
+        | BodyShape::Hermes
+        | BodyShape::Cline
+        | BodyShape::OpenClaw
+        | BodyShape::CodeBuddy
+        | BodyShape::Windsurf
+        | BodyShape::PiAgent => (-0.35, 0.58, 0.36, 0.12),
+        BodyShape::Copilot
+        | BodyShape::Trae
+        | BodyShape::Aider
+        | BodyShape::OpenCode
+        | BodyShape::Clawd
+        | BodyShape::Codex => (-0.42, 0.58, 0.36, 0.08),
+        BodyShape::Kimi => (-0.46, 0.60, 0.36, 0.06),
+        BodyShape::Kiro => (-0.54, 0.58, 0.35, -0.04),
+        BodyShape::Cursor => (-0.52, 0.56, 0.34, 0.04),
+        BodyShape::Gemini => (-0.48, 0.50, 0.32, 0.04),
+        BodyShape::Grok
+        | BodyShape::Qoder
+        | BodyShape::Perplexity
+        | BodyShape::Antigravity
+        | BodyShape::KimiKeyboard => (-0.48, 0.56, 0.35, 0.05),
+        BodyShape::Zhipu
+        | BodyShape::MiniMax
+        | BodyShape::MetaLlama
+        | BodyShape::HuggingFace
+        | BodyShape::OpenAi
+        | BodyShape::Anthropic
+        | BodyShape::VercelV0
+        | BodyShape::BoltNew
+        | BodyShape::Lovable
+        | BodyShape::Replit
+        | BodyShape::Devin
+        | BodyShape::Augment
+        | BodyShape::ZedAi
+        | BodyShape::ContinueDev
+        | BodyShape::Goose
+        | BodyShape::Coze
+        | BodyShape::Dify
+        | BodyShape::N8n
+        | BodyShape::Bedrock
+        | BodyShape::AzureAi => (-0.44, 0.58, 0.35, 0.08),
+        _ => (-0.38, 0.58, 0.36, 0.10),
+    };
+    (brim * body_r, rx * body_r, hh * body_r, eye * body_r)
+}
+
+pub fn draw_ai_work_action(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    shape: BodyShape,
+    mood: ClawdMood,
+    action: AiWorkActionKind,
+    anim_t: f32,
+) {
+    let sc = (body_r / 13.0).clamp(0.72, 1.35);
+    let u_mot = (body_r * 0.16).max(1.0);
+    let (mot_sx, mot_sy, mot_hop_y, mot_sway_x) = agent_motion(mood, anim_t, u_mot);
+    let head_cx = cx + mot_sway_x;
+    let head_cy = cy + mot_hop_y;
+    let (hat_brim_dy, hat_rx_base, hat_h_base, eye_dy_base) = ai_shape_head_anchor(shape, body_r);
+    let draw_line = |x1: f32, y1: f32, x2: f32, y2: f32, w: f32, col: Color32| {
+        c.painter.line_segment([c.pos(x1, y1), c.pos(x2, y2)], egui::Stroke::new((w * c.s).max(0.5), col));
+    };
+    let draw_ring = |x: f32, y: f32, r: f32, w: f32, col: Color32| {
+        c.painter.circle_stroke(c.pos(x, y), r * c.s, egui::Stroke::new((w * c.s).max(0.5), col));
+    };
+    let eff = match mood {
+        ClawdMood::Alert => AiWorkActionKind::Alert,
+        ClawdMood::Dizzy => AiWorkActionKind::Error,
+        ClawdMood::Juggling | ClawdMood::Thinking => AiWorkActionKind::Thinking,
+        ClawdMood::Working => match action {
+            AiWorkActionKind::Idle | AiWorkActionKind::Auto => {
+                // 连续工作中每 6 秒自然轮换 5 种生动工位动作（敲代码 / 翻文档 / 放大镜查错 / 敲终端 / 灵感思考），告别单调
+                match ((anim_t / 6.0) as i32).rem_euclid(5) {
+                    0 => AiWorkActionKind::Auto,
+                    1 => AiWorkActionKind::Reading,
+                    2 => AiWorkActionKind::Searching,
+                    3 => AiWorkActionKind::Terminal,
+                    _ => AiWorkActionKind::Thinking,
+                }
+            }
+            other => other,
+        },
+        _ => AiWorkActionKind::Idle,
+    };
+    match eff {
+        AiWorkActionKind::Reading => {
+            // 精准对齐各 AI 形象双眼的纤细黑金圆框阅读眼镜（随头部轻晃同步位移）+ 身前捧一本翻页小书
+            let ey = head_cy + eye_dy_base * mot_sy;
+            let gx = body_r * 0.29 * mot_sx;
+            let gr = body_r * 0.22;
+            let frame_col = Color32::from_rgb(51, 65, 85);
+            let lens_col = Color32::from_rgba_unmultiplied(224, 242, 254, 62);
+            let glint_col = Color32::from_rgba_unmultiplied(255, 255, 255, 165);
+            // 半透明镜片
+            c.circle(head_cx - gx, ey, gr, lens_col);
+            c.circle(head_cx + gx, ey, gr, lens_col);
+            // 纤细深灰金属框 + 鼻梁连桥 + 两侧细镜腿
+            let fw = (0.62 * sc).max(0.55);
+            draw_ring(head_cx - gx, ey, gr, fw, frame_col);
+            draw_ring(head_cx + gx, ey, gr, fw, frame_col);
+            draw_line(head_cx - gx + gr, ey - 0.15 * sc, head_cx + gx - gr, ey - 0.15 * sc, fw, frame_col);
+            draw_line(head_cx - gx - gr, ey - 0.2 * sc, head_cx - body_r * 0.62 * mot_sx, ey - 0.5 * sc, fw * 0.85, frame_col);
+            draw_line(head_cx + gx + gr, ey - 0.2 * sc, head_cx + body_r * 0.62 * mot_sx, ey - 0.5 * sc, fw * 0.85, frame_col);
+            // 镜片微反光高光
+            draw_line(head_cx - gx - gr * 0.45, ey - gr * 0.20, head_cx - gx - gr * 0.12, ey - gr * 0.48, 0.55 * sc, glint_col);
+            draw_line(head_cx + gx - gr * 0.45, ey - gr * 0.20, head_cx + gx - gr * 0.12, ey - gr * 0.48, 0.55 * sc, glint_col);
+            // 展开小书本 + 轻柔翻页动画
+            let bx = cx - 7.2 * sc;
+            let by = cy + 4.8 * sc;
+            c.fill(bx, by, 7.0 * sc, 6.8 * sc, 1.2 * sc, Color32::from_rgb(248, 250, 252));
+            c.fill(cx + 0.2 * sc, by, 7.0 * sc, 6.8 * sc, 1.2 * sc, Color32::from_rgb(241, 245, 249));
+            c.stroke(bx, by, 14.4 * sc, 6.8 * sc, 1.2 * sc, 0.75 * sc, Color32::from_rgb(96, 165, 250));
+            let flip = ((anim_t * 3.2).sin() * 2.2) * sc;
+            draw_line(cx, by + 0.8 * sc, cx + flip, by + 6.0 * sc, 0.85 * sc, Color32::from_rgb(56, 189, 248));
+        }
+        AiWorkActionKind::Terminal => {
+            // 按当前 AI 形象头顶几何自适应定位的小巧工程师安全帽（随头部弹性动画同步位移）+ 身前绿色光标命令行
+            let brim_y = head_cy + hat_brim_dy * mot_sy;
+            let hat_rx = hat_rx_base * mot_sx;
+            let hat_h = hat_h_base * mot_sy;
+            // 帽檐下方柔和接触影，让帽子自然戴在头上
+            c.fill(
+                head_cx - hat_rx * 0.96,
+                brim_y + 0.5 * sc,
+                hat_rx * 1.92,
+                1.3 * sc,
+                0.65 * sc,
+                Color32::from_rgba_unmultiplied(120, 53, 15, 55),
+            );
+            let mut dome = Vec::with_capacity(15);
+            for i in 0..=14 {
+                let a = std::f32::consts::PI * (i as f32 / 14.0);
+                dome.push(c.pos(head_cx - a.cos() * hat_rx, brim_y - a.sin() * hat_h));
+            }
+            c.painter.add(egui::Shape::convex_polygon(
+                dome,
+                Color32::from_rgb(251, 191, 36),
+                egui::Stroke::new((0.75 * sc * c.s).max(0.5), Color32::from_rgb(180, 108, 12)),
+            ));
+            // 左侧柔和镜面高光弧
+            draw_line(
+                head_cx - hat_rx * 0.54,
+                brim_y - hat_h * 0.42,
+                head_cx - hat_rx * 0.28,
+                brim_y - hat_h * 0.74,
+                1.0 * sc,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 130),
+            );
+            // 纤细中央加固脊线
+            c.fill(
+                head_cx - 0.95 * sc,
+                brim_y - hat_h - 0.35 * sc,
+                1.9 * sc,
+                hat_h * 0.88,
+                0.9 * sc,
+                Color32::from_rgb(254, 243, 199),
+            );
+            // 利落贴合帽檐
+            c.fill(
+                head_cx - hat_rx * 1.12,
+                brim_y - 0.45 * sc,
+                hat_rx * 2.24,
+                1.55 * sc,
+                0.8 * sc,
+                Color32::from_rgb(217, 152, 8),
+            );
+            // 精致小矿灯徽章
+            c.circle(head_cx, brim_y - hat_h * 0.34, 1.1 * sc, Color32::from_rgb(254, 249, 195));
+            draw_ring(head_cx, brim_y - hat_h * 0.34, 1.1 * sc, 0.45 * sc, Color32::from_rgb(180, 108, 12));
+            // 黑底绿字终端屏
+            let tx = cx - 8.2 * sc;
+            let ty = cy + 3.2 * sc;
+            c.fill(tx, ty, 16.4 * sc, 8.8 * sc, 1.8 * sc, Color32::from_rgb(10, 15, 24));
+            c.stroke(tx, ty, 16.4 * sc, 8.8 * sc, 1.8 * sc, 0.9 * sc, Color32::from_rgb(34, 197, 94));
+            draw_line(tx + 2.5 * sc, ty + 2.8 * sc, tx + 4.8 * sc, ty + 4.4 * sc, 1.2 * sc, Color32::from_rgb(74, 222, 128));
+            draw_line(tx + 4.8 * sc, ty + 4.4 * sc, tx + 2.5 * sc, ty + 6.0 * sc, 1.2 * sc, Color32::from_rgb(74, 222, 128));
+            if ((anim_t * 4.5) as i32) % 2 == 0 {
+                c.fill(tx + 6.2 * sc, ty + 4.8 * sc, 4.2 * sc, 1.5 * sc, 0.4 * sc, Color32::from_rgb(74, 222, 128));
+            }
+        }
+        AiWorkActionKind::Typing | AiWorkActionKind::Searching | AiWorkActionKind::Auto => {
+            let phase = anim_t % 8.0;
+            let do_typing = match eff {
+                AiWorkActionKind::Typing => true,
+                AiWorkActionKind::Searching => false,
+                _ => phase < 5.2,
+            };
+            if do_typing {
+                // 1) 发光迷你笔记本电脑（置于 AI 仔身前偏下，清晰醒目）
+                let lx = cx - 8.5 * sc;
+                let ly = cy + 3.0 * sc;
+                let lw = 17.0 * sc;
+                let lh = 9.5 * sc;
+                let key_tap = (anim_t * 16.0).sin();
+                // 屏幕背壳 + 发光屏幕内框
+                c.fill(lx, ly - 1.5 * sc, lw, lh, 2.2 * sc, Color32::from_rgb(30, 36, 48));
+                c.stroke(lx, ly - 1.5 * sc, lw, lh, 2.2 * sc, 0.9 * sc, Color32::from_rgb(96, 165, 250));
+                c.fill(lx + 1.4 * sc, ly - 0.2 * sc, lw - 2.8 * sc, lh - 2.6 * sc, 1.3 * sc, Color32::from_rgb(15, 23, 42));
+                // 屏幕内 3 条滚动闪烁的代码行
+                let code_w1 = (4.5 + ((anim_t * 5.0).sin() * 0.5 + 0.5) * 6.5) * sc;
+                let code_w2 = (3.5 + ((anim_t * 6.3 + 1.4).sin() * 0.5 + 0.5) * 7.5) * sc;
+                let code_w3 = (2.8 + ((anim_t * 7.1 + 2.6).sin() * 0.5 + 0.5) * 5.5) * sc;
+                c.fill(lx + 2.4 * sc, ly + 1.0 * sc, code_w1, 1.4 * sc, 0.7 * sc, Color32::from_rgb(52, 211, 153));
+                c.fill(lx + 2.4 * sc, ly + 3.2 * sc, code_w2, 1.4 * sc, 0.7 * sc, Color32::from_rgb(56, 189, 248));
+                c.fill(lx + 2.4 * sc, ly + 5.4 * sc, code_w3, 1.4 * sc, 0.7 * sc, Color32::from_rgb(251, 191, 36));
+                // 键盘底座
+                c.fill(lx - 1.6 * sc, ly + lh - 1.8 * sc, lw + 3.2 * sc, 2.6 * sc, 1.2 * sc, Color32::from_rgb(148, 163, 184));
+                // 左右两只小爪子在键盘前高速交替敲击
+                let paw_l_y = ly + lh - 1.2 * sc - key_tap.max(0.0) * 2.6 * sc;
+                let paw_r_y = ly + lh - 1.2 * sc - (-key_tap).max(0.0) * 2.6 * sc;
+                c.circle(cx - 5.2 * sc, paw_l_y, 2.2 * sc, Color32::from_rgb(248, 250, 252));
+                c.circle(cx + 5.2 * sc, paw_r_y, 2.2 * sc, Color32::from_rgb(248, 250, 252));
+            } else {
+                // 2) 大号放大镜左右平移扫视（ItzSkyeYT/clawd-pet 查代码同款动作）
+                let sweep = ((phase - 5.2) * 3.6).sin() * 6.0 * sc;
+                let mx = cx + sweep;
+                let my = cy + 2.5 * sc + ((phase - 5.2) * 7.2).cos() * 1.2 * sc;
+                let mr = 5.4 * sc;
+                // 棕金色手柄
+                draw_line(
+                    mx + mr * 0.65,
+                    my + mr * 0.65,
+                    mx + mr * 1.45,
+                    my + mr * 1.45,
+                    2.4 * sc,
+                    Color32::from_rgb(180, 118, 58),
+                );
+                // 浅青透明镜片 + 亮蓝金属镜框 + 高光斜纹
+                c.circle(mx, my, mr, Color32::from_rgba_unmultiplied(186, 230, 253, 150));
+                draw_ring(mx, my, mr, 1.7 * sc, Color32::from_rgb(56, 189, 248));
+                draw_line(
+                    mx - mr * 0.42,
+                    my - mr * 0.15,
+                    mx - mr * 0.12,
+                    my - mr * 0.45,
+                    1.2 * sc,
+                    Color32::from_white_alpha(230),
+                );
+            }
+        }
+        AiWorkActionKind::Alert => {
+            // 高举并大幅挥舞醒目琥珀/红三角小旗催促审批
+            let wave = (anim_t * 9.5).sin();
+            let px = cx + body_r * 0.78;
+            let py_base = cy + body_r * 0.35;
+            let py_top = cy - body_r * 0.85;
+            let tip_x = px + wave * 3.8 * sc;
+            draw_line(px, py_base, tip_x, py_top, 1.5 * sc, Color32::from_rgb(226, 232, 240));
+            let flag_w = 8.5 * sc;
+            let flag_h = 5.8 * sc;
+            let flag_pts = vec![
+                c.pos(tip_x, py_top),
+                c.pos(tip_x + flag_w, py_top + flag_h * 0.42 + wave * 1.5 * sc),
+                c.pos(tip_x, py_top + flag_h),
+            ];
+            c.painter.add(egui::Shape::convex_polygon(
+                flag_pts,
+                Color32::from_rgb(245, 158, 11),
+                egui::Stroke::new((0.8 * sc * c.s).max(0.5), Color32::from_rgb(254, 243, 199)),
+            ));
+        }
+        AiWorkActionKind::Thinking => {
+            // 推理抛接 3 颗发光能量球
+            let cols = [
+                Color32::from_rgb(56, 189, 248),
+                Color32::from_rgb(251, 191, 36),
+                Color32::from_rgb(167, 139, 250),
+            ];
+            for (i, col) in cols.into_iter().enumerate() {
+                let a = anim_t * 4.2 + i as f32 * 2.094;
+                let ox = cx + a.cos() * (body_r * 0.92);
+                let oy = cy + (a * 2.0).sin() * (body_r * 0.36) - body_r * 0.12;
+                c.circle(ox, oy, 2.2 * sc, col);
+            }
+        }
+        AiWorkActionKind::Error => {
+            // 报错冒烟 + 旋转小晕星
+            let spin = anim_t * 5.0;
+            c.circle(cx - 9.0 * sc + spin.cos() * 2.0 * sc, cy - 5.0 * sc, 2.2 * sc, Color32::from_rgba_unmultiplied(148, 163, 184, 150));
+            c.circle(cx + 9.0 * sc + spin.sin() * 2.0 * sc, cy - 6.0 * sc, 1.8 * sc, Color32::from_rgb(253, 224, 71));
+        }
+        AiWorkActionKind::Idle => {}
+    }
+}
+
+/// 听歌反差感：当音乐播放且 AI 仔处于待命状态时，双手挥舞发光霓虹荧光棒踩节拍应援（一旦来任务立刻收起切回搬砖）。
+pub fn draw_ai_concert_lightsticks(c: &Card, cx: f32, cy: f32, body_r: f32, anim_t: f32) {
+    let sc = (body_r / 14.0).clamp(0.75, 1.30);
+    let beat = (anim_t * 8.6).sin();
+    let pulse = (anim_t * 17.2).sin() * 0.5 + 0.5;
+    let draw_stick = |base_x: f32, base_y: f32, angle: f32, glow: Color32, mid: Color32, core: Color32| {
+        let len = 9.4 * sc;
+        let tip_x = base_x + angle.sin() * len;
+        let tip_y = base_y - angle.cos() * len;
+        let mid_x = base_x + angle.sin() * (2.2 * sc);
+        let mid_y = base_y - angle.cos() * (2.2 * sc);
+        // 小巧握柄
+        c.painter.line_segment(
+            [c.pos(base_x, base_y), c.pos(mid_x, mid_y)],
+            egui::Stroke::new((1.6 * sc * c.s).max(0.9), Color32::from_rgb(226, 232, 240)),
+        );
+        // 柔和外层霓虹光晕
+        c.painter.line_segment(
+            [c.pos(mid_x, mid_y), c.pos(tip_x, tip_y)],
+            egui::Stroke::new(
+                (4.0 * sc * c.s).max(2.0),
+                Color32::from_rgba_unmultiplied(glow.r(), glow.g(), glow.b(), (85.0 + 40.0 * pulse) as u8),
+            ),
+        );
+        // 中层饱和霓虹灯管
+        c.painter.line_segment(
+            [c.pos(mid_x, mid_y), c.pos(tip_x, tip_y)],
+            egui::Stroke::new((2.2 * sc * c.s).max(1.2), mid),
+        );
+        // 中心高光白芯
+        c.painter.line_segment(
+            [c.pos(mid_x, mid_y), c.pos(tip_x, tip_y)],
+            egui::Stroke::new((1.0 * sc * c.s).max(0.6), core),
+        );
+        // 顶端星芒光点
+        c.circle(tip_x, tip_y, 1.7 * sc, Color32::from_rgba_unmultiplied(glow.r(), glow.g(), glow.b(), 145));
+        c.circle(tip_x, tip_y, 0.95 * sc, Color32::WHITE);
+        let sp_x = tip_x + angle.sin() * (1.8 * sc);
+        let sp_y = tip_y - angle.cos() * (1.8 * sc);
+        c.circle(sp_x, sp_y, (0.65 + 0.4 * pulse) * sc, Color32::from_rgba_unmultiplied(255, 255, 255, (130.0 + 95.0 * pulse) as u8));
+    };
+    let l_ang = -0.46 + beat * 0.44;
+    let r_ang = 0.46 - beat * 0.44;
+    draw_stick(
+        cx - body_r * 0.78,
+        cy + 1.8 * sc,
+        l_ang,
+        Color32::from_rgb(34, 211, 238),
+        Color32::from_rgb(103, 232, 249),
+        Color32::from_rgb(236, 254, 255),
+    );
+    draw_stick(
+        cx + body_r * 0.78,
+        cy + 1.8 * sc,
+        r_ang,
+        Color32::from_rgb(244, 114, 182),
+        Color32::from_rgb(249, 168, 212),
+        Color32::from_rgb(253, 242, 248),
+    );
+}
+
+/// 高功耗/机身发烫互动：岛仔掏出迷你折扇朝灵动岛胶囊扇风降温 + 清凉气流线。
+pub fn draw_mascot_cooling_fan(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.35);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let swing = (anim_t * 11.5).sin();
+    let px = cx + dir * (body_r * 0.75);
+    let py = cy + 2.5 * sc;
+    let base_ang = if toward_right { 0.45 } else { -0.45 } + swing * 0.38;
+    let r_fan = 15.2 * sc;
+    // 放大折扇扇面（清晰可见的蓝白渐层折扇 + 3 条竹骨扇肋 + 金色扇钉 + 三道清凉风纹）
+    let a1 = base_ang - 0.62;
+    let a2 = base_ang + 0.62;
+    let pts = vec![
+        c.pos(px, py),
+        c.pos(px + a1.sin() * r_fan, py - a1.cos() * r_fan),
+        c.pos(px + base_ang.sin() * (r_fan * 1.12), py - base_ang.cos() * (r_fan * 1.12)),
+        c.pos(px + a2.sin() * r_fan, py - a2.cos() * r_fan),
+    ];
+    c.painter.add(egui::Shape::convex_polygon(
+        pts,
+        Color32::from_rgba_unmultiplied(186, 230, 253, 240),
+        egui::Stroke::new((1.35 * sc * c.s).max(0.8), Color32::from_rgb(14, 165, 233)),
+    ));
+    for rib_off in [-0.30_f32, 0.0, 0.30] {
+        let ra = base_ang + rib_off;
+        c.painter.line_segment(
+            [c.pos(px, py), c.pos(px + ra.sin() * (r_fan * 0.96), py - ra.cos() * (r_fan * 0.96))],
+            egui::Stroke::new((0.95 * sc * c.s).max(0.5), Color32::from_rgb(56, 189, 248)),
+        );
+    }
+    c.circle(px, py, 1.8 * sc, Color32::from_rgb(245, 158, 11));
+    // 三道飘向胶囊的清凉微风线
+    let wind_p = (anim_t * 2.8) % 1.0;
+    let wx = px + dir * (6.5 + wind_p * 11.0) * sc;
+    let wa = ((1.0 - wind_p) * 225.0) as u8;
+    let wcol = Color32::from_rgba_unmultiplied(186, 230, 253, wa);
+    for (i, wy_off) in [-7.2_f32, -3.2, 0.8].iter().enumerate() {
+        let shift = (i as f32) * 1.4 * sc;
+        c.painter.line_segment(
+            [c.pos(wx + dir * shift, py + wy_off * sc), c.pos(wx + dir * (shift + 6.2 * sc), py + wy_off * sc)],
+            egui::Stroke::new((1.5 * sc * c.s).max(0.8), wcol),
+        );
+    }
+}
+
+fn agent_motion(mood: ClawdMood, anim_t: f32, u: f32) -> (f32, f32, f32, f32) {
+    match mood {
+        ClawdMood::Petted => {
+            let p = (anim_t * 6.5).sin();
+            (1.10 + p * 0.05, 0.88 - p * 0.04, 0.38 * u - p.abs() * 0.35 * u, 0.0)
+        }
+        ClawdMood::Happy => {
+            let hop = (anim_t * 7.0).sin().abs();
+            (0.97, 1.05, -hop * 1.1 * u, 0.0)
+        }
+        ClawdMood::Dance => {
+            let beat = (anim_t * 7.8).sin();
+            let b = (anim_t * 15.6).sin().abs();
+            (1.04, 0.96, -b * 0.85 * u, beat * 0.85 * u)
+        }
+        ClawdMood::Sleeping => {
+            let br = (anim_t * 1.5).sin();
+            (1.05 + br * 0.03, 0.87 - br * 0.03, 0.82 * u, 0.0)
+        }
+        ClawdMood::Dizzy => (1.0, 1.0, 0.0, (anim_t * 12.0).sin() * 0.55 * u),
+        _ => {
+            let b = (anim_t * 2.4).sin();
+            (1.0, 1.0 + b * 0.02, b * 0.32 * u, 0.0)
+        }
+    }
+}
+
+/// 1) DeepSeek 蓝白小鲸鱼（Whale-chan）：圆润鲸身 + 奶白小肚皮 + 摆动尾鳍 + 开心/跳舞喷水柱。
+#[allow(clippy::too_many_arguments)]
+fn draw_deepseek_whale(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.65 * u;
+    let belly = Color32::from_rgb(235, 244, 255);
+    let fin_col = mix_rgb(body_color, Color32::BLACK, 0.14);
+
+    // 右侧摇摆小尾鳍
+    let wag = (anim_t * if matches!(mood, ClawdMood::Dance | ClawdMood::Working) { 9.0 } else { 3.5 }).sin() * 0.55 * u;
+    let tx = bx + 4.8 * u * sx;
+    let ty = by - 0.5 * u + wag;
+    c.circle(tx + 0.9 * u, ty - 1.0 * u, 1.25 * u, fin_col);
+    c.circle(tx + 1.1 * u, ty + 0.7 * u, 1.15 * u, fin_col);
+    c.seg((bx + 3.4 * u * sx, by + 0.2 * u), (tx + 0.6 * u, ty), 1.6 * u, fin_col);
+
+    // 鲸鱼圆润身躯 + 奶白小肚皮
+    let bw = 8.4 * u * sx;
+    let bh = 6.2 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.48, body_color);
+    c.fill(bx - bw * 0.42, by + 0.55 * u * sy, bw * 0.84, bh * 0.42, bh * 0.24, belly);
+    if let Some(oc) = outline_override {
+        c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.48, (0.55 * u).max(1.0), oc);
+    }
+
+    // 侧鳍
+    let fin_y = by + 1.1 * u + (anim_t * 4.5).sin() * 0.25 * u;
+    c.circle(bx - 4.5 * u * sx, fin_y, 1.15 * u, fin_col);
+
+    // 开心/起舞/工作时头顶喷小水柱
+    if !cfg!(test) && matches!(mood, ClawdMood::Happy | ClawdMood::Dance | ClawdMood::Working) {
+        let sp = (anim_t * 4.2).fract();
+        let wc = Color32::from_rgba_unmultiplied(147, 215, 255, ((1.0 - sp * 0.6) * 230.0) as u8);
+        c.seg((bx, by - bh * 0.5), (bx, by - bh * 0.5 - (0.75 + sp * 0.65) * u), (0.55 * u).max(1.1), wc);
+        c.circle(bx - (0.65 + sp * 0.65) * u, by - bh * 0.5 - (0.95 + sp * 0.45) * u, 0.46 * u, wc);
+        c.circle(bx + (0.65 + sp * 0.65) * u, by - bh * 0.5 - (0.95 + sp * 0.45) * u, 0.46 * u, wc);
+    }
+
+    let eye_col = if luminance(body_color) < 140.0 { Color32::WHITE } else { Color32::from_rgb(20, 32, 68) };
+    draw_ai_spirit_face_and_fx(c, bx - 0.35 * u, by - 0.25 * u, body_r, mood, anim_t, gaze, eye_col, Color32::from_rgb(125, 211, 252), by - bh * 0.5, (bx + 4.2 * u, by + 0.6 * u));
+}
+
+/// 2) GitHub Copilot 飞行员机器人：圆顶头盔 + 双目护目镜（工作/思考时激光横扫）+ 耳机耳罩。
+#[allow(clippy::too_many_arguments)]
+fn draw_copilot_aviator(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y;
+    let rim = outline_override.unwrap_or(Color32::from_rgb(139, 92, 246));
+    let visor_bg = Color32::from_rgb(18, 24, 38);
+    let cyan = Color32::from_rgb(56, 189, 248);
+
+    // 两侧航空耳罩
+    let bw = 8.4 * u * sx;
+    let bh = 7.0 * u * sy;
+    for side in [-1.0_f32, 1.0] {
+        c.fill(bx + side * (bw * 0.5) - 0.85 * u, by - 1.3 * u, 1.7 * u, 3.0 * u, 0.7 * u, rim);
+    }
+    // 头盔主体 + 顶部飞行员镜带
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, 2.8 * u, body_color);
+    c.fill(bx - bw * 0.38, by - bh * 0.5 - 0.55 * u, bw * 0.76, 1.5 * u, 0.75 * u, mix_rgb(body_color, Color32::WHITE, 0.25));
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, 2.8 * u, (0.55 * u).max(1.0), rim);
+
+    // 宽幅护目镜屏幕
+    let vw = bw * 0.82;
+    let vh = 3.4 * u * sy;
+    c.fill(bx - vw * 0.5, by - 1.55 * u, vw, vh, 1.45 * u, visor_bg);
+    c.stroke(bx - vw * 0.5, by - 1.55 * u, vw, vh, 1.45 * u, (0.42 * u).max(0.9), cyan);
+
+    // 工作/思考时护目镜内青色扫描光束
+    if !cfg!(test) && matches!(mood, ClawdMood::Working | ClawdMood::Thinking) {
+        let sx_scan = bx + (anim_t * 5.0).sin() * (vw * 0.32);
+        c.fill(sx_scan - 0.65 * u, by - 1.2 * u, 1.3 * u, vh - 0.7 * u, 0.4 * u, Color32::from_rgba_unmultiplied(56, 189, 248, 95));
+    }
+
+    draw_ai_spirit_face_and_fx(c, bx, by + 0.15 * u, body_r, mood, anim_t, gaze, Color32::from_rgb(125, 240, 255), cyan, by - bh * 0.55, (bx + 4.4 * u, by + 0.8 * u));
+}
+
+/// 3) Cursor 暗黑 3D 立方光标精灵：等距六边立方体 + 青白霓虹棱线 + 闪烁终端光标 `_`。
+#[allow(clippy::too_many_arguments)]
+fn draw_cursor_cube(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y;
+    let r = body_r * 0.78;
+    let edge = outline_override.unwrap_or(Color32::from_rgb(56, 189, 248));
+    let top_col = mix_rgb(body_color, Color32::WHITE, 0.18);
+
+    // 六边形等距立方外框
+    let hex: Vec<(f32, f32)> = (0..6)
+        .map(|k| {
+            let a = (k as f32) * (TAU / 6.0) - PI * 0.5;
+            (bx + a.cos() * r * sx, by + a.sin() * r * sy)
+        })
+        .collect();
+    fill_star(c, (bx, by), &hex, body_color);
+    // 顶部菱形亮面
+    let top_face = [hex[0], hex[1], (bx, by), hex[5]];
+    fill_star(c, (bx, by - r * 0.42 * sy), &top_face, top_col);
+    closed_path(c, &hex, (0.58 * u).max(1.1), edge);
+    // 内部微弱棱线
+    c.seg(hex[1], (bx, by), (0.35 * u).max(0.8), edge.gamma_multiply(0.45));
+    c.seg(hex[5], (bx, by), (0.35 * u).max(0.8), edge.gamma_multiply(0.45));
+
+    // 底部闪烁终端光标 `_`
+    if !cfg!(test) && ((anim_t * 3.5).sin() > -0.25 || matches!(mood, ClawdMood::Working)) {
+        c.fill(bx - 1.1 * u, by + 2.35 * u, 2.2 * u, 0.52 * u, 0.2 * u, edge);
+    }
+
+    let eye_col = if luminance(body_color) < 110.0 { Color32::from_rgb(240, 249, 255) } else { Color32::from_rgb(18, 22, 32) };
+    draw_ai_spirit_face_and_fx(c, bx, by - 0.1 * u, body_r, mood, anim_t, gaze, eye_col, edge, by - r * sy, (bx + 4.2 * u, by + 0.6 * u));
+}
+
+/// 4) AWS Kiro 圆润小幽灵：飘逸半透明幽灵身 + 波浪裙摆尾 + 思考时头顶紫光环。
+#[allow(clippy::too_many_arguments)]
+fn draw_kiro_ghost(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y - 0.25 * u;
+    let violet = outline_override.unwrap_or(Color32::from_rgb(139, 92, 246));
+
+    // 幽灵圆顶 + 下摆三波浪尾
+    let gw = 8.4 * u * sx;
+    let gh = 6.2 * u * sy;
+    c.circle(bx, by - 1.0 * u * sy, gw * 0.5, body_color);
+    c.fill(bx - gw * 0.5, by - 1.0 * u * sy, gw, gh * 0.72, 0.6 * u, body_color);
+    let wave_y = by + 3.2 * u * sy;
+    for (k, dx) in [-2.55_f32, 0.0, 2.55].iter().enumerate() {
+        let bob = (anim_t * 5.0 + k as f32 * 1.4).sin() * 0.35 * u;
+        c.circle(bx + dx * u * sx, wave_y + bob, 1.45 * u, body_color);
+    }
+    // 顶部柔和紫光边
+    c.stroke(bx - gw * 0.5, by - 4.9 * u * sy, gw, 8.6 * u * sy, gw * 0.48, (0.48 * u).max(0.95), violet.gamma_multiply(0.75));
+
+    // 思考/工作时头顶悬浮光环
+    if !cfg!(test) && matches!(mood, ClawdMood::Thinking | ClawdMood::Working | ClawdMood::Happy) {
+        let hy = by - 4.55 * u * sy + (anim_t * 3.5).sin() * 0.25 * u;
+        c.stroke(bx - 2.4 * u, hy, 4.8 * u, 1.2 * u, 0.6 * u, (0.45 * u).max(1.0), violet);
+    }
+
+    let eye_col = if luminance(body_color) < 90.0 { Color32::WHITE } else { Color32::from_rgb(56, 30, 118) };
+    draw_ai_spirit_face_and_fx(c, bx, by - 0.65 * u, body_r, mood, anim_t, gaze, eye_col, violet, by - 5.2 * u * sy, (bx + 4.1 * u, by + 0.5 * u));
+}
+
+/// 5) Moonshot Kimi 星月灵：深空圆体 + 天蓝弯月眉徽 + 环绕星点。
+#[allow(clippy::too_many_arguments)]
+fn draw_kimi_moon(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y;
+    let sky = outline_override.unwrap_or(Color32::from_rgb(56, 189, 248));
+    let bw = 8.4 * u * sx;
+    let bh = 7.8 * u * sy;
+
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.48, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.48, (0.58 * u).max(1.0), sky);
+
+    // 额头标志性弯月徽章（用两圆叠切形成月牙）
+    let mx = bx;
+    let my = by - 2.65 * u * sy;
+    c.circle(mx, my, 1.05 * u, sky);
+    c.circle(mx + 0.42 * u, my - 0.18 * u, 0.85 * u, body_color);
+    // 右上伴星
+    if !cfg!(test) {
+        let tw = 0.7 + 0.3 * (anim_t * 4.5).sin().abs();
+        c.circle(bx + 4.6 * u * sx, by - 3.0 * u * sy, 0.58 * u * tw, Color32::from_rgb(186, 230, 255));
+    }
+
+    let eye_col = if luminance(body_color) < 100.0 { Color32::from_rgb(240, 249, 255) } else { Color32::from_rgb(24, 32, 54) };
+    draw_ai_spirit_face_and_fx(c, bx, by + 0.45 * u, body_r, mood, anim_t, gaze, eye_col, sky, by - bh * 0.5, (bx + 4.3 * u, by + 0.6 * u));
+}
+
+/// 6) 字节跳动豆包萌团：柔蓝外圆 + 暖杏萌脸 + 头顶小呆毛嫩芽。
+#[allow(clippy::too_many_arguments)]
+fn draw_doubao_buddy(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.55 * u;
+    let face_cream = Color32::from_rgb(255, 234, 218);
+    let rim = outline_override.unwrap_or(mix_rgb(body_color, Color32::WHITE, 0.35));
+
+    // 头顶晃动小呆毛
+    let sway_hair = (anim_t * 4.2).sin() * 0.45 * u;
+    c.seg((bx, by - 3.4 * u * sy), (bx + 0.75 * u + sway_hair * 0.7, by - 4.35 * u * sy), (0.55 * u).max(1.1), body_color);
+    c.circle(bx + 0.85 * u + sway_hair * 0.7, by - 4.45 * u * sy, 0.56 * u, Color32::from_rgb(147, 197, 253));
+
+    // 圆润兜帽外体 + 暖杏内脸
+    let bw = 8.2 * u * sx;
+    let bh = 7.4 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.48, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.48, (0.5 * u).max(0.95), rim);
+    let fw = 5.9 * u * sx;
+    let fh = 4.8 * u * sy;
+    c.fill(bx - fw * 0.5, by - fh * 0.42, fw, fh, fh * 0.46, face_cream);
+
+    draw_ai_spirit_face_and_fx(c, bx, by + 0.35 * u, body_r, mood, anim_t, gaze, Color32::from_rgb(46, 34, 30), body_color, by - bh * 0.52, (bx + 4.3 * u, by + 0.6 * u));
+}
+
+/// 7) xAI Grok 黑洞星环：深空星球 + 倾斜发光银白斜环。
+#[allow(clippy::too_many_arguments)]
+fn draw_grok_ring(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y;
+    let ring_col = outline_override.unwrap_or(Color32::from_rgb(226, 232, 240));
+    let r = body_r * 0.71;
+
+    // 后半段斜环
+    let tilt = -0.42_f32 + if matches!(mood, ClawdMood::Working | ClawdMood::Dance) { (anim_t * 3.5).sin() * 0.14 } else { 0.0 };
+    let (ct, st) = (tilt.cos(), tilt.sin());
+    let ring_pt = |ang: f32| -> (f32, f32) {
+        let rx = ang.cos() * r * 1.18;
+        let ry = ang.sin() * r * 0.42;
+        (bx + rx * ct - ry * st, by + rx * st + ry * ct)
+    };
+    let back_pts: Vec<(f32, f32)> = (0..=16).map(|i| ring_pt(PI + (i as f32 / 16.0) * PI)).collect();
+    c.path(&back_pts, (0.68 * u).max(1.2), ring_col.gamma_multiply(0.55));
+
+    // 黑洞主体
+    c.circle(bx, by, r * ((sx + sy) * 0.5), body_color);
+    c.stroke(bx - r, by - r, r * 2.0, r * 2.0, r, (0.45 * u).max(0.9), ring_col.gamma_multiply(0.55));
+
+    // 五官
+    let eye_col = if luminance(body_color) < 110.0 { Color32::WHITE } else { Color32::from_rgb(20, 22, 28) };
+    draw_ai_spirit_face_and_fx(c, bx, by - 0.1 * u, body_r, mood, anim_t, gaze, eye_col, ring_col, by - r, (bx + 4.1 * u, by + 0.6 * u));
+
+    // 前半段亮斜环（横跨星球前方）
+    let front_pts: Vec<(f32, f32)> = (0..=16).map(|i| ring_pt((i as f32 / 16.0) * PI)).collect();
+    c.path(&front_pts, (0.72 * u).max(1.3), ring_col);
+}
+
+
+/// 8) Qwen Code 薄荷围巾卡皮巴拉（源自 erha19/ping-island）。
+#[allow(clippy::too_many_arguments)]
+fn draw_qwen_capybara(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.35 * u;
+    let ear_col = mix_rgb(body_color, Color32::from_rgb(92, 58, 34), 0.32);
+    let rim = outline_override.unwrap_or(mix_rgb(body_color, Color32::from_rgb(245, 224, 200), 0.28));
+    // 两只圆润小水豚耳
+    c.circle(bx - 2.9 * u * sx, by - 2.85 * u * sy, 1.05 * u, ear_col);
+    c.circle(bx + 2.9 * u * sx, by - 2.85 * u * sy, 1.05 * u, ear_col);
+    // 圆胖暖棕身体
+    let bw = 8.4 * u * sx;
+    let bh = 6.9 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.44, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.44, (0.45 * u).max(0.9), rim);
+    // 水豚标志性浅棕圆鼻吻部
+    c.fill(bx - 1.55 * u * sx, by + 0.1 * u * sy, 3.1 * u * sx, 1.85 * u * sy, 0.9 * u, mix_rgb(body_color, Color32::from_rgb(235, 204, 174), 0.45));
+    // 标志性薄荷绿围巾 + 右侧小围巾尾
+    let mint = Color32::from_rgb(72, 214, 184);
+    let mint_hi = Color32::from_rgb(153, 246, 228);
+    c.fill(bx - 3.6 * u * sx, by + 2.15 * u * sy, 7.2 * u * sx, 1.45 * u * sy, 0.72 * u, mint);
+    c.fill(bx + 1.5 * u * sx, by + 2.85 * u * sy, 1.25 * u * sx, 1.55 * u * sy, 0.48 * u, mix_rgb(mint, Color32::from_rgb(20, 120, 102), 0.22));
+    c.seg((bx - 2.6 * u * sx, by + 2.55 * u * sy), (bx + 2.4 * u * sx, by + 2.55 * u * sy), (0.35 * u).max(0.7), mint_hi);
+    draw_ai_spirit_face_and_fx(c, bx, by - 0.35 * u, body_r, mood, anim_t, gaze, Color32::from_rgb(42, 28, 18), mint, by - bh * 0.52, (bx + 4.2 * u, by + 0.5 * u));
+}
+
+/// 9) Hermes Agent 金色飞翼信使狐（源自 erha19/ping-island）。
+#[allow(clippy::too_many_arguments)]
+fn draw_hermes_fox(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.4 * u;
+    let wing = Color32::from_rgb(248, 250, 255);
+    let rim = outline_override.unwrap_or(Color32::from_rgb(254, 215, 130));
+    let flap = (anim_t * 5.2).sin() * 0.35 * u;
+    // 头盔两侧小白羽翼
+    c.poly(&[(bx - 3.3 * u, by - 2.2 * u), (bx - 5.2 * u, by - 3.6 * u + flap), (bx - 4.4 * u, by - 1.4 * u)], wing);
+    c.poly(&[(bx + 3.3 * u, by - 2.2 * u), (bx + 5.2 * u, by - 3.6 * u + flap), (bx + 4.4 * u, by - 1.4 * u)], wing);
+    // 狐狸尖耳
+    c.poly(&[(bx - 3.1 * u, by - 1.6 * u), (bx - 2.3 * u, by - 4.2 * u), (bx - 0.9 * u, by - 2.3 * u)], body_color);
+    c.poly(&[(bx + 3.1 * u, by - 1.6 * u), (bx + 2.3 * u, by - 4.2 * u), (bx + 0.9 * u, by - 2.3 * u)], body_color);
+    // 金橙圆润脸盘 + 奶油白脸颊
+    let bw = 7.6 * u * sx;
+    let bh = 6.8 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.46, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.46, (0.45 * u).max(0.9), rim);
+    c.fill(bx - 3.1 * u * sx, by + 0.25 * u * sy, 6.2 * u * sx, 2.7 * u * sy, 1.3 * u, Color32::from_rgb(255, 244, 224));
+    // 棕色信使斜挎带
+    c.seg((bx - 2.8 * u, by + 1.8 * u), (bx + 2.8 * u, by + 3.1 * u), (0.65 * u).max(1.2), Color32::from_rgb(124, 68, 32));
+    draw_ai_spirit_face_and_fx(c, bx, by - 0.1 * u, body_r, mood, anim_t, gaze, Color32::from_rgb(46, 30, 18), wing, by - bh * 0.54, (bx + 4.1 * u, by + 0.5 * u));
+}
+
+/// 10) Pi Agent 终端云朵（源自 erha19/ping-island）。
+#[allow(clippy::too_many_arguments)]
+fn draw_pi_terminal_cloud(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.3 * u;
+    let cyan = outline_override.unwrap_or(Color32::from_rgb(56, 216, 248));
+    // 云朵三圆簇 + 底部基座
+    c.circle(bx - 2.3 * u * sx, by - 0.3 * u * sy, 2.35 * u, body_color);
+    c.circle(bx + 2.3 * u * sx, by - 0.3 * u * sy, 2.35 * u, body_color);
+    c.circle(bx, by - 1.65 * u * sy, 2.65 * u, body_color);
+    c.fill(bx - 4.0 * u * sx, by - 0.6 * u * sy, 8.0 * u * sx, 3.6 * u * sy, 1.7 * u, body_color);
+    // 顶部迷你 π 符号发光纹
+    c.seg((bx - 1.1 * u, by - 3.35 * u), (bx + 1.1 * u, by - 3.35 * u), (0.45 * u).max(0.9), cyan);
+    c.seg((bx - 0.5 * u, by - 3.35 * u), (bx - 0.6 * u, by - 2.35 * u), (0.42 * u).max(0.85), cyan);
+    c.seg((bx + 0.5 * u, by - 3.35 * u), (bx + 0.55 * u, by - 2.35 * u), (0.42 * u).max(0.85), cyan);
+    draw_ai_spirit_face_and_fx(c, bx, by + 0.35 * u, body_r, mood, anim_t, gaze, cyan, cyan, by - 4.2 * u, (bx + 4.2 * u, by + 0.5 * u));
+}
+
+/// 11) Oh My Pi (OMP) 橙色像素吉祥物（源自 erha19/ping-island）。
+#[allow(clippy::too_many_arguments)]
+fn draw_omp_pixel(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.3 * u;
+    let hi = outline_override.unwrap_or(Color32::from_rgb(254, 215, 170));
+    // 像素双天线
+    c.fill(bx - 2.6 * u, by - 4.2 * u, 1.05 * u, 1.25 * u, 0.25 * u, body_color);
+    c.fill(bx + 1.55 * u, by - 4.2 * u, 1.05 * u, 1.25 * u, 0.25 * u, body_color);
+    // 像素圆角方体
+    let bw = 7.8 * u * sx;
+    let bh = 6.2 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.05 * u, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.05 * u, (0.45 * u).max(0.9), hi);
+    // 底部像素小脚
+    c.fill(bx - 2.6 * u, by + bh * 0.44, 1.35 * u, 1.15 * u, 0.3 * u, mix_rgb(body_color, Color32::BLACK, 0.22));
+    c.fill(bx + 1.25 * u, by + bh * 0.44, 1.35 * u, 1.15 * u, 0.3 * u, mix_rgb(body_color, Color32::BLACK, 0.22));
+    draw_ai_spirit_face_and_fx(c, bx, by, body_r, mood, anim_t, gaze, Color32::from_rgb(36, 20, 10), hi, by - bh * 0.55, (bx + 4.2 * u, by + 0.4 * u));
+}
+
+/// 12) OpenClaw 珊瑚红双钳小龙虾（源自 erha19/ping-island）。
+#[allow(clippy::too_many_arguments)]
+fn draw_openclaw_lobster(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.3 * u;
+    let rim = outline_override.unwrap_or(Color32::from_rgb(254, 202, 202));
+    let snip = (anim_t * 4.8).sin() * 0.3 * u;
+    // 顶部两根龙虾触须
+    c.seg((bx - 1.5 * u, by - 3.1 * u), (bx - 3.2 * u, by - 4.4 * u + snip), (0.45 * u).max(0.9), body_color);
+    c.seg((bx + 1.5 * u, by - 3.1 * u), (bx + 3.2 * u, by - 4.4 * u - snip), (0.45 * u).max(0.9), body_color);
+    // 左右大钳子
+    c.circle(bx - 4.35 * u * sx, by - 0.5 * u + snip, 1.45 * u, body_color);
+    c.circle(bx + 4.35 * u * sx, by - 0.5 * u - snip, 1.45 * u, body_color);
+    // 圆润龙虾躯干 + 浅腹纹
+    let bw = 7.4 * u * sx;
+    let bh = 6.8 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.45, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.45, (0.45 * u).max(0.9), rim);
+    c.fill(bx - 2.3 * u * sx, by + 1.3 * u * sy, 4.6 * u * sx, 1.7 * u * sy, 0.85 * u, Color32::from_rgb(255, 214, 204));
+    draw_ai_spirit_face_and_fx(c, bx, by - 0.3 * u, body_r, mood, anim_t, gaze, Color32::from_rgb(38, 16, 16), rim, by - bh * 0.52, (bx + 4.3 * u, by + 0.4 * u));
+}
+
+/// 13) OpenCode 极简嵌套终端核（源自 erha19/ping-island）。
+#[allow(clippy::too_many_arguments)]
+fn draw_opencode_terminal(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y;
+    let outer_rim = outline_override.unwrap_or(Color32::from_rgb(226, 232, 240));
+    let bw = 8.0 * u * sx;
+    let bh = 7.2 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.65 * u, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.65 * u, (0.62 * u).max(1.15), outer_rim);
+    // 标志性内嵌终端屏框
+    let iw = bw * 0.72;
+    let ih = bh * 0.66;
+    c.fill(bx - iw * 0.5, by - ih * 0.5, iw, ih, 0.9 * u, Color32::from_rgb(16, 19, 25));
+    c.stroke(bx - iw * 0.5, by - ih * 0.5, iw, ih, 0.9 * u, (0.35 * u).max(0.75), Color32::from_rgb(100, 116, 139));
+    draw_ai_spirit_face_and_fx(c, bx, by, body_r, mood, anim_t, gaze, Color32::from_rgb(103, 232, 249), outer_rim, by - bh * 0.52, (bx + 4.2 * u, by + 0.5 * u));
+}
+
+/// 14) Qoder 紫蓝量子核（源自 erha19/ping-island）。
+#[allow(clippy::too_many_arguments)]
+fn draw_qoder_quantum(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y;
+    let r = body_r * 0.70 * ((sx + sy) * 0.5);
+    let glow = outline_override.unwrap_or(Color32::from_rgb(196, 181, 253));
+    c.circle(bx, by, r, body_color);
+    c.stroke(bx - r, by - r, r * 2.0, r * 2.0, r, (0.55 * u).max(1.0), glow);
+    // 右下 Q 字量子尾迹
+    c.seg((bx + r * 0.42, by + r * 0.42), (bx + r * 1.05, by + r * 0.96), (0.95 * u).max(1.6), Color32::from_rgb(56, 189, 248));
+    c.circle(bx + r * 1.08, by + r * 0.98, 0.52 * u, Color32::WHITE);
+    draw_ai_spirit_face_and_fx(c, bx, by - 0.1 * u, body_r, mood, anim_t, gaze, Color32::WHITE, glow, by - r, (bx + 4.1 * u, by + 0.5 * u));
+}
+
+/// 15) CodeBuddy 天蓝伙伴机（源自 erha19/ping-island）。
+#[allow(clippy::too_many_arguments)]
+fn draw_codebuddy_bot(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.25 * u;
+    let rim = outline_override.unwrap_or(Color32::from_rgb(186, 230, 253));
+    // 顶部信号小芽
+    c.seg((bx, by - 3.3 * u), (bx, by - 4.35 * u), (0.48 * u).max(0.95), rim);
+    c.circle(bx, by - 4.5 * u, 0.55 * u, Color32::from_rgb(125, 211, 252));
+    // 圆润机壳 + 深蓝弧形屏幕脸
+    let bw = 8.2 * u * sx;
+    let bh = 7.0 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.46, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.46, (0.45 * u).max(0.9), rim);
+    let vw = 6.2 * u * sx;
+    let vh = 4.2 * u * sy;
+    c.fill(bx - vw * 0.5, by - vh * 0.45, vw, vh, vh * 0.45, Color32::from_rgb(15, 28, 52));
+    draw_ai_spirit_face_and_fx(c, bx, by, body_r, mood, anim_t, gaze, Color32::from_rgb(125, 211, 252), rim, by - bh * 0.52, (bx + 4.2 * u, by + 0.5 * u));
+}
+
+/// 16) Windsurf 青绿浪潮（源自 lobehub/lobe-icons）。
+#[allow(clippy::too_many_arguments)]
+fn draw_windsurf_wave(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.2 * u;
+    let foam = outline_override.unwrap_or(Color32::from_rgb(153, 246, 228));
+    let bw = 8.4 * u * sx;
+    let bh = 7.2 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.44, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.44, (0.48 * u).max(0.95), foam);
+    // 顶部动感双涌浪纹
+    let w_shift = (anim_t * 3.6).sin() * 0.35 * u;
+    c.path(
+        &[
+            (bx - 3.2 * u, by - 2.3 * u),
+            (bx - 1.2 * u, by - 3.6 * u + w_shift),
+            (bx + 1.0 * u, by - 2.4 * u),
+            (bx + 3.0 * u, by - 3.4 * u - w_shift),
+        ],
+        (0.75 * u).max(1.3),
+        foam,
+    );
+    draw_ai_spirit_face_and_fx(c, bx, by + 0.3 * u, body_r, mood, anim_t, gaze, Color32::from_rgb(10, 38, 36), foam, by - bh * 0.52, (bx + 4.2 * u, by + 0.5 * u));
+}
+
+/// 17) Trae 翠绿脉冲棱块（源自 lobehub/lobe-icons）。
+#[allow(clippy::too_many_arguments)]
+fn draw_trae_pulse(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y;
+    let neon = outline_override.unwrap_or(Color32::from_rgb(50, 240, 140));
+    let bw = 8.0 * u * sx;
+    let bh = 7.0 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.8 * u, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.8 * u, (0.62 * u).max(1.15), neon);
+    // 顶部翠绿脉冲横条
+    c.fill(bx - 2.2 * u * sx, by - bh * 0.5 - 0.5 * u, 4.4 * u * sx, 0.9 * u, 0.45 * u, neon);
+    draw_ai_spirit_face_and_fx(c, bx, by + 0.1 * u, body_r, mood, anim_t, gaze, neon, neon, by - bh * 0.52, (bx + 4.1 * u, by + 0.5 * u));
+}
+
+/// 18) Cline 双天线圆头机甲（源自 lobehub/lobe-icons）。
+#[allow(clippy::too_many_arguments)]
+fn draw_cline_mech(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.35 * u;
+    let visor = outline_override.unwrap_or(Color32::from_rgb(147, 197, 253));
+    // 两根小机甲天线
+    c.seg((bx - 2.0 * u, by - 3.2 * u), (bx - 2.8 * u, by - 4.4 * u), (0.45 * u).max(0.9), visor);
+    c.seg((bx + 2.0 * u, by - 3.2 * u), (bx + 2.8 * u, by - 4.4 * u), (0.45 * u).max(0.9), visor);
+    c.circle(bx - 2.85 * u, by - 4.5 * u, 0.48 * u, Color32::from_rgb(96, 165, 250));
+    c.circle(bx + 2.85 * u, by - 4.5 * u, 0.48 * u, Color32::from_rgb(96, 165, 250));
+    let bw = 8.0 * u * sx;
+    let bh = 6.8 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.42, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.42, (0.48 * u).max(0.95), visor);
+    draw_ai_spirit_face_and_fx(c, bx, by, body_r, mood, anim_t, gaze, Color32::from_rgb(224, 242, 254), visor, by - bh * 0.52, (bx + 4.1 * u, by + 0.5 * u));
+}
+
+/// 19) Roo Code 深紫小袋鼠（源自 lobehub/lobe-icons）。
+#[allow(clippy::too_many_arguments)]
+fn draw_roocode_roo(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.45 * u;
+    let rim = outline_override.unwrap_or(Color32::from_rgb(216, 180, 254));
+    // 一对竖立袋鼠长尖耳
+    c.poly(&[(bx - 2.6 * u, by - 1.8 * u), (bx - 2.0 * u, by - 4.7 * u), (bx - 0.6 * u, by - 2.4 * u)], body_color);
+    c.poly(&[(bx + 2.6 * u, by - 1.8 * u), (bx + 2.0 * u, by - 4.7 * u), (bx + 0.6 * u, by - 2.4 * u)], body_color);
+    let bw = 7.4 * u * sx;
+    let bh = 6.6 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.46, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.46, (0.45 * u).max(0.9), rim);
+    draw_ai_spirit_face_and_fx(c, bx, by, body_r, mood, anim_t, gaze, Color32::WHITE, rim, by - bh * 0.54, (bx + 4.0 * u, by + 0.5 * u));
+}
+
+/// 20) Aider 森林绿终端精灵（源自 lobehub/lobe-icons）。
+#[allow(clippy::too_many_arguments)]
+fn draw_aider_terminal(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y;
+    let mint = outline_override.unwrap_or(Color32::from_rgb(134, 239, 172));
+    let bw = 8.0 * u * sx;
+    let bh = 7.0 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.9 * u, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.9 * u, (0.5 * u).max(0.95), mint);
+    // 左上角亮绿命令行闪烁点
+    let blink = if ((anim_t * 2.5) as i32) % 2 == 0 { mint } else { Color32::from_rgb(22, 101, 52) };
+    c.circle(bx - 2.6 * u, by - 2.1 * u, 0.55 * u, blink);
+    draw_ai_spirit_face_and_fx(c, bx, by + 0.15 * u, body_r, mood, anim_t, gaze, Color32::from_rgb(240, 253, 244), mint, by - bh * 0.52, (bx + 4.1 * u, by + 0.5 * u));
+}
+
+/// 21) Ollama 纯白小羊驼（源自 lobehub/lobe-icons）。
+#[allow(clippy::too_many_arguments)]
+fn draw_ollama_llama(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.45 * u;
+    let rim = outline_override.unwrap_or(Color32::from_rgb(38, 42, 52));
+    // 两只竖长椭圆羊驼耳
+    c.fill(bx - 2.85 * u * sx, by - 4.65 * u * sy, 1.45 * u * sx, 2.8 * u * sy, 0.72 * u, body_color);
+    c.stroke(bx - 2.85 * u * sx, by - 4.65 * u * sy, 1.45 * u * sx, 2.8 * u * sy, 0.72 * u, (0.45 * u).max(0.9), rim);
+    c.fill(bx + 1.4 * u * sx, by - 4.65 * u * sy, 1.45 * u * sx, 2.8 * u * sy, 0.72 * u, body_color);
+    c.stroke(bx + 1.4 * u * sx, by - 4.65 * u * sy, 1.45 * u * sx, 2.8 * u * sy, 0.72 * u, (0.45 * u).max(0.9), rim);
+    // 圆润羊驼脸
+    let bw = 7.6 * u * sx;
+    let bh = 6.6 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.48, body_color);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.48, (0.52 * u).max(1.0), rim);
+    draw_ai_spirit_face_and_fx(c, bx, by + 0.1 * u, body_r, mood, anim_t, gaze, Color32::from_rgb(24, 26, 34), Color32::from_rgb(148, 163, 184), by - bh * 0.52, (bx + 4.1 * u, by + 0.5 * u));
+}
+
+/// 22) Perplexity 青黛八角棱星（源自 lobehub/lobe-icons）。
+#[allow(clippy::too_many_arguments)]
+fn draw_perplexity_prism(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y;
+    let rim = outline_override.unwrap_or(Color32::from_rgb(103, 232, 249));
+    let r = body_r * 0.72;
+    let pts: Vec<(f32, f32)> = (0..8)
+        .map(|i| {
+            let a = (i as f32) * (TAU / 8.0) + PI / 8.0;
+            (bx + a.cos() * r * sx, by + a.sin() * r * sy)
+        })
+        .collect();
+    c.poly(&pts, body_color);
+    let mut ring = pts.clone();
+    ring.push(pts[0]);
+    c.path(&ring, (0.5 * u).max(0.95), rim);
+    draw_ai_spirit_face_and_fx(c, bx, by, body_r, mood, anim_t, gaze, Color32::WHITE, rim, by - r, (bx + 4.1 * u, by + 0.5 * u));
+}
+
+/// 23) Mistral 红橙金像素小猫（源自 lobehub/lobe-icons）。
+#[allow(clippy::too_many_arguments)]
+fn draw_mistral_cat(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.35 * u;
+    let c_gold = Color32::from_rgb(250, 204, 21);
+    let c_red = Color32::from_rgb(239, 68, 68);
+    let rim = outline_override.unwrap_or(Color32::from_rgb(254, 240, 138));
+    // 像素猫双耳
+    c.fill(bx - 3.3 * u * sx, by - 4.2 * u * sy, 1.55 * u * sx, 1.45 * u * sy, 0.3 * u, c_gold);
+    c.fill(bx + 1.75 * u * sx, by - 4.2 * u * sy, 1.55 * u * sx, 1.45 * u * sy, 0.3 * u, c_gold);
+    // 三色彩虹像素条纹猫脸
+    let bw = 8.0 * u * sx;
+    let bh = 6.4 * u * sy;
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.15 * u, body_color);
+    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh * 0.33, 0.9 * u, c_gold);
+    c.fill(bx - bw * 0.5, by + bh * 0.16, bw, bh * 0.34, 0.9 * u, c_red);
+    c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.15 * u, (0.45 * u).max(0.9), rim);
+    draw_ai_spirit_face_and_fx(c, bx, by, body_r, mood, anim_t, gaze, Color32::from_rgb(32, 18, 12), rim, by - bh * 0.54, (bx + 4.1 * u, by + 0.5 * u));
+}
+
+/// 24) Antigravity 反重力核（源自 erha19/ping-island）：蓝紫悬浮核心 + 反重力斜轨道与悬浮星点。
+#[allow(clippy::too_many_arguments)]
+fn draw_antigravity_orb(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let hover = (anim_t * 3.2).sin() * 0.45 * u;
+    let bx = cx + sway_x;
+    let by = cy + hop_y + hover;
+    let r = body_r * 0.68 * ((sx + sy) * 0.5);
+    let glow = outline_override.unwrap_or(Color32::from_rgb(165, 180, 252));
+    // 反重力双交叉轨道
+    let tilt = 0.38_f32 + (anim_t * 1.4).sin() * 0.12;
+    let (ct, st) = (tilt.cos(), tilt.sin());
+    let orb_pts: Vec<(f32, f32)> = (0..=20).map(|i| {
+        let a = (i as f32 / 20.0) * TAU;
+        let rx = a.cos() * r * 1.24;
+        let ry = a.sin() * r * 0.42;
+        (bx + rx * ct - ry * st, by + rx * st + ry * ct)
+    }).collect();
+    c.path(&orb_pts, (0.55 * u).max(1.0), glow.gamma_multiply(0.75));
+    c.circle(bx, by, r, body_color);
+    c.stroke(bx - r, by - r, r * 2.0, r * 2.0, r, (0.5 * u).max(0.95), glow);
+    // 顶部悬浮小卫星
+    let sa = anim_t * 2.6;
+    c.circle(bx + sa.cos() * r * 1.15, by - r * 0.72 + sa.sin() * 0.4 * u, 0.52 * u, Color32::from_rgb(103, 232, 249));
+    draw_ai_spirit_face_and_fx(c, bx, by, body_r, mood, anim_t, gaze, Color32::WHITE, glow, by - r, (bx + 4.1 * u, by + 0.5 * u));
+}
+
+/// 25) Kimi CLI 蓝色键盘球（源自 erha19/ping-island）：天蓝圆球 + 顶部三颗白色发光机械键帽。
+#[allow(clippy::too_many_arguments)]
+fn draw_kimi_keyboard_orb(
+    c: &Card, cx: f32, cy: f32, body_r: f32, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32, outline_override: Option<Color32>,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.35 * u;
+    let rim = outline_override.unwrap_or(Color32::from_rgb(186, 230, 253));
+    // 顶部三颗跃动白色键盘键帽
+    for (k, kx) in [-2.2_f32, 0.0, 2.2].iter().enumerate() {
+        let press = if matches!(mood, ClawdMood::Working | ClawdMood::Dance) {
+            ((anim_t * 8.0 + k as f32 * 1.8).sin().max(0.0)) * 0.45 * u
+        } else {
+            0.0
+        };
+        c.fill(bx + kx * u - 0.85 * u, by - 4.35 * u + press, 1.7 * u, 1.15 * u, 0.35 * u, Color32::from_rgb(241, 245, 249));
+        c.stroke(bx + kx * u - 0.85 * u, by - 4.35 * u + press, 1.7 * u, 1.15 * u, 0.35 * u, 0.7, Color32::from_rgb(148, 163, 184));
+    }
+    let r = body_r * 0.70 * ((sx + sy) * 0.5);
+    c.circle(bx, by, r, body_color);
+    c.stroke(bx - r, by - r, r * 2.0, r * 2.0, r, (0.52 * u).max(0.95), rim);
+    draw_ai_spirit_face_and_fx(c, bx, by + 0.15 * u, body_r, mood, anim_t, gaze, Color32::WHITE, rim, by - r, (bx + 4.1 * u, by + 0.5 * u));
+}
+
+/// 26..45) 完整引入 `lobehub/lobe-icons` 20 款主流 AI 品牌原色矢量形象（智谱/MiniMax/Meta/HF/OpenAI/Anthropic/v0/Bolt/Lovable/Replit/Devin/Augment/Zed/Continue/Goose/Coze/Dify/n8n/Bedrock/Azure）。
+#[allow(clippy::too_many_arguments)]
+fn draw_lobe_icon_mascot(
+    c: &Card, cx: f32, cy: f32, body_r: f32, shape: BodyShape, mood: ClawdMood, anim_t: f32, gaze: [f32; 2],
+    body_color: Color32,
+) {
+    let u = (body_r * 0.16).max(1.0);
+    let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+    let bx = cx + sway_x;
+    let by = cy + hop_y + 0.15 * u;
+    let r = body_r * 0.72;
+    let bw = 8.0 * u * sx;
+    let bh = 7.0 * u * sy;
+    let dark_body = luminance(body_color) < 135.0;
+    let eye_col = if dark_body { Color32::WHITE } else { Color32::from_rgb(28, 30, 38) };
+    let rim = if dark_body { mix_rgb(body_color, Color32::WHITE, 0.42) } else { mix_rgb(body_color, Color32::BLACK, 0.25) };
+
+    match shape {
+        BodyShape::Zhipu => {
+            // 科技蓝六边形核 + 顶部星光
+            let pts: Vec<(f32, f32)> = (0..6).map(|i| { let a = i as f32 * (TAU / 6.0) - PI / 2.0; (bx + a.cos() * r * sx, by + a.sin() * r * sy) }).collect();
+            c.poly(&pts, body_color);
+            c.circle(bx, by - r * 0.88, 0.55 * u, Color32::from_rgb(147, 197, 253));
+        }
+        BodyShape::MiniMax => {
+            // 粉橙紫三段声波圆角体
+            c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.44, body_color);
+            c.fill(bx - bw * 0.45, by - bh * 0.48, bw * 0.32, bh * 0.96, bh * 0.3, Color32::from_rgb(251, 146, 60));
+            c.fill(bx + bw * 0.14, by - bh * 0.48, bw * 0.32, bh * 0.96, bh * 0.3, Color32::from_rgb(168, 85, 247));
+            c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.44, (0.48 * u).max(0.9), Color32::from_rgb(254, 215, 230));
+        }
+        BodyShape::MetaLlama => {
+            // Meta 标志性宝蓝双耳无限环
+            c.circle(bx - 1.9 * u * sx, by, 2.75 * u * sy, body_color);
+            c.circle(bx + 1.9 * u * sx, by, 2.75 * u * sy, body_color);
+            c.stroke(bx - 4.5 * u * sx, by - 2.75 * u * sy, 9.0 * u * sx, 5.5 * u * sy, 2.75 * u, (0.52 * u).max(0.95), Color32::from_rgb(147, 197, 253));
+        }
+        BodyShape::HuggingFace => {
+            // 明黄圆脸 + 两侧抱抱小手掌
+            c.circle(bx, by, r * ((sx + sy) * 0.5), body_color);
+            c.stroke(bx - r, by - r, r * 2.0, r * 2.0, r, (0.5 * u).max(0.95), Color32::from_rgb(202, 138, 4));
+            let wave = (anim_t * 4.5).sin() * 0.35 * u;
+            c.circle(bx - 4.1 * u * sx, by + 1.4 * u + wave, 1.25 * u, Color32::from_rgb(253, 186, 116));
+            c.circle(bx + 4.1 * u * sx, by + 1.4 * u - wave, 1.25 * u, Color32::from_rgb(253, 186, 116));
+        }
+        BodyShape::OpenAi => {
+            // 六瓣翡翠编织花结
+            for k in 0..6 {
+                let a = k as f32 * (TAU / 6.0) + anim_t * 0.35;
+                c.circle(bx + a.cos() * 1.95 * u * sx, by + a.sin() * 1.95 * u * sy, 2.1 * u, body_color);
+            }
+            c.circle(bx, by, 2.4 * u, mix_rgb(body_color, Color32::from_rgb(6, 78, 59), 0.35));
+        }
+        BodyShape::Anthropic => {
+            // 暖沙几何放射星芒徽章
+            c.circle(bx, by, r * 0.94, body_color);
+            for k in 0..8 {
+                let a = k as f32 * (TAU / 8.0);
+                c.seg((bx + a.cos() * r * 0.72, by + a.sin() * r * 0.72), (bx + a.cos() * r * 1.08, by + a.sin() * r * 1.08), (0.55 * u).max(1.0), Color32::from_rgb(254, 243, 199));
+            }
+        }
+        BodyShape::VercelV0 => {
+            // 纯黑圆角底 + 顶部纯白锐利三角光棱
+            c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.6 * u, body_color);
+            c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.6 * u, (0.55 * u).max(1.0), Color32::WHITE);
+            c.poly(&[(bx, by - bh * 0.78), (bx + 1.8 * u, by - bh * 0.38), (bx - 1.8 * u, by - bh * 0.38)], Color32::WHITE);
+        }
+        BodyShape::BoltNew => {
+            // 深蓝圆角体 + 明黄闪电角标
+            c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.8 * u, body_color);
+            c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.8 * u, (0.55 * u).max(1.0), Color32::from_rgb(250, 204, 21));
+            c.poly(&[(bx + 0.5 * u, by - 4.4 * u), (bx - 1.2 * u, by - 2.6 * u), (bx + 0.2 * u, by - 2.6 * u), (bx - 0.5 * u, by - 1.4 * u), (bx + 1.4 * u, by - 3.1 * u), (bx, by - 3.1 * u)], Color32::from_rgb(253, 224, 71));
+        }
+        BodyShape::Lovable => {
+            // 渐变彩心双瓣心形
+            c.circle(bx - 1.85 * u * sx, by - 1.05 * u * sy, 2.6 * u, Color32::from_rgb(251, 146, 60));
+            c.circle(bx + 1.85 * u * sx, by - 1.05 * u * sy, 2.6 * u, body_color);
+            c.poly(&[(bx - 4.25 * u * sx, by - 0.2 * u), (bx + 4.25 * u * sx, by - 0.2 * u), (bx, by + 4.35 * u * sy)], Color32::from_rgb(139, 92, 246));
+        }
+        BodyShape::Replit => {
+            // 活力橙三阶梯方块
+            c.fill(bx - 3.6 * u * sx, by - 3.4 * u * sy, 3.6 * u * sx, 2.4 * u * sy, 0.7 * u, body_color);
+            c.fill(bx - 0.6 * u * sx, by - 1.2 * u * sy, 4.2 * u * sx, 2.5 * u * sy, 0.7 * u, mix_rgb(body_color, Color32::from_rgb(251, 191, 36), 0.22));
+            c.fill(bx - 3.6 * u * sx, by + 1.1 * u * sy, 4.4 * u * sx, 2.4 * u * sy, 0.7 * u, body_color);
+        }
+        BodyShape::Devin => {
+            // 青碧六角极光核
+            let pts: Vec<(f32, f32)> = (0..6).map(|i| { let a = i as f32 * (TAU / 6.0); (bx + a.cos() * r * sx, by + a.sin() * r * sy) }).collect();
+            c.poly(&pts, body_color);
+            let mut ring = pts.clone(); ring.push(pts[0]);
+            c.path(&ring, (0.55 * u).max(1.0), Color32::from_rgb(153, 246, 228));
+        }
+        BodyShape::Augment => {
+            // 靛紫折射菱形棱镜
+            c.poly(&[(bx, by - r * 1.04), (bx + r * 0.96, by), (bx, by + r * 0.96), (bx - r * 0.96, by)], body_color);
+            c.path(&[(bx, by - r * 1.04), (bx + r * 0.96, by), (bx, by + r * 0.96), (bx - r * 0.96, by), (bx, by - r * 1.04)], (0.52 * u).max(0.95), Color32::from_rgb(199, 210, 254));
+        }
+        BodyShape::ZedAi => {
+            // 皇家蓝双线科技方框
+            c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.2 * u, body_color);
+            c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.2 * u, (0.55 * u).max(1.0), Color32::from_rgb(191, 219, 254));
+            c.stroke(bx - bw * 0.38, by - bh * 0.38, bw * 0.76, bh * 0.76, 0.8 * u, (0.35 * u).max(0.7), Color32::from_rgb(147, 197, 253));
+        }
+        BodyShape::ContinueDev => {
+            // 墨青双环循环核
+            c.circle(bx, by, r, body_color);
+            c.stroke(bx - r, by - r, r * 2.0, r * 2.0, r, (0.65 * u).max(1.15), Color32::from_rgb(56, 189, 248));
+            c.circle(bx + r * 0.72, by - r * 0.72, 0.55 * u, Color32::WHITE);
+        }
+        BodyShape::Goose => {
+            // 纯白大鹅圆头 + 标志性橙色扁嘴巴
+            c.circle(bx, by, r * 0.96, body_color);
+            c.stroke(bx - r * 0.96, by - r * 0.96, r * 1.92, r * 1.92, r * 0.96, (0.5 * u).max(0.95), Color32::from_rgb(71, 85, 105));
+            c.fill(bx - 1.6 * u, by + 1.15 * u, 3.2 * u, 1.45 * u, 0.7 * u, Color32::from_rgb(249, 115, 22));
+        }
+        BodyShape::Coze => {
+            // 薰衣草紫圆润双孔纽扣
+            c.circle(bx, by, r, body_color);
+            c.stroke(bx - r, by - r, r * 2.0, r * 2.0, r, (0.55 * u).max(1.0), Color32::from_rgb(221, 214, 254));
+            c.stroke(bx - r * 0.76, by - r * 0.76, r * 1.52, r * 1.52, r * 0.76, (0.35 * u).max(0.75), Color32::from_rgb(196, 181, 253));
+        }
+        BodyShape::Dify => {
+            // 皇家蓝圆角方块 + 顶部白色流光线
+            c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.9 * u, body_color);
+            c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.9 * u, (0.52 * u).max(0.95), Color32::from_rgb(191, 219, 254));
+            c.seg((bx - 2.2 * u, by - 2.3 * u), (bx + 2.2 * u, by - 2.3 * u), (0.5 * u).max(0.9), Color32::WHITE);
+        }
+        BodyShape::N8n => {
+            // 珊瑚粉三连工作流节点
+            c.circle(bx - 3.7 * u * sx, by, 1.25 * u, Color32::from_rgb(251, 113, 133));
+            c.circle(bx + 3.7 * u * sx, by, 1.25 * u, Color32::from_rgb(251, 113, 133));
+            c.seg((bx - 3.6 * u, by), (bx + 3.6 * u, by), (0.7 * u).max(1.2), Color32::from_rgb(254, 205, 211));
+            c.circle(bx, by, r * 0.88, body_color);
+            c.stroke(bx - r * 0.88, by - r * 0.88, r * 1.76, r * 1.76, r * 0.88, (0.48 * u).max(0.9), Color32::from_rgb(254, 205, 211));
+        }
+        BodyShape::Bedrock => {
+            // 琥珀云晶切面块
+            c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.5 * u, body_color);
+            c.poly(&[(bx - bw * 0.5, by - bh * 0.2), (bx, by - bh * 0.62), (bx + bw * 0.5, by - bh * 0.2)], Color32::from_rgb(253, 224, 71));
+            c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, 1.5 * u, (0.48 * u).max(0.9), Color32::from_rgb(254, 243, 199));
+        }
+        _ => {
+            // Azure AI 天蓝折纸流光棱体
+            c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, 2.0 * u, body_color);
+            c.poly(&[(bx - 2.6 * u, by - 3.6 * u), (bx + 2.8 * u, by - 2.2 * u), (bx - 0.6 * u, by - 1.2 * u)], Color32::from_rgb(125, 211, 252));
+            c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, 2.0 * u, (0.5 * u).max(0.95), Color32::from_rgb(186, 230, 253));
+        }
+    }
+
+    draw_ai_spirit_face_and_fx(c, bx, by + if shape == BodyShape::Goose { -0.35 * u } else { 0.0 }, body_r, mood, anim_t, gaze, eye_col, rim, by - r, (bx + 4.1 * u, by + 0.5 * u));
+}
+
+
+
 
 /// 设置页点击「预览 AI 工作表情联动」时触发 12 秒的 19 种「处理中」表情随机轮播演示。
 static AI_MASCOT_DEMO_UNTIL_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
@@ -2154,7 +5186,7 @@ pub fn decorate(c: &Card, cx: f32, state_name: &str, age: f32, y: f32, gaze: [f3
         (now_sec % 86400.0) as f32
     };
     let style = ArtStyle::ALL[(cfg.aora_style as usize).min(ArtStyle::ALL.len() - 1)];
-    let shape = BodyShape::ALL[(cfg.aora_shape as usize).min(BodyShape::ALL.len() - 1)];
+    let shape = effective_body_shape(&cfg);
     let (color, outline_override) = resolve_mascot_colors((cfg.aora_color as usize).min(PALETTE.len() - 1), &cfg);
     let face_style = FaceStyle::ALL[(cfg.aora_face_style as usize).min(FaceStyle::ALL.len() - 1)];
     let scale = (cfg.aora_scale as f32 / 100.0).clamp(0.6, 1.5);
@@ -2279,7 +5311,34 @@ pub fn decorate(c: &Card, cx: f32, state_name: &str, age: f32, y: f32, gaze: [f3
         return true;
     }
 
-    let body_r = 13.5 * scale;
+    // 10 款 AI Agent 专属岛仔（Claude / GPT / Gemini / DeepSeek / Copilot / Cursor / Kiro / Kimi / 豆包 / Grok）
+    if shape.is_ai_agent() {
+        let mood = if night_sleepy {
+            ClawdMood::Sleeping
+        } else if is_music && fixed <= 0 {
+            ClawdMood::Dance
+        } else if state_name == "Curious" && ai_linked_idx.is_none() && fixed <= 0 {
+            ClawdMood::Petted
+        } else {
+            aora_idx_to_clawd_mood(idx, state_name)
+        };
+        let agent_col = resolve_ai_agent_color(shape, color, cfg.aora_color as usize, cfg.aora_custom_fill_enabled);
+        let agent_r = (12.0 * scale).min(13.6);
+        let scuttling = ai_linked_idx.is_some() || is_music || state_name == "Curious";
+        draw_ai_agent_mascot(c, body_cx, body_cy, agent_r, shape, mood, anim_t, gaze, agent_col, outline_override, scuttling);
+        let (adx, ady, asx, asy) = ai_agent_live_transform(shape, mood, anim_t, agent_r, scuttling);
+        if is_music {
+            draw_shape_adapted_prop_xform(c, body_cx + adx, body_cy + ady, agent_r, shape, crate::pet_interact::PetProp::Headphones, anim_t, asx, asy);
+        } else if night_cozy {
+            draw_night_blanket(body_cx + adx, body_cy + ady, agent_r);
+        }
+        return true;
+    }
+
+    let (norm_k, norm_dy) = shape_visual_norm(shape);
+    let base_r = (12.6 * scale).min(14.0);
+    let body_r = base_r * norm_k;
+    let body_cy = body_cy + norm_dy * base_r;
     draw_shape_dual(c, body_cx, body_cy, body_r, shape, color, outline_override, style);
     let ink = resolve_mascot_ink(color, outline_override, style, &cfg);
     let ([fx, fy], eye_fit) = if matches!(style, ArtStyle::KaomojiPlain | ArtStyle::KaomojiBubble) {
@@ -2287,7 +5346,7 @@ pub fn decorate(c: &Card, cx: f32, state_name: &str, age: f32, y: f32, gaze: [f3
     } else {
         shape_face_fit(shape)
     };
-    let r = 0.92 * scale * eye_fit;
+    let r = 0.92 * (body_r / 13.5) * eye_fit;
     let draw_idx = if night_sleepy {
         1 // 夜间待机自动切换为安睡闭眼状态，悬停鼠标时会探头好奇张望
     } else if is_music && fixed <= 0 {
@@ -2329,7 +5388,125 @@ pub fn decorate(c: &Card, cx: f32, state_name: &str, age: f32, y: f32, gaze: [f3
 }
 
 
-/// 根据岛仔当前身体形态（全部 71 种矢量形态 + 初代 islo）自动计算耳机/雨伞/书桌/睡帽的精准几何锚点。
+/// 计算 10 款 AI Agent 岛仔当前帧的精准位移与缩放 `(sway_x, hop_y, sx, sy)`，
+/// 让帽子、耳机、衣服、围巾与雨伞 100% 同步跟随头部呼吸、跳跃与摇摆。
+pub fn ai_agent_live_transform(
+    shape: BodyShape,
+    mood: ClawdMood,
+    anim_t: f32,
+    body_r: f32,
+    scuttling: bool,
+) -> (f32, f32, f32, f32) {
+    if !shape.is_ai_agent() {
+        return (0.0, 0.0, 1.0, 1.0);
+    }
+    match shape {
+        BodyShape::Clawd => {
+            let u = (body_r * 0.156).max(1.0);
+            let (sx, sy, hop_y, sway_x) = match mood {
+                ClawdMood::Petted => {
+                    let p = (anim_t * 6.5).sin();
+                    (1.10 + p * 0.05, 0.88 - p * 0.04, 0.45 * u - p.abs() * 0.4 * u, 0.0)
+                }
+                ClawdMood::Happy => {
+                    let hop = (anim_t * 7.0).sin().abs();
+                    (1.0 - hop * 0.05, 1.0 + hop * 0.06, -hop * 1.15 * u, 0.0)
+                }
+                ClawdMood::Dance => {
+                    let beat = (anim_t * 7.8).sin();
+                    let bounce = (anim_t * 15.6).sin().abs();
+                    (1.0 + bounce * 0.05, 1.0 - bounce * 0.04, -bounce * 0.85 * u, beat * 0.85 * u)
+                }
+                ClawdMood::Sleeping => {
+                    let breath = (anim_t * 1.6).sin();
+                    (1.05 + breath * 0.03, 0.86 - breath * 0.03, 0.95 * u, 0.0)
+                }
+                ClawdMood::Dizzy => (1.0, 1.0, 0.0, (anim_t * 12.0).sin() * 0.55 * u),
+                ClawdMood::Working => {
+                    let scuttle = (anim_t * 11.0).sin();
+                    (1.02, 0.98, -scuttle.abs() * 0.38 * u, if scuttling { scuttle * 0.45 * u } else { 0.0 })
+                }
+                ClawdMood::Juggling => {
+                    let b = (anim_t * 6.2).sin().abs();
+                    (0.98, 1.03, -b * 0.6 * u, 0.0)
+                }
+                ClawdMood::Alert => {
+                    let pulse = (anim_t * 10.0).sin().abs();
+                    (0.98, 1.04, -pulse * 0.55 * u, 0.0)
+                }
+                _ => {
+                    let b = (anim_t * 2.4).sin();
+                    let sx_s = if scuttling { (anim_t * 7.5).sin() * 0.35 * u } else { 0.0 };
+                    (1.0, 1.0 + b * 0.02, b * 0.22 * u, sx_s)
+                }
+            };
+            (sway_x, hop_y, sx, sy)
+        }
+        BodyShape::Codex => {
+            let u = (body_r * 0.16).max(1.0);
+            let (sx, sy, hop_y, sway_x) = match mood {
+                ClawdMood::Petted => {
+                    let p = (anim_t * 6.5).sin();
+                    (1.10 + p * 0.05, 0.88 - p * 0.04, 0.40 * u - p.abs() * 0.35 * u, 0.0)
+                }
+                ClawdMood::Happy => {
+                    let hop = (anim_t * 6.8).sin().abs();
+                    (0.96, 1.05, -hop * 1.05 * u, 0.0)
+                }
+                ClawdMood::Dance => {
+                    let beat = (anim_t * 7.6).sin();
+                    let b = (anim_t * 15.2).sin().abs();
+                    (1.04, 0.96, -b * 0.8 * u, beat * 0.85 * u)
+                }
+                ClawdMood::Sleeping => {
+                    let br = (anim_t * 1.5).sin();
+                    (1.06 + br * 0.03, 0.85 - br * 0.03, 0.85 * u, 0.0)
+                }
+                ClawdMood::Dizzy => (1.0, 1.0, 0.0, (anim_t * 12.0).sin() * 0.55 * u),
+                _ => {
+                    let b = (anim_t * 2.3).sin();
+                    (1.0, 1.0 + b * 0.02, b * 0.32 * u, 0.0)
+                }
+            };
+            (sway_x, hop_y, sx, sy)
+        }
+        BodyShape::Gemini => {
+            let u = (body_r * 0.16).max(1.0);
+            let (sx, sy, hop_y, sway_x) = match mood {
+                ClawdMood::Petted => {
+                    let p = (anim_t * 6.5).sin();
+                    (1.10 + p * 0.05, 0.90 - p * 0.04, 0.35 * u - p.abs() * 0.35 * u, 0.0)
+                }
+                ClawdMood::Happy => {
+                    let hop = (anim_t * 7.2).sin().abs();
+                    (0.98, 1.05, -hop * 1.15 * u, 0.0)
+                }
+                ClawdMood::Dance => {
+                    let beat = (anim_t * 7.8).sin();
+                    let b = (anim_t * 15.6).sin().abs();
+                    (1.04, 0.97, -b * 0.85 * u, beat * 0.9 * u)
+                }
+                ClawdMood::Sleeping => {
+                    let br = (anim_t * 1.4).sin();
+                    (1.02 + br * 0.02, 0.92 - br * 0.02, 0.75 * u, 0.0)
+                }
+                ClawdMood::Dizzy => (1.0, 1.0, 0.0, (anim_t * 12.0).sin() * 0.6 * u),
+                _ => {
+                    let b = (anim_t * 2.5).sin();
+                    (1.0 + b * 0.02, 1.0 - b * 0.02, b * 0.38 * u, 0.0)
+                }
+            };
+            (sway_x, hop_y, sx, sy)
+        }
+        _ => {
+            let u = (body_r * 0.16).max(1.0);
+            let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
+            (sway_x, hop_y, sx, sy)
+        }
+    }
+}
+
+/// 根据岛仔当前身体形态（全部 71 种矢量形态 + 10 款 AI Agent + 初代 islo）自动计算耳机/帽子/衣物/雨伞/书桌的精准几何锚点。
 #[derive(Clone, Copy, Debug)]
 struct ShapePropAnchors {
     left_x: f32,
@@ -2340,34 +5517,110 @@ struct ShapePropAnchors {
     top_y: f32,
     crown_y: f32,
     bottom_y: f32,
+    neck_y: f32,
+    head_w: f32,
+    face_y: f32,
     tall_top: bool,
 }
 
 fn shape_prop_anchors(shape: BodyShape) -> ShapePropAnchors {
-    if shape == BodyShape::Islo {
-        return ShapePropAnchors {
-            left_x: -0.92,
-            right_x: 0.92,
-            ear_left_x: -0.92,
-            ear_right_x: 0.92,
-            ear_y: -0.02,
-            top_y: -0.86,
-            crown_y: -0.86,
-            bottom_y: 0.80,
-            tall_top: false,
-        };
+    match shape {
+        BodyShape::Islo => return ShapePropAnchors {
+            left_x: -0.90, right_x: 0.90,
+            ear_left_x: -0.88, ear_right_x: 0.88, ear_y: -0.02,
+            top_y: -0.78, crown_y: -0.80, bottom_y: 0.78,
+            neck_y: 0.30, head_w: 0.68, face_y: 0.0, tall_top: false,
+        },
+        BodyShape::Clawd => return ShapePropAnchors {
+            left_x: -0.84, right_x: 0.84,
+            ear_left_x: -0.74, ear_right_x: 0.74, ear_y: -0.06,
+            top_y: -0.49, crown_y: -0.49, bottom_y: 0.68,
+            neck_y: 0.22, head_w: 0.72, face_y: -0.06, tall_top: false,
+        },
+        BodyShape::Codex => return ShapePropAnchors {
+            left_x: -0.86, right_x: 0.86,
+            ear_left_x: -0.82, ear_right_x: 0.82, ear_y: 0.04,
+            top_y: -0.76, crown_y: -0.80, bottom_y: 0.62,
+            neck_y: 0.26, head_w: 0.60, face_y: 0.0, tall_top: false,
+        },
+        BodyShape::Gemini => return ShapePropAnchors {
+            left_x: -0.84, right_x: 0.84,
+            ear_left_x: -0.74, ear_right_x: 0.74, ear_y: 0.0,
+            top_y: -0.78, crown_y: -0.84, bottom_y: 0.84,
+            neck_y: 0.28, head_w: 0.48, face_y: 0.0, tall_top: true,
+        },
+        BodyShape::DeepSeek => return ShapePropAnchors {
+            left_x: -0.74, right_x: 0.86,
+            ear_left_x: -0.68, ear_right_x: 0.68, ear_y: 0.08,
+            top_y: -0.39, crown_y: -0.44, bottom_y: 0.60,
+            neck_y: 0.28, head_w: 0.62, face_y: 0.04, tall_top: false,
+        },
+        BodyShape::Copilot => return ShapePropAnchors {
+            left_x: -0.78, right_x: 0.78,
+            ear_left_x: -0.72, ear_right_x: 0.72, ear_y: -0.02,
+            top_y: -0.62, crown_y: -0.66, bottom_y: 0.58,
+            neck_y: 0.28, head_w: 0.64, face_y: 0.02, tall_top: false,
+        },
+        BodyShape::Cursor => return ShapePropAnchors {
+            left_x: -0.72, right_x: 0.72,
+            ear_left_x: -0.68, ear_right_x: 0.68, ear_y: 0.0,
+            top_y: -0.72, crown_y: -0.78, bottom_y: 0.78,
+            neck_y: 0.30, head_w: 0.52, face_y: -0.02, tall_top: false,
+        },
+        BodyShape::Kiro => return ShapePropAnchors {
+            left_x: -0.70, right_x: 0.70,
+            ear_left_x: -0.68, ear_right_x: 0.68, ear_y: -0.08,
+            top_y: -0.78, crown_y: -0.84, bottom_y: 0.72,
+            neck_y: 0.24, head_w: 0.62, face_y: -0.10, tall_top: false,
+        },
+        BodyShape::Kimi => return ShapePropAnchors {
+            left_x: -0.70, right_x: 0.70,
+            ear_left_x: -0.68, ear_right_x: 0.68, ear_y: 0.0,
+            top_y: -0.62, crown_y: -0.62, bottom_y: 0.62,
+            neck_y: 0.28, head_w: 0.62, face_y: 0.07, tall_top: false,
+        },
+        BodyShape::Doubao => return ShapePropAnchors {
+            left_x: -0.68, right_x: 0.68,
+            ear_left_x: -0.66, ear_right_x: 0.66, ear_y: 0.08,
+            top_y: -0.50, crown_y: -0.62, bottom_y: 0.68,
+            neck_y: 0.30, head_w: 0.60, face_y: 0.08, tall_top: true,
+        },
+        BodyShape::Grok => return ShapePropAnchors {
+            left_x: -0.78, right_x: 0.78,
+            ear_left_x: -0.71, ear_right_x: 0.71, ear_y: 0.0,
+            top_y: -0.70, crown_y: -0.71, bottom_y: 0.71,
+            neck_y: 0.28, head_w: 0.60, face_y: -0.02, tall_top: false,
+        },
+        BodyShape::Qwen | BodyShape::OpenClaw | BodyShape::Windsurf | BodyShape::CodeBuddy | BodyShape::Cline => return ShapePropAnchors {
+            left_x: -0.74, right_x: 0.74,
+            ear_left_x: -0.68, ear_right_x: 0.68, ear_y: 0.02,
+            top_y: -0.58, crown_y: -0.64, bottom_y: 0.64,
+            neck_y: 0.28, head_w: 0.64, face_y: 0.0, tall_top: false,
+        },
+        BodyShape::Hermes | BodyShape::RooCode | BodyShape::Ollama => return ShapePropAnchors {
+            left_x: -0.72, right_x: 0.72,
+            ear_left_x: -0.66, ear_right_x: 0.66, ear_y: 0.04,
+            top_y: -0.60, crown_y: -0.74, bottom_y: 0.66,
+            neck_y: 0.28, head_w: 0.60, face_y: 0.02, tall_top: true,
+        },
+        BodyShape::PiAgent | BodyShape::OhMyPi | BodyShape::OpenCode | BodyShape::Qoder | BodyShape::Trae | BodyShape::Aider | BodyShape::Perplexity | BodyShape::Mistral
+        | BodyShape::Antigravity | BodyShape::KimiKeyboard | BodyShape::Zhipu | BodyShape::MiniMax | BodyShape::MetaLlama | BodyShape::HuggingFace
+        | BodyShape::OpenAi | BodyShape::Anthropic | BodyShape::VercelV0 | BodyShape::BoltNew | BodyShape::Lovable | BodyShape::Replit
+        | BodyShape::Devin | BodyShape::Augment | BodyShape::ZedAi | BodyShape::ContinueDev | BodyShape::Goose | BodyShape::Coze
+        | BodyShape::Dify | BodyShape::N8n | BodyShape::Bedrock | BodyShape::AzureAi => return ShapePropAnchors {
+            left_x: -0.74, right_x: 0.74,
+            ear_left_x: -0.68, ear_right_x: 0.68, ear_y: 0.0,
+            top_y: -0.64, crown_y: -0.68, bottom_y: 0.66,
+            neck_y: 0.28, head_w: 0.62, face_y: 0.0, tall_top: false,
+        },
+        _ => {}
     }
     let Some(data) = shape.data() else {
         return ShapePropAnchors {
-            left_x: -1.02,
-            right_x: 1.02,
-            ear_left_x: -1.0,
-            ear_right_x: 1.0,
-            ear_y: 0.0,
-            top_y: -1.0,
-            crown_y: -1.0,
-            bottom_y: 1.0,
-            tall_top: false,
+            left_x: -0.96, right_x: 0.96,
+            ear_left_x: -0.92, ear_right_x: 0.92, ear_y: 0.0,
+            top_y: -0.92, crown_y: -0.96, bottom_y: 0.96,
+            neck_y: 0.32, head_w: 0.64, face_y: 0.0, tall_top: false,
         };
     };
     let mut min_x = f32::INFINITY;
@@ -2389,35 +5642,52 @@ fn shape_prop_anchors(shape: BodyShape) -> ShapePropAnchors {
             crown_y = crown_y.min(py);
         }
     }
-    let ear_y = (data.face_xy[1] - 0.04).clamp(min_y + 0.35, max_y - 0.25);
+    let ear_y = (data.face_xy[1] - 0.04).clamp(min_y + 0.32, max_y - 0.24);
     let mut ear_left_x = f32::INFINITY;
     let mut ear_right_x = f32::NEG_INFINITY;
+    let head_band_y = min_y + (max_y - min_y) * 0.22;
+    let mut head_left_x = f32::INFINITY;
+    let mut head_right_x = f32::NEG_INFINITY;
     for &(px, py) in data.body {
-        if (py - ear_y).abs() <= 0.36 {
+        if (py - ear_y).abs() <= 0.34 {
             ear_left_x = ear_left_x.min(px);
             ear_right_x = ear_right_x.max(px);
         }
+        if py <= head_band_y + 0.14 {
+            head_left_x = head_left_x.min(px);
+            head_right_x = head_right_x.max(px);
+        }
     }
     if !ear_left_x.is_finite() || !ear_right_x.is_finite() {
-        ear_left_x = min_x * 0.94;
-        ear_right_x = max_x * 0.94;
+        ear_left_x = min_x * 0.92;
+        ear_right_x = max_x * 0.92;
     }
+    let head_w = if head_left_x.is_finite() && head_right_x.is_finite() {
+        ((head_right_x - head_left_x) * 0.5).clamp(0.42, 0.86)
+    } else {
+        ((max_x - min_x) * 0.34).clamp(0.46, 0.82)
+    };
     let tall_top = crown_y < min_y - 0.14;
+    let neck_y = (data.face_xy[1] + 0.34).clamp(ear_y + 0.18, max_y - 0.22);
     ShapePropAnchors {
-        left_x: min_x.clamp(-1.25, -0.55),
-        right_x: max_x.clamp(0.55, 1.25),
-        ear_left_x: ear_left_x.clamp(-1.18, -0.52),
-        ear_right_x: ear_right_x.clamp(0.52, 1.18),
+        left_x: min_x.clamp(-1.25, -0.52),
+        right_x: max_x.clamp(0.52, 1.25),
+        ear_left_x: ear_left_x.clamp(-1.14, -0.48),
+        ear_right_x: ear_right_x.clamp(0.48, 1.14),
         ear_y,
-        top_y: min_y.clamp(-1.25, -0.55),
-        crown_y: crown_y.clamp(-1.48, -0.55),
-        bottom_y: max_y.clamp(0.55, 1.22),
+        top_y: min_y.clamp(-1.22, -0.42),
+        crown_y: crown_y.clamp(-1.45, -0.42),
+        bottom_y: max_y.clamp(0.52, 1.22),
+        neck_y,
+        head_w,
+        face_y: data.face_xy[1].clamp(-0.35, 0.35),
         tall_top,
     }
 }
 
-/// 按当前岛仔身体形态精确适配并绘制小道具（耳机 / 雨雪小伞 / 专注书桌 / 深夜睡帽）。
-pub fn draw_shape_adapted_prop(
+/// 按当前岛仔身体形态与实时形变 `(sx, sy)` 精确适配并绘制小道具（耳机 / 雨雪小伞 / 专注书桌 / 深夜睡帽）。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_shape_adapted_prop_xform(
     c: &Card,
     cx: f32,
     cy: f32,
@@ -2425,6 +5695,8 @@ pub fn draw_shape_adapted_prop(
     shape: BodyShape,
     prop: crate::pet_interact::PetProp,
     anim_t: f32,
+    sx: f32,
+    sy: f32,
 ) {
     let a = shape_prop_anchors(shape);
     let k = (body_r / 13.5).clamp(0.55, 2.4);
@@ -2432,96 +5704,147 @@ pub fn draw_shape_adapted_prop(
         crate::pet_interact::PetProp::None => {}
         crate::pet_interact::PetProp::Headphones => {
             let beat = 1.0 + ((anim_t * 6.0).sin() * 0.5 + 0.5) * 0.07;
-            let lx = cx + a.ear_left_x * body_r;
-            let rx = cx + a.ear_right_x * body_r;
-            let ey = cy + a.ear_y * body_r;
+            let tilt_x = (anim_t * 3.0).sin() * 0.35 * k;
+            let lx = cx + a.ear_left_x * sx * body_r + tilt_x;
+            let rx = cx + a.ear_right_x * sx * body_r + tilt_x;
+            let ey = cy + a.ear_y * sy * body_r;
             let mid_x = (lx + rx) * 0.5;
-            let rx_span = ((rx - lx) * 0.5).max(body_r * 0.62);
-            // 若形态头顶有耳朵/嫩芽/天线，头梁微微抬高避让；宽扁形态则紧贴弧顶
+            let rx_span = ((rx - lx) * 0.5).max(body_r * 0.54);
+            // 头梁紧贴各形态真实头顶弧线（带耳朵/嫩芽时自然微微抬高避让）
             let arch_top = if a.tall_top {
-                cy + (a.top_y.min(a.crown_y * 0.78) - 0.14) * body_r
+                cy + (a.top_y.min(a.crown_y * 0.82) * sy - 0.12) * body_r
             } else {
-                cy + (a.top_y - 0.12) * body_r
+                cy + (a.top_y * sy - 0.10) * body_r
             };
-            let arch_h = (ey - arch_top).max(body_r * 0.65);
+            let arch_h = (ey - arch_top).max(body_r * 0.44);
             let band_pts: Vec<(f32, f32)> = (0..=18)
                 .map(|i| {
                     let ang = std::f32::consts::PI * (1.0 + i as f32 / 18.0);
                     (mid_x + ang.cos() * rx_span, ey + ang.sin() * arch_h)
                 })
                 .collect();
-            c.path(&band_pts, 2.35 * k, Color32::from_rgb(52, 60, 76));
-            c.path(&band_pts, 1.15 * k, Color32::from_rgb(148, 197, 255));
-            let cup_w = 3.5 * k * beat;
-            let cup_h = (7.0 * k * beat).min(body_r * 0.62 * beat);
-            for (ex, dir) in [(lx, -1.0_f32), (rx, 1.0_f32)] {
-                let cx_cup = ex + dir * (cup_w * 0.18);
-                c.fill(
-                    cx_cup - cup_w * 0.5,
-                    ey - cup_h * 0.5,
-                    cup_w,
-                    cup_h,
-                    cup_w * 0.48,
-                    Color32::from_rgb(42, 48, 62),
-                );
-                c.stroke(
-                    cx_cup - cup_w * 0.5,
-                    ey - cup_h * 0.5,
-                    cup_w,
-                    cup_h,
-                    cup_w * 0.48,
-                    0.8 * k,
-                    Color32::from_rgb(125, 211, 252),
-                );
-                let iw = cup_w * 0.48;
-                let ih = cup_h * 0.56;
-                c.fill(
-                    cx_cup - iw * 0.5,
-                    ey - ih * 0.5,
-                    iw,
-                    ih,
-                    iw * 0.45,
+            let hp_style = super::config::get().mascot_headphone_style;
+            let (band_outer, band_inner, cup_body, cup_rim, cup_core) = match hp_style {
+                1 => ( // 赛博霓虹紫粉
+                    Color32::from_rgb(46, 28, 72),
+                    Color32::from_rgb(232, 121, 249),
+                    Color32::from_rgb(38, 22, 60),
                     Color32::from_rgb(56, 189, 248),
+                    Color32::from_rgb(244, 114, 182),
+                ),
+                2 => ( // 复古焦糖棕金
+                    Color32::from_rgb(120, 68, 36),
+                    Color32::from_rgb(251, 191, 36),
+                    Color32::from_rgb(92, 50, 26),
+                    Color32::from_rgb(245, 158, 11),
+                    Color32::from_rgb(254, 243, 199),
+                ),
+                3 => ( // 萌系猫耳粉白
+                    Color32::from_rgb(244, 114, 182),
+                    Color32::from_rgb(255, 241, 246),
+                    Color32::from_rgb(253, 242, 248),
+                    Color32::from_rgb(244, 114, 182),
+                    Color32::from_rgb(251, 146, 196),
+                ),
+                4 => ( // 极简曜石黑银
+                    Color32::from_rgb(24, 26, 32),
+                    Color32::from_rgb(203, 213, 225),
+                    Color32::from_rgb(30, 34, 42),
+                    Color32::from_rgb(148, 163, 184),
+                    Color32::from_rgb(226, 232, 240),
+                ),
+                _ => ( // 0: 经典蓝白头戴
+                    Color32::from_rgb(52, 60, 76),
+                    Color32::from_rgb(148, 197, 255),
+                    Color32::from_rgb(42, 48, 62),
+                    Color32::from_rgb(125, 211, 252),
+                    Color32::from_rgb(56, 189, 248),
+                ),
+            };
+            // 立体软垫头梁：外描阴影 + 主弧梁 + 顶部高光丝带
+            c.path(&band_pts, 2.75 * k, Color32::from_black_alpha(70));
+            c.path(&band_pts, 2.15 * k, band_outer);
+            c.path(&band_pts, 0.95 * k, band_inner);
+            let top_glint: Vec<(f32, f32)> = (5..=13)
+                .map(|i| {
+                    let ang = std::f32::consts::PI * (1.0 + i as f32 / 18.0);
+                    (mid_x + ang.cos() * (rx_span - 0.3 * k), ey + ang.sin() * (arch_h + 0.35 * k))
+                })
+                .collect();
+            c.path(&top_glint, 0.55 * k, Color32::from_white_alpha(125));
+            // 猫耳耳机专属：头梁两侧一对圆润翘起发光猫耳
+            if hp_style == 3 {
+                for side in [-1.0_f32, 1.0_f32] {
+                    let ear_bx = mid_x + side * rx_span * 0.54;
+                    let ear_by = arch_top + arch_h * 0.16;
+                    let outer_tri = [
+                        (ear_bx - side * 2.2 * k, ear_by + 1.0 * k),
+                        (ear_bx + side * 0.8 * k, ear_by - 4.4 * k),
+                        (ear_bx + side * 2.6 * k, ear_by + 1.5 * k),
+                    ];
+                    let inner_tri = [
+                        (ear_bx - side * 1.1 * k, ear_by + 0.7 * k),
+                        (ear_bx + side * 0.7 * k, ear_by - 2.6 * k),
+                        (ear_bx + side * 1.5 * k, ear_by + 1.1 * k),
+                    ];
+                    c.poly(&outer_tri, band_outer);
+                    c.path(&outer_tri, 0.65 * k, Color32::from_white_alpha(150));
+                    c.poly(&inner_tri, band_inner);
+                }
+            }
+            // 双层立体耳罩：贴头软垫 + 外壳 + 发光核 + 高光条
+            let cup_w = (3.5 * k * beat).min(body_r * 0.31 * beat);
+            let cup_h = (6.9 * k * beat).min(body_r * 0.58 * beat);
+            for (ex, dir) in [(lx, -1.0_f32), (rx, 1.0_f32)] {
+                let pad_x = ex - dir * (cup_w * 0.10);
+                c.fill(pad_x - cup_w * 0.44, ey - cup_h * 0.52, cup_w * 0.88, cup_h * 1.04, cup_w * 0.42, Color32::from_rgba_unmultiplied(24, 28, 38, 215));
+                let cx_cup = ex + dir * (cup_w * 0.18);
+                c.fill(cx_cup - cup_w * 0.5, ey - cup_h * 0.5, cup_w, cup_h, cup_w * 0.48, cup_body);
+                c.stroke(cx_cup - cup_w * 0.5, ey - cup_h * 0.5, cup_w, cup_h, cup_w * 0.48, 0.75 * k, cup_rim);
+                let iw = cup_w * 0.46;
+                let ih = cup_h * 0.54;
+                c.fill(cx_cup - iw * 0.5, ey - ih * 0.5, iw, ih, iw * 0.45, cup_core);
+                c.seg(
+                    (cx_cup + dir * cup_w * 0.14, ey - cup_h * 0.24),
+                    (cx_cup + dir * cup_w * 0.14, ey + cup_h * 0.14),
+                    0.55 * k,
+                    Color32::from_white_alpha(155),
                 );
             }
         }
         crate::pet_interact::PetProp::Umbrella => {
-            let sway = (anim_t * 2.2).sin() * 0.75 * k;
-            let body_w = (a.right_x - a.left_x) * body_r;
-            // 伞柄自然握在岛仔右侧边缘，伞面高出头顶/耳朵/嫩芽 0.22*r，绝不穿模
-            let handle_x = cx + (a.right_x + 0.12) * body_r;
-            let handle_bot = cy + (a.bottom_y - 0.12) * body_r;
-            let canopy_base_y = cy + (a.crown_y - 0.14) * body_r;
-            let canopy_r = (body_w * 0.62).clamp(body_r * 0.95, body_r * 1.38);
-            let canopy_h = canopy_r * 0.48;
-            let canopy_cx = cx + body_r * 0.18 + sway;
-            // 伞柄与底端小弯钩
+            let sway = (anim_t * 2.4).sin() * 0.85 * k;
+            let body_w = (a.right_x - a.left_x) * sx * body_r;
+            let handle_x = cx + (a.right_x * sx + 0.12) * body_r;
+            let handle_bot = cy + (a.bottom_y * sy - 0.12) * body_r;
+            let canopy_base_y = cy + (a.crown_y * sy - 0.14) * body_r;
+            let canopy_r = (body_w * 0.64).clamp(body_r * 0.92, body_r * 1.36);
+            let canopy_h = canopy_r * 0.46;
+            let canopy_cx = cx + body_r * 0.16 + sway;
             let stem_col = Color32::from_rgb(203, 213, 225);
             c.seg(
                 (handle_x, handle_bot),
-                (canopy_cx + canopy_r * 0.18, canopy_base_y - canopy_h * 0.92),
-                1.15 * k,
+                (canopy_cx + canopy_r * 0.16, canopy_base_y - canopy_h * 0.90),
+                1.1 * k,
                 stem_col,
             );
             c.path(
                 &[
                     (handle_x, handle_bot),
-                    (handle_x - 0.8 * k, handle_bot + 1.5 * k),
-                    (handle_x - 2.3 * k, handle_bot + 1.1 * k),
+                    (handle_x - 0.8 * k, handle_bot + 1.4 * k),
+                    (handle_x - 2.2 * k, handle_bot + 1.0 * k),
                 ],
-                1.1 * k,
+                1.05 * k,
                 stem_col,
             );
-            // 饱满圆顶伞面（18 点拱形填充 + 高光伞骨 + 顶部伞尖）
             let mut dome: Vec<(f32, f32)> = Vec::with_capacity(20);
             for i in 0..=16 {
                 let ang = std::f32::consts::PI * (1.0 + i as f32 / 16.0);
                 dome.push((canopy_cx + ang.cos() * canopy_r, canopy_base_y + ang.sin() * canopy_h));
             }
             c.poly(&dome, Color32::from_rgb(59, 130, 246));
-            c.path(&dome, 1.1 * k, Color32::from_rgb(191, 219, 254));
-            // 伞顶小珠与伞骨
-            c.circle(canopy_cx, canopy_base_y - canopy_h - 0.7 * k, 1.0 * k, Color32::from_rgb(191, 219, 254));
+            c.path(&dome, 1.05 * k, Color32::from_rgb(191, 219, 254));
+            c.circle(canopy_cx, canopy_base_y - canopy_h - 0.65 * k, 0.95 * k, Color32::from_rgb(191, 219, 254));
             c.seg(
                 (canopy_cx, canopy_base_y - canopy_h),
                 (canopy_cx - canopy_r * 0.35, canopy_base_y),
@@ -2534,26 +5857,22 @@ pub fn draw_shape_adapted_prop(
                 0.7 * k,
                 Color32::from_rgba_unmultiplied(219, 234, 254, 150),
             );
-            // 轻量飘落雨丝点缀
             let drop_col = Color32::from_rgba_unmultiplied(147, 197, 253, 175);
             for (idx, ox) in [(-0.82_f32, -0.2_f32), (0.95, 0.35)].into_iter().enumerate() {
-                let phase = ((anim_t * 1.9 + idx as f32 * 0.55) % 1.0);
+                let phase = (anim_t * 1.9 + idx as f32 * 0.55) % 1.0;
                 let rx = canopy_cx + ox.0 * canopy_r;
-                let ry = canopy_base_y + 1.5 * k + phase * (body_r * 0.75);
-                c.seg((rx, ry), (rx - 0.8 * k, ry + 2.2 * k), 0.85 * k, drop_col);
+                let ry = canopy_base_y + 1.4 * k + phase * (body_r * 0.72);
+                c.seg((rx, ry), (rx - 0.8 * k, ry + 2.1 * k), 0.82 * k, drop_col);
             }
         }
         crate::pet_interact::PetProp::Desk => {
-            // 书桌紧贴当前身体底缘，宽度随身体形态自适应，绝不遮挡眼睛与嘴巴
-            let body_w = (a.right_x - a.left_x) * body_r;
-            let desk_w = (body_w * 1.16).clamp(body_r * 1.65, body_r * 2.35);
+            let body_w = (a.right_x - a.left_x) * sx * body_r;
+            let desk_w = (body_w * 1.16).clamp(body_r * 1.62, body_r * 2.32);
             let desk_h = 2.6 * k;
-            let desk_y = cy + (a.bottom_y - 0.04) * body_r;
+            let desk_y = cy + (a.bottom_y * sy - 0.04) * body_r;
             let dx = cx - desk_w * 0.5;
-            // 暖木桌面 + 浅色高光倒角
             c.fill(dx, desk_y, desk_w, desk_h, 1.1 * k, Color32::from_rgb(168, 122, 84));
             c.fill(dx + 0.8 * k, desk_y, desk_w - 1.6 * k, 0.8 * k, 0.4 * k, Color32::from_rgb(214, 176, 136));
-            // 开放式银色笔记本电脑（放在桌面中央偏左，留出右角小咖啡杯）
             let lap_w = (desk_w * 0.44).clamp(7.2 * k, 15.0 * k);
             let lap_h = 4.2 * k;
             let lap_x = cx - lap_w * 0.56;
@@ -2567,38 +5886,564 @@ pub fn draw_shape_adapted_prop(
                 0.45 * k,
                 Color32::from_rgb(186, 230, 253),
             );
-            // 桌面右侧暖黄小台灯/水杯点缀
             let cup_x = lap_x + lap_w + 1.8 * k;
             let cup_w = 2.4 * k;
             let cup_h = 2.6 * k;
             c.fill(cup_x, desk_y - cup_h + 0.2 * k, cup_w, cup_h, 0.6 * k, Color32::from_rgb(251, 191, 36));
         }
         crate::pet_interact::PetProp::SleepCap => {
-            let cap_y = cy + (a.top_y + 0.06) * body_r;
-            let w_half = ((a.right_x - a.left_x) * 0.34 * body_r).clamp(body_r * 0.48, body_r * 0.72);
-            let tip_x = cx + w_half * 1.18;
-            let tip_y = cap_y - body_r * 0.42;
+            // 紧贴各形态真实头顶 + 与呼吸同步的轻晃与绒球弹动（修复帽子不动与悬空问题）
+            let sway = (anim_t * 2.6).sin() * 0.65 * k;
+            let pom_bob = (anim_t * 5.2 + 0.7).sin() * 0.55 * k;
+            let cap_y = cy + (a.top_y * sy + 0.04) * body_r;
+            let w_half = (a.head_w * sx * body_r * 0.88).clamp(body_r * 0.44, body_r * 0.72);
+            let tip_x = cx + w_half * 1.12 + sway * 1.4;
+            let tip_y = cap_y - body_r * 0.36 + pom_bob;
             let cap_pts = [
-                (cx - w_half, cap_y),
-                (cx - w_half * 0.15, cap_y - body_r * 0.56),
+                (cx - w_half, cap_y + 0.35 * k),
+                (cx - w_half * 0.14 + sway * 0.5, cap_y - body_r * 0.50),
                 (tip_x, tip_y),
-                (cx + w_half * 0.85, cap_y),
+                (cx + w_half * 0.88, cap_y + 0.35 * k),
             ];
             c.poly(&cap_pts, Color32::from_rgb(129, 140, 248));
             c.fill(
-                cx - w_half * 1.05,
-                cap_y - 1.2 * k,
-                w_half * 2.0,
-                2.3 * k,
-                1.1 * k,
+                cx - w_half * 1.04,
+                cap_y - 1.0 * k,
+                w_half * 2.02,
+                2.2 * k,
+                1.05 * k,
                 Color32::from_rgb(224, 231, 255),
             );
-            c.circle(tip_x + 0.6 * k, tip_y + 0.2 * k, 1.9 * k, Color32::from_rgb(248, 250, 252));
+            c.circle(tip_x + 0.5 * k, tip_y + 0.2 * k, 1.85 * k, Color32::from_rgb(248, 250, 252));
         }
     }
 }
 
-/// 收起态主胶囊左侧岛仔的实时小道具叠加入口（自动读取当前身体形态与缩放，且与听歌内置耳机去重）。
+/// 自定义帽子样式渲染（1=暖冬毛线帽 2=魔法尖顶帽 3=活力棒球帽 4=小皇冠 5=画家贝雷帽 6=晴雨渔夫帽）。
+/// 全形态自适应贴合，戴耳机听歌时自然抬高贴合头梁上方，绝不消失或穿模。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_custom_hat_adapted(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    shape: BodyShape,
+    hat_style: u8,
+    wearing_headphones: bool,
+    anim_t: f32,
+    sx: f32,
+    sy: f32,
+) {
+    if hat_style == 0 {
+        return;
+    }
+    let _ = wearing_headphones;
+    let a = shape_prop_anchors(shape);
+    let k = (body_r / 13.5).clamp(0.55, 2.4);
+    let sway = (anim_t * 2.2).sin() * 0.42 * k;
+    // 戴耳机时保持完全相同的贴头高度，帽子自然覆盖头梁顶端，绝不上浮偏移
+    let base_y = cy + (a.top_y * sy + 0.05) * body_r;
+    let hw = (a.head_w * sx * body_r * 0.94).clamp(body_r * 0.48, body_r * 0.80);
+    match hat_style {
+        1 => {
+            // 暖冬毛线帽：针织竖纹 + 厚卷边 + 双层蓬松绒球
+            let dome: Vec<(f32, f32)> = (0..=16)
+                .map(|i| {
+                    let ang = std::f32::consts::PI * (1.0 + i as f32 / 16.0);
+                    (cx + ang.cos() * hw * 0.98 + sway * 0.35, base_y + ang.sin() * (body_r * 0.48))
+                })
+                .collect();
+            c.poly(&dome, Color32::from_rgb(225, 58, 66));
+            c.path(&dome, 0.72 * k, Color32::from_rgb(159, 28, 38));
+            for rib in [-0.45_f32, 0.0, 0.45] {
+                c.seg(
+                    (cx + rib * hw * 0.85, base_y - 0.8 * k),
+                    (cx + rib * hw * 0.38 + sway * 0.35, base_y - body_r * 0.42),
+                    0.65 * k,
+                    Color32::from_rgba_unmultiplied(254, 202, 202, 125),
+                );
+            }
+            c.fill(cx - hw * 1.08, base_y - 1.5 * k, hw * 2.16, 2.8 * k, 1.3 * k, Color32::from_rgb(255, 245, 245));
+            c.stroke(cx - hw * 1.08, base_y - 1.5 * k, hw * 2.16, 2.8 * k, 1.3 * k, 0.65 * k, Color32::from_rgb(218, 188, 188));
+            let pom_bob = (anim_t * 4.4).sin() * 0.40 * k;
+            let pom_x = cx + sway * 0.65;
+            let pom_y = base_y - body_r * 0.50 + pom_bob;
+            c.circle(pom_x, pom_y, 2.25 * k, Color32::from_rgb(236, 228, 228));
+            c.circle(pom_x - 0.25 * k, pom_y - 0.25 * k, 1.75 * k, Color32::from_rgb(255, 255, 255));
+        }
+        2 => {
+            // 魔法尖顶帽：宽檐暗紫阴影 + 弯尖高帽 + 金扣织带 + 闪亮星点
+            let brim_w = hw * 2.68;
+            c.fill(cx - brim_w * 0.5, base_y - 0.8 * k, brim_w, 2.4 * k, 1.2 * k, Color32::from_rgb(49, 46, 129));
+            c.stroke(cx - brim_w * 0.5, base_y - 0.8 * k, brim_w, 2.4 * k, 1.2 * k, 0.65 * k, Color32::from_rgb(129, 140, 248));
+            let tip_x = cx + hw * 0.28 + sway * 1.2;
+            let tip_y = base_y - body_r * 0.80;
+            let cone = [
+                (cx - hw * 0.94, base_y + 0.2 * k),
+                (cx - hw * 0.20 + sway * 0.5, base_y - body_r * 0.52),
+                (tip_x, tip_y),
+                (cx + hw * 0.94, base_y + 0.2 * k),
+            ];
+            c.poly(&cone, Color32::from_rgb(67, 56, 202));
+            c.path(&cone, 0.72 * k, Color32::from_rgb(38, 32, 118));
+            c.fill(cx - hw * 0.90, base_y - 2.6 * k, hw * 1.80, 1.8 * k, 0.75 * k, Color32::from_rgb(250, 204, 21));
+            c.fill(cx - 1.3 * k, base_y - 2.8 * k, 2.6 * k, 2.2 * k, 0.5 * k, Color32::from_rgb(254, 249, 195));
+            c.circle(tip_x, tip_y, 1.35 * k, Color32::from_rgb(253, 224, 71));
+        }
+        3 => {
+            // 活力棒球帽：立体帽顶缝线 + 前伸帽檐 + 白色前徽标
+            let dome: Vec<(f32, f32)> = (0..=16)
+                .map(|i| {
+                    let ang = std::f32::consts::PI * (1.0 + i as f32 / 16.0);
+                    (cx + ang.cos() * hw * 0.98, base_y + ang.sin() * (body_r * 0.42))
+                })
+                .collect();
+            c.poly(&dome, Color32::from_rgb(37, 99, 235));
+            c.path(&dome, 0.72 * k, Color32::from_rgb(30, 58, 138));
+            c.seg((cx, base_y - body_r * 0.40), (cx, base_y - 0.8 * k), 0.65 * k, Color32::from_rgba_unmultiplied(191, 219, 254, 150));
+            c.fill(cx - hw * 0.94, base_y - 1.1 * k, hw * 2.46, 2.2 * k, 1.1 * k, Color32::from_rgb(29, 78, 216));
+            c.stroke(cx - hw * 0.94, base_y - 1.1 * k, hw * 2.46, 2.2 * k, 1.1 * k, 0.60 * k, Color32::from_rgb(147, 197, 253));
+            c.circle(cx + hw * 0.22, base_y - body_r * 0.18, 1.15 * k, Color32::from_rgb(239, 246, 255));
+            c.circle(cx, base_y - body_r * 0.42, 1.05 * k, Color32::from_rgb(191, 219, 254));
+        }
+        4 => {
+            // 小皇冠：丝绒内衬 + 金属三峰金冠 + 宝石反光
+            let cw = hw * 1.54;
+            let ch = body_r * 0.48;
+            c.fill(cx - cw * 0.42, base_y - ch * 0.52, cw * 0.84, ch * 0.56, 1.6 * k, Color32::from_rgb(159, 18, 57));
+            let crown = [
+                (cx - cw * 0.50, base_y + 0.4 * k),
+                (cx - cw * 0.58, base_y - ch * 0.86),
+                (cx - cw * 0.22, base_y - ch * 0.34),
+                (cx, base_y - ch * 1.06),
+                (cx + cw * 0.22, base_y - ch * 0.34),
+                (cx + cw * 0.58, base_y - ch * 0.86),
+                (cx + cw * 0.50, base_y + 0.4 * k),
+            ];
+            c.poly(&crown, Color32::from_rgb(250, 204, 21));
+            c.path(&crown, 0.78 * k, Color32::from_rgb(180, 83, 9));
+            c.fill(cx - cw * 0.50, base_y - 1.2 * k, cw, 1.8 * k, 0.8 * k, Color32::from_rgb(245, 158, 11));
+            c.circle(cx, base_y - ch * 0.34, 1.2 * k, Color32::from_rgb(239, 68, 68));
+            c.circle(cx - 0.3 * k, base_y - ch * 0.39, 0.45 * k, Color32::from_white_alpha(220));
+            c.circle(cx - cw * 0.30, base_y - ch * 0.26, 0.9 * k, Color32::from_rgb(56, 189, 248));
+            c.circle(cx + cw * 0.30, base_y - ch * 0.26, 0.9 * k, Color32::from_rgb(56, 189, 248));
+        }
+        5 => {
+            // 画家贝雷帽：蓬松斜戴轮廓 + 顶部柔光 + 暗酒红帽圈
+            let beret_cx = cx - hw * 0.12 + sway * 0.38;
+            let beret_w = hw * 2.34;
+            let beret_h = body_r * 0.40;
+            c.fill(beret_cx - beret_w * 0.5, base_y - beret_h, beret_w, beret_h + 1.0 * k, beret_h * 0.55, Color32::from_rgb(190, 24, 93));
+            c.stroke(beret_cx - beret_w * 0.5, base_y - beret_h, beret_w, beret_h + 1.0 * k, beret_h * 0.55, 0.72 * k, Color32::from_rgb(112, 16, 58));
+            c.fill(beret_cx - beret_w * 0.28, base_y - beret_h * 0.82, beret_w * 0.46, beret_h * 0.24, 1.0 * k, Color32::from_rgba_unmultiplied(251, 207, 232, 110));
+            c.fill(cx - hw * 0.94, base_y - 1.1 * k, hw * 1.88, 2.0 * k, 0.95 * k, Color32::from_rgb(131, 24, 67));
+            c.seg((beret_cx, base_y - beret_h), (beret_cx + 1.5 * k + sway, base_y - beret_h - 2.2 * k), 1.25 * k, Color32::from_rgb(112, 16, 58));
+        }
+        _ => {
+            // 6: 晴雨渔夫帽：柔弧斜檐 + 深蓝织带 + 顶部描边质感
+            let brim_w = hw * 2.58;
+            let brim = [
+                (cx - brim_w * 0.5, base_y + 1.4 * k),
+                (cx - hw * 0.96, base_y - 0.9 * k),
+                (cx + hw * 0.96, base_y - 0.9 * k),
+                (cx + brim_w * 0.5, base_y + 1.4 * k),
+            ];
+            let crown = [
+                (cx - hw * 0.94, base_y - 0.7 * k),
+                (cx - hw * 0.74, base_y - body_r * 0.46),
+                (cx + hw * 0.74, base_y - body_r * 0.46),
+                (cx + hw * 0.94, base_y - 0.7 * k),
+            ];
+            c.poly(&crown, Color32::from_rgb(245, 212, 146));
+            c.path(&crown, 0.70 * k, Color32::from_rgb(180, 134, 68));
+            c.poly(&brim, Color32::from_rgb(234, 184, 104));
+            c.path(&brim, 0.68 * k, Color32::from_rgb(168, 120, 56));
+            c.fill(cx - hw * 0.92, base_y - 2.2 * k, hw * 1.84, 1.55 * k, 0.55 * k, Color32::from_rgb(30, 41, 59));
+        }
+    }
+}
+
+/// 兼容入口：默认无额外缩放 `(1.0, 1.0)` 的形态自适应小道具绘制。
+pub fn draw_shape_adapted_prop(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    shape: BodyShape,
+    prop: crate::pet_interact::PetProp,
+    anim_t: f32,
+) {
+    draw_shape_adapted_prop_xform(c, cx, cy, body_r, shape, prop, anim_t, 1.0, 1.0);
+}
+
+/// 实时天气互动装扮渲染：根据当前形态几何与实时形变 `(sx, sy)` 自适应穿衣、戴帽、围巾、墨镜、打伞与微粒特效。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_weather_outfit_adapted(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    shape: BodyShape,
+    outfit: crate::pet_interact::WeatherOutfit,
+    prop: crate::pet_interact::PetProp,
+    anim_t: f32,
+    sx: f32,
+    sy: f32,
+) {
+    use crate::pet_interact::{PetProp, WeatherOutfit};
+    if outfit == WeatherOutfit::None {
+        return;
+    }
+    let a = shape_prop_anchors(shape);
+    let k = (body_r / 13.5).clamp(0.55, 2.4);
+    let hat_busy = matches!(prop, PetProp::SleepCap) || super::config::get().mascot_hat_style > 0;
+    let lx = cx + a.ear_left_x * sx * body_r;
+    let rx = cx + a.ear_right_x * sx * body_r;
+    let body_w = (rx - lx).max(body_r * 1.10);
+    let neck_y = cy + a.neck_y * sy * body_r;
+    let bot_y = cy + (a.bottom_y * sy - 0.04) * body_r;
+    let coat_h = (bot_y - neck_y).clamp(body_r * 0.24, body_r * 0.56);
+
+    // 1) 身体衣物（羽绒服 / 暖棉衣 / 小雨衣 / 轻薄针织衣），紧贴下缘绝不遮挡眼睛
+    let draw_coat = |fill: Color32, trim: Color32, button_col: Color32| {
+        let cw = body_w * 0.96;
+        let cx0 = cx - cw * 0.5;
+        let rad = (coat_h * 0.42).max(1.8 * k);
+        c.fill(cx0, neck_y, cw, coat_h, rad, fill);
+        c.stroke(cx0, neck_y, cw, coat_h, rad, 0.75 * k, trim);
+        // 中缝与两颗小纽扣
+        c.seg((cx, neck_y + 0.9 * k), (cx, neck_y + coat_h - 0.6 * k), 0.65 * k, trim);
+        c.circle(cx - 1.5 * k, neck_y + coat_h * 0.48, 0.65 * k, button_col);
+        c.circle(cx + 1.5 * k, neck_y + coat_h * 0.48, 0.65 * k, button_col);
+    };
+
+    // 2) 自适应围巾（随风/呼吸轻飘的围巾尾）
+    let draw_scarf = |col: Color32, stripe: Color32, wind_amp: f32| {
+        let sw = body_w * 1.02;
+        let sh = (2.3 * k).clamp(1.6, 3.6);
+        let sy0 = neck_y - sh * 0.45;
+        c.fill(cx - sw * 0.5, sy0, sw, sh, sh * 0.48, col);
+        // 飘动围巾尾巴
+        let flutter = (anim_t * (3.2 + wind_amp * 2.5)).sin() * (1.2 + wind_amp * 1.6) * k;
+        let tx = cx + sw * 0.28;
+        let ty = sy0 + sh * 0.5;
+        let tail = [
+            (tx - 1.2 * k, ty),
+            (tx + 1.5 * k, ty),
+            (tx + 2.4 * k + flutter, ty + 4.0 * k),
+            (tx - 0.5 * k + flutter * 0.75, ty + 3.8 * k),
+        ];
+        c.poly(&tail, col);
+        c.seg(
+            (tx - 0.2 * k + flutter * 0.55, ty + 2.5 * k),
+            (tx + 1.8 * k + flutter * 0.75, ty + 2.6 * k),
+            0.75 * k,
+            stripe,
+        );
+    };
+
+    // 3) 自适应暖冬针织帽（紧贴头顶、零悬空、随身体与呼吸动态摇摆）
+    let draw_beanie = |main_col: Color32, cuff_col: Color32, pom_col: Color32| {
+        if hat_busy {
+            return;
+        }
+        let sway = (anim_t * 3.1).sin() * 0.55 * k;
+        let pom_bob = (anim_t * 6.2 + 0.5).sin() * 0.48 * k;
+        let cap_y = cy + (a.top_y * sy + 0.04) * body_r;
+        let w_half = (a.head_w * sx * body_r * 0.90).clamp(body_r * 0.44, body_r * 0.74);
+        let dome_h = (body_r * 0.40).clamp(4.0, 9.5);
+        let mut dome: Vec<(f32, f32)> = Vec::with_capacity(14);
+        for i in 0..=12 {
+            let ang = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+            dome.push((
+                cx + ang.cos() * w_half + sway * (-ang.sin()) * 0.65,
+                cap_y + 0.35 * k + ang.sin() * dome_h,
+            ));
+        }
+        c.poly(&dome, main_col);
+        // 针织卷边
+        let cuff_h = (2.1 * k).clamp(1.6, 3.2);
+        c.fill(cx - w_half * 1.05, cap_y - cuff_h * 0.45, w_half * 2.10, cuff_h, cuff_h * 0.48, cuff_col);
+        // 顶部随动毛绒球
+        c.circle(cx + sway * 0.9, cap_y - dome_h - 0.4 * k + pom_bob, 1.85 * k, pom_col);
+    };
+
+    // 4) 自适应遮阳草帽（紧贴头顶、随动轻晃）
+    let draw_sun_hat = || {
+        if hat_busy {
+            return;
+        }
+        let sway = (anim_t * 2.6).sin() * 0.5 * k;
+        let cap_y = cy + (a.top_y * sy + 0.04) * body_r;
+        let w_half = (a.head_w * sx * body_r * 0.82).clamp(body_r * 0.40, body_r * 0.68);
+        let brim_w = (w_half * 2.95).clamp(body_r * 1.35, body_r * 2.15);
+        let crown_h = (body_r * 0.34).clamp(3.4, 8.2);
+        // 宽檐草帽帽檐
+        c.fill(cx - brim_w * 0.5 + sway * 0.4, cap_y - 0.9 * k, brim_w, 2.0 * k, 1.0 * k, Color32::from_rgb(245, 208, 128));
+        // 帽顶 + 红色丝带
+        let crown = [
+            (cx - w_half * 0.92 + sway * 0.4, cap_y),
+            (cx - w_half * 0.68 + sway * 0.8, cap_y - crown_h),
+            (cx + w_half * 0.68 + sway * 0.8, cap_y - crown_h),
+            (cx + w_half * 0.92 + sway * 0.4, cap_y),
+        ];
+        c.poly(&crown, Color32::from_rgb(250, 219, 146));
+        c.fill(cx - w_half * 0.88 + sway * 0.5, cap_y - 1.9 * k, w_half * 1.76, 1.25 * k, 0.5 * k, Color32::from_rgb(239, 68, 68));
+    };
+
+    // 5) 自适应酷炫墨镜（贴合不同形态五官高度与脸宽）
+    let draw_sunglasses = || {
+        let fy = cy + a.face_y * sy * body_r - 0.5 * k;
+        let span = (a.head_w * sx * body_r * 0.56).clamp(body_r * 0.28, body_r * 0.48);
+        let lw = (span * 0.92).clamp(3.2 * k, 6.2 * k);
+        let lh = (lw * 0.64).clamp(2.2 * k, 4.2 * k);
+        let frame = Color32::from_rgb(24, 28, 38);
+        let lens = Color32::from_rgb(38, 48, 72);
+        let glint = Color32::from_rgba_unmultiplied(186, 230, 253, 195);
+        for side in [-1.0_f32, 1.0] {
+            let lx0 = cx + side * span * 0.58 - lw * 0.5;
+            c.fill(lx0, fy - lh * 0.5, lw, lh, lh * 0.35, lens);
+            c.stroke(lx0, fy - lh * 0.5, lw, lh, lh * 0.35, 0.7 * k, frame);
+            c.seg((lx0 + lw * 0.22, fy - lh * 0.25), (lx0 + lw * 0.48, fy + lh * 0.20), 0.65 * k, glint);
+        }
+        c.seg((cx - span * 0.14, fy - lh * 0.12), (cx + span * 0.14, fy - lh * 0.12), 0.85 * k, frame);
+    };
+
+    match outfit {
+        WeatherOutfit::None => {}
+        WeatherOutfit::RainUmbrella => {
+            // 明亮小黄雨衣 + 打伞（避免与 PetProp::Umbrella 重复画两把伞）
+            draw_coat(
+                Color32::from_rgb(250, 204, 21),
+                Color32::from_rgb(202, 138, 4),
+                Color32::from_rgb(254, 249, 195),
+            );
+            if prop != PetProp::Umbrella {
+                draw_shape_adapted_prop_xform(c, cx, cy, body_r, shape, PetProp::Umbrella, anim_t, sx, sy);
+            }
+        }
+        WeatherOutfit::SnowWinter => {
+            draw_coat(
+                Color32::from_rgb(96, 165, 250),
+                Color32::from_rgb(219, 234, 254),
+                Color32::WHITE,
+            );
+            draw_scarf(Color32::from_rgb(239, 68, 68), Color32::from_rgb(254, 240, 138), 0.3);
+            draw_beanie(
+                Color32::from_rgb(239, 68, 68),
+                Color32::from_rgb(248, 250, 252),
+                Color32::WHITE,
+            );
+            if !cfg!(test) {
+                let snow = Color32::from_rgba_unmultiplied(240, 249, 255, 210);
+                for (i, ox) in [-0.95_f32, 0.92].into_iter().enumerate() {
+                    let ph = (anim_t * 0.95 + i as f32 * 0.5).fract();
+                    let sx_p = cx + ox * body_r + (anim_t * 2.2 + i as f32).sin() * 1.4 * k;
+                    let sy_p = cy - body_r * 0.95 + ph * body_r * 1.6;
+                    c.circle(sx_p, sy_p, 1.05 * k, snow);
+                }
+            }
+        }
+        WeatherOutfit::ColdCoat => {
+            draw_coat(
+                Color32::from_rgb(249, 115, 22),
+                Color32::from_rgb(254, 215, 170),
+                Color32::from_rgb(255, 247, 237),
+            );
+            draw_scarf(Color32::from_rgb(225, 29, 72), Color32::from_rgb(253, 224, 71), 0.25);
+            draw_beanie(
+                Color32::from_rgb(234, 88, 12),
+                Color32::from_rgb(255, 237, 213),
+                Color32::from_rgb(255, 251, 235),
+            );
+            // 寒冷时偶尔呼出微弱小白气
+            if !cfg!(test) {
+                let ph = (anim_t * 0.55).fract();
+                if ph < 0.45 {
+                    let t_p = ph / 0.45;
+                    let a_p = ((1.0 - t_p) * 140.0) as u8;
+                    let bx = cx + body_r * 0.62 + t_p * 4.0 * k;
+                    let by = cy + a.face_y * sy * body_r + 1.2 * k - t_p * 2.4 * k;
+                    c.circle(bx, by, (1.1 + t_p * 1.1) * k, Color32::from_rgba_unmultiplied(241, 245, 249, a_p));
+                }
+            }
+        }
+        WeatherOutfit::CoolScarf => {
+            draw_scarf(Color32::from_rgb(245, 158, 11), Color32::from_rgb(254, 243, 199), 0.2);
+        }
+        WeatherOutfit::HotSun => {
+            draw_sun_hat();
+            draw_sunglasses();
+        }
+        WeatherOutfit::WindyScarf => {
+            draw_coat(
+                Color32::from_rgb(56, 189, 248),
+                Color32::from_rgb(224, 242, 254),
+                Color32::from_rgb(186, 230, 253),
+            );
+            draw_scarf(Color32::from_rgb(99, 102, 241), Color32::from_rgb(224, 231, 255), 1.35);
+            if !cfg!(test) {
+                let ph = (anim_t * 1.8).fract();
+                let wc = Color32::from_rgba_unmultiplied(203, 213, 225, ((1.0 - ph) * 165.0) as u8);
+                let wy = cy - body_r * 0.2 + (anim_t * 3.0).sin() * 1.5 * k;
+                let wx = cx - body_r * 0.9 + ph * body_r * 1.8;
+                c.seg((wx, wy), (wx + 4.5 * k, wy - 0.5 * k), 0.85 * k, wc);
+            }
+        }
+    }
+}
+
+/// 绘制岛仔待机时的随机小动作微件（捧热茶、冒星光、打哈欠、伸懒腰、轻挥手）。
+pub fn draw_idle_action_fx(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    action: crate::pet_interact::IdleAction,
+    anim_t: f32,
+) {
+    use crate::pet_interact::IdleAction;
+    if cfg!(test) || action == IdleAction::None {
+        return;
+    }
+    let k = (body_r / 13.5).clamp(0.55, 2.2);
+    match action {
+        IdleAction::None => {}
+        IdleAction::SipTea => {
+            // 暖色小茶杯 + 袅袅升腾的热气
+            let cup_x = cx + body_r * 0.62;
+            let cup_y = cy + body_r * 0.34 + (anim_t * 3.0).sin() * 0.5 * k;
+            let cw = 4.2 * k;
+            let ch = 3.8 * k;
+            c.fill(cup_x - cw * 0.5, cup_y - ch * 0.5, cw, ch, 1.1 * k, Color32::from_rgb(254, 243, 199));
+            c.stroke(cup_x - cw * 0.5, cup_y - ch * 0.5, cw, ch, 1.1 * k, 0.7 * k, Color32::from_rgb(217, 119, 6));
+            let st_ph = (anim_t * 1.6).fract();
+            let sa = ((1.0 - st_ph) * 185.0) as u8;
+            let sx = cup_x + (anim_t * 4.0).sin() * 0.8 * k;
+            let sy = cup_y - ch * 0.6 - st_ph * 4.5 * k;
+            c.circle(sx, sy, 0.85 * k, Color32::from_rgba_unmultiplied(255, 255, 255, sa));
+        }
+        IdleAction::StarGaze => {
+            let tw = 0.65 + 0.35 * (anim_t * 5.2).sin().abs();
+            let sc = Color32::from_rgba_unmultiplied(253, 224, 71, (tw * 235.0) as u8);
+            let sy = cy - body_r * 0.86 + (anim_t * 3.2).sin() * 1.2 * k;
+            c.text(cx + body_r * 0.78, sy, "✦", (7.8 * k).clamp(6.5, 11.5), W::Bold, sc, H::Center);
+        }
+        IdleAction::Yawn => {
+            let ph = (anim_t * 1.2).fract();
+            let a = ((1.0 - ph) * 190.0) as u8;
+            let y_pos = cy - body_r * 0.62 - ph * 5.0 * k;
+            c.text(
+                cx + body_r * 0.78,
+                y_pos,
+                "z",
+                (7.2 * k).clamp(6.0, 10.5),
+                W::Bold,
+                Color32::from_rgba_unmultiplied(186, 200, 255, a),
+                H::Left,
+            );
+        }
+        IdleAction::Stretch => {
+            let pulse = (anim_t * 4.0).sin().abs();
+            let gc = Color32::from_rgba_unmultiplied(125, 211, 252, (120.0 + pulse * 100.0) as u8);
+            for side in [-1.0_f32, 1.0] {
+                let x0 = cx + side * body_r * 0.82;
+                let y0 = cy - body_r * 0.55;
+                c.seg((x0, y0), (x0 + side * 2.2 * k, y0 - 2.2 * k), 0.9 * k, gc);
+            }
+        }
+        IdleAction::LookAround => {
+            let pulse = (anim_t * 3.5).sin().abs();
+            let qc = Color32::from_rgba_unmultiplied(251, 191, 36, (150.0 + pulse * 80.0) as u8);
+            c.text(cx + body_r * 0.82, cy - body_r * 0.65, "?", (7.5 * k).clamp(6.5, 10.5), W::Bold, qc, H::Left);
+        }
+        IdleAction::Wave => {
+            let w = (anim_t * 8.0).sin() * 1.2 * k;
+            let hc = Color32::from_rgba_unmultiplied(244, 114, 182, 210);
+            c.text(cx + body_r * 0.84, cy - body_r * 0.52 + w, "♥", (7.4 * k).clamp(6.5, 10.5), W::Bold, hc, H::Left);
+        }
+    }
+}
+
+/// 收起态主胶囊左侧岛仔的实时小道具与天气装扮叠加入口（与身体归一化偏移、AI Agent 实时动画完全同步）。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_live_prop_and_weather_on_pill(
+    c: &Card,
+    pet_x: f32,
+    bar_h: f32,
+    pet_y: f32,
+    gaze: [f32; 2],
+    prop: crate::pet_interact::PetProp,
+    weather_outfit: crate::pet_interact::WeatherOutfit,
+    t: f64,
+    music_state_drawn: bool,
+    pet_state_name: &str,
+) {
+    let cfg = super::config::get();
+    if prop == crate::pet_interact::PetProp::None
+        && weather_outfit == crate::pet_interact::WeatherOutfit::None
+        && cfg.mascot_hat_style == 0
+        && pet_state_name != "Awake"
+    {
+        return;
+    }
+    let shape = effective_body_shape(&cfg);
+    let scale = (cfg.aora_scale as f32 / 100.0).clamp(0.6, 1.5);
+    let anim_t = (t % 86400.0) as f32;
+    let is_music = music_state_drawn || prop == crate::pet_interact::PetProp::Headphones;
+    // 与 decorate() 完全一致的呼吸/晃动偏移，避免帽子与身体脱节
+    let lively_bob = if cfg!(test) {
+        0.0
+    } else if is_music {
+        (anim_t * 5.2).sin() * 0.85
+    } else if pet_state_name == "Curious" {
+        (anim_t * 4.4).sin() * 0.55
+    } else {
+        (anim_t * 2.1).sin() * 0.30
+    };
+    let mut draw_cx = pet_x + gaze[0] * 0.38;
+    let mut draw_cy = (bar_h * 0.5).min(14.5) + pet_y + gaze[1] * 0.28 + lively_bob;
+    let (body_r, sx, sy) = if shape == BodyShape::Islo {
+        ((11.8 * scale).min(13.2), 1.0, 1.0)
+    } else if shape.is_ai_agent() {
+        let agent_r = (12.0 * scale).min(13.6);
+        let mood = if pet_state_name == "Sleeping" || pet_state_name == "Dozing" {
+            ClawdMood::Sleeping
+        } else if is_music && cfg.islo_fixed <= 0 {
+            ClawdMood::Dance
+        } else if pet_state_name == "Curious" && cfg.islo_fixed <= 0 {
+            ClawdMood::Petted
+        } else {
+            let idx = if cfg.islo_fixed > 0 { (cfg.islo_fixed as usize - 1).min(43) } else { 0 };
+            aora_idx_to_clawd_mood(idx, pet_state_name)
+        };
+        let scuttling = is_music || pet_state_name == "Curious";
+        let (adx, ady, asx, asy) = ai_agent_live_transform(shape, mood, anim_t, agent_r, scuttling);
+        draw_cx += adx;
+        draw_cy += ady;
+        (agent_r, asx, asy)
+    } else {
+        let (norm_k, norm_dy) = shape_visual_norm(shape);
+        let base_r = (12.6 * scale).min(14.0);
+        draw_cy += norm_dy * base_r;
+        (base_r * norm_k, 1.0, 1.0)
+    };
+
+    draw_weather_outfit_adapted(c, draw_cx, draw_cy, body_r, shape, weather_outfit, prop, anim_t, sx, sy);
+    // 听歌态下 `decorate()` 已按当前身体形态绘制了耳机，避免重复叠加两副耳机
+    if !(music_state_drawn && prop == crate::pet_interact::PetProp::Headphones) {
+        draw_shape_adapted_prop_xform(c, draw_cx, draw_cy, body_r, shape, prop, anim_t, sx, sy);
+    }
+    if cfg.mascot_hat_style > 0 && prop != crate::pet_interact::PetProp::SleepCap {
+        draw_custom_hat_adapted(c, draw_cx, draw_cy, body_r, shape, cfg.mascot_hat_style, is_music, anim_t, sx, sy);
+    }
+    if pet_state_name == "Awake" && !is_music {
+        draw_idle_action_fx(c, draw_cx, draw_cy, body_r, crate::pet_interact::IdleAction::current(t), anim_t);
+    }
+}
+
+/// 收起态主胶囊左侧岛仔的实时小道具叠加入口（向后兼容旧签名）。
+#[allow(clippy::too_many_arguments)]
 pub fn draw_live_prop_on_pill(
     c: &Card,
     pet_x: f32,
@@ -2609,32 +6454,23 @@ pub fn draw_live_prop_on_pill(
     t: f64,
     music_state_drawn: bool,
 ) {
-    if prop == crate::pet_interact::PetProp::None {
-        return;
-    }
-    // 听歌态下 `decorate()` 已按当前身体形态绘制了耳机，避免重复叠加两副耳机
-    if music_state_drawn && prop == crate::pet_interact::PetProp::Headphones {
-        return;
-    }
-    let cfg = super::config::get();
-    let shape = BodyShape::ALL[(cfg.aora_shape as usize).min(BodyShape::ALL.len() - 1)];
-    let scale = (cfg.aora_scale as f32 / 100.0).clamp(0.6, 1.5);
-    let body_r = if shape == BodyShape::Islo { 12.2 * scale } else { 13.5 * scale };
-    let anim_t = (t % 86400.0) as f32;
-    let lively_bob = if cfg!(test) {
-        0.0
-    } else if prop == crate::pet_interact::PetProp::Headphones {
-        (anim_t * 5.2).sin() * 0.85
-    } else {
-        (anim_t * 2.1).sin() * 0.30
-    };
-    let draw_cx = pet_x + gaze[0] * 0.38;
-    let draw_cy = (bar_h * 0.5).min(14.5) + pet_y + gaze[1] * 0.28 + lively_bob;
-    draw_shape_adapted_prop(c, draw_cx, draw_cy, body_r, shape, prop, anim_t);
+    draw_live_prop_and_weather_on_pill(
+        c,
+        pet_x,
+        bar_h,
+        pet_y,
+        gaze,
+        prop,
+        crate::pet_interact::WeatherOutfit::None,
+        t,
+        music_state_drawn,
+        "Awake",
+    );
 }
 
-/// 展开态「岛仔小屋」岛页中的放大版岛仔展示（完整复用用户当前选择的身体形态、画风、配色、脸型与实时小道具）。
-pub fn draw_daozai_showcase(
+/// 展开态「岛仔小屋」与「时光岛」中的统一岛仔展示（支持同步实时天气换装与自适应小道具）。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_daozai_showcase_ex(
     c: &Card,
     cx: f32,
     cy: f32,
@@ -2642,18 +6478,19 @@ pub fn draw_daozai_showcase(
     t: f64,
     forced_sleep: bool,
     prop: crate::pet_interact::PetProp,
+    weather_outfit: crate::pet_interact::WeatherOutfit,
 ) {
     let cfg = super::config::get();
     let anim_t = (t % 86400.0) as f32;
     let bounce = (anim_t * 2.4).sin() * 2.0;
-    let draw_cy = cy + bounce;
+    let base_cy = cy + bounce;
     let style = ArtStyle::ALL[(cfg.aora_style as usize).min(ArtStyle::ALL.len() - 1)];
-    let shape = BodyShape::ALL[(cfg.aora_shape as usize).min(BodyShape::ALL.len() - 1)];
+    let shape = effective_body_shape(&cfg);
     let (color, outline_override) = resolve_mascot_colors((cfg.aora_color as usize).min(PALETTE.len() - 1), &cfg);
     let face_style = FaceStyle::ALL[(cfg.aora_face_style as usize).min(FaceStyle::ALL.len() - 1)];
     let scale = body_r / 13.5;
 
-    if shape == BodyShape::Islo {
+    let (prop_cx, prop_cy, prop_r, sx, sy) = if shape == BodyShape::Islo {
         let islo_face = if forced_sleep {
             super::islo_face::Face::Sleeping
         } else if prop == crate::pet_interact::PetProp::Headphones {
@@ -2668,9 +6505,31 @@ pub fn draw_daozai_showcase(
         } else {
             Color32::WHITE
         };
-        super::islo_face::draw_custom(c, cx, draw_cy, scale, islo_face, anim_t, [0.0, 0.0], islo_ink);
+        super::islo_face::draw_custom(c, cx, base_cy, scale, islo_face, anim_t, [0.0, 0.0], islo_ink);
+        (cx, base_cy, body_r, 1.0, 1.0)
+    } else if shape.is_ai_agent() {
+        let mood = if forced_sleep {
+            ClawdMood::Sleeping
+        } else if prop == crate::pet_interact::PetProp::Headphones {
+            ClawdMood::Dance
+        } else if prop == crate::pet_interact::PetProp::Desk {
+            ClawdMood::Coffee
+        } else if cfg.islo_fixed > 0 && cfg.islo_fixed <= 44 {
+            aora_idx_to_clawd_mood(cfg.islo_fixed as usize - 1, "Awake")
+        } else if (anim_t * 0.25).sin() > 0.35 {
+            ClawdMood::Happy
+        } else {
+            ClawdMood::Idle
+        };
+        let col = resolve_ai_agent_color(shape, color, cfg.aora_color as usize, cfg.aora_custom_fill_enabled);
+        draw_ai_agent_mascot(c, cx, base_cy, body_r, shape, mood, anim_t, [0.0, 0.0], col, outline_override, true);
+        let (adx, ady, asx, asy) = ai_agent_live_transform(shape, mood, anim_t, body_r, true);
+        (cx + adx, base_cy + ady, body_r, asx, asy)
     } else {
-        draw_shape_dual(c, cx, draw_cy, body_r, shape, color, outline_override, style);
+        let (norm_k, norm_dy) = shape_visual_norm(shape);
+        let draw_r = body_r * norm_k;
+        let draw_cy = base_cy + norm_dy * body_r;
+        draw_shape_dual(c, cx, draw_cy, draw_r, shape, color, outline_override, style);
         let ink = resolve_mascot_ink(color, outline_override, style, &cfg);
         let ([fx, fy], eye_fit) = if matches!(style, ArtStyle::KaomojiPlain | ArtStyle::KaomojiBubble) {
             ([0.0, 0.0], 1.0)
@@ -2688,10 +6547,37 @@ pub fn draw_daozai_showcase(
         } else {
             24
         };
-        let r = 0.92 * scale * eye_fit;
-        draw_face_in_style(c, cx + fx * body_r, draw_cy + fy * body_r, r, draw_idx, ink, face_style, style, anim_t);
+        let r = 0.92 * scale * norm_k * eye_fit;
+        draw_face_in_style(c, cx + fx * draw_r, draw_cy + fy * draw_r, r, draw_idx, ink, face_style, style, anim_t);
+        (cx, draw_cy, draw_r, 1.0, 1.0)
+    };
+    draw_weather_outfit_adapted(c, prop_cx, prop_cy, prop_r, shape, weather_outfit, prop, anim_t, sx, sy);
+    draw_shape_adapted_prop_xform(c, prop_cx, prop_cy, prop_r, shape, prop, anim_t, sx, sy);
+    if cfg.mascot_hat_style > 0 && prop != crate::pet_interact::PetProp::SleepCap {
+        draw_custom_hat_adapted(c, prop_cx, prop_cy, prop_r, shape, cfg.mascot_hat_style, prop == crate::pet_interact::PetProp::Headphones, anim_t, sx, sy);
     }
-    draw_shape_adapted_prop(c, cx, draw_cy, body_r, shape, prop, anim_t);
+}
+
+/// 兼容旧签名的岛仔展示入口。
+pub fn draw_daozai_showcase(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    t: f64,
+    forced_sleep: bool,
+    prop: crate::pet_interact::PetProp,
+) {
+    draw_daozai_showcase_ex(
+        c,
+        cx,
+        cy,
+        body_r,
+        t,
+        forced_sleep,
+        prop,
+        crate::pet_interact::WeatherOutfit::None,
+    );
 }
 
 
@@ -2726,10 +6612,9 @@ impl OutsideLink {
     }
 }
 
-/// 展开态跳出岛外的岛仔完整渲染：按当前 71 种形态 + 初代 islo 挂接圆润四肢（小手小脚）、
-/// 叠加联动道具/挥手/踢腿动效与实时天气/音乐/专注小道具。
+/// 岛外/岛缘漫游岛仔完整渲染（支持四肢步态、岛上元素互动眼神、实时天气换装与自适应道具）。
 #[allow(clippy::too_many_arguments)]
-pub fn draw_daozai_outside_with_limbs(
+pub fn draw_daozai_outside_with_limbs_ex(
     c: &Card,
     cx: f32,
     cy: f32,
@@ -2741,11 +6626,14 @@ pub fn draw_daozai_outside_with_limbs(
     facing_dir: f32,
     link: OutsideLink,
     prop: crate::pet_interact::PetProp,
+    weather_outfit: crate::pet_interact::WeatherOutfit,
+    walking: bool,
+    look_up: bool,
 ) {
     let cfg = super::config::get();
     let anim_t = (t % 86400.0) as f32;
     let style = ArtStyle::ALL[(cfg.aora_style as usize).min(ArtStyle::ALL.len() - 1)];
-    let shape = BodyShape::ALL[(cfg.aora_shape as usize).min(BodyShape::ALL.len() - 1)];
+    let shape = effective_body_shape(&cfg);
     let (color, outline_override) = resolve_mascot_colors((cfg.aora_color as usize).min(PALETTE.len() - 1), &cfg);
     let face_style = FaceStyle::ALL[(cfg.aora_face_style as usize).min(FaceStyle::ALL.len() - 1)];
     let a = shape_prop_anchors(shape);
@@ -2754,11 +6642,64 @@ pub fn draw_daozai_outside_with_limbs(
     // 柔和落地/悬空微影
     if limb_t > 0.25 {
         let sh_a = (limb_t * 68.0) as u8;
-        let sh_y = cy + (a.bottom_y + 0.42) * body_r;
+        let sh_y = cy + (a.bottom_y + if shape == BodyShape::Clawd { 0.16 } else { 0.42 }) * body_r;
         c.fill(cx - body_r * 0.72, sh_y, body_r * 1.44, 3.4 * scale, 1.7 * scale, Color32::from_black_alpha(sh_a));
     }
 
-    // 四肢配色：与当前身体主色/描边自然协调，确保深浅主题下都清晰可爱
+    let gaze_y = if look_up { -2.1 } else if matches!(link, OutsideLink::CourseRoof) { 1.2 } else { -0.2 };
+
+    // 10 款 AI Agent 岛仔：自带专属动态肢体/星辉动效，帽子/耳机/天气装扮与其内部位移完全同步
+    if shape.is_ai_agent() {
+        let gaze = [facing_dir * 2.2, gaze_y];
+        let mood = if forced_sleep {
+            ClawdMood::Sleeping
+        } else if hovered {
+            ClawdMood::Petted
+        } else if walking {
+            ClawdMood::Idle
+        } else {
+            match link {
+                OutsideLink::MusicDance => {
+                    let moods = [ClawdMood::Dance, ClawdMood::Happy, ClawdMood::Petted, ClawdMood::Dance];
+                    moods[((anim_t / 5.2) as usize) % moods.len()]
+                }
+                OutsideLink::FocusStudy => ClawdMood::Coffee,
+                OutsideLink::NoticeWave | OutsideLink::CatchDrop => ClawdMood::Alert,
+                OutsideLink::TechPulse | OutsideLink::DeviceSpark => ClawdMood::Idle,
+                OutsideLink::HealthNudge => ClawdMood::Happy,
+                OutsideLink::CourseBuddy | OutsideLink::CourseRoof => ClawdMood::Thinking,
+                OutsideLink::IdleWave => ClawdMood::Idle,
+            }
+        };
+        let col = resolve_ai_agent_color(shape, color, cfg.aora_color as usize, cfg.aora_custom_fill_enabled);
+        let scuttling = walking || matches!(link, OutsideLink::MusicDance | OutsideLink::TechPulse);
+        draw_ai_agent_mascot(c, cx, cy, body_r, shape, mood, anim_t, gaze, col, outline_override, scuttling);
+        let (adx, ady, asx, asy) = ai_agent_live_transform(shape, mood, anim_t, body_r, scuttling);
+        draw_weather_outfit_adapted(c, cx + adx, cy + ady, body_r, shape, weather_outfit, prop, anim_t, asx, asy);
+        draw_shape_adapted_prop_xform(c, cx + adx, cy + ady, body_r, shape, prop, anim_t, asx, asy);
+        if cfg.mascot_hat_style > 0 && prop != crate::pet_interact::PetProp::SleepCap {
+            draw_custom_hat_adapted(c, cx + adx, cy + ady, body_r, shape, cfg.mascot_hat_style, prop == crate::pet_interact::PetProp::Headphones, anim_t, asx, asy);
+        }
+        if !forced_sleep && !walking && !matches!(link, OutsideLink::MusicDance) {
+            draw_idle_action_fx(c, cx + adx, cy + ady, body_r, crate::pet_interact::IdleAction::current(t), anim_t);
+        }
+        if matches!(link, OutsideLink::MusicDance) && !cfg!(test) {
+            let note_y = cy - body_r * 0.95 + (anim_t * 4.5).sin() * 2.2 * scale;
+            let note_col = match shape {
+                BodyShape::Codex => Color32::from_rgb(110, 231, 183),
+                BodyShape::Gemini | BodyShape::Kimi | BodyShape::Cursor => Color32::from_rgb(186, 230, 255),
+                BodyShape::Kiro => Color32::from_rgb(221, 214, 254),
+                _ => Color32::from_rgb(255, 196, 128),
+            };
+            c.text(cx + body_r * 0.95, note_y, "♪", (10.5 * scale).max(8.0), W::Bold, note_col, H::Left);
+        }
+        return;
+    }
+
+    let (norm_k, norm_dy) = if shape == BodyShape::Islo { (1.0, 0.0) } else { shape_visual_norm(shape) };
+    let draw_r = body_r * norm_k;
+    let draw_cy = cy + norm_dy * body_r;
+
     let limb_fill = if shape == BodyShape::Islo {
         if cfg.aora_custom_fill_enabled || cfg.aora_color > 1 { color } else { Color32::from_rgb(235, 240, 250) }
     } else if style == ArtStyle::Outline {
@@ -2768,27 +6709,35 @@ pub fn draw_daozai_outside_with_limbs(
     };
     let limb_stroke = outline_override.unwrap_or_else(|| crate::paint::mix(limb_fill, Color32::BLACK, 0.32));
 
-    // 先画底部小脚（在身体下方自然伸出，随音乐/悬停/坐姿轻晃）
+    // 先画底部小脚（走动时呈现欢快迈步节奏）
     if limb_t > 0.02 {
         let lt = limb_t.clamp(0.0, 1.0);
-        let kick_speed = match link {
-            OutsideLink::MusicDance => 7.2,
-            OutsideLink::CourseRoof => 3.4,
-            _ => if hovered { 5.8 } else { 2.4 },
+        let kick_speed = if walking {
+            10.5
+        } else {
+            match link {
+                OutsideLink::MusicDance => 7.2,
+                OutsideLink::CourseRoof => 3.4,
+                _ => if hovered { 5.8 } else { 2.4 },
+            }
         };
-        let kick_amp = match link {
-            OutsideLink::MusicDance => 2.6 * scale,
-            OutsideLink::CourseRoof => 2.1 * scale,
-            _ => if hovered { 1.8 * scale } else { 0.85 * scale },
+        let kick_amp = if walking {
+            2.8 * scale
+        } else {
+            match link {
+                OutsideLink::MusicDance => 2.6 * scale,
+                OutsideLink::CourseRoof => 2.1 * scale,
+                _ => if hovered { 1.8 * scale } else { 0.85 * scale },
+            }
         };
-        let leg_len = (5.2 * scale) * lt;
-        let leg_w = (3.4 * scale).max(2.4);
-        let foot_y0 = cy + (a.bottom_y - 0.08) * body_r;
-        let spread = ((a.right_x - a.left_x) * 0.24 * body_r).clamp(body_r * 0.30, body_r * 0.52);
+        let leg_len = (5.0 * scale) * lt;
+        let leg_w = (3.3 * scale).max(2.3);
+        let foot_y0 = draw_cy + (a.bottom_y - 0.08) * draw_r;
+        let spread = ((a.right_x - a.left_x) * 0.24 * draw_r).clamp(draw_r * 0.30, draw_r * 0.52);
         for (idx, side) in [-1.0_f32, 1.0].into_iter().enumerate() {
             let phase = anim_t * kick_speed + idx as f32 * std::f32::consts::PI;
             let dy = phase.sin() * kick_amp * lt;
-            let dx = phase.cos() * (kick_amp * 0.35) * lt;
+            let dx = phase.cos() * (kick_amp * if walking { 0.72 } else { 0.35 }) * lt;
             let lx = cx + side * spread;
             let p0 = (lx, foot_y0);
             let p1 = (lx + dx + side * 0.6 * scale, foot_y0 + leg_len + dy);
@@ -2798,8 +6747,7 @@ pub fn draw_daozai_outside_with_limbs(
         }
     }
 
-    // 绘制身体与五官（复用真实形态/画风/脸型，视线朝向联动副岛或主岛方向）
-    let gaze = [facing_dir * 2.2, if matches!(link, OutsideLink::CourseRoof) { 1.2 } else { -0.2 }];
+    let gaze = [facing_dir * 2.2, gaze_y];
     if shape == BodyShape::Islo {
         let islo_face = if forced_sleep {
             super::islo_face::Face::Sleeping
@@ -2807,16 +6755,23 @@ pub fn draw_daozai_outside_with_limbs(
             super::islo_face::Face::Excited
         } else {
             match link {
-                OutsideLink::MusicDance => super::islo_face::Face::Music,
+                OutsideLink::MusicDance => {
+                    let faces = [
+                        super::islo_face::Face::Music,
+                        super::islo_face::Face::Happy,
+                        super::islo_face::Face::Excited,
+                    ];
+                    faces[((anim_t / 5.2) as usize) % faces.len()]
+                }
                 OutsideLink::FocusStudy => super::islo_face::Face::Focused,
                 OutsideLink::NoticeWave | OutsideLink::CatchDrop => super::islo_face::Face::Curious,
                 _ => super::islo_face::Face::Happy,
             }
         };
         let islo_ink = if cfg.aora_custom_fill_enabled || cfg.aora_color > 1 { color } else { Color32::WHITE };
-        super::islo_face::draw_custom(c, cx, cy, scale, islo_face, anim_t, gaze, islo_ink);
+        super::islo_face::draw_custom(c, cx, draw_cy, scale, islo_face, anim_t, gaze, islo_ink);
     } else {
-        draw_shape_dual(c, cx, cy, body_r, shape, color, outline_override, style);
+        draw_shape_dual(c, cx, draw_cy, draw_r, shape, color, outline_override, style);
         let ink = resolve_mascot_ink(color, outline_override, style, &cfg);
         let ([fx, fy], eye_fit) = if matches!(style, ArtStyle::KaomojiPlain | ArtStyle::KaomojiBubble) {
             ([0.0, 0.0], 1.0)
@@ -2826,30 +6781,37 @@ pub fn draw_daozai_outside_with_limbs(
         let draw_idx = if forced_sleep {
             1
         } else if hovered {
-            30 // 兴奋开心
+            30
         } else {
             match link {
-                OutsideLink::MusicDance => 25,
+                OutsideLink::MusicDance => {
+                    let music_faces = [25usize, 26, 28, 30, 27];
+                    music_faces[((anim_t / 5.2) as usize) % music_faces.len()]
+                }
                 OutsideLink::FocusStudy => 12,
                 OutsideLink::NoticeWave | OutsideLink::CatchDrop => 22,
                 OutsideLink::HealthNudge => 26,
                 _ => 24,
             }
         };
-        let r = 0.92 * scale * eye_fit;
-        draw_face_in_style(c, cx + fx * body_r + gaze[0] * 0.65, cy + fy * body_r + gaze[1] * 0.5, r, draw_idx, ink, face_style, style, anim_t);
+        let r = 0.92 * (draw_r / 13.5) * eye_fit;
+        draw_face_in_style(c, cx + fx * draw_r + gaze[0] * 0.65, draw_cy + fy * draw_r + gaze[1] * 0.5, r, draw_idx, ink, face_style, style, anim_t);
     }
 
-    // 再画左右小手（在身体两侧自然伸出，按页面/副岛联动做出挥手/接物/托腮/打拍子动作）
+    // 叠加实时天气衣物/围巾/帽/墨镜
+    draw_weather_outfit_adapted(c, cx, draw_cy, draw_r, shape, weather_outfit, prop, anim_t, 1.0, 1.0);
+
+    // 再画左右小手
     if limb_t > 0.02 {
         let lt = limb_t.clamp(0.0, 1.0);
-        let arm_y = cy + (a.ear_y + 0.24) * body_r;
-        let arm_w = (3.1 * scale).max(2.2);
-        let arm_len = (6.0 * scale) * lt;
-        let wave = (anim_t * if hovered { 9.5 } else { 5.2 }).sin();
+        let arm_y = draw_cy + (a.ear_y + 0.24) * draw_r;
+        let arm_w = (3.0 * scale).max(2.1);
+        let arm_len = (5.8 * scale) * lt;
+        let wave = (anim_t * if hovered { 9.5 } else if walking { 8.5 } else { 5.2 }).sin();
         let (l_ang, r_ang): (f32, f32) = if hovered {
-            // 悬停时热情挥手
             (-0.55 + wave * 0.45, -0.55 - wave * 0.45)
+        } else if walking {
+            (0.25 + wave * 0.55, 0.25 - wave * 0.55)
         } else {
             match link {
                 OutsideLink::MusicDance => (-0.65 + wave * 0.55, -0.65 - wave * 0.55),
@@ -2863,15 +6825,14 @@ pub fn draw_daozai_outside_with_limbs(
             }
         };
         for (side, ang, anchor_x) in [(-1.0_f32, l_ang, a.ear_left_x), (1.0_f32, r_ang, a.ear_right_x)] {
-            let sx = cx + anchor_x * body_r * 0.96;
-            let sy = arm_y;
-            let ex = sx + side * arm_len * ang.cos();
-            let ey = sy + arm_len * ang.sin();
-            c.seg((sx, sy), (ex, ey), arm_w + 0.85, limb_stroke);
-            c.seg((sx, sy), (ex, ey), arm_w, limb_fill);
+            let sx_a = cx + anchor_x * draw_r * 0.96;
+            let sy_a = arm_y;
+            let ex = sx_a + side * arm_len * ang.cos();
+            let ey = sy_a + arm_len * ang.sin();
+            c.seg((sx_a, sy_a), (ex, ey), arm_w + 0.85, limb_stroke);
+            c.seg((sx_a, sy_a), (ex, ey), arm_w, limb_fill);
             c.circle(ex, ey, arm_w * 0.52, limb_fill);
-            // 手持迷你联动小物件
-            if lt > 0.7 {
+            if lt > 0.7 && !walking {
                 if link == OutsideLink::HealthNudge && side < 0.0 {
                     c.circle(ex - 1.2 * scale, ey - 2.2 * scale, 2.1 * scale, Color32::from_rgb(56, 189, 248));
                 } else if link == OutsideLink::MusicDance {
@@ -2886,8 +6847,47 @@ pub fn draw_daozai_outside_with_limbs(
         }
     }
 
-    // 叠加当前天气/音乐/专注小道具（与身体形态精准适配）
-    draw_shape_adapted_prop(c, cx, cy, body_r, shape, prop, anim_t);
+    // 叠加当前听歌耳机/专注书桌/深夜睡帽/雨伞（与身体形态精准适配）
+    draw_shape_adapted_prop_xform(c, cx, draw_cy, draw_r, shape, prop, anim_t, 1.0, 1.0);
+    if cfg.mascot_hat_style > 0 && prop != crate::pet_interact::PetProp::SleepCap {
+        draw_custom_hat_adapted(c, cx, draw_cy, draw_r, shape, cfg.mascot_hat_style, prop == crate::pet_interact::PetProp::Headphones, anim_t, 1.0, 1.0);
+    }
+    if !forced_sleep && !walking && !matches!(link, OutsideLink::MusicDance) {
+        draw_idle_action_fx(c, cx, draw_cy, draw_r, crate::pet_interact::IdleAction::current(t), anim_t);
+    }
+}
+
+/// 兼容旧签名的岛外岛仔渲染入口。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_daozai_outside_with_limbs(
+    c: &Card,
+    cx: f32,
+    cy: f32,
+    body_r: f32,
+    limb_t: f32,
+    t: f64,
+    hovered: bool,
+    forced_sleep: bool,
+    facing_dir: f32,
+    link: OutsideLink,
+    prop: crate::pet_interact::PetProp,
+) {
+    draw_daozai_outside_with_limbs_ex(
+        c,
+        cx,
+        cy,
+        body_r,
+        limb_t,
+        t,
+        hovered,
+        forced_sleep,
+        facing_dir,
+        link,
+        prop,
+        crate::pet_interact::WeatherOutfit::None,
+        false,
+        false,
+    );
 }
 
 // ─── 调色板（对齐 Aora Bot 官方色卡）────────────────────────────
@@ -2970,7 +6970,7 @@ mod tests {
 
     #[test]
     fn every_body_shape_is_a_finite_star_polygon() {
-        assert_eq!(BodyShape::ALL.len(), 72);
+        assert_eq!(BodyShape::ALL.len(), 120);
         for shape in BodyShape::ALL {
             let pts = shape_points(shape);
             assert!(pts.len() >= 12, "形状 {shape:?} 轮廓点数过少");

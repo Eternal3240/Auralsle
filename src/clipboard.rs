@@ -687,6 +687,33 @@ pub fn insert_demo_image_clip(shared: &Shared) -> Option<String> {
 }
 
 /// [MoFeng2223/BrimDeck 移植] 将文字或图片条目写回系统剪贴板，并在开启 `auto_paste` 时自动向当前活动窗口发送 `Ctrl+V` 直接完成粘贴！
+#[cfg(windows)]
+static LAST_EXTERNAL_FG: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// 记录最近一次非灵屿本进程的可见前台窗口，确保在搜索框或岛体曾获取焦点后，
+/// 点击剪贴板「一键粘贴」仍能准确把焦点交回目标应用并完成 Ctrl+V 粘贴。
+#[cfg(windows)]
+pub fn record_external_foreground() {
+    use std::sync::atomic::Ordering;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || !IsWindowVisible(fg).as_bool() {
+            return;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid != 0 && pid != std::process::id() {
+            LAST_EXTERNAL_FG.store(fg.0 as isize, Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn record_external_foreground() {}
+
 pub fn paste_clip_to_active_window(ctx: &eframe::egui::Context, text: &str, auto_paste: bool) {
     if is_image_clip(text) {
         #[cfg(windows)]
@@ -718,16 +745,69 @@ pub fn paste_clip_to_active_window(ctx: &eframe::egui::Context, text: &str, auto
     if auto_paste {
         #[cfg(windows)]
         {
-            std::thread::spawn(|| {
-                std::thread::sleep(std::time::Duration::from_millis(65));
+            let saved_fg = LAST_EXTERNAL_FG.load(std::sync::atomic::Ordering::Relaxed);
+            std::thread::spawn(move || {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::Input::KeyboardAndMouse::{
+                    GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD,
+                    KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY,
+                    VK_CONTROL, VK_MENU, VK_SHIFT, VK_V,
+                };
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    AllowSetForegroundWindow, GetForegroundWindow, GetWindowThreadProcessId,
+                    IsWindow, IsWindowVisible, SetForegroundWindow, ASFW_ANY,
+                };
+
                 unsafe {
-                    use windows::Win32::UI::Input::KeyboardAndMouse::{
-                        keybd_event, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_CONTROL,
+                    let fg = GetForegroundWindow();
+                    let mut fg_pid = 0u32;
+                    if !fg.0.is_null() {
+                        GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+                    }
+                    let need_restore = fg.0.is_null() || fg_pid == std::process::id();
+                    if need_restore && saved_fg != 0 {
+                        let target = HWND(saved_fg as *mut core::ffi::c_void);
+                        if IsWindow(target).as_bool() && IsWindowVisible(target).as_bool() {
+                            let _ = AllowSetForegroundWindow(ASFW_ANY);
+                            let _ = SetForegroundWindow(target);
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(95));
+                    } else {
+                        std::thread::sleep(std::time::Duration::from_millis(65));
+                    }
+
+                    let make_key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 {
+                            ki: KEYBDINPUT {
+                                wVk: vk,
+                                wScan: MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) as u16,
+                                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                                ..Default::default()
+                            },
+                        },
                     };
-                    keybd_event(VK_CONTROL.0 as u8, 0, KEYBD_EVENT_FLAGS(0), 0);
-                    keybd_event(b'V', 0, KEYBD_EVENT_FLAGS(0), 0);
-                    keybd_event(b'V', 0, KEYEVENTF_KEYUP, 0);
-                    keybd_event(VK_CONTROL.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+                    let size = std::mem::size_of::<INPUT>() as i32;
+
+                    // 若快捷键（如 Ctrl+Shift+V）残留 Shift/Alt 按下状态，先主动抬起防止变成 Ctrl+Shift+V
+                    for mod_vk in [VK_SHIFT, VK_MENU] {
+                        if (GetAsyncKeyState(mod_vk.0 as i32) as u16 & 0x8000) != 0 {
+                            let up = [make_key(mod_vk, true)];
+                            let _ = SendInput(&up, size);
+                        }
+                    }
+
+                    let ctrl_down = [make_key(VK_CONTROL, false)];
+                    let _ = SendInput(&ctrl_down, size);
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                    let v_down = [make_key(VK_V, false)];
+                    let _ = SendInput(&v_down, size);
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                    let v_up = [make_key(VK_V, true)];
+                    let _ = SendInput(&v_up, size);
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                    let ctrl_up = [make_key(VK_CONTROL, true)];
+                    let _ = SendInput(&ctrl_up, size);
                 }
             });
         }

@@ -2100,6 +2100,7 @@ fn fnv1a_64(s: &str) -> u64 {
     s.bytes().fold(14695981039346656037u64, |h, b| (h ^ b as u64).wrapping_mul(1099511628211))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_glowing_lyric(
     c: &Card,
     text: &str,
@@ -2111,6 +2112,8 @@ pub fn draw_glowing_lyric(
     base_ink: Color32,
     age_phase: f32,
     word_highlight: bool,
+    words: Option<&[crate::lyrics::LyricWord]>,
+    karaoke_secs: f32,
 ) {
     let clean_owned = crate::lyrics::normalize_lyric_whitespace(text);
     let clean = clean_owned.as_str();
@@ -2125,9 +2128,10 @@ pub fn draw_glowing_lyric(
     let hi = if word_highlight { highlight.clamp(0.0, 1.0) } else { 1.0 };
     let row = c.faded(phase);
 
+    let use_words = if word_highlight { words } else { None };
     if raw_w <= rect.w + 0.5 {
         let x = rect.x + (rect.w - raw_w) * align.clamp(0.0, 1.0);
-        row.karaoke_text_smooth(
+        row.karaoke_text_timed_fade(
             x,
             cy,
             clean,
@@ -2139,6 +2143,9 @@ pub fn draw_glowing_lyric(
             paint::alpha(base_ink, 0.78),
             Some(progress_color),
             true,
+            None,
+            use_words,
+            karaoke_secs,
         );
     } else {
         let target_sx = lyric_scroll_offset(raw_w, rect.w, highlight);
@@ -2155,7 +2162,7 @@ pub fn draw_glowing_lyric(
         let sx = row.ui.ctx().animate_value_with_time(scroll_id, target_sx, dur);
         let viewport = row.clipped(rect.x, rect.y - 4.0, rect.w, rect.h + 8.0);
         let draw_x = rect.x - sx;
-        viewport.karaoke_text_smooth_fade(
+        viewport.karaoke_text_timed_fade(
             draw_x,
             cy,
             clean,
@@ -2168,6 +2175,8 @@ pub fn draw_glowing_lyric(
             Some(progress_color),
             true,
             Some((rect.x, rect.x + rect.w, 14.0)),
+            use_words,
+            karaoke_secs,
         );
     }
 }
@@ -2515,6 +2524,8 @@ pub struct CardInput<'a> {
     pub lyric: &'a str,
     pub secondary: &'a str,
     pub highlight: f32,
+    pub lyric_words: Option<&'a [crate::lyrics::LyricWord]>,
+    pub karaoke_secs: f32,
     pub lyric_age_phase: f32,
     pub artwork: Option<&'a (Arc<egui::ColorImage>, egui::TextureHandle)>,
     pub artwork_tint: Option<Color32>,
@@ -2735,6 +2746,8 @@ pub fn paint_auralsle_music_card(
             palette.text,
             input.lyric_age_phase,
             cfg.auralsle_word_highlight,
+            input.lyric_words,
+            input.karaoke_secs,
         );
     }
     if g.secondary.w > 4.0 && !input.secondary.trim().is_empty() {

@@ -151,6 +151,8 @@ pub struct Config {
     pub aora_style: u8,
     /// [aora] 身体形状索引（0-10，BodyShape）。
     pub aora_shape: u8,
+    /// [aora] 是否按当前活跃的 AI 工具（Claude/GPT/Gemini/DeepSeek/Cursor/Copilot/Kiro/Kimi/豆包/Grok）自动切换岛仔形象。
+    pub aora_auto_agent_shape: bool,
     /// [aora] 颜色索引（0-7，PALETTE）。
     pub aora_color: u8,
     /// [aora] 五官脸型索引（0-15，FaceStyle）。
@@ -189,6 +191,12 @@ pub struct Config {
     pub hide_nav_arrows: bool,
     /// 音乐岛无媒体播放时自动隐藏（识别到有媒体播放即显示该岛，无媒体播放即隐藏不常驻）。
     pub music_auto_hide_when_idle: bool,
+    /// 听歌时活体呼吸光边（实时提取专辑封面主色，沿岛体边缘呈现柔和呼吸光晕）。
+    pub music_living_rim_enabled: bool,
+    /// 高温/高功耗暖琥珀呼吸光边与岛仔扇风触发阈值（整机功耗 W / CPU ℃ / GPU ℃）。
+    pub thermal_power_watts: u32,
+    pub thermal_cpu_temp: u32,
+    pub thermal_gpu_temp: u32,
     /// 0 = 跟随基础皮肤，1..=18 = 18 套精选主题预设。
     pub win_theme: u8,
     /// 自定义强调色（#RRGGBB）。
@@ -576,6 +584,32 @@ pub struct Config {
     /// 开启吉祥物主动互动（摸头、戳一戳、右键快捷菜单、气泡陪伴）
     pub mascot_interact_enabled: bool,
     pub mascot_jump_out_enabled: bool,
+    /// 播放音乐时允许岛仔跳出歌词岛/音乐岛，在岛旁随音乐节奏舞动。
+    pub mascot_music_dance_enabled: bool,
+    /// 岛仔常驻岛外开关：开启后岛仔在收起态与展开态均常驻主岛外侧陪伴（智能避让副岛）。
+    pub mascot_stay_outside_enabled: bool,
+    /// 岛仔在岛上自由走动开关：开启后岛仔沿岛缘随意走动并与电量、时钟、天气、性能、AI 等元素互动。
+    pub mascot_island_roam_enabled: bool,
+    /// 岛仔实时天气互动换装开关：按实时天气与温度自动穿衣、戴帽、打伞、围巾或戴墨镜。
+    pub mascot_weather_interact_enabled: bool,
+    /// 极简岛（mini 岛）下是否在岛外显示岛仔
+    pub mascot_mini_outside_enabled: bool,
+    /// 岛仔文字提醒气泡总开关
+    pub mascot_bubble_enabled: bool,
+    /// 岛仔文字气泡样式：0=灵动玻璃胶囊 1=漫画尖角气泡 2=蓬松云朵泡 3=霓虹微光标签
+    pub mascot_bubble_style: u8,
+    /// 岛仔耳机样式：0=经典蓝白 1=赛博霓虹 2=复古焦糖 3=萌系猫耳 4=极简曜石
+    pub mascot_headphone_style: u8,
+    /// 岛仔自定义帽子样式：0=跟随天气/自动 1=暖冬毛线帽 2=魔法尖顶帽 3=活力棒球帽 4=小皇冠 5=画家贝雷帽 6=晴雨渔夫帽
+    pub mascot_hat_style: u8,
+    /// ClawdIcons 65 态动作与上下文徽章（0=自动跟随AI工具与状态，1..=65=固定指定动作徽章）。
+    pub clawd_icon_fixed: u8,
+    /// AI 工作显示方式：0=普通工作提示（胶囊内头像/进度环/计时），1=AI 仔（独立于日常岛仔，隐藏胶囊内重复提示），2=同时显示。
+    pub ai_work_display_mode: u8,
+    /// AI 仔空闲常驻陪伴：无 AI 任务时是否仍保留一只 AI 仔在岛仔身旁常驻互动。
+    pub mascot_dual_ai_buddy_enabled: bool,
+    /// 多 AI 并发时是否同时召唤多只对应 AI 岛仔组成小分队一起出场互动。
+    pub mascot_multi_ai_squad_enabled: bool,
     /// 开启吉祥物每日时段与节日问候彩蛋
     pub mascot_greeting_enabled: bool,
     /// 吉祥物累计亲密度（本地持久化）
@@ -584,6 +618,11 @@ pub struct Config {
     pub mascot_today_interactions: u32,
     /// 吉祥物累计陪伴天数
     pub mascot_companion_days: u32,
+    /// 接流星彩蛋累计收集颗数（本地持久化，达标解锁星辉光环特效）
+    pub ai_daily_stats_date: String,
+    pub ai_daily_tasks_done: u32,
+    pub ai_daily_terminal_runs: u32,
+    pub mascot_daily_focus_mins: u32,
     /// 吉祥物最近活跃日期 (YYYY-MM-DD)
     pub mascot_last_active_day: String,
     /// 吉祥物最近触发每日问候的日期 (YYYY-MM-DD)
@@ -639,6 +678,7 @@ impl Default for Config {
             islo_fixed: 0,
             aora_style: 0,
             aora_shape: 0,
+            aora_auto_agent_shape: true,
             aora_color: 0,
             aora_face_style: 0,
             aora_scale: 100,
@@ -658,6 +698,10 @@ impl Default for Config {
             lyric_island_time_capsule: true,
             hide_nav_arrows: false,
             music_auto_hide_when_idle: false,
+            music_living_rim_enabled: true,
+            thermal_power_watts: 85,
+            thermal_cpu_temp: 85,
+            thermal_gpu_temp: 82,
             win_theme: 0,
             custom_accent: "#0A84FF".to_owned(),
             glass_opacity: 84,
@@ -895,10 +939,27 @@ impl Default for Config {
             privacy_indicator_enabled: true,
             mascot_interact_enabled: true,
             mascot_jump_out_enabled: true,
+            mascot_music_dance_enabled: true,
+            mascot_stay_outside_enabled: false,
+            mascot_island_roam_enabled: true,
+            mascot_weather_interact_enabled: true,
+            mascot_mini_outside_enabled: false,
+            mascot_bubble_enabled: true,
+            mascot_bubble_style: 0,
+            mascot_headphone_style: 0,
+            mascot_hat_style: 0,
+            clawd_icon_fixed: 0,
+            ai_work_display_mode: 1,
+            mascot_dual_ai_buddy_enabled: true,
+            mascot_multi_ai_squad_enabled: true,
             mascot_greeting_enabled: true,
             mascot_affinity: 0,
             mascot_today_interactions: 0,
             mascot_companion_days: 1,
+            ai_daily_stats_date: String::new(),
+            ai_daily_tasks_done: 0,
+            ai_daily_terminal_runs: 0,
+            mascot_daily_focus_mins: 0,
             mascot_last_active_day: String::new(),
             mascot_last_greeting_day: String::new(),
             island_keyboard_nav_enabled: true,
@@ -1067,7 +1128,8 @@ impl Config {
             islo_face: bool_or(field(&v, "islo_face"), d.islo_face),
             islo_fixed: i64_or(field(&v, "islo_fixed"), d.islo_fixed).clamp(0, 44),
             aora_style: i64_or(field(&v, "aora_style"), d.aora_style as i64).clamp(0, 20) as u8,
-            aora_shape: i64_or(field(&v, "aora_shape"), d.aora_shape as i64).clamp(0, 71) as u8,
+            aora_shape: i64_or(field(&v, "aora_shape"), d.aora_shape as i64).clamp(0, (super::aora_face::BodyShape::COUNT - 1) as i64) as u8,
+            aora_auto_agent_shape: bool_or(field(&v, "aora_auto_agent_shape"), d.aora_auto_agent_shape),
             aora_color: i64_or(field(&v, "aora_color"), d.aora_color as i64).clamp(0, 7) as u8,
             aora_face_style: i64_or(field(&v, "aora_face_style"), d.aora_face_style as i64).clamp(0, 15) as u8,
             aora_scale: i64_or(field(&v, "aora_scale"), d.aora_scale as i64).clamp(60, 150) as u8,
@@ -1084,6 +1146,10 @@ impl Config {
             lg_edge_opacity: f64_or(field(&v, "lg_edge_opacity"), d.lg_edge_opacity as f64).clamp(0.0, 1.0) as f32,
             lg_morph: f64_or(field(&v, "lg_morph"), d.lg_morph as f64).clamp(0.0, 3.0) as f32,
             music_auto_hide_when_idle: bool_or(field(&v, "music_auto_hide_when_idle"), d.music_auto_hide_when_idle),
+            music_living_rim_enabled: bool_or(field(&v, "music_living_rim_enabled"), d.music_living_rim_enabled),
+            thermal_power_watts: i64_or(field(&v, "thermal_power_watts"), d.thermal_power_watts as i64).clamp(25, 220) as u32,
+            thermal_cpu_temp: i64_or(field(&v, "thermal_cpu_temp"), d.thermal_cpu_temp as i64).clamp(50, 105) as u32,
+            thermal_gpu_temp: i64_or(field(&v, "thermal_gpu_temp"), d.thermal_gpu_temp as i64).clamp(50, 105) as u32,
             win_theme: i64_or(field(&v, "win_theme"), d.win_theme as i64).clamp(0, 18) as u8,
             custom_accent: str_or(field(&v, "custom_accent"), &d.custom_accent),
             glass_opacity: i64_or(field(&v, "glass_opacity"), d.glass_opacity as i64).clamp(25, 100) as u8,
@@ -1455,10 +1521,27 @@ impl Config {
             privacy_indicator_enabled: bool_or(field(&v, "privacy_indicator_enabled"), d.privacy_indicator_enabled),
             mascot_interact_enabled: bool_or(field(&v, "mascot_interact_enabled"), d.mascot_interact_enabled),
             mascot_jump_out_enabled: bool_or(field(&v, "mascot_jump_out_enabled"), d.mascot_jump_out_enabled),
+            mascot_music_dance_enabled: bool_or(field(&v, "mascot_music_dance_enabled"), d.mascot_music_dance_enabled),
+            mascot_stay_outside_enabled: bool_or(field(&v, "mascot_stay_outside_enabled"), d.mascot_stay_outside_enabled),
+            mascot_island_roam_enabled: bool_or(field(&v, "mascot_island_roam_enabled"), d.mascot_island_roam_enabled),
+            mascot_weather_interact_enabled: bool_or(field(&v, "mascot_weather_interact_enabled"), d.mascot_weather_interact_enabled),
+            mascot_mini_outside_enabled: bool_or(field(&v, "mascot_mini_outside_enabled"), d.mascot_mini_outside_enabled),
+            mascot_bubble_enabled: bool_or(field(&v, "mascot_bubble_enabled"), d.mascot_bubble_enabled),
+            mascot_bubble_style: i64_or(field(&v, "mascot_bubble_style"), d.mascot_bubble_style as i64).clamp(0, 3) as u8,
+            mascot_headphone_style: i64_or(field(&v, "mascot_headphone_style"), d.mascot_headphone_style as i64).clamp(0, 4) as u8,
+            mascot_hat_style: i64_or(field(&v, "mascot_hat_style"), d.mascot_hat_style as i64).clamp(0, 6) as u8,
+            clawd_icon_fixed: i64_or(field(&v, "clawd_icon_fixed"), d.clawd_icon_fixed as i64).clamp(0, 65) as u8,
+            ai_work_display_mode: i64_or(field(&v, "ai_work_display_mode"), d.ai_work_display_mode as i64).clamp(0, 2) as u8,
+            mascot_dual_ai_buddy_enabled: bool_or(field(&v, "mascot_dual_ai_buddy_enabled"), d.mascot_dual_ai_buddy_enabled),
+            mascot_multi_ai_squad_enabled: bool_or(field(&v, "mascot_multi_ai_squad_enabled"), d.mascot_multi_ai_squad_enabled),
             mascot_greeting_enabled: bool_or(field(&v, "mascot_greeting_enabled"), d.mascot_greeting_enabled),
             mascot_affinity: i64_or(field(&v, "mascot_affinity"), d.mascot_affinity as i64).max(0) as u32,
             mascot_today_interactions: i64_or(field(&v, "mascot_today_interactions"), d.mascot_today_interactions as i64).max(0) as u32,
             mascot_companion_days: i64_or(field(&v, "mascot_companion_days"), d.mascot_companion_days as i64).max(1) as u32,
+            ai_daily_stats_date: field(&v, "ai_daily_stats_date").and_then(|x| x.as_str()).map(|s| s.to_owned()).unwrap_or(d.ai_daily_stats_date),
+            ai_daily_tasks_done: i64_or(field(&v, "ai_daily_tasks_done"), d.ai_daily_tasks_done as i64).max(0) as u32,
+            ai_daily_terminal_runs: i64_or(field(&v, "ai_daily_terminal_runs"), d.ai_daily_terminal_runs as i64).max(0) as u32,
+            mascot_daily_focus_mins: i64_or(field(&v, "mascot_daily_focus_mins"), d.mascot_daily_focus_mins as i64).max(0) as u32,
             mascot_last_active_day: str_or(field(&v, "mascot_last_active_day"), &d.mascot_last_active_day),
             mascot_last_greeting_day: str_or(field(&v, "mascot_last_greeting_day"), &d.mascot_last_greeting_day),
             island_keyboard_nav_enabled: bool_or(field(&v, "island_keyboard_nav_enabled"), d.island_keyboard_nav_enabled),
@@ -1524,6 +1607,7 @@ impl Config {
             "islo_fixed": self.islo_fixed,
             "aora_style": self.aora_style,
             "aora_shape": self.aora_shape,
+            "aora_auto_agent_shape": self.aora_auto_agent_shape,
             "aora_color": self.aora_color,
             "aora_scale": self.aora_scale,
             "monitor_plugin": self.monitor_plugin,
@@ -1678,6 +1762,10 @@ impl Config {
             head.insert("lg_edge_opacity".to_owned(), json!(self.lg_edge_opacity));
             head.insert("lg_morph".to_owned(), json!(self.lg_morph));
             head.insert("music_auto_hide_when_idle".to_owned(), json!(self.music_auto_hide_when_idle));
+            head.insert("music_living_rim_enabled".to_owned(), json!(self.music_living_rim_enabled));
+            head.insert("thermal_power_watts".to_owned(), json!(self.thermal_power_watts));
+            head.insert("thermal_cpu_temp".to_owned(), json!(self.thermal_cpu_temp));
+            head.insert("thermal_gpu_temp".to_owned(), json!(self.thermal_gpu_temp));
             head.insert("win_theme".to_owned(), json!(self.win_theme));
             head.insert("custom_accent".to_owned(), json!(self.custom_accent));
             head.insert("glass_opacity".to_owned(), json!(self.glass_opacity));
@@ -1813,10 +1901,27 @@ impl Config {
             head.insert("privacy_indicator_enabled".to_owned(), json!(self.privacy_indicator_enabled));
             head.insert("mascot_interact_enabled".to_owned(), json!(self.mascot_interact_enabled));
             head.insert("mascot_jump_out_enabled".to_owned(), json!(self.mascot_jump_out_enabled));
+            head.insert("mascot_music_dance_enabled".to_owned(), json!(self.mascot_music_dance_enabled));
+            head.insert("mascot_stay_outside_enabled".to_owned(), json!(self.mascot_stay_outside_enabled));
+            head.insert("mascot_island_roam_enabled".to_owned(), json!(self.mascot_island_roam_enabled));
+            head.insert("mascot_weather_interact_enabled".to_owned(), json!(self.mascot_weather_interact_enabled));
+            head.insert("mascot_mini_outside_enabled".to_owned(), json!(self.mascot_mini_outside_enabled));
+            head.insert("mascot_bubble_enabled".to_owned(), json!(self.mascot_bubble_enabled));
+            head.insert("mascot_bubble_style".to_owned(), json!(self.mascot_bubble_style));
+            head.insert("mascot_headphone_style".to_owned(), json!(self.mascot_headphone_style));
+            head.insert("mascot_hat_style".to_owned(), json!(self.mascot_hat_style));
+            head.insert("clawd_icon_fixed".to_owned(), json!(self.clawd_icon_fixed));
+            head.insert("ai_work_display_mode".to_owned(), json!(self.ai_work_display_mode));
+            head.insert("mascot_dual_ai_buddy_enabled".to_owned(), json!(self.mascot_dual_ai_buddy_enabled));
+            head.insert("mascot_multi_ai_squad_enabled".to_owned(), json!(self.mascot_multi_ai_squad_enabled));
             head.insert("mascot_greeting_enabled".to_owned(), json!(self.mascot_greeting_enabled));
             head.insert("mascot_affinity".to_owned(), json!(self.mascot_affinity));
             head.insert("mascot_today_interactions".to_owned(), json!(self.mascot_today_interactions));
             head.insert("mascot_companion_days".to_owned(), json!(self.mascot_companion_days));
+            head.insert("ai_daily_stats_date".to_owned(), json!(self.ai_daily_stats_date));
+            head.insert("ai_daily_tasks_done".to_owned(), json!(self.ai_daily_tasks_done));
+            head.insert("ai_daily_terminal_runs".to_owned(), json!(self.ai_daily_terminal_runs));
+            head.insert("mascot_daily_focus_mins".to_owned(), json!(self.mascot_daily_focus_mins));
             head.insert("mascot_last_active_day".to_owned(), json!(self.mascot_last_active_day));
             head.insert("mascot_last_greeting_day".to_owned(), json!(self.mascot_last_greeting_day));
             head.insert("island_keyboard_nav_enabled".to_owned(), json!(self.island_keyboard_nav_enabled));

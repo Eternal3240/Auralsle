@@ -941,7 +941,9 @@ impl eframe::App for Shell {
             let fs_on_island = auralsle::display_layout::hide_for_fullscreen_monitors(true, &self.fullscreen, island_bounds)
                 || active_fullscreen.is_some_and(|active| Some(active.monitor) == island_bounds);
             let temp_avoid_cfg = auralsle::auralsle_ai_status::config::get();
-            self.app.sync_fullscreen_avoid(fs_on_island && !game_guard_hide, temp_avoid_cfg.temp_avoid_fullscreen);
+            let fs_peek_enabled = temp_avoid_cfg.temp_avoid_fullscreen
+                || (self.app.settings.pet && self.app.settings.hide_fullscreen);
+            self.app.sync_fullscreen_avoid(fs_on_island && !game_guard_hide, fs_peek_enabled);
             let keep_visible_temp_avoid = fs_on_island && !game_guard_hide && (self.app.is_temp_avoiding() || self.app.fullscreen_avoid_dismissed);
             self.hidden = game_guard_hide || (!keep_visible_temp_avoid
                 && ((!self.app.dragging_position()
@@ -1238,7 +1240,7 @@ impl eframe::App for Shell {
         #[cfg(windows)]
         {
             // 先处理本帧输入和动画，再决定是否移动，避免悬停或按下的首帧仍使用旧状态。
-            let hovering=env.cursor.is_some_and(|p|out.hit.contains(p)||out.notice_hit.is_some_and(|r|r.contains(p)));
+            let hovering=env.cursor.is_some_and(|p|out.hit.contains(p)||out.notice_hit.is_some_and(|r|r.contains(p))||out.pet_hit.is_some_and(|r|r.contains(p))||out.ai_hit.is_some_and(|r|r.contains(p)));
             let shift=if !self.app.settings.oled_shift {(0,0)}
                 else if !self.hidden && !hovering && self.app.oled_shift_idle(ctx) {
                     ctx.request_repaint_after(auralsle::oled_shift::until_next_step(self.t0.elapsed()));
@@ -1324,18 +1326,34 @@ impl eframe::App for Shell {
                 && !native.wants_blur(glass.is_some())
                 && !self.app.settings.minimal)
                 .then(|| {
+                    let mut total_region = out.region;
+                    if let Some(pr) = out.pet_region { total_region = total_region.union(pr); }
+                    if let Some(ar) = out.ai_region { total_region = total_region.union(ar); }
                     let painted = ctx.paint_bounds();
                     if painted.is_positive() {
                         painted
                             .expand(2.0 / ppp)
                             .union(out.hit)
                             .union(out.notice_hit.unwrap_or(egui::Rect::NOTHING))
-                            .intersect(out.region)
+                            .union(out.pet_hit.unwrap_or(egui::Rect::NOTHING))
+                            .union(out.pet_region.unwrap_or(egui::Rect::NOTHING))
+                            .union(out.ai_hit.unwrap_or(egui::Rect::NOTHING))
+                            .union(out.ai_region.unwrap_or(egui::Rect::NOTHING))
+                            .intersect(total_region)
                     } else {
-                        out.region
+                        total_region
                     }
                 });
             native.request_crop(tight, out.animating || revealing);
+            let mut extra_hits = Vec::new();
+            let mut extra_regions = Vec::new();
+            if shown {
+                if let Some(ph) = out.pet_hit { extra_hits.push(r(ph)); }
+                if let Some(ah) = out.ai_hit { extra_hits.push(r(ah)); }
+                if let Some(pr) = out.pet_region { extra_regions.push(r(pr)); }
+                if let Some(ar) = out.ai_region { extra_regions.push(r(ar)); }
+            }
+            native.set_pet_overlays(extra_hits, extra_regions);
             let (wait, _window_timings) = native.update(region, hit, if shown{out.notice_hit.map(r)}else{None},if shown{out.file_drop_zone.map(r)}else{None}, glass, ppp, out.editing, shown && out.expanded);
             if let Some(wait) = wait {
                 ctx.request_repaint_after(wait);
@@ -1623,6 +1641,9 @@ impl eframe::App for Shell {
 
 
         #[cfg(windows)]
+        auralsle::clipboard::record_external_foreground();
+
+        #[cfg(windows)]
         let autostart = {
             if self.app.settings_open {
                 if self.autostart.1.ready(Duration::from_secs(1)) {
@@ -1642,6 +1663,15 @@ impl eframe::App for Shell {
         auralsle::native::set_mouse_passthrough_key(self.app.active_mouse_passthrough_key());
         auralsle::frame_watch::mark_stage("main:mail_reader_ui");
         self.app.mail_reader_ui(ctx);
+        let float_origin = {
+            let ppp = ctx.pixels_per_point();
+            let base_o = ctx.input(|i| i.viewport().outer_rect).map(|r| r.min).unwrap_or(Pos2::new(self.win_x, 0.0));
+            #[cfg(windows)]
+            { self.native.as_ref().and_then(|w| w.logical_origin(ppp)).unwrap_or(base_o) }
+            #[cfg(not(windows))]
+            { base_o }
+        };
+        self.app.floating_pet_ui(ctx, float_origin, env.cursor);
         #[cfg(windows)]
         if Self::sync_capture_exclusion(&mut self.app, self.native.as_mut()) {
             ctx.request_repaint();

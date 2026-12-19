@@ -787,6 +787,9 @@ pub struct Window {
     crop: Crop,
     layering: Layering,
     region: (i32, i32, i32, i32),
+    pet_hits: Vec<(f32, f32, f32, f32)>,
+    pet_regions: Vec<(f32, f32, f32, f32)>,
+    applied_pet_regions: Vec<(i32, i32, i32, i32)>,
     expanded: bool,
     hook: HWINEVENTHOOK,
     page_wheel_hook: Option<HHOOK>,
@@ -1036,7 +1039,7 @@ impl Window {
         watch_drag(hwnd, cc.egui_ctx.clone(), Arc::clone(&crop.drag_wake));
         let layering = if direct_composition { Layering::Unavailable }
             else if backend == Some(eframe::wgpu::Backend::Dx12) { Layering::Starting(None) } else { Layering::Pending };
-        Some(Self { hwnd, capture_exclusion: capture::Exclusion::default(), crop, layering, region: (i32::MIN, 0, 0, 0), expanded: false, hook, page_wheel_hook: None, browser_state:(None,PollClock::default()), drag_capture:DragCapture::default(), glass:None, backdrop:None, blur:false, blur_unavailable:false, blur_suppressed:false, opaque_surface, outline:ShapeAlpha::default() })
+        Some(Self { hwnd, capture_exclusion: capture::Exclusion::default(), crop, layering, region: (i32::MIN, 0, 0, 0), pet_hits: Vec::new(), pet_regions: Vec::new(), applied_pet_regions: Vec::new(), expanded: false, hook, page_wheel_hook: None, browser_state:(None,PollClock::default()), drag_capture:DragCapture::default(), glass:None, backdrop:None, blur:false, blur_unavailable:false, blur_suppressed:false, opaque_surface, outline:ShapeAlpha::default() })
     }
 
     /// 使用目标屏幕的物理坐标定位，并在缩放、岛体大小、水平位置或屏幕连接变化后重新校正。
@@ -1384,7 +1387,16 @@ impl Window {
         self.browser_state.0
     }
 
-    /// 区域参数均为画布内的逻辑坐标 (x, y, 宽, 高)。
+    /// 区域参数均为画布内的逻辑坐标 (x, y, 宽, 高)，用于岛仔、AI 仔等与主岛分离的独立 HRGN。
+    pub fn set_pet_overlays(
+        &mut self,
+        pet_hits: Vec<(f32, f32, f32, f32)>,
+        pet_regions: Vec<(f32, f32, f32, f32)>,
+    ) {
+        self.pet_hits = pet_hits;
+        self.pet_regions = pet_regions;
+    }
+
     pub fn update(
         &mut self,
         region: (f32, f32, f32, f32),
@@ -1405,6 +1417,14 @@ impl Window {
         let mut wait: Option<Duration> = None;
         let px = |v: f32| (v * ppp).round() as i32;
         let r = (px(region.0), px(region.1), px(region.0 + region.2), px(region.1 + region.3));
+        let pet_r_abs: Vec<(i32, i32, i32, i32)> = self.pet_regions.iter().filter_map(|&(x, y, w, h)| {
+            let pr = (px(x), px(y), px(x + w), px(y + h));
+            (pr.2 > pr.0 && pr.3 > pr.1).then_some(pr)
+        }).collect();
+        let pet_h_abs: Vec<(i32, i32, i32, i32)> = self.pet_hits.iter().filter_map(|&(x, y, w, h)| {
+            let ph = (px(x), px(y), px(x + w), px(y + h));
+            (ph.2 > ph.0 && ph.3 > ph.1).then_some(ph)
+        }).collect();
         // 仅在拖动进入感应区后扩大 OLE 接收区域，避免普通点击改变透明窗口裁剪。
         let hold = CLICK_THROUGH_HOLD.get();
         let temporary_passthrough = hold.hwnd == self.hwnd && (hold.key_down || hold.active)
@@ -1434,7 +1454,15 @@ impl Window {
         let mut resized=false;
         if let Some((canvas,full))=canvas.zip(self.crop.full) {
             let current=self.crop.applied.unwrap_or(full);
-            let frame=RECT{left:r.0,top:r.1,right:r.2,bottom:r.3};
+            let mut frame_r = r;
+            for &pr in &pet_r_abs {
+                frame_r = if frame_r.2 > frame_r.0 && frame_r.3 > frame_r.1 {
+                    (frame_r.0.min(pr.0), frame_r.1.min(pr.1), frame_r.2.max(pr.2), frame_r.3.max(pr.3))
+                } else {
+                    pr
+                };
+            }
+            let frame=RECT{left:frame_r.0,top:frame_r.1,right:frame_r.2,bottom:frame_r.3};
             // 隐藏时照常清空窗口区域，避免用 1×1 窗口触发显卡重配。
             if self.crop.growing_since.is_some() {
                 wait=Some(Duration::from_millis(32));
@@ -1490,12 +1518,14 @@ impl Window {
             px(hit_rect.1 + hit_rect.3),
         );
         let notice_px = notice_hit.map(|(x, y, w, h)| local((px(x), px(y), px(x + w), px(y + h))));
+        let pet_hits_px: Vec<(i32, i32, i32, i32)> = pet_h_abs.iter().copied().map(local).collect();
         let mut hits = vec![local(h)];
         if let Some(nh) = notice_px { hits.push(nh); }
+        hits.extend(pet_hits_px.iter().copied());
         *hit().lock().unwrap_or_else(|e| e.into_inner()) = hits;
         timings.hit=stage_elapsed();
         // 毛玻璃：合成引擎的模糊块贴合岛体轮廓，窗口区域仍用矩形（含阴影与拖放感应区）。
-        let passive = r.2 > r.0 && r.3 > r.1 && h.2 == h.0 && notice_hit.is_none() && !capture;
+        let passive = r.2 > r.0 && r.3 > r.1 && h.2 == h.0 && notice_hit.is_none() && pet_hits_px.is_empty() && !capture;
         let layered_alpha=matches!(self.layering,Layering::Active(_)) && !self.outline.active;
         match glass.filter(|g|!passive && !temporary_passthrough && !g.is_empty() && !self.blur_suppressed && !self.blur_unavailable && self.crop.applied.is_none() && (!self.opaque_surface || layered_alpha) && compositor_blur_allowed()) {
             Some(shapes) => {
@@ -1558,14 +1588,27 @@ impl Window {
         let outline_clip = !capture && !hold_startup && self.opaque_surface && !matches!(self.layering, Layering::Active(_));
         let covered_resize = (resized && self.crop.bridge_visible)
             || (self.crop.growing_since.is_some() && r.0 < r.2 && r.1 < r.3);
+        let pet_r_locals: Vec<(i32, i32, i32, i32)> = if hold_startup {
+            Vec::new()
+        } else {
+            pet_r_abs.iter().copied().map(local).collect()
+        };
         match glass.filter(|_|outline_clip) {
             Some(shapes) => {
                 let key=glass_key(shapes,ppp);
-                if !covered_resize && self.glass.as_ref()!=Some(&key) {
+                if !covered_resize && (self.glass.as_ref()!=Some(&key) || self.applied_pet_regions != pet_r_locals) {
                     unsafe {
                         if let Some(rgn)=glass_region(&key) {
+                            for &(pl, pt, pr, pb) in &pet_r_locals {
+                                let prgn = CreateRectRgn(pl, pt, pr, pb);
+                                if !prgn.0.is_null() {
+                                    let _ = CombineRgn(rgn, rgn, prgn, RGN_OR);
+                                    let _ = DeleteObject(prgn);
+                                }
+                            }
                             if SetWindowRgn(self.hwnd, rgn, false) != 0 {
                                 self.glass=Some(key);
+                                self.applied_pet_regions = pet_r_locals;
                                 // 回到矩形区域时必须重新设置。
                                 self.region=(i32::MIN,0,0,0);
                             } else {
@@ -1575,11 +1618,19 @@ impl Window {
                     }
                 }
             }
-            None if !covered_resize && (self.region != r || self.glass.is_some()) => {
+            None if !covered_resize && (self.region != r || self.applied_pet_regions != pet_r_locals || self.glass.is_some()) => {
                 unsafe {
                     let rgn = CreateRectRgn(r.0, r.1, r.2, r.3);
+                    for &(pl, pt, pr, pb) in &pet_r_locals {
+                        let prgn = CreateRectRgn(pl, pt, pr, pb);
+                        if !prgn.0.is_null() {
+                            let _ = CombineRgn(rgn, rgn, prgn, RGN_OR);
+                            let _ = DeleteObject(prgn);
+                        }
+                    }
                     if SetWindowRgn(self.hwnd, rgn, true) != 0 {
                         self.region = r;
+                        self.applied_pet_regions = pet_r_locals;
                         self.glass=None;
                     } else {
                         let _ = DeleteObject(rgn);
@@ -1713,7 +1764,7 @@ mod tests {
             let hwnd=CreateWindowExW(WS_EX_TOOLWINDOW,windows::core::w!("STATIC"),windows::core::w!(""),WS_POPUP,-10000,-10000,px(400.0),px(200.0),None,None,None,None).unwrap();
             let saved=hit().lock().unwrap_or_else(|e|e.into_inner()).clone();
             {
-                let mut native=Window{hwnd,crop:Crop::default(),layering:Layering::Unavailable,region:(0,0,0,0),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,browser_state:(None,PollClock::now()),drag_capture:DragCapture::default(),glass:None,backdrop:None,capture_exclusion:capture::Exclusion::default(),blur:false,blur_unavailable,blur_suppressed:false,opaque_surface:surface_needs_outline_clip(backend,vendor,renderer),outline:ShapeAlpha::default()};
+                let mut native=Window{hwnd,crop:Crop::default(),layering:Layering::Unavailable,region:(0,0,0,0), pet_hits:Vec::new(), pet_regions:Vec::new(), applied_pet_regions:Vec::new(),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,browser_state:(None,PollClock::now()),drag_capture:DragCapture::default(),glass:None,backdrop:None,capture_exclusion:capture::Exclusion::default(),blur:false,blur_unavailable,blur_suppressed:false,opaque_surface:surface_needs_outline_clip(backend,vendor,renderer),outline:ShapeAlpha::default()};
                 let shapes=[crate::app::GlassShape::Round(eframe::egui::Rect::from_min_max(eframe::egui::pos2(80.0,60.0),eframe::egui::pos2(320.0,160.0)),25.0)];
                 native.update((0.0,0.0,400.0,200.0),(80.0,60.0,240.0,100.0),None,None,Some(&shapes),ppp,false,false);
                 let region=CreateRectRgn(0,0,0,0);
@@ -1818,7 +1869,7 @@ mod tests {
             let create=||TestWindow(CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_TOPMOST,windows::core::w!("STATIC"),windows::core::w!(""),WS_POPUP|WS_VISIBLE,-10000,-10000,416,140,None,None,None,None).unwrap());
             for layered in [false,true] {
                 let island=create();let cover=create();
-                let mut native=Window{hwnd:island.0,crop:Crop::default(),layering:Layering::Pending,region:(0,0,0,0),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,browser_state:(None,PollClock::now()),drag_capture:DragCapture::default(),glass:None,backdrop:None,capture_exclusion:capture::Exclusion::default(),blur:false,blur_unavailable:false,blur_suppressed:false,opaque_surface:false,outline:ShapeAlpha::default()};
+                let mut native=Window{hwnd:island.0,crop:Crop::default(),layering:Layering::Pending,region:(0,0,0,0), pet_hits:Vec::new(), pet_regions:Vec::new(), applied_pet_regions:Vec::new(),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,browser_state:(None,PollClock::now()),drag_capture:DragCapture::default(),glass:None,backdrop:None,capture_exclusion:capture::Exclusion::default(),blur:false,blur_unavailable:false,blur_suppressed:false,opaque_surface:false,outline:ShapeAlpha::default()};
                 if layered {
                     let mut display=crate::layered::Layered::new().unwrap();
                     display.present(island.0,[416,140],&vec![0;416*140*4]).unwrap();
@@ -1869,7 +1920,7 @@ mod tests {
                 let island=create(left,450,120);
                 let cover=create(bounds.left,1920,48);
                 SetWindowSubclass(island.0,Some(subclass),SUBCLASS_ID,0).unwrap();
-                let mut native=Window{hwnd:island.0,crop:Crop::default(),layering:Layering::Pending,region:(0,0,0,0),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,browser_state:(None,PollClock::now()),drag_capture:DragCapture::default(),glass:None,backdrop:None,capture_exclusion:capture::Exclusion::default(),blur:false,blur_unavailable:false,blur_suppressed:false,opaque_surface:false,outline:ShapeAlpha::default()};
+                let mut native=Window{hwnd:island.0,crop:Crop::default(),layering:Layering::Pending,region:(0,0,0,0), pet_hits:Vec::new(), pet_regions:Vec::new(), applied_pet_regions:Vec::new(),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,browser_state:(None,PollClock::now()),drag_capture:DragCapture::default(),glass:None,backdrop:None,capture_exclusion:capture::Exclusion::default(),blur:false,blur_unavailable:false,blur_suppressed:false,opaque_surface:false,outline:ShapeAlpha::default()};
                 if layered {
                     let mut display=crate::layered::Layered::new().unwrap();
                     assert!(display.present(island.0,[450,120],&vec![255;450*120*4]).unwrap());
@@ -1937,7 +1988,7 @@ mod tests {
             assert!(above(cover.0,island.0),"先复现其他窗口盖住岛体");
             let foreground=GetForegroundWindow();
             let saved=hit().lock().unwrap_or_else(|e|e.into_inner()).clone();
-            let mut native=Window{hwnd:island.0,crop:Crop::default(),layering:Layering::Unavailable,region:(0,0,0,0),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,browser_state:(None,PollClock::now()),drag_capture:DragCapture::default(),glass:None,backdrop:None,capture_exclusion:capture::Exclusion::default(),blur:false,blur_unavailable:false,blur_suppressed:false,opaque_surface:false,outline:ShapeAlpha::default()};
+            let mut native=Window{hwnd:island.0,crop:Crop::default(),layering:Layering::Unavailable,region:(0,0,0,0), pet_hits:Vec::new(), pet_regions:Vec::new(), applied_pet_regions:Vec::new(),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,browser_state:(None,PollClock::now()),drag_capture:DragCapture::default(),glass:None,backdrop:None,capture_exclusion:capture::Exclusion::default(),blur:false,blur_unavailable:false,blur_suppressed:false,opaque_surface:false,outline:ShapeAlpha::default()};
             let update=|native:&mut Window,expanded|native.update((0.0,0.0,416.0,140.0),(0.0,0.0,416.0,140.0),None,None,None,1.0,false,expanded);
             update(&mut native,true);
             assert!(above(island.0,cover.0),"展开时必须重新抬高实际窗口层级，不能只检查置顶标记");
@@ -2025,7 +2076,7 @@ mod tests {
             for layered_display in [false, true] {
                 let tab=create();
                 let island=create();
-                let mut native=Window{hwnd:island,crop:Crop::default(),capture_exclusion:capture::Exclusion::default(),layering:Layering::Pending,region:(0,0,0,0),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,browser_state:(None,PollClock::now()),drag_capture:DragCapture::default(),glass:None,backdrop:None,blur:false,blur_unavailable:false,blur_suppressed:false,opaque_surface:false,outline:ShapeAlpha::default()};
+                let mut native=Window{hwnd:island,crop:Crop::default(),capture_exclusion:capture::Exclusion::default(),layering:Layering::Pending,region:(0,0,0,0), pet_hits:Vec::new(), pet_regions:Vec::new(), applied_pet_regions:Vec::new(),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,browser_state:(None,PollClock::now()),drag_capture:DragCapture::default(),glass:None,backdrop:None,blur:false,blur_unavailable:false,blur_suppressed:false,opaque_surface:false,outline:ShapeAlpha::default()};
                 let saved=hit().lock().unwrap_or_else(|e|e.into_inner()).clone();
                 let find=|x,y|std::thread::spawn(move||WindowFromPoint(POINT{x,y}).0 as usize).join().unwrap();
                 let region=(0.0,0.0,80.0,32.0);
@@ -2225,7 +2276,7 @@ mod tests {
             assert_ne!(SetWindowRgn(hwnd,clip,false),0);
             let mut native=Window{hwnd,capture_exclusion:Default::default(),
                 crop:Crop{full:Some(full),applied:Some(compact),supported:true,managed_surface:true,front_ready:true,..Default::default()},
-                layering:Layering::Pending,region:(0,0,90,45),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,
+                layering:Layering::Pending,region:(0,0,90,45), pet_hits:Vec::new(), pet_regions:Vec::new(), applied_pet_regions:Vec::new(),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,
                 browser_state:(None,PollClock::now()),drag_capture:Default::default(),glass:None,backdrop:None,
                 blur:false,blur_unavailable:false,blur_suppressed:false,opaque_surface:false,outline:ShapeAlpha::default()};
             let body=eframe::egui::Rect::from_min_max(eframe::egui::pos2(48.0,12.0),eframe::egui::pos2(248.0,138.0));

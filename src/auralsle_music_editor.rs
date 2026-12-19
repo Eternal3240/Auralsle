@@ -592,7 +592,9 @@ fn show_tab_size_layout(
                     lyric: &lyr_s,
                     secondary: &sec_s,
                     highlight: 0.58,
-                    lyric_age_phase: 1.0,
+                    lyric_words: None,
+                        karaoke_secs: 0.0,
+                        lyric_age_phase: 1.0,
                     artwork: app.music_artwork.as_ref(),
                     artwork_tint: Some(Color32::from_rgb(56, 120, 210)),
                     volume_level: app.music_volume_ui.or(Some((80, false))),
@@ -675,6 +677,18 @@ fn show_tab_material(
         if exp_dyn != mcfg.auralsle_expanded_dynamic_color {
             mcfg.auralsle_expanded_dynamic_color = exp_dyn;
             crate::auralsle_ai_status::config::update(|c| c.auralsle_expanded_dynamic_color = exp_dyn);
+        }
+
+        let mut rim_dyn = mcfg.music_living_rim_enabled;
+        crate::extras::setting_row_card(
+            ui,
+            "活体呼吸光边（专辑图实时取色）",
+            "播放音乐时实时提取专辑封面主色，在灵动岛边缘呈现柔和呼吸光晕",
+            &mut rim_dyn,
+        );
+        if rim_dyn != mcfg.music_living_rim_enabled {
+            mcfg.music_living_rim_enabled = rim_dyn;
+            crate::auralsle_ai_status::config::update(|c| c.music_living_rim_enabled = rim_dyn);
         }
     });
 
@@ -1153,7 +1167,9 @@ fn show_tab_layout_editor(
                             lyric: lyric_str,
                             secondary: sec_str,
                             highlight: 0.68,
-                            lyric_age_phase: 1.0,
+                            lyric_words: None,
+                        karaoke_secs: 0.0,
+                        lyric_age_phase: 1.0,
                             artwork: app.music_artwork.as_ref(),
                             artwork_tint: None,
                             volume_level: app.music_volume_ui,

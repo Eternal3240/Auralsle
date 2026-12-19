@@ -195,17 +195,31 @@ fn extract_exe(s: &str) -> Option<String> {
 
 #[cfg(windows)]
 pub fn registered_command() -> Option<String> {
-    let out = Command::new(reg_exe())
-        .args(["query", SHARE_MENU_KEY, "/ve"])
-        .creation_flags(NO_WINDOW)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
+    const KEYS: [&str; 3] = [
+        SHARE_MENU_KEY,
+        r"HKLM\Software\Classes\*\shell\OppoConnectShare\shell\ShareToDevice\command",
+        r"HKCR\*\shell\OppoConnectShare\shell\ShareToDevice\command",
+    ];
+    for key in KEYS {
+        let Ok(out) = Command::new(reg_exe())
+            .args(["query", key, "/ve"])
+            .creation_flags(NO_WINDOW)
+            .output()
+        else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let text = decode_console(&out.stdout);
+        if let Some(idx) = text.find("REG_SZ") {
+            let val = text[idx + "REG_SZ".len()..].trim().to_string();
+            if !val.is_empty() {
+                return Some(val);
+            }
+        }
     }
-    let text = decode_console(&out.stdout);
-    let idx = text.find("REG_SZ")?;
-    Some(text[idx + "REG_SZ".len()..].trim().to_string())
+    None
 }
 
 #[cfg(not(windows))]
@@ -835,9 +849,145 @@ pub(crate) fn kill_all_oconnect() {
 #[cfg(not(windows))]
 pub(crate) fn kill_all_oconnect() {}
 
+#[cfg(windows)]
+fn capture_foreground_window() -> isize {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    unsafe { GetForegroundWindow().0 as isize }
+}
+
+#[cfg(not(windows))]
+fn capture_foreground_window() -> isize {
+    0
+}
+
+#[cfg(windows)]
+fn collect_oconnect_pids() -> Vec<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut pids = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return pids;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut ok = Process32FirstW(snap, &mut entry).is_ok();
+        while ok {
+            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            if name.eq_ignore_ascii_case("O+Connect.exe") && entry.th32ProcessID != 0 {
+                pids.push(entry.th32ProcessID);
+            }
+            ok = Process32NextW(snap, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    pids
+}
+
+#[cfg(windows)]
+fn has_visible_oconnect_window() -> bool {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    };
+    let pids = collect_oconnect_pids();
+    if pids.is_empty() {
+        return false;
+    }
+    struct Check {
+        pids: Vec<u32>,
+        found: bool,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let st = &mut *(lparam.0 as *mut Check);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if st.pids.contains(&pid) && IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
+            st.found = true;
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+    let mut state = Check { pids, found: false };
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut state as *mut Check as isize));
+    }
+    state.found
+}
+
+#[cfg(not(windows))]
+fn has_visible_oconnect_window() -> bool {
+    false
+}
+
+/// 静默抑制 O+Connect.exe 弹出到前台：隐藏其顶层可见窗口，并在其抢占焦点时恢复用户原前台窗口。
+#[cfg(windows)]
+fn hide_oconnect_windows(restore_fg: isize) {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, EnumWindows, GetForegroundWindow, GetWindowThreadProcessId,
+        IsWindow, IsWindowVisible, SetForegroundWindow, ShowWindow, ASFW_ANY, SW_HIDE,
+    };
+    let pids = collect_oconnect_pids();
+    if pids.is_empty() {
+        return;
+    }
+    struct HideState {
+        pids: Vec<u32>,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let st = &*(lparam.0 as *const HideState);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if st.pids.contains(&pid) && IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+        BOOL(1)
+    }
+    let st = HideState { pids: pids.clone() };
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&st as *const HideState as isize));
+        if restore_fg != 0 {
+            let fg = GetForegroundWindow();
+            let mut fg_pid = 0u32;
+            GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+            if pids.contains(&fg_pid) {
+                let prev = HWND(restore_fg as *mut core::ffi::c_void);
+                if IsWindow(prev).as_bool() {
+                    let _ = AllowSetForegroundWindow(ASFW_ANY);
+                    let _ = SetForegroundWindow(prev);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn hide_oconnect_windows(_restore_fg: isize) {}
+
+fn kill_oconnect_and_wait_brief() {
+    kill_all_oconnect();
+    #[cfg(windows)]
+    {
+        let deadline = Instant::now() + Duration::from_millis(3500);
+        while Instant::now() < deadline {
+            if collect_oconnect_pids().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+}
+
 fn launch_silent_with_token(exe: &Path, token: &str) -> std::io::Result<()> {
     let mut cmd = Command::new(exe);
-    cmd.env(TOKEN_ENV, token)
+    cmd.arg("--openAsHidden")
+        .env(TOKEN_ENV, token)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -846,19 +996,108 @@ fn launch_silent_with_token(exe: &Path, token: &str) -> std::io::Result<()> {
     cmd.spawn().map(|_| ())
 }
 
-fn restart_with_token(exe: &Path, token: &str, wait: Duration) -> Result<(), String> {
-    kill_all_oconnect();
-    std::thread::sleep(Duration::from_millis(1800));
+fn launch_and_wait_with_token(
+    exe: &Path,
+    token: &str,
+    wait: Duration,
+    keep_hidden: bool,
+    prev_fg: isize,
+) -> Result<(), String> {
     launch_silent_with_token(exe, token).map_err(|e| format!("后台拉起失败: {}", e))?;
     let client = BridgeClient::new(DEFAULT_BASE, token);
     let deadline = Instant::now() + wait;
     while Instant::now() < deadline {
+        if keep_hidden {
+            hide_oconnect_windows(prev_fg);
+        }
         if client.health().is_ok() {
+            if keep_hidden {
+                hide_oconnect_windows(prev_fg);
+                // Electron 主窗口偶发在 /health 就绪后延迟显示，短暂看门狗持续压制弹出。
+                let _ = std::thread::Builder::new()
+                    .name("oppo-hide-guard".into())
+                    .spawn(move || {
+                        for _ in 0..16 {
+                            hide_oconnect_windows(prev_fg);
+                            std::thread::sleep(Duration::from_millis(150));
+                        }
+                    });
+            }
             return Ok(());
         }
-        std::thread::sleep(Duration::from_millis(400));
+        std::thread::sleep(Duration::from_millis(250));
     }
     Err("OPPO 互联静默通道未在预期时间内就绪".to_string())
+}
+
+/// 解析 Windows 注册表右键分享命令模板（如 `"O+Connect.exe" --share "%1"`），
+/// 将 `%1`/`%L`/`%V` 替换为目标文件路径，交给已运行的 O+Connect 单实例直接发送，不杀进程不重连。
+fn parse_shell_share_command(template: &str, file_path: &Path) -> Option<(PathBuf, Vec<String>)> {
+    let mut tokens: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    for ch in template.trim().chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            c if c.is_whitespace() && !in_quotes => {
+                if !cur.is_empty() {
+                    tokens.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    let exe_str = tokens.first()?.trim().to_string();
+    if exe_str.is_empty() {
+        return None;
+    }
+    let file_str = file_path.to_string_lossy();
+    let mut replaced = false;
+    let mut args = Vec::with_capacity(tokens.len());
+    for tok in tokens.into_iter().skip(1) {
+        if tok.contains("%1") || tok.contains("%L") || tok.contains("%V") {
+            let expanded = tok
+                .replace("%1", &file_str)
+                .replace("%L", &file_str)
+                .replace("%V", &file_str);
+            args.push(expanded);
+            replaced = true;
+        } else {
+            args.push(tok);
+        }
+    }
+    if !replaced {
+        args.push(file_str.into_owned());
+    }
+    Some((PathBuf::from(exe_str), args))
+}
+
+fn send_via_shell_share(exe: &Path, paths: &[PathBuf]) -> Result<usize, String> {
+    let template = registered_command();
+    let mut sent = 0usize;
+    for (idx, p) in paths.iter().enumerate() {
+        let (cmd_exe, cmd_args) = template
+            .as_deref()
+            .and_then(|tpl| parse_shell_share_command(tpl, p))
+            .unwrap_or_else(|| (exe.to_path_buf(), vec![p.to_string_lossy().into_owned()]));
+        let mut cmd = Command::new(&cmd_exe);
+        cmd.args(&cmd_args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(NO_WINDOW);
+        cmd.spawn()
+            .map_err(|e| format!("调用 OPPO 互联发送通道失败: {}", e))?;
+        sent += 1;
+        if idx + 1 < paths.len() {
+            std::thread::sleep(Duration::from_millis(160));
+        }
+    }
+    Ok(sent)
 }
 
 pub struct BridgeClient {
@@ -1043,6 +1282,79 @@ pub fn send_files_async(paths: Vec<PathBuf>) -> mpsc::Receiver<TransferEvent> {
                 return;
             }
 
+            let prev_fg = capture_foreground_window();
+            let keep_hidden = !has_visible_oconnect_window();
+            let token = load_or_create_token();
+            let client = BridgeClient::new(DEFAULT_BASE, token.clone());
+
+            let _ = tx.send(TransferEvent::Progress(0.04));
+
+            // 若当前运行的 O+ Connect 未携带我们的 HTTP Bridge token（例如随系统自启）：
+            // 直接走右键 shell 命令不仅会把 O+ Connect 拉到前台，还常因注册表键缺失或需手动确认而导致发送失效。
+            // 因此统一静默重启/拉起带 --openAsHidden 与 GA_WS_TOKEN 的后台实例，全程压制窗口弹出，通过本地 HTTP Bridge 静默传输。
+            let mut cold_started = false;
+            if client.health().is_err() {
+                let Some(exe_path) = exe else {
+                    let _ = tx.send(TransferEvent::Done {
+                        ok: false,
+                        message: "OPPO 互联发送失败：未找到 O+Connect.exe".to_string(),
+                    });
+                    return;
+                };
+                cold_started = true;
+                let _ = tx.send(TransferEvent::Progress(0.08));
+                #[cfg(windows)]
+                let was_running = running_o_connect_exe().is_some();
+                #[cfg(not(windows))]
+                let was_running = false;
+                if was_running {
+                    kill_oconnect_and_wait_brief();
+                }
+                if let Err(e) = launch_and_wait_with_token(
+                    &exe_path,
+                    &token,
+                    Duration::from_secs(16),
+                    keep_hidden,
+                    prev_fg,
+                ) {
+                    // 仅当目标版本不支持本地 HTTP Bridge 且注册表存在有效右键分享命令时，才降级到 shell share
+                    if registered_command().is_some() {
+                        let _ = tx.send(TransferEvent::Progress(0.35));
+                        match send_via_shell_share(&exe_path, &valid_paths) {
+                            Ok(sent_n) => {
+                                let _ = tx.send(TransferEvent::Progress(1.0));
+                                let _ = tx.send(TransferEvent::Done {
+                                    ok: true,
+                                    message: format!("已交由 OPPO 互联发送 {} 个文件", sent_n),
+                                });
+                            }
+                            Err(se) => {
+                                let _ = tx.send(TransferEvent::Done {
+                                    ok: false,
+                                    message: format!("OPPO 互联发送失败：{}", se),
+                                });
+                            }
+                        }
+                    } else {
+                        let _ = tx.send(TransferEvent::Done {
+                            ok: false,
+                            message: format!("OPPO 互联静默通道未就绪：{}", e),
+                        });
+                    }
+                    return;
+                }
+                // 给首次启动/静默重启后的手机链路连接缓冲时间，同时压制窗口弹出
+                for _ in 0..14 {
+                    if keep_hidden {
+                        hide_oconnect_windows(prev_fg);
+                    }
+                    if probe_link().conn == Conn::Connected {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(450));
+                }
+            }
+
             let snap = read_config();
             let device = snap.current().cloned();
             let device_id = device
@@ -1057,36 +1369,6 @@ pub fn send_files_async(paths: Vec<PathBuf>) -> mpsc::Receiver<TransferEvent> {
                 .as_deref()
                 .map(|name| format!("至 {}", name))
                 .unwrap_or_default();
-
-            let token = load_or_create_token();
-            let client = BridgeClient::new(DEFAULT_BASE, token.clone());
-
-            let _ = tx.send(TransferEvent::Progress(0.04));
-
-            // 若当前运行的 O+ Connect 未携带我们的 token，则静默后台重启并注入 token（绝不弹出主窗口）
-            if client.health().is_err() {
-                let Some(exe_path) = exe else {
-                    let _ = tx.send(TransferEvent::Done {
-                        ok: false,
-                        message: "OPPO 互联发送失败：未找到 O+Connect.exe".to_string(),
-                    });
-                    return;
-                };
-                if let Err(e) = restart_with_token(&exe_path, &token, Duration::from_secs(14)) {
-                    let _ = tx.send(TransferEvent::Done {
-                        ok: false,
-                        message: format!("OPPO 互联后台启动失败：{}", e),
-                    });
-                    return;
-                }
-                // 给手机链路一点回连缓冲时间
-                for _ in 0..6 {
-                    if probe_link().conn == Conn::Connected {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(500));
-                }
-            }
 
             let total_bytes: u64 = valid_paths.iter().map(|p| path_bytes(p, 0)).sum();
             let rate_bps = load_rate_bps();
@@ -1118,52 +1400,109 @@ pub fn send_files_async(paths: Vec<PathBuf>) -> mpsc::Receiver<TransferEvent> {
             let mut last_err: Option<String> = None;
             let mut resp_dev_name: Option<String> = None;
             let mut sent_ok = 0usize;
+            let max_attempts = if cold_started { 5usize } else { 2usize };
 
             if has_dir {
-                match client.transfer_via_remote_control(&valid_paths, device_id.as_deref()) {
-                    Ok(val) if val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) => {
-                        sent_ok = valid_paths.len();
+                let mut cur_dev = device_id.as_deref();
+                for attempt in 0..max_attempts {
+                    if keep_hidden {
+                        hide_oconnect_windows(prev_fg);
                     }
-                    Ok(val) => {
-                        let msg = val
-                            .get("error")
-                            .or_else(|| val.get("message"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("传输被拒绝");
-                        last_err = Some(friendly_bridge_error(msg));
-                    }
-                    Err(e) => last_err = Some(friendly_bridge_error(&e)),
-                }
-            } else {
-                for p in &valid_paths {
-                    match client.transfer_file(p, device_id.as_deref(), Some(180_000)) {
+                    match client.transfer_via_remote_control(&valid_paths, cur_dev) {
                         Ok(val) if val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) => {
-                            sent_ok += 1;
-                            if resp_dev_name.is_none() {
-                                resp_dev_name = val
-                                    .get("device")
-                                    .and_then(|d| d.get("device_name"))
-                                    .and_then(|s| s.as_str())
-                                    .map(|s| s.trim().to_string())
-                                    .filter(|s| !s.is_empty());
-                            }
+                            sent_ok = valid_paths.len();
+                            last_err = None;
+                            break;
                         }
                         Ok(val) => {
                             let msg = val
-                                .get("upload")
-                                .and_then(|u| u.get("message"))
-                                .or_else(|| val.get("error"))
-                                .or_else(|| val.get("code"))
+                                .get("error")
+                                .or_else(|| val.get("message"))
                                 .and_then(|v| v.as_str())
-                                .unwrap_or("传输失败");
+                                .unwrap_or("传输被拒绝");
+                            let retryable = msg.contains("NO_CONNECTED_DEVICE")
+                                || (cur_dev.is_some() && attempt == 0);
+                            if retryable && attempt + 1 < max_attempts {
+                                if !msg.contains("NO_CONNECTED_DEVICE") {
+                                    cur_dev = None;
+                                }
+                                std::thread::sleep(Duration::from_millis(1100));
+                                continue;
+                            }
                             last_err = Some(friendly_bridge_error(msg));
+                            break;
                         }
-                        Err(e) => last_err = Some(friendly_bridge_error(&e)),
+                        Err(e) => {
+                            let retryable = e.contains("NO_CONNECTED_DEVICE")
+                                || (cold_started && attempt + 1 < max_attempts);
+                            if retryable && attempt + 1 < max_attempts {
+                                std::thread::sleep(Duration::from_millis(1100));
+                                continue;
+                            }
+                            last_err = Some(friendly_bridge_error(&e));
+                            break;
+                        }
+                    }
+                }
+            } else {
+                for p in &valid_paths {
+                    let mut cur_dev = device_id.as_deref();
+                    for attempt in 0..max_attempts {
+                        if keep_hidden {
+                            hide_oconnect_windows(prev_fg);
+                        }
+                        match client.transfer_file(p, cur_dev, Some(180_000)) {
+                            Ok(val) if val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) => {
+                                sent_ok += 1;
+                                if resp_dev_name.is_none() {
+                                    resp_dev_name = val
+                                        .get("device")
+                                        .and_then(|d| d.get("device_name"))
+                                        .and_then(|s| s.as_str())
+                                        .map(|s| s.trim().to_string())
+                                        .filter(|s| !s.is_empty());
+                                }
+                                break;
+                            }
+                            Ok(val) => {
+                                let msg = val
+                                    .get("upload")
+                                    .and_then(|u| u.get("message"))
+                                    .or_else(|| val.get("error"))
+                                    .or_else(|| val.get("code"))
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("传输失败");
+                                let retryable = msg.contains("NO_CONNECTED_DEVICE")
+                                    || (cur_dev.is_some() && attempt == 0);
+                                if retryable && attempt + 1 < max_attempts {
+                                    if !msg.contains("NO_CONNECTED_DEVICE") {
+                                        cur_dev = None;
+                                    }
+                                    std::thread::sleep(Duration::from_millis(1100));
+                                    continue;
+                                }
+                                last_err = Some(friendly_bridge_error(msg));
+                                break;
+                            }
+                            Err(e) => {
+                                let retryable = e.contains("NO_CONNECTED_DEVICE")
+                                    || (cold_started && attempt + 1 < max_attempts);
+                                if retryable && attempt + 1 < max_attempts {
+                                    std::thread::sleep(Duration::from_millis(1100));
+                                    continue;
+                                }
+                                last_err = Some(friendly_bridge_error(&e));
+                                break;
+                            }
+                        }
                     }
                 }
             }
 
             done_flag.store(true, Ordering::Relaxed);
+            if keep_hidden {
+                hide_oconnect_windows(prev_fg);
+            }
             let elapsed = started.elapsed().as_secs_f64();
 
             if sent_ok > 0 && last_err.is_none() {

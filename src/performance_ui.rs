@@ -1085,7 +1085,7 @@ impl App {
         if width <= 0.0 {
             return;
         }
-        if crate::quota_ui::bar_tooltip(c.hit(x - width / 2., 0., width, 30., "performance-open"), "打开系统性能".into())
+        if c.hit(x - width / 2., 0., width, 30., "performance-open")
             .clicked()
         {
             // 点常驻指标是重新打开：从设置里的起始页开始。
@@ -1175,7 +1175,7 @@ impl App {
                 pair(c, top + 11., Metric::RATE_PAIRS[0]);
             }
         }
-        if crate::quota_ui::bar_tooltip(c.hit(x - 16., y - height / 2., 32., height, "side-performance"), "打开系统性能".into())
+        if c.hit(x - 16., y - height / 2., 32., height, "side-performance")
             .clicked()
         {
             // 点常驻指标是重新打开：从设置里的起始页开始。

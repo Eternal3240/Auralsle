@@ -842,7 +842,7 @@ impl App {
                 .on_hover_text(crate::tr!("天气服务由和风天气驱动\n{sources}\n七日预报降水概率：日夜较高值", "Weather powered by QWeather\n{sources}\n7-day precipitation chance: higher of day and night";))
                 .clicked()
             {
-                cmds.push(Cmd::OpenUrl("https://www.qweather.com/".into()));
+                cmds.push(Cmd::OpenUrl(crate::qweather::ATTRIBUTION_URL.into()));
             }
         }
         source_w

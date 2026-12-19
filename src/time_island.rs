@@ -150,6 +150,9 @@ impl App {
             && c.live
             && !env.fullscreen_hidden
             && !env.screen_locked;
+        let ti_prop = self.pet_prop();
+        let ti_weather = self.pet_weather_outfit();
+        let ti_sleep = self.pet_interact.forced_sleep;
         let state = &mut self.time_island;
         let agenda = state.agenda.as_ref().unwrap();
         let hours = &agenda.hours[..];
@@ -271,6 +274,9 @@ impl App {
             backdrop,
             light,
             &mut state.background,
+            ti_sleep,
+            ti_prop,
+            ti_weather,
         );
         if list_open {
             let target = agenda.list(live_c, &mut state.list_page, at, light);

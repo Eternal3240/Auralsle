@@ -406,9 +406,10 @@ impl State {
                                             let line = line.trim();
                                             if line.is_empty() { ui.add_space(3.0); continue; }
                                             let heading = line.starts_with('#');
-                                            let text = if heading { line.trim_start_matches('#').trim().to_owned() }
+                                            let raw_text = if heading { line.trim_start_matches('#').trim().to_owned() }
                                                 else if let Some(item) = line.strip_prefix("- ").or_else(||line.strip_prefix("* ")) { format!("•  {item}") }
                                                 else { line.to_owned() };
+                                            let text = raw_text.replace("**", "").replace('`', "");
                                             ui.label(egui::RichText::new(text).font(theme::font(13.0,if heading{W::Semibold}else{W::Regular})).color(egui::Color32::from_gray(225)));
                                         } }
                                     });
@@ -790,7 +791,8 @@ fn download(release: &Release, tx: &mpsc::Sender<Event>, cancel: &AtomicBool) ->
             }
         }
         download_result?;
-        std::fs::write(work.join("apply.ps1"), concat!("\u{feff}", include_str!("../installer/update.ps1"))).map_err(|_| "无法准备更新程序")?;
+        let update_ps1 = include_str!("../installer/update.ps1").trim_start_matches('\u{feff}');
+        std::fs::write(work.join("apply.ps1"), format!("\u{feff}{update_ps1}")).map_err(|_| "无法准备更新程序")?;
         std::fs::write(work.join("version.txt"), release.version.trim_start_matches('v')).map_err(|_| "无法保存更新信息")?;
         std::fs::write(work.join("hash.txt"), &package.hash).map_err(|_| "无法保存校验信息")?;
         if cancel.load(Ordering::Relaxed) { return Err("下载已取消".into()); }

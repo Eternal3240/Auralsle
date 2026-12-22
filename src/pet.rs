@@ -6,6 +6,7 @@ use crate::pet_expressions::Expression;
 use eframe::egui::Color32;
 
 pub(crate) mod preview;
+pub(crate) mod gallery;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PetState {

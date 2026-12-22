@@ -608,8 +608,28 @@ pub struct Config {
     pub ai_work_display_mode: u8,
     /// AI 仔空闲常驻陪伴：无 AI 任务时是否仍保留一只 AI 仔在岛仔身旁常驻互动。
     pub mascot_dual_ai_buddy_enabled: bool,
+    /// 无 AI 任务时常驻 AI 仔自定义造型（0=自动避开岛仔造型，72..=119=指定 48 款 AI Agent 造型）。
+    pub mascot_idle_ai_buddy_shape: u8,
+    /// 无 AI 任务时常驻 AI 仔自定义称呼（留空默认跟随造型名称）。
+    pub mascot_idle_ai_buddy_name: String,
+    /// 无 AI 任务时常驻 AI 仔自定义待命文案（留空默认「工位待命中」）。
+    pub mascot_idle_ai_buddy_status: String,
     /// 多 AI 并发时是否同时召唤多只对应 AI 岛仔组成小分队一起出场互动。
     pub mascot_multi_ai_squad_enabled: bool,
+    /// 岛仔手动摆放相对灵动岛中心的偏移量 `[dx, dy]`（持久化跨重启与分辨率）。
+    pub mascot_offset_xy: Option<[f32; 2]>,
+    /// AI 仔手动摆放相对灵动岛中心的偏移量 `[dx, dy]`（持久化跨重启与分辨率）。
+    pub ai_buddy_offset_xy: Option<[f32; 2]>,
+    /// 分类静默开关：硬件与岛上互动（扇风、路由、低电、网速、音律等）。
+    pub mascot_interact_hw_enabled: bool,
+    /// 分类静默开关：双仔联动互动（板凳、指挥旗、贴贴、纸飞机、同步天气等）。
+    pub mascot_interact_dual_enabled: bool,
+    /// 分类静默开关：日常彩蛋互动（报时、喝水、久坐、沙漏、台灯、闪光灯等）。
+    pub mascot_interact_daily_enabled: bool,
+    /// 全屏应用 / 演示 / 游戏时自动静默收敛双仔动态互动与气泡。
+    pub mascot_fullscreen_quiet: bool,
+    /// 一键场景模式：0=常规，1=演示/投屏，2=专注，3=深夜。
+    pub scene_preset: u8,
     /// 开启吉祥物每日时段与节日问候彩蛋
     pub mascot_greeting_enabled: bool,
     /// 吉祥物累计亲密度（本地持久化）
@@ -951,7 +971,17 @@ impl Default for Config {
             clawd_icon_fixed: 0,
             ai_work_display_mode: 1,
             mascot_dual_ai_buddy_enabled: true,
+            mascot_idle_ai_buddy_shape: 0,
+            mascot_idle_ai_buddy_name: String::new(),
+            mascot_idle_ai_buddy_status: String::new(),
             mascot_multi_ai_squad_enabled: true,
+            mascot_offset_xy: None,
+            ai_buddy_offset_xy: None,
+            mascot_interact_hw_enabled: true,
+            mascot_interact_dual_enabled: true,
+            mascot_interact_daily_enabled: true,
+            mascot_fullscreen_quiet: true,
+            scene_preset: 0,
             mascot_greeting_enabled: true,
             mascot_affinity: 0,
             mascot_today_interactions: 0,
@@ -1533,7 +1563,23 @@ impl Config {
             clawd_icon_fixed: i64_or(field(&v, "clawd_icon_fixed"), d.clawd_icon_fixed as i64).clamp(0, 65) as u8,
             ai_work_display_mode: i64_or(field(&v, "ai_work_display_mode"), d.ai_work_display_mode as i64).clamp(0, 2) as u8,
             mascot_dual_ai_buddy_enabled: bool_or(field(&v, "mascot_dual_ai_buddy_enabled"), d.mascot_dual_ai_buddy_enabled),
+            mascot_idle_ai_buddy_shape: i64_or(field(&v, "mascot_idle_ai_buddy_shape"), d.mascot_idle_ai_buddy_shape as i64).clamp(0, 119) as u8,
+            mascot_idle_ai_buddy_name: str_or(field(&v, "mascot_idle_ai_buddy_name"), &d.mascot_idle_ai_buddy_name),
+            mascot_idle_ai_buddy_status: str_or(field(&v, "mascot_idle_ai_buddy_status"), &d.mascot_idle_ai_buddy_status),
             mascot_multi_ai_squad_enabled: bool_or(field(&v, "mascot_multi_ai_squad_enabled"), d.mascot_multi_ai_squad_enabled),
+            mascot_offset_xy: field(&v, "mascot_offset_xy")
+                .and_then(|x| x.as_array())
+                .filter(|a| a.len() == 2)
+                .and_then(|a| Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32])),
+            ai_buddy_offset_xy: field(&v, "ai_buddy_offset_xy")
+                .and_then(|x| x.as_array())
+                .filter(|a| a.len() == 2)
+                .and_then(|a| Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32])),
+            mascot_interact_hw_enabled: bool_or(field(&v, "mascot_interact_hw_enabled"), d.mascot_interact_hw_enabled),
+            mascot_interact_dual_enabled: bool_or(field(&v, "mascot_interact_dual_enabled"), d.mascot_interact_dual_enabled),
+            mascot_interact_daily_enabled: bool_or(field(&v, "mascot_interact_daily_enabled"), d.mascot_interact_daily_enabled),
+            mascot_fullscreen_quiet: bool_or(field(&v, "mascot_fullscreen_quiet"), d.mascot_fullscreen_quiet),
+            scene_preset: i64_or(field(&v, "scene_preset"), d.scene_preset as i64).clamp(0, 3) as u8,
             mascot_greeting_enabled: bool_or(field(&v, "mascot_greeting_enabled"), d.mascot_greeting_enabled),
             mascot_affinity: i64_or(field(&v, "mascot_affinity"), d.mascot_affinity as i64).max(0) as u32,
             mascot_today_interactions: i64_or(field(&v, "mascot_today_interactions"), d.mascot_today_interactions as i64).max(0) as u32,
@@ -1913,7 +1959,21 @@ impl Config {
             head.insert("clawd_icon_fixed".to_owned(), json!(self.clawd_icon_fixed));
             head.insert("ai_work_display_mode".to_owned(), json!(self.ai_work_display_mode));
             head.insert("mascot_dual_ai_buddy_enabled".to_owned(), json!(self.mascot_dual_ai_buddy_enabled));
+            head.insert("mascot_idle_ai_buddy_shape".to_owned(), json!(self.mascot_idle_ai_buddy_shape));
+            head.insert("mascot_idle_ai_buddy_name".to_owned(), json!(self.mascot_idle_ai_buddy_name));
+            head.insert("mascot_idle_ai_buddy_status".to_owned(), json!(self.mascot_idle_ai_buddy_status));
             head.insert("mascot_multi_ai_squad_enabled".to_owned(), json!(self.mascot_multi_ai_squad_enabled));
+            if let Some([dx, dy]) = self.mascot_offset_xy {
+                head.insert("mascot_offset_xy".to_owned(), json!([dx, dy]));
+            }
+            if let Some([dx, dy]) = self.ai_buddy_offset_xy {
+                head.insert("ai_buddy_offset_xy".to_owned(), json!([dx, dy]));
+            }
+            head.insert("mascot_interact_hw_enabled".to_owned(), json!(self.mascot_interact_hw_enabled));
+            head.insert("mascot_interact_dual_enabled".to_owned(), json!(self.mascot_interact_dual_enabled));
+            head.insert("mascot_interact_daily_enabled".to_owned(), json!(self.mascot_interact_daily_enabled));
+            head.insert("mascot_fullscreen_quiet".to_owned(), json!(self.mascot_fullscreen_quiet));
+            head.insert("scene_preset".to_owned(), json!(self.scene_preset));
             head.insert("mascot_greeting_enabled".to_owned(), json!(self.mascot_greeting_enabled));
             head.insert("mascot_affinity".to_owned(), json!(self.mascot_affinity));
             head.insert("mascot_today_interactions".to_owned(), json!(self.mascot_today_interactions));

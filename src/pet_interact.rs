@@ -159,10 +159,27 @@ pub struct PetInteractState {
     pub scene_last_poll_t: f64,
     pub scene_badge_until: f64,
     pub scene_last_notify_t: f64,
-    /// 文件拖拽悬停在 AI 仔上（Drop-to-AI 快车道）
+    /// 文件拖拽悬停在 AI 仔上（Drop-to-AI 快车道）与悬停在岛仔上（Drop-to-Shelf 暂存）
     pub ai_buddy_drop_hovered: bool,
-    /// 高功耗/高温呼吸边与岛仔扇风状态
+    pub daozai_drop_hovered: bool,
+    /// 多路 AI 并行时触发报错的特定 AI 仔坐标（岛仔精准跑过去拍肩安慰）
+    pub ai_comfort_target_pos: Option<[f32; 2]>,
+    /// 上一次整点报时的小时戳（用于每小时仅触发一次轻巧整点报时）
+    pub last_hourly_chime_hour: i32,
+    /// 插拔电源状态检测与插电满血动画计时
+    pub last_charging_state: Option<bool>,
+    pub charge_burst_until: f64,
+    /// 截图/剪贴板复制小相机快门闪光计时与打字停手哈欠状态
+    pub camera_flash_until: f64,
+    pub was_typing_active: bool,
+    pub idle_yawn_until: f64,
+    /// AI 仔右键快捷菜单开关与首次从配置恢复相对偏移标记
+    pub ai_buddy_menu_open: bool,
+    pub pos_restored_from_cfg: bool,
+    /// 高功耗/高温呼吸边与岛仔扇风状态（level: 0=无，1=折扇，2=大风扇；thermal_visit_t: 走去扇风并回位平滑度）
     pub high_thermal_active: bool,
+    pub high_thermal_level: u8,
+    pub thermal_visit_t: f32,
     /// 剪贴板时间/链接/报错智能胶囊：0=无，1=链接，2=时间待办，3=报错堆栈
     pub clip_smart_kind: u8,
     pub clip_smart_text: String,
@@ -482,19 +499,21 @@ pub fn draw_prop_on_card(
             sc.fill(cx - 3.0, cy + 3.8, 6.0, 2.2, 0.4, Color32::from_rgb(224, 242, 254));
         }
         PetProp::SleepCap => {
-            let cap = Color32::from_rgb(165, 180, 252);
-            let pom = Color32::from_rgb(241, 245, 249);
-            sc.path(
-                &[
-                    (cx - 6.2, cy - 6.0),
-                    (cx - 1.5, cy - 12.2),
-                    (cx + 6.8, cy - 9.8),
-                    (cx + 5.8, cy - 6.0),
-                ],
-                1.6,
-                cap,
-            );
-            sc.circle(cx + 7.4, cy - 9.6, 1.9, pom);
+            // 统一使用蓝色活力棒球帽造型
+            let base_y = cy - 6.2;
+            let hw = 6.8_f32;
+            let dome: Vec<(f32, f32)> = (0..=14)
+                .map(|i| {
+                    let ang = std::f32::consts::PI * (1.0 + i as f32 / 14.0);
+                    (cx + ang.cos() * hw * 0.96, base_y + ang.sin() * 4.6)
+                })
+                .collect();
+            sc.poly(&dome, Color32::from_rgb(37, 99, 235));
+            sc.path(&dome, 0.72, Color32::from_rgb(30, 58, 138));
+            sc.fill(cx - hw * 0.92, base_y - 1.0, hw * 2.40, 2.0, 1.0, Color32::from_rgb(29, 78, 216));
+            sc.stroke(cx - hw * 0.92, base_y - 1.0, hw * 2.40, 2.0, 1.0, 0.55, Color32::from_rgb(147, 197, 253));
+            sc.circle(cx + hw * 0.22, base_y - 2.0, 1.05, Color32::from_rgb(239, 246, 255));
+            sc.circle(cx, base_y - 4.7, 0.95, Color32::from_rgb(191, 219, 254));
         }
     }
 }

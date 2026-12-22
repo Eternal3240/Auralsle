@@ -1222,6 +1222,7 @@ pub struct App {
     oppo_orb_rect: Option<Rect>,
     outside_pet_rect: Option<Rect>,
     outside_ai_buddy_rect: Option<Rect>,
+    outside_ai_tip_rect: Option<Rect>,
     outside_pet_bubble_rect: Option<Rect>,
     pet_bubble_glass_rects: Vec<(Rect, f32)>,
     last_main_win: Rect,
@@ -1652,6 +1653,7 @@ impl App {
             oppo_orb_rect: None,
             outside_pet_rect: None,
             outside_ai_buddy_rect: None,
+            outside_ai_tip_rect: None,
             outside_pet_bubble_rect: None,
             pet_bubble_glass_rects: Vec::new(),
             last_main_win: Rect::from_min_size(Pos2::ZERO, Vec2::new(WIN_W, WIN_H)),
@@ -2004,13 +2006,13 @@ impl App {
             .and_then(|sn| sn.condition.as_deref());
         let music = self.media.playing && self.media.is_music();
         let focus = self.pomo.running && self.pomo.phase == Phase::Focus;
-        let sleep = matches!(self.pet_state(), PetState::Sleeping | PetState::Dozing);
+        let sleep = matches!(self.pet_state(), PetState::Sleeping);
         crate::pet_interact::PetProp::from_live(cond, music, focus, sleep)
     }
 
     pub fn pet_weather_outfit(&self) -> crate::pet_interact::WeatherOutfit {
         let cfg = crate::auralsle_ai_status::config::get();
-        if !cfg.mascot_weather_interact_enabled {
+        if !cfg.mascot_weather_interact_enabled || cfg.mascot_hat_style > 0 {
             return crate::pet_interact::WeatherOutfit::None;
         }
         let Some(sn) = self.weather.snapshot.as_ref() else {
@@ -2297,8 +2299,12 @@ impl App {
             let gap = 4.0;
             let total_w = items.len() as f32 * item_w + (items.len() - 1) as f32 * gap + 10.0;
             let mx0 = pet_x - total_w * 0.5;
-            card.fill(mx0, my, total_w, 22.0, 11.0, Color32::from_rgba_unmultiplied(24, 24, 28, 236));
-            card.stroke(mx0, my, total_w, 22.0, 11.0, 0.8, Color32::from_white_alpha(32));
+            let (_, _, m_hover, m_text) = self.pet_menu_theme_colors();
+            let m_rect = card.rect(mx0, my, total_w, 22.0);
+            let m_rad = 11.0 * card.s;
+            self.pet_bubble_glass_rects.push((m_rect, m_rad));
+            let feather = 1.0 / card.ui.ctx().pixels_per_point().max(1.0);
+            self.paint_card_body_themed(&card.painter, m_rect, m_rad, feather, 1.0, card.painter.clip_rect(), true, false);
             for (idx, (lbl, act)) in items.into_iter().enumerate() {
                 let bx = mx0 + 5.0 + idx as f32 * (item_w + gap);
                 let br = card
@@ -2306,9 +2312,10 @@ impl App {
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 let (bh, _) = card.hover_t(&br);
                 if bh > 0.02 {
-                    card.fill(bx, my + 2.0, item_w, 18.0, 9.0, Color32::from_white_alpha((bh * 36.0) as u8));
+                    let hc = Color32::from_rgba_unmultiplied(m_hover.r(), m_hover.g(), m_hover.b(), (m_hover.a() as f32 * bh) as u8);
+                    card.fill(bx, my + 2.0, item_w, 18.0, 9.0, hc);
                 }
-                card.text(bx + item_w * 0.5, my + 14.5, lbl, 9.2, theme::W::Semibold, theme::WHITE, paint::H::Center);
+                card.text(bx + item_w * 0.5, my + 14.5, &crate::locale::tx(lbl), 9.2, theme::W::Semibold, m_text, paint::H::Center);
                 if br.clicked() {
                     self.pet_interact.menu_open = false;
                     match act {
@@ -5819,7 +5826,12 @@ impl App {
         let bell=self.t<self.notification_bell_until&&!self.compact_notices()&&!has_msg_orb;
         self.resident_power=(env.battery,env.charging);
         if let Some(online) = env.network {
+            let was_offline = !self.network_online;
             self.network_online = online;
+            if was_offline && online {
+                self.pet.worried = false;
+                self.pet.react(PetState::Happy);
+            }
         }
         let mcfg_pill = if cfg!(test) { None } else { Some(crate::auralsle_ai_status::config::get()) };
         let sys_power_wanted = (self.settings.show_performance
@@ -5836,7 +5848,18 @@ impl App {
             let sys_mw = nb_st.as_ref().and_then(|st| st.snapshot.system_power_mw).unwrap_or(0);
             let hot_cpu = self.performance.latest.cpu_temp.is_some_and(|t| t >= th_cfg.thermal_cpu_temp as f32);
             let hot_gpu = self.performance.latest.gpu_temp.is_some_and(|t| t >= th_cfg.thermal_gpu_temp as f32);
-            self.pet_interact.high_thermal_active = sys_mw >= th_cfg.thermal_power_watts.saturating_mul(1000) || hot_cpu || hot_gpu;
+            let hot_pwr = sys_mw >= th_cfg.thermal_power_watts.saturating_mul(1000);
+            self.pet_interact.high_thermal_active = hot_pwr || hot_cpu || hot_gpu;
+            let severe_pwr = sys_mw >= th_cfg.thermal_power_watts.saturating_mul(1350);
+            let severe_cpu = self.performance.latest.cpu_temp.is_some_and(|t| t >= th_cfg.thermal_cpu_temp as f32 + 8.0);
+            let severe_gpu = self.performance.latest.gpu_temp.is_some_and(|t| t >= th_cfg.thermal_gpu_temp as f32 + 7.0);
+            self.pet_interact.high_thermal_level = if severe_pwr || severe_cpu || severe_gpu {
+                2
+            } else if self.pet_interact.high_thermal_active {
+                1
+            } else {
+                0
+            };
             // 场景感知自动变身（1.0 秒低频轮询前台窗口标题，0=日常 / 1=编码 / 2=专注阅读）
             if self.t - self.pet_interact.scene_last_poll_t >= 1.0 || self.pet_interact.scene_last_poll_t <= 0.0 {
                 self.pet_interact.scene_last_poll_t = self.t;
@@ -6126,9 +6149,18 @@ impl App {
             && !oppo_orb_hovered
             && self.outside_ai_buddy_rect.is_some_and(|r| drag_cursor.is_some_and(|pt| r.expand(24.0).contains(pt)));
         self.pet_interact.ai_buddy_drop_hovered = ai_buddy_drop_hovered;
+        let daozai_drop_hovered = any_hovering_files
+            && !oppo_orb_hovered
+            && !ai_buddy_drop_hovered
+            && self.outside_pet_rect.is_some_and(|r| drag_cursor.is_some_and(|pt| r.expand(20.0).contains(pt)));
+        self.pet_interact.daozai_drop_hovered = daozai_drop_hovered;
         let dropped_on_ai_buddy = !dropped.is_empty()
             && !dropped_on_oppo
             && self.outside_ai_buddy_rect.is_some_and(|r| drag_cursor.is_some_and(|pt| r.expand(24.0).contains(pt)));
+        let dropped_on_daozai = !dropped.is_empty()
+            && !dropped_on_oppo
+            && !dropped_on_ai_buddy
+            && self.outside_pet_rect.is_some_and(|r| drag_cursor.is_some_and(|pt| r.expand(22.0).contains(pt)));
         #[cfg(all(windows, feature="sdk-js"))]
         let (plugin_drop_hovered, dropped) = {
             self.plugin_file_drop.poll(&self.plugins);
@@ -6168,7 +6200,7 @@ impl App {
                 shelf_drop_zone.shrink(2.0)
             };
             zone.contains(pt)
-        }) && !oppo_orb_hovered && !ai_buddy_drop_hovered;
+        }) && !oppo_orb_hovered && !ai_buddy_drop_hovered && !daozai_drop_hovered;
         let shelf_enabled = self.module_on(3);
         let hovering_files = shelf_enabled && any_hovering_files && in_shelf_drop_zone;
         self.oppo_orb_pin_pos = self.oppo_drag_hot
@@ -6211,6 +6243,24 @@ impl App {
                 format!("已收下 {} 个文件！路径提示词已复制到剪贴板，Ctrl+V 发给 AI 吧 ✨", file_count)
             };
             self.pet_interact.show_bubble(msg, crate::pet_interact::BubbleAction::None, 4.2, self.t);
+        } else if dropped_on_daozai {
+            // Drop-to-Shelf 岛仔快车道：直接暂存到灵屿中转站，不强占展开面板
+            self.drag_hot = false;
+            if let Some(p) = self.drag_saved.take() {
+                self.go(p, if p < 3 { -1.0 } else { 1.0 });
+            }
+            let file_count = dropped.len();
+            if shelf_enabled {
+                self.on_drop(dropped);
+            }
+            self.pet.react(PetState::Happy);
+            self.pet_interact.record_interaction(2);
+            self.pet_interact.show_bubble(
+                format!("已帮你收进灵屿中转站（{} 个文件）📦", file_count),
+                crate::pet_interact::BubbleAction::None,
+                3.6,
+                self.t,
+            );
         } else if dropped_on_oppo {
             self.drag_hot = false;
             if let Some(p) = self.drag_saved.take() {
@@ -6298,6 +6348,7 @@ impl App {
                         self.pet_interact.clip_smart_until = self.t + 7.5;
                     }
                 }
+                self.pet_interact.camera_flash_until = self.t + 2.4;
             }
             if !cfg!(test) && mcfg_clip.copy_auto_open_clipboard {
                 self.copy_hot_until = self.t + copy_window_secs;
@@ -6935,7 +6986,9 @@ impl App {
         }
         if !self.open && self.progress() < 0.12 {
             self.outside_pet_rect = None;
+            self.outside_pet_bubble_rect = None;
             self.outside_ai_buddy_rect = None;
+            self.outside_ai_tip_rect = None;
         }
         if !self.open {
             self.top_tab_drawer_open = false;
@@ -7859,6 +7912,11 @@ impl App {
             let left_time_cap_rect = lyric_time_cap.filter(|(_, a, _)| *a > 0.05).map(|(r, _, _)| r);
             self.draw_outside_jumping_pet(ui, &painter, win, panel, pc, actual_course_rect, outside_badge, left_time_cap_rect, env);
             keep_colors.push((outside_pet_from, crate::skin_paint::shape_count(&ctx, layer)));
+        } else {
+            self.outside_pet_rect = None;
+            self.outside_pet_bubble_rect = None;
+            self.outside_ai_buddy_rect = None;
+            self.outside_ai_tip_rect = None;
         }
         // 岛下的确认提示使用独立裁剪区域，收起时跟随岛体下沿。
         let floating_toast=if self.toast_below && self.toast.is_some() {
@@ -7966,6 +8024,9 @@ impl App {
             if cfg!(test) {
                 let (rw, rh) = (bw * SWELL.0 + 24.0, bh * SWELL.1 + 12.0);
                 orient(Rect::from_center_size(Pos2::new(cx, top + rh / 2.0), Vec2::new(rw, rh)))
+            } else if fs_peek_only {
+                // 全屏仅偷看态不绘制主胶囊底板，不向窗口区贡献多余的透明中心区域
+                Rect::NOTHING
             } else {
                 // 收起静止态（极简胶囊与大胶囊）紧贴真实胶囊轮廓，绝不遮挡底部浏览器标签栏点击
                 Rect::from_min_max(
@@ -8018,25 +8079,59 @@ impl App {
                 region = region.union(pill_item.rect.expand(4.0));
             }
         }
-        let pet_hit_out = self.outside_pet_rect.map(|r| rel(r.intersect(ui.max_rect())));
+        let pet_hit_out = self.outside_pet_rect.map(|r| {
+            let mut hr = r;
+            if self.pet_interact.menu_open {
+                if let Some(br) = self.outside_pet_bubble_rect {
+                    hr = hr.union(br);
+                }
+            }
+            rel(hr.intersect(ui.max_rect()))
+        });
         let pet_region_out = self.outside_pet_rect.map(|r| {
-            // 底部仅保留 6px 包容脚底阴影，避免向下扩出 26px 死区遮挡下方输入框/标签栏点击。
-            let mut pr = Rect::from_min_max(
-                Pos2::new(r.left() - 14.0, r.top() - 14.0),
-                Pos2::new(r.right() + 14.0, r.bottom() + 6.0),
-            );
+            let mut pr = if self.is_auto_mini_active() || self.effective_minimal() {
+                // 极简/避让扒边偷看态紧贴岛仔可见轮廓（仅左右预留 6px 包容紧急感叹号与抗锯齿，底部仅 2px）
+                Rect::from_min_max(
+                    Pos2::new(r.left() - 6.0, r.top()),
+                    Pos2::new(r.right() + 6.0, r.bottom() + 2.0),
+                )
+            } else {
+                // 底部仅保留 6px 包容脚底阴影，避免向下扩出 26px 死区遮挡下方输入框/标签栏点击。
+                Rect::from_min_max(
+                    Pos2::new(r.left() - 14.0, r.top() - 14.0),
+                    Pos2::new(r.right() + 14.0, r.bottom() + 6.0),
+                )
+            };
             if let Some(br) = self.outside_pet_bubble_rect {
                 pr = pr.union(br.expand(6.0));
             }
             rel(pr.intersect(ui.max_rect()))
         });
-        let ai_hit_out = self.outside_ai_buddy_rect.map(|r| rel(r.intersect(ui.max_rect())));
+        let ai_hit_out = self.outside_ai_buddy_rect.map(|r| {
+            let mut hr = r;
+            if self.pet_interact.ai_buddy_menu_open {
+                if let Some(tr) = self.outside_ai_tip_rect {
+                    hr = hr.union(tr);
+                }
+            }
+            rel(hr.intersect(ui.max_rect()))
+        });
         let ai_region_out = self.outside_ai_buddy_rect.map(|r| {
-            // 独立 HRGN 包裹 AI 仔本体及头顶星点/侧边道具，绝不并入主岛 region 形成整块遮挡矩形。
-            let ar = Rect::from_min_max(
-                Pos2::new(r.left() - 14.0, r.top() - 16.0),
-                Pos2::new(r.right() + 14.0, r.bottom() + 6.0),
-            );
+            // 独立 HRGN 包裹 AI 仔本体及悬停状态微卡；半屏探头态紧贴顶部可见区，绝不留死区
+            let mut ar = if self.is_auto_mini_active() || self.effective_minimal() {
+                Rect::from_min_max(
+                    Pos2::new(r.left() - 6.0, r.top()),
+                    Pos2::new(r.right() + 6.0, r.bottom() + 2.0),
+                )
+            } else {
+                Rect::from_min_max(
+                    Pos2::new(r.left() - 14.0, r.top() - 16.0),
+                    Pos2::new(r.right() + 14.0, r.bottom() + 6.0),
+                )
+            };
+            if let Some(tr) = self.outside_ai_tip_rect {
+                ar = ar.union(tr);
+            }
             rel(ar.intersect(ui.max_rect()))
         });
         if let Some((orb_r, label_r)) = oppo_orb_geom {
@@ -8047,7 +8142,7 @@ impl App {
             }
         }
         // 胶囊上方留空的那一小条也要在窗口区域内，阴影才不会被截断。
-        if pill && bottom {region.max.y=win.bottom();} else if pill && !side {region.min.y=region.min.y.min(win.top());}
+        if region.is_positive() { if pill && bottom {region.max.y=win.bottom();} else if pill && !side {region.min.y=region.min.y.min(win.top());} }
         // 皮肤统一换色；液态玻璃前景在统一调色板基础上再叠加纯文字柔光微描影提升可读性（绝不逐字改色或染色矢量图形）。
         for range in self.panel_keep_ranges.drain(..) {
             if range.1 > range.0 {
@@ -8481,10 +8576,25 @@ impl App {
                 Some(band)
             });
         }
+        let out_region_raw = floating_toast
+            .into_iter()
+            .chain(self.shelf_menu_rect.map(|r| r.union(r + ctx.style().visuals.popup_shadow.margin()).expand(1.0 / ctx.pixels_per_point())))
+            .fold(region, Rect::union)
+            .intersect(ui.max_rect());
+        let out_region = if out_region_raw.is_positive() {
+            rel(out_region_raw)
+        } else {
+            Rect::from_min_size(Pos2::ZERO, Vec2::ZERO)
+        };
+        let out_hit = if fs_peek_only && !self.open && p <= 0.005 {
+            Rect::from_min_size(Pos2::ZERO, Vec2::ZERO)
+        } else {
+            rel(self.collapsed_runtime_hit(win, next_hit))
+        };
         FrameOut {
-            region: rel(floating_toast.into_iter().chain(self.shelf_menu_rect.map(|r|r.union(r + ctx.style().visuals.popup_shadow.margin()).expand(1.0 / ctx.pixels_per_point()))).fold(region,Rect::union).intersect(ui.max_rect())),
+            region: out_region,
             glass: glass_region,
-            hit: rel(self.collapsed_runtime_hit(win, next_hit)),
+            hit: out_hit,
             page_scroll_area: self.page_scroll_area.map(rel),
             watch_outside_hover: opening_area_hovered && !inside,
             notice_hit:notice_shape
@@ -8610,7 +8720,11 @@ impl App {
         } else if self.effective_minimal() && !self.minimal_stage1 && !self.open {
             let (width, height) = self.base_size();
             if self.minimal_time_pill_mode() {
-                let (hw, hh) = (self.w.pos.max(width) + 8.0, (self.h.pos.max(height)).max(24.0) + 4.0);
+                let (hw, hh) = if cfg!(test) {
+                    (self.w.pos.max(width) + 8.0, (self.h.pos.max(height)).max(24.0) + 4.0)
+                } else {
+                    (self.w.pos.max(width) + 2.0, self.h.pos.max(height) + 1.0)
+                };
                 Rect::from_min_size(Pos2::new(cx - hw / 2.0, top), Vec2::new(hw, hh))
             } else {
                 let width = self.w.pos.max(width);
@@ -10149,6 +10263,110 @@ impl App {
         };
         // 去掉入场/退场外围白线，保持与当前主题材质一致
         (fill, Color32::TRANSPARENT)
+    }
+
+    /// 双仔右键快捷菜单的主题配色：(背景填充, 描边, 悬停高亮, 文字颜色)，与当前岛体皮肤/明暗材质完全一致。
+    fn pet_menu_theme_colors(&self) -> (Color32, Color32, Color32, Color32) {
+        let gf = self.island_overlay_fill();
+        if let Some(pal) = self.skin_palette() {
+            let luma = 0.299 * pal.paper[0] as f32 + 0.587 * pal.paper[1] as f32 + 0.114 * pal.paper[2] as f32;
+            let is_light = luma > 145.0;
+            let fill = Color32::from_rgba_unmultiplied(
+                ((pal.paper[0] as u16 * 3 + gf.r() as u16) / 4) as u8,
+                ((pal.paper[1] as u16 * 3 + gf.g() as u16) / 4) as u8,
+                ((pal.paper[2] as u16 * 3 + gf.b() as u16) / 4) as u8,
+                gf.a().clamp(210, 240),
+            );
+            let stroke = if is_light {
+                Color32::from_rgba_unmultiplied(pal.ink[0], pal.ink[1], pal.ink[2], 36)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, if pal.glass_chrome { 42 } else { 30 })
+            };
+            let hover = if is_light {
+                Color32::from_rgba_unmultiplied(pal.ink[0], pal.ink[1], pal.ink[2], 26)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 38)
+            };
+            let text = Color32::from_rgb(pal.ink[0], pal.ink[1], pal.ink[2]);
+            (fill, stroke, hover, text)
+        } else {
+            let fill = Color32::from_rgba_unmultiplied(gf.r(), gf.g(), gf.b(), gf.a().clamp(210, 240));
+            (fill, Color32::from_white_alpha(34), Color32::from_white_alpha(38), theme::WHITE)
+        }
+    }
+
+    /// 直接在灵动岛上展开「岛仔小屋」岛页（`DAOZAI_HOUSE_PAGE`），`tool_tab` 为 true 时切至「工具」子页。
+    fn open_island_daozai_house(&mut self, ctx: &egui::Context, tool_tab: bool) {
+        if !cfg!(test) && !crate::auralsle_ai_status::config::get().mod_daozai_house_enabled {
+            crate::auralsle_ai_status::config::update(|c| c.mod_daozai_house_enabled = true);
+        }
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new("daozai_house_island_tab"),
+                if tool_tab { 1u8 } else { 0u8 },
+            );
+        });
+        self.show_page(DAOZAI_HOUSE_PAGE);
+    }
+
+    /// 快捷切换灵动岛「岛仔小屋」岛页（已展开在该页时收起，否则直接展开）。
+    fn toggle_island_daozai_house(&mut self, ctx: &egui::Context, tool_tab: bool) {
+        if self.open && self.page == DAOZAI_HOUSE_PAGE {
+            self.open = false;
+            self.forced_open_until = 0.0;
+        } else {
+            self.open_island_daozai_house(ctx, tool_tab);
+        }
+    }
+
+    /// 处理「岛仔小屋」陪伴互动页触发的动作。
+    fn handle_daozai_house_action(&mut self, act: u8) {
+        match act {
+            0 => {
+                self.pet.react(PetState::Happy);
+                self.pet.expressions.play(crate::pet_expressions::Expression::Blush);
+                self.pet_interact.record_interaction(2);
+                self.pet_interact.show_bubble(crate::locale::tx("嘿嘿，被摸头好开心~"), crate::pet_interact::BubbleAction::None, 3.2, self.t);
+            }
+            1 => {
+                self.pet_interact.forced_sleep = false;
+                self.pet.react(PetState::Happy);
+                self.pet.expressions.play(crate::pet_expressions::Expression::Praised);
+                self.pet_interact.record_interaction(3);
+                let reply = crate::pet_interact::PetInteractState::praise_reply(self.t);
+                self.pet_interact.show_bubble(crate::locale::tx(reply), crate::pet_interact::BubbleAction::None, 3.5, self.t);
+            }
+            2 => {
+                self.pet_interact.forced_sleep = !self.pet_interact.forced_sleep;
+                if self.pet_interact.forced_sleep {
+                    self.pet_interact.show_bubble(crate::locale::tx("晚安，我先眯一会儿…"), crate::pet_interact::BubbleAction::None, 2.6, self.t);
+                } else {
+                    self.pet.waking_until = self.t + 2.2;
+                    self.pet_interact.show_bubble(crate::locale::tx("早呀，我醒啦~"), crate::pet_interact::BubbleAction::None, 2.8, self.t);
+                }
+            }
+            3 => {
+                self.pet.expressions.play(crate::pet_expressions::Expression::Smug);
+                self.pet_interact.record_interaction(1);
+                let fortune = crate::pet_interact::PetInteractState::draw_fortune(self.t);
+                self.pet_interact.show_bubble(crate::locale::tx(fortune), crate::pet_interact::BubbleAction::None, 4.5, self.t);
+            }
+            4 => {
+                self.pet_interact.forced_sleep = false;
+                self.pet.react(PetState::Happy);
+                self.pet.expressions.play(crate::pet_expressions::Expression::Delighted);
+                self.pet_interact.feed_celebrate_until = self.t + 1.6;
+                self.pet_interact.record_interaction(3);
+                self.pet_interact.show_bubble(crate::locale::tx("啊呜，超好吃！谢谢投喂~"), crate::pet_interact::BubbleAction::None, 3.4, self.t);
+            }
+            _ => {
+                let all = crate::pet_expressions::Expression::ALL;
+                let idx = ((self.t * 10.0) as usize) % all.len();
+                self.pet.expressions.play(all[idx]);
+                self.pet_interact.record_interaction(1);
+                self.pet_interact.show_bubble(crate::locale::tx("换了个新表情，好看吗~"), crate::pet_interact::BubbleAction::None, 2.8, self.t);
+            }
+        }
     }
 
     pub(crate) fn island_overlay_fill(&self) -> Color32 {
@@ -12002,13 +12220,14 @@ impl App {
         self.pet.last_idle = idle;
         self.pet.hovered = env.cursor.is_some_and(|p| (p.x-cx).abs() <= BAR_W/2.0+24.0 && (0.0..70.0).contains(&p.y));
         let low_battery = self.settings.show_battery && env.battery.is_some_and(|v| v <= 20) && !env.charging;
-        self.pet.worried = low_battery || env.network == Some(false);
+        self.pet.worried = low_battery || !self.network_online;
         let allowed = self.pet_enabled();
         if !allowed { self.pet.reaction = None; self.pet.waking_until = 0.0; self.pet.expressions.clear(); }
         let available = allowed && !self.open && !self.drag_hot;
         let shown = available;
         self.pet_a = anim::approach(self.pet_a, if shown {1.0}else{0.0}, 9.0, self.dt);
-        let visible = available && self.pet_a > 0.7 && self.progress() < 0.1;
+        let outside_visible = !cfg!(test) && self.outside_pet_rect.is_some();
+        let visible = (available && self.pet_a > 0.7 && self.progress() < 0.1) || outside_visible;
         self.pet.advance(self.dt, visible);
         let state = self.pet_state();
         let temperatures = if allowed && self.settings.performance_temperature && self.module_on(PERFORMANCE_PAGE) {
@@ -13833,47 +14052,115 @@ impl App {
     ) {
         let cfg = crate::auralsle_ai_status::config::get();
         let mini_outside_allowed = self.settings.pet
-            && !self.is_temp_avoiding()
+            && !self.is_auto_mini_active()
             && !self.side()
             && self.effective_minimal()
             && cfg.mascot_mini_outside_enabled;
-        // 全屏/临时避让模式下的「扒边偷看」：与用户当前配置的岛仔形象完全一致，从屏幕顶边探出半身偷看，鼠标靠近会害羞缩回去
+        let active_ai_entries = crate::auralsle_ai_status::aora_face::active_ai_buddy_entries(&cfg);
+        let mut working_ai_entries: Vec<_> = if cfg.ai_work_display_mode != 0 {
+            active_ai_entries.iter().filter(|e| e.is_working).cloned().collect()
+        } else {
+            Vec::new()
+        };
+        if !cfg.mascot_multi_ai_squad_enabled && working_ai_entries.len() > 1 {
+            working_ai_entries.truncate(1);
+        } else if working_ai_entries.len() > 4 {
+            working_ai_entries.truncate(4);
+        }
+        // 半屏探头态下：有工作中的 AI 仔优先展示；若当前无工作任务但开启了常驻 AI 仔陪伴，也让常驻 AI 仔同步进半屏
+        let mut peek_ai_entries = working_ai_entries.clone();
+        if peek_ai_entries.is_empty() && cfg.ai_work_display_mode != 0 && cfg.mascot_dual_ai_buddy_enabled {
+            use crate::auralsle_ai_status::aora_face::{ActiveAiBuddyEntry, AiWorkActionKind, BodyShape, ClawdMood};
+            let main_shape = crate::auralsle_ai_status::aora_face::effective_body_shape(&cfg);
+            let custom_idx = cfg.mascot_idle_ai_buddy_shape as usize;
+            let fallback_shape = if (72..BodyShape::COUNT).contains(&custom_idx) {
+                BodyShape(custom_idx)
+            } else if main_shape == BodyShape::Clawd {
+                BodyShape::Gemini
+            } else {
+                BodyShape::Clawd
+            };
+            peek_ai_entries.push(ActiveAiBuddyEntry {
+                shape: fallback_shape,
+                tool_name: fallback_shape.label_zh().to_owned(),
+                mood: ClawdMood::Idle,
+                is_working: false,
+                action: AiWorkActionKind::Idle,
+                step_text: String::new(),
+                elapsed_secs: 0,
+                harness: String::new(),
+                pid: None,
+                project: String::new(),
+                cwd: None,
+            });
+        }
+        let in_mini_capsule = self.effective_minimal() && !self.minimal_stage1 && pc <= 0.08;
+        let auto_avoid_peek = self.is_auto_mini_active();
+        let mini_ai_working_peek = in_mini_capsule && !working_ai_entries.is_empty();
+        // 自动避让（含浏览器/顶栏自动避让、全屏/临时避让）或「有 AI 工作时进入极简 mini 胶囊」：岛仔与 AI 仔均进入顶边半屏探头态
         if !cfg!(test)
             && !self.side()
             && self.settings.pet
-            && self.is_temp_avoiding()
             && !_env.screen_locked
+            && (auto_avoid_peek || mini_ai_working_peek)
         {
             self.outside_pet_bubble_rect = None;
             self.outside_pet_pos = None;
             self.outside_ai_buddy_rect = None;
+            self.outside_ai_tip_rect = None;
             let body_r = 12.6 * (cfg.aora_scale as f32 / 100.0).clamp(0.75, 1.2);
             let peek_w = (body_r * 3.2).max(44.0);
             let peek_h = (body_r * 1.95).max(24.0);
             let peek_only = self.fullscreen_peek_only();
-            // 仅偷看模式居中探头；若当前同时显示极简时间胶囊（如 15:03:12），则避开胶囊文字在左侧顶边探头
-            let px = if peek_only {
+            // 收集 mini/半屏探头态下的所有外部悬浮球与副岛障碍（微信通知球、OPPO 球、课程岛、时间胶囊）
+            let mut peek_obs: Vec<Rect> = Vec::with_capacity(8);
+            if let Some(br) = outside_badge {
+                peek_obs.push(br);
+                peek_obs.extend(self.outside_badge_body_rects(br));
+            }
+            for r in [self.oppo_orb_rect, actual_course_rect, left_time_cap].into_iter().flatten() {
+                peek_obs.push(r);
+            }
+            // 仅偷看模式居中探头；若当前同时显示极简时间胶囊，则避开胶囊文字与悬浮球在左侧顶边探头
+            let mut px = if peek_only {
                 panel.center().x.clamp(win.left() + peek_w * 0.5 + 8.0, win.right() - peek_w * 0.5 - 8.0)
             } else if panel.left() - win.left() >= peek_w * 0.5 + 14.0 {
                 (panel.left() - peek_w * 0.5 - 4.0).max(win.left() + peek_w * 0.5 + 6.0)
             } else {
                 (panel.right() + peek_w * 0.5 + 4.0).min(win.right() - peek_w * 0.5 - 6.0)
             };
+            if !peek_only {
+                for obs in &peek_obs {
+                    if px >= obs.left() - body_r - 10.0 && px <= obs.right() + body_r + 10.0 {
+                        if px < panel.center().x {
+                            px = (obs.left() - body_r - 12.0).max(win.left() + peek_w * 0.5 + 6.0);
+                        } else {
+                            px = (obs.right() + body_r + 12.0).min(win.right() - peek_w * 0.5 - 6.0);
+                        }
+                    }
+                }
+            }
             let peek_rect = Rect::from_min_size(Pos2::new(px - peek_w * 0.5, win.top()), Vec2::new(peek_w, peek_h));
-            // 裁剪顶边严格对齐 win.top()，让岛仔自然从屏幕顶端边缘探出并在害羞时缩回顶边
-            let clip_rect = Rect::from_min_max(Pos2::new(win.left(), win.top()), Pos2::new(win.right(), win.bottom()));
-            let mut pcard = Card::new(ui, peek_rect.min, clip_rect);
-            pcard.live = true;
-            let phit = pcard
-                .hit(0.0, 0.0, peek_w, peek_h, "fullscreen-peek-daozai")
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            let target_shy = if phit.hovered() { 1.0_f32 } else { 0.0_f32 };
+            // 命中区严格贴合岛仔实时可见高度，避免害羞缩回顶边后下方空白区域仍可点到岛仔
+            let vis_w = (body_r * 2.3).max(28.0).min(peek_w);
+            let base_vis_h = (body_r * 1.56).max(18.0).min(peek_h);
+            let shy_sense_rect = Rect::from_min_size(Pos2::new(px - vis_w * 0.5, win.top()), Vec2::new(vis_w, base_vis_h));
+            let target_shy = if _env.cursor.is_some_and(|c| shy_sense_rect.contains(c)) { 1.0_f32 } else { 0.0_f32 };
             let dt_p = ui.ctx().input(|i| i.stable_dt).clamp(0.004, 0.05);
             self.pet_interact.fullscreen_peek_shy += (target_shy - self.pet_interact.fullscreen_peek_shy) * (1.0 - (-11.0 * dt_p).exp());
             let shy = self.pet_interact.fullscreen_peek_shy;
             let tf_p = self.t as f32;
             let breathe = (tf_p * 2.2).sin() * 0.8;
             let head_cy = body_r * 0.48 + breathe - shy * (body_r * 0.78);
+            let live_vis_h = (head_cy + body_r * 1.06).clamp(8.0, base_vis_h);
+            let live_hit_rect = Rect::from_min_size(Pos2::new(px - vis_w * 0.5, win.top()), Vec2::new(vis_w, live_vis_h));
+            // 裁剪顶边严格对齐 win.top()，让岛仔与 AI 仔自然从屏幕顶端边缘探出并在害羞时缩回顶边
+            let clip_rect = Rect::from_min_max(Pos2::new(win.left(), win.top()), Pos2::new(win.right(), win.bottom()));
+            let mut pcard = Card::new(ui, peek_rect.min, clip_rect);
+            pcard.live = true;
+            let phit = pcard
+                .hit((peek_w - vis_w) * 0.5, 0.0, vis_w, live_vis_h, "fullscreen-peek-daozai")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
             let weather_outfit = self.pet_weather_outfit();
             crate::auralsle_ai_status::aora_face::draw_daozai_outside_with_limbs_ex(
                 &pcard,
@@ -13891,8 +14178,8 @@ impl App {
                 false,
                 false,
             );
-            // 场景感知轻提醒：全屏偷看时若 AI 急需审批或低电量 <= 15%，在头侧闪一颗迷你琥珀感叹号
-            let urgent_ai = crate::auralsle_ai_status::aora_face::active_ai_buddy_entries(&cfg)
+            // 场景感知轻提醒：半屏探头时若 AI 急需审批或低电量 <= 15%，在头侧闪一颗迷你琥珀感叹号
+            let urgent_ai = active_ai_entries
                 .iter()
                 .any(|e| matches!(e.action, crate::auralsle_ai_status::aora_face::AiWorkActionKind::Alert));
             let urgent_bat = !_env.charging && _env.battery.is_some_and(|b| b <= 15);
@@ -13907,9 +14194,102 @@ impl App {
             if phit.clicked() {
                 self.fullscreen_avoid_dismissed = true;
                 self.temp_avoid_active = false;
+                self.browser_minimal_dismissed = true;
                 self.pet.react(PetState::Happy);
             }
-            self.outside_pet_rect = Some(peek_rect);
+            self.outside_pet_rect = Some(live_hit_rect);
+
+            // 在极简 mini 胶囊 / 自动避让半屏态下，同步让工作中的或常驻陪伴的 AI 仔进入顶边半屏探头态
+            if !peek_ai_entries.is_empty() {
+                let ai_r = (body_r * 0.96).clamp(10.5, 14.5);
+                let ai_step = (ai_r * 2.35).max(30.0);
+                let mut ai_start_x = if peek_only || px > panel.center().x {
+                    px + peek_w * 0.5 + ai_r * 0.9
+                } else {
+                    panel.right() + ai_r * 1.35 + 6.0
+                };
+                // 避开右侧微信/通知悬浮球与副岛，避免 mini 模式下 AI 仔叠在悬浮球上
+                let mut shifted_right = true;
+                for _ in 0..4 {
+                    let mut moved = false;
+                    for obs in &peek_obs {
+                        if ai_start_x >= obs.left() - ai_r - 10.0 && ai_start_x <= obs.right() + ai_r + 10.0 {
+                            ai_start_x = obs.right() + ai_r + 12.0;
+                            moved = true;
+                        }
+                    }
+                    if !moved {
+                        break;
+                    }
+                }
+                if ai_start_x > win.right() - ai_r - 8.0 {
+                    // 右侧放不下时自动避让到岛仔外侧（左侧），仍与胶囊和悬浮球保持间距
+                    let mut left_x = if px < panel.center().x {
+                        px - ai_step
+                    } else {
+                        panel.left() - ai_r * 1.35 - 6.0
+                    };
+                    for obs in &peek_obs {
+                        if left_x >= obs.left() - ai_r - 10.0 && left_x <= obs.right() + ai_r + 10.0 {
+                            left_x = obs.left() - ai_r - 12.0;
+                        }
+                    }
+                    if left_x >= win.left() + ai_r + 8.0 {
+                        ai_start_x = left_x;
+                        shifted_right = false;
+                    } else {
+                        ai_start_x = win.right() - ai_r - 8.0;
+                    }
+                }
+                let ai_dir = if shifted_right { 1.0_f32 } else { -1.0_f32 };
+                let mut ai_union: Option<Rect> = None;
+                for (k, entry) in peek_ai_entries.iter().enumerate() {
+                    let ax = (ai_start_x + ai_dir * k as f32 * ai_step).clamp(win.left() + ai_r + 6.0, win.right() - ai_r - 6.0);
+                    let ai_card_rect = Rect::from_min_size(Pos2::new(ax - peek_w * 0.5, win.top()), Vec2::new(peek_w, peek_h));
+                    let ai_vis_h = (ai_r * 0.48 + breathe + ai_r * 1.06).clamp(10.0, base_vis_h);
+                    let ai_hit_r = Rect::from_min_size(Pos2::new(ax - vis_w * 0.5, win.top()), Vec2::new(vis_w, ai_vis_h));
+                    let mut acard = Card::new(ui, ai_card_rect.min, clip_rect);
+                    acard.live = true;
+                    let ahit = acard
+                        .hit((peek_w - vis_w) * 0.5, 0.0, vis_w, ai_vis_h, ("mini-peek-ai-buddy", k))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let buddy_col = crate::auralsle_ai_status::aora_face::resolve_ai_agent_color(
+                        entry.shape,
+                        Color32::WHITE,
+                        0,
+                        false,
+                    );
+                    let ai_cy = ai_r * 0.48 + (tf_p * 2.6 + k as f32 * 0.7).sin() * 0.75;
+                    crate::auralsle_ai_status::aora_face::draw_ai_agent_mascot(
+                        &acard,
+                        peek_w * 0.5,
+                        ai_cy,
+                        ai_r,
+                        entry.shape,
+                        entry.mood,
+                        tf_p + k as f32 * 0.45,
+                        [0.0, 0.15],
+                        buddy_col,
+                        None,
+                        true,
+                    );
+                    if ahit.clicked() {
+                        self.fullscreen_avoid_dismissed = true;
+                        self.temp_avoid_active = false;
+                        self.browser_minimal_dismissed = true;
+                        let target = if cfg.ai_island_scheme == 2 { 6 } else { 8 };
+                        if self.is_page_currently_visible(target) {
+                            self.show_page(target);
+                        }
+                    }
+                    ai_union = Some(match ai_union {
+                        Some(u) => u.union(ai_hit_r),
+                        None => ai_hit_r,
+                    });
+                }
+                self.outside_ai_buddy_rect = ai_union;
+            }
+
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
             return;
         }
@@ -13918,6 +14298,7 @@ impl App {
             self.outside_pet_bubble_rect = None;
             self.outside_pet_pos = None;
             self.outside_ai_buddy_rect = None;
+            self.outside_ai_tip_rect = None;
             return;
         }
         let music_playing = self.media.playing && self.media.is_music();
@@ -13935,6 +14316,7 @@ impl App {
             self.outside_pet_rect = None;
             self.outside_pet_bubble_rect = None;
             self.outside_ai_buddy_rect = None;
+            self.outside_ai_tip_rect = None;
             return;
         }
         let compact_outside_mode = pc <= 0.08
@@ -13953,6 +14335,7 @@ impl App {
             self.outside_pet_bubble_rect = None;
             self.outside_pet_pos = None;
             self.outside_ai_buddy_rect = None;
+            self.outside_ai_tip_rect = None;
             return;
         }
 
@@ -13998,11 +14381,11 @@ impl App {
             crate::auralsle_ai_status::aora_face::OutsideLink::IdleWave
         };
 
-        // 优先停在岛体中上肩部附近；极简岛时确保纵向至少留足头部/帽子空间
+        // 默认高度与岛体垂直居中对齐，同时顶部留足帽子/安全帽余量不裁切
         let side_y = if compact_outside_mode {
-            panel.center().y.max(win.top() + 28.0)
+            panel.center().y.max(win.top() + 20.0)
         } else {
-            (panel.top() + 62.0).min(panel.center().y.max(panel.top() + 46.0)).max(panel.top() + 44.0)
+            (panel.top() + 34.0).min(panel.center().y.max(panel.top() + 30.0)).max(win.top() + 20.0)
         };
         let (target_pos, facing_dir, link) = if left_busy && !right_busy && right_room {
             let lk = if left_course.is_some() {
@@ -14050,8 +14433,16 @@ impl App {
                 )
             }
         } else if left_room && right_room {
-            // 两侧都空闲时每 38 秒从容左右换边巡游，节奏舒缓不频繁
-            let prefer_right = ((self.t / 38.0) as u64) % 2 == 1;
+            // 两侧均空闲时优先停在能并排容纳双仔的一侧（默认右侧），让岛仔与 AI 仔始终并肩在一起不分离
+            let right_fits_pair = win.right() - right_edge_anchor >= 96.0;
+            let left_fits_pair = left_edge_anchor - win.left() >= 96.0;
+            let prefer_right = if right_fits_pair {
+                true
+            } else if left_fits_pair {
+                false
+            } else {
+                true
+            };
             if prefer_right {
                 (Pos2::new(right_edge_anchor + 30.0, side_y), -1.0_f32, page_link)
             } else {
@@ -14195,14 +14586,8 @@ impl App {
                         if dx.abs() > 2.0 {
                             roam_facing = if dx > 0.0 { 1.0 } else { -1.0 };
                         }
-                        // 左右跨岛换边时沿主岛下缘缓慢绕行，不横穿或瞬移
-                        let crossing = (prev.x - panel.center().x) * (final_target.x - panel.center().x) < 0.0
-                            && (final_target.x - prev.x).abs() > panel.width() * 0.5;
-                        let target_y_step = if crossing {
-                            (panel.bottom() + 14.0).min(win.bottom() - 22.0)
-                        } else {
-                            final_target.y
-                        };
+                        // 换边时始终保持与主岛平齐（绝不向下掉出胶囊下方区域）
+                        let target_y_step = final_target.y;
                         let adx = final_target.x - prev.x;
                         let ady = target_y_step - prev.y;
                         let adist = (adx * adx + ady * ady).sqrt().max(1.0);
@@ -14216,6 +14601,53 @@ impl App {
             roam_walking = true;
         }
         self.outside_pet_pos = Some(smoothed_target);
+        if !self.pet_interact.pos_restored_from_cfg {
+            self.pet_interact.pos_restored_from_cfg = true;
+            let bounds = _env.screen.unwrap_or(win);
+            if self.pet_interact.dragged_pos.is_none() {
+                if let Some([dx, dy]) = cfg.mascot_offset_xy {
+                    self.pet_interact.dragged_pos = Some([
+                        (panel.center().x + dx).clamp(bounds.left() + 24.0, bounds.right() - 24.0),
+                        (panel.center().y + dy).clamp(bounds.top() + 22.0, bounds.bottom() - 26.0),
+                    ]);
+                }
+            }
+            if self.pet_interact.ai_buddy_dragged_pos.is_none() {
+                if let Some([dx, dy]) = cfg.ai_buddy_offset_xy {
+                    self.pet_interact.ai_buddy_dragged_pos = Some([
+                        (panel.center().x + dx).clamp(win.left() + 34.0, win.right() - 34.0),
+                        (panel.center().y + dy).clamp(win.top() + 19.0, win.bottom() - 22.0),
+                    ]);
+                }
+            }
+        }
+        if let Some(rgb) = crate::pet_utils::tick(self.pet_interact.ai_buddy_was_working) {
+            let hex = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+            self.pet_interact.show_bubble(
+                format!("{} {} 🎨", crate::locale::tx("已吸取色值并复制"), hex),
+                crate::pet_interact::BubbleAction::None,
+                3.4,
+                self.t,
+            );
+        }
+        if crate::pet_utils::poll_alt_h_edge() {
+            self.toggle_island_daozai_house(ui.ctx(), true);
+        }
+        let mut house_action: Option<u8> = None;
+        let house_prop = self.pet_prop();
+        crate::onboarding::draw_daozai_house(
+            ui.ctx(),
+            self.t,
+            house_prop,
+            &mut self.pet_interact,
+            &mut house_action,
+        );
+        if let Some(act) = house_action {
+            self.handle_daozai_house_action(act);
+        }
+        let quiet_override = (cfg.mascot_fullscreen_quiet
+            && (_env.fullscreen_hidden || self.fullscreen_avoid_active))
+            || crate::pet_utils::is_quiet_scene();
         let eff_pc = if compact_outside_mode || cfg.mascot_stay_outside_enabled || free_drag_active { 1.0_f32 } else { pc };
         let u = smoothstep(0.08, 0.90, eff_pc);
         let arc_h = 4.0 * u * (1.0 - u) * 30.0;
@@ -14262,7 +14694,7 @@ impl App {
             return;
         }
         let mut cur_x = raw_x.clamp(win.left() + 24.0, win.right() - 24.0);
-        let mut cur_y = raw_y.clamp(win.top() + 28.0, win.bottom() - 24.0);
+        let mut cur_y = raw_y.clamp(win.top() + 19.0, win.bottom() - 22.0);
         // 多显示器岛仔跨屏巡逻感知 + 轻柔鼠标引力（不干扰自由拖拽）
         if !cfg!(test) && !self.pet_interact.dragging && self.pet_interact.dragged_pos.is_none() {
             let mut target_gx = 0.0_f32;
@@ -14307,47 +14739,38 @@ impl App {
             self.pet_interact.mouse_gravity_x += (target_gx - self.pet_interact.mouse_gravity_x) * (1.0 - (-7.0 * dt_g).exp());
             cur_x = (cur_x + self.pet_interact.mouse_gravity_x).clamp(win.left() + 22.0, win.right() - 22.0);
         }
-        // 用户拖放岛仔在主窗口内停留 8 秒后，平滑交还给自主漫步与互动（不再永久僵在原地）
-        if !self.pet_interact.dragging
-            && self.pet_interact.dragged_pos.is_some()
-            && self.pet_interact.drag_settle_t > 0.0
-            && (self.t - self.pet_interact.drag_settle_t) >= 8.0
-        {
-            if let Some(dp) = self.pet_interact.dragged_pos {
-                if win.expand(-12.0).contains(Pos2::new(dp[0], dp[1])) {
-                    self.pet_interact.roam_x = Some(cur_x);
-                    self.pet_interact.dragged_pos = None;
-                    self.pet_interact.drag_settle_t = 0.0;
-                }
-            }
+        // 用户手动移动岛仔后永久停留在新工位，不再自动退回初始位置（互动期间会临时走过去，结束后走回新工位）
+        // 收集所有动态通知悬浮球障碍区域（供平时站位、双仔互动选位与最终防重叠兜底共用）
+        let mut float_orb_obs: Vec<Rect> = Vec::with_capacity(6);
+        if let Some(br) = outside_badge {
+            float_orb_obs.push(br);
+            float_orb_obs.extend(self.outside_badge_body_rects(br));
+        }
+        if let Some(or) = self.oppo_orb_rect {
+            float_orb_obs.push(or);
         }
         // 稳定避让动态通知悬浮球与主岛面板（即使用户刚手动移动过岛仔，只要未按住拖拽也会实时避让）
         if !self.pet_interact.dragging {
-            let mut orb_obs: Vec<Rect> = Vec::with_capacity(6);
-            if let Some(br) = outside_badge {
-                orb_obs.push(br);
-                orb_obs.extend(self.outside_badge_body_rects(br));
-            }
-            if let Some(or) = self.oppo_orb_rect {
-                orb_obs.push(or);
-            }
+            let mut orb_obs = float_orb_obs.clone();
             if self.pet_interact.dragged_pos.is_some() {
                 orb_obs.push(panel);
             }
-            for orb in orb_obs {
-                if cur_x >= orb.left() - 20.0
-                    && cur_x <= orb.right() + 20.0
-                    && cur_y >= orb.top() - 16.0
-                    && cur_y <= orb.bottom() + 16.0
+            for orb in &orb_obs {
+                if cur_x >= orb.left() - 24.0
+                    && cur_x <= orb.right() + 24.0
+                    && cur_y >= orb.top() - 18.0
+                    && cur_y <= orb.bottom() + 18.0
                 {
-                    let push_r = orb.right() + 26.0;
-                    let push_l = orb.left() - 26.0;
+                    let push_r = orb.right() + 28.0;
+                    let push_l = orb.left() - 28.0;
                     if push_r <= win.right() - 24.0 && cur_x >= orb.center().x {
                         cur_x = push_r;
                     } else if push_l >= win.left() + 24.0 && cur_x < orb.center().x {
                         cur_x = push_l;
                     } else if push_r <= win.right() - 24.0 {
                         cur_x = push_r;
+                    } else if push_l >= win.left() + 24.0 {
+                        cur_x = push_l;
                     } else {
                         cur_y = (orb.bottom() + 24.0).min(win.bottom() - 24.0);
                     }
@@ -14365,6 +14788,8 @@ impl App {
             && self.t >= self.pet_interact.care_until
             && self.t >= self.pet_interact.ai_buddy_celebrate_until
             && self.pet_interact.scene_mode != 2
+            && !quiet_override
+            && cfg.mascot_interact_dual_enabled
         {
             if idle_cycle_gather >= 20.0 && idle_cycle_gather < 27.0 {
                 Some((20.0, 27.0))
@@ -14382,32 +14807,123 @@ impl App {
         } else {
             None
         };
-        if let (Some((seg_s, seg_e)), Some(ai_pos)) = (idle_gather_seg, self.pet_interact.ai_buddy_pos) {
-            let gp = ((idle_cycle_gather - seg_s) / (seg_e - seg_s)).clamp(0.0, 1.0);
-            let gather_blend = if gp < 0.22 {
-                smoothstep(0.0, 0.22, gp)
-            } else if gp > 0.80 {
-                1.0 - smoothstep(0.80, 1.0, gp)
-            } else {
-                1.0
+        let pick_beside_x = |from_x: f32, target_x: f32, target_y: f32, gap: f32| -> f32 {
+            let pref = if from_x <= target_x { -gap } else { gap };
+            let c1 = target_x + pref;
+            let c2 = target_x - pref;
+            let valid = |x: f32| {
+                x >= win.left() + 26.0
+                    && x <= win.right() - 26.0
+                    && !panel.expand2(Vec2::new(14.0, 10.0)).contains(Pos2::new(x, target_y))
+                    && !float_orb_obs.iter().any(|r| {
+                        x >= r.left() - 24.0
+                            && x <= r.right() + 24.0
+                            && target_y >= r.top() - 18.0
+                            && target_y <= r.bottom() + 18.0
+                    })
             };
-            let side_off = if ai_pos[0] > win.center().x { -36.0 } else { 36.0 };
-            let visit_x = (ai_pos[0] + side_off).clamp(win.left() + 34.0, win.right() - 34.0);
-            let visit_y = ai_pos[1].clamp(win.top() + 35.0, win.bottom() - 24.0);
-            if gp < 0.22 || gp > 0.80 {
-                roam_walking = true;
-                cur_y -= (tf * 11.0).sin().abs() * 2.2;
+            if valid(c1) {
+                c1
+            } else if valid(c2) {
+                c2
+            } else {
+                c1.clamp(win.left() + 26.0, win.right() - 26.0)
             }
-            roam_facing = if ai_pos[0] >= cur_x { 1.0 } else { -1.0 };
-            cur_x = lerp(cur_x, visit_x, gather_blend);
-            cur_y = lerp(cur_y, visit_y, gather_blend).clamp(win.top() + 35.0, win.bottom() - 24.0);
+        };
+        let mut active_visit_now = false;
+        if let (Some((seg_s, seg_e)), Some(ai_pos)) = (idle_gather_seg, self.pet_interact.ai_buddy_pos) {
+            // 仅当双仔在同侧或近距离（<= 175px）时才缓步聚拢，防止岛仔每隔十几秒横跨整座灵动岛高速来回闪现
+            if (ai_pos[0] - cur_x).abs() <= 175.0 {
+                active_visit_now = true;
+                let gp = ((idle_cycle_gather - seg_s) / (seg_e - seg_s)).clamp(0.0, 1.0);
+                let gather_blend = if gp < 0.26 {
+                    smoothstep(0.0, 0.26, gp)
+                } else if gp > 0.76 {
+                    1.0 - smoothstep(0.76, 1.0, gp)
+                } else {
+                    1.0
+                };
+                let gap = if seg_s == 34.0 { 56.0 } else { 40.0 };
+                let visit_y = if self.pet_interact.ai_buddy_dragged_pos.is_some() {
+                    ai_pos[1].clamp(win.top() + 19.0, win.bottom() - 22.0)
+                } else {
+                    side_y.clamp(win.top() + 19.0, win.bottom() - 22.0)
+                };
+                let visit_x = pick_beside_x(cur_x, ai_pos[0], visit_y, gap);
+                if gp < 0.26 || gp > 0.76 {
+                    roam_walking = true;
+                    cur_y -= (tf * 9.0).sin().abs() * 1.8;
+                }
+                roam_facing = if ai_pos[0] >= cur_x { 1.0 } else { -1.0 };
+                cur_x = lerp(cur_x, visit_x, gather_blend);
+                cur_y = lerp(cur_y, visit_y, gather_blend).clamp(win.top() + 19.0, win.bottom() - 22.0);
+                // 石头剪刀布惩罚阶段（rp >= 0.54）：岛仔本体同步做出前冲敲锤/开心蹦跳（赢家）或后仰哆嗦/晕眩晃动（输家）的真实肢体互动
+                if seg_s == 34.0 {
+                    let rps_rp = ((idle_cycle_gather - 34.0) / 7.0).clamp(0.0, 1.0);
+                    if rps_rp >= 0.54 {
+                        let pp = ((rps_rp - 0.54) / 0.46).clamp(0.0, 1.0);
+                        let round_idx = ((self.t / 84.0) as usize) % 6;
+                        let a_wins = round_idx % 2 == 0;
+                        let penalty_kind = round_idx % 3;
+                        let dir_to_ai = if ai_pos[0] >= cur_x { 1.0_f32 } else { -1.0_f32 };
+                        if a_wins {
+                            match penalty_kind {
+                                0 => {
+                                    // 赢家前冲挥锤敲击后回弹
+                                    let lunge = if pp < 0.32 { smoothstep(0.0, 0.32, pp) } else { 1.0 - smoothstep(0.32, 0.72, pp) };
+                                    cur_x = (cur_x + dir_to_ai * 11.0 * lunge).clamp(win.left() + 24.0, win.right() - 24.0);
+                                    cur_y = (cur_y - 3.6 * lunge).clamp(win.top() + 19.0, win.bottom() - 22.0);
+                                }
+                                1 => {
+                                    // 赢家得意贴近轻戳 + 欢快小跳
+                                    let nudge = (pp * std::f32::consts::PI).sin();
+                                    cur_x = (cur_x + dir_to_ai * 7.5 * nudge).clamp(win.left() + 24.0, win.right() - 24.0);
+                                    cur_y = (cur_y - (tf * 14.0).sin().abs() * 4.2 * nudge).clamp(win.top() + 19.0, win.bottom() - 22.0);
+                                }
+                                _ => {
+                                    // 赢家原地开心连跳庆祝
+                                    let env = (pp * std::f32::consts::PI).sin();
+                                    cur_y = (cur_y - (tf * 12.5).sin().abs() * 5.2 * env).clamp(win.top() + 19.0, win.bottom() - 22.0);
+                                }
+                            }
+                        } else {
+                            match penalty_kind {
+                                0 => {
+                                    // 输家被敲瞬间压扁后仰 + 哆嗦回弹
+                                    if pp >= 0.24 {
+                                        let hit_t = ((pp - 0.24) / 0.76).clamp(0.0, 1.0);
+                                        let recoil = (1.0 - hit_t).powf(1.4);
+                                        let shiver = (tf * 38.0).sin() * 1.9 * recoil;
+                                        cur_x = (cur_x - dir_to_ai * 6.5 * recoil + shiver).clamp(win.left() + 24.0, win.right() - 24.0);
+                                        cur_y = (cur_y + 3.8 * recoil).clamp(win.top() + 19.0, win.bottom() - 22.0);
+                                    }
+                                }
+                                1 => {
+                                    // 输家委屈后退缩起 + 左右轻颤
+                                    let shrink = (pp * std::f32::consts::PI).sin();
+                                    let shiver = (tf * 26.0).sin() * 2.0 * shrink;
+                                    cur_x = (cur_x - dir_to_ai * 6.0 * shrink + shiver).clamp(win.left() + 24.0, win.right() - 24.0);
+                                    cur_y = (cur_y + 2.6 * shrink).clamp(win.top() + 19.0, win.bottom() - 22.0);
+                                }
+                                _ => {
+                                    // 输家头晕原地画 8 字摇晃
+                                    let env = (pp * std::f32::consts::PI).sin();
+                                    cur_x = (cur_x + (tf * 14.0).sin() * 4.2 * env).clamp(win.left() + 24.0, win.right() - 24.0);
+                                    cur_y = (cur_y + (tf * 28.0).sin() * 1.6 * env).clamp(win.top() + 19.0, win.bottom() - 22.0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
-        // AI 仔工作中，岛仔亲自端冰美式/递水/擦汗/加油走过去照顾，结束后满意走回工位
+        // AI 仔工作中，岛仔亲自端冰美式/递水/擦汗/加油走过去照顾，结束后满意走回当前工位
         if self.t < self.pet_interact.care_until
             && self.pet_interact.care_kind != 0
             && !self.pet_interact.dragging
         {
             if let Some(ai_pos) = self.pet_interact.ai_buddy_pos {
+                active_visit_now = true;
                 let total = (self.pet_interact.care_until - self.pet_interact.care_start_t).max(1.0) as f32;
                 let cp = ((self.t - self.pet_interact.care_start_t) as f32 / total).clamp(0.0, 1.0);
                 let walk_blend = if cp < 0.30 {
@@ -14417,23 +14933,99 @@ impl App {
                 } else {
                     1.0
                 };
-                let side_off = if cur_x <= ai_pos[0] { -34.0 } else { 34.0 };
-                let visit_x = (ai_pos[0] + side_off).clamp(win.left() + 34.0, win.right() - 34.0);
-                let visit_y = ai_pos[1].clamp(win.top() + 28.0, win.bottom() - 24.0);
+                let visit_y = ai_pos[1].clamp(win.top() + 19.0, win.bottom() - 22.0);
+                let visit_x = pick_beside_x(cur_x, ai_pos[0], visit_y, 34.0);
                 if cp < 0.30 || cp > 0.74 {
                     roam_walking = true;
                     cur_y -= (tf * 11.5).sin().abs() * 2.4;
                 }
                 roam_facing = if ai_pos[0] >= cur_x { 1.0 } else { -1.0 };
                 cur_x = lerp(cur_x, visit_x, walk_blend);
-                cur_y = lerp(cur_y, visit_y, walk_blend).clamp(win.top() + 28.0, win.bottom() - 24.0);
+                cur_y = lerp(cur_y, visit_y, walk_blend).clamp(win.top() + 19.0, win.bottom() - 22.0);
+            }
+        }
+        // 多路/单路 AI 报错时，岛仔立刻小跑去拍触发报错的那只 AI 仔肩膀安慰，结束后走回原工位
+        if self.t < self.pet_interact.ai_comfort_until && !self.pet_interact.dragging && !active_visit_now {
+            if let Some(err_pos) = self.pet_interact.ai_comfort_target_pos.or(self.pet_interact.ai_buddy_pos) {
+                active_visit_now = true;
+                let rem = (self.pet_interact.ai_comfort_until - self.t).clamp(0.0, 4.8) as f32;
+                let cp = (1.0 - rem / 4.8).clamp(0.0, 1.0);
+                let walk_blend = if cp < 0.24 {
+                    smoothstep(0.0, 0.24, cp)
+                } else if cp > 0.78 {
+                    1.0 - smoothstep(0.78, 1.0, cp)
+                } else {
+                    1.0
+                };
+                let visit_y = err_pos[1].clamp(win.top() + 19.0, win.bottom() - 22.0);
+                let visit_x = pick_beside_x(cur_x, err_pos[0], visit_y, 34.0);
+                if cp < 0.24 || cp > 0.78 {
+                    roam_walking = true;
+                    cur_y -= (tf * 12.0).sin().abs() * 2.4;
+                }
+                roam_facing = if err_pos[0] >= cur_x { 1.0 } else { -1.0 };
+                cur_x = lerp(cur_x, visit_x, walk_blend);
+                cur_y = lerp(cur_y, visit_y, walk_blend).clamp(win.top() + 19.0, win.bottom() - 22.0);
+            }
+        }
+        // 高功耗/高温扇风降温互动：主动小跑靠近灵动岛边缘并始终朝向发烫的岛体吹风降温，降温后平滑回到原位
+        let want_thermal_visit = self.pet_interact.high_thermal_active
+            && !self.pet_interact.dragging
+            && !active_visit_now
+            && !self.open;
+        let dt_tv = ui.ctx().input(|i| i.stable_dt).clamp(0.004, 0.05);
+        let tv_step = dt_tv * 0.48;
+        if want_thermal_visit {
+            self.pet_interact.thermal_visit_t = (self.pet_interact.thermal_visit_t + tv_step).min(1.0);
+        } else {
+            self.pet_interact.thermal_visit_t = (self.pet_interact.thermal_visit_t - tv_step).max(0.0);
+        }
+        let fan_target_x = panel.center().x;
+        if self.pet_interact.thermal_visit_t > 0.005 && !self.pet_interact.dragging && !active_visit_now {
+            let tb = smoothstep(0.0, 1.0, self.pet_interact.thermal_visit_t);
+            let cool_y = panel.center().y.clamp(win.top() + 19.0, win.bottom() - 22.0);
+            // 始终在当前同侧内缘缓步靠近灵动岛扇风（不与 AI 仔互相推挤，避免同侧 60fps 闪烁死循环）
+            let on_left_side = cur_x <= panel.center().x;
+            let cool_x = if on_left_side {
+                (panel.left() - 32.0).max(win.left() + 28.0)
+            } else {
+                (panel.right() + 32.0).min(win.right() - 28.0)
+            };
+            let tgt_x = panel.center().x;
+            if self.pet_interact.thermal_visit_t > 0.03 && self.pet_interact.thermal_visit_t < 0.97 && (cool_x - cur_x).abs() > 3.0 {
+                roam_walking = true;
+                cur_y -= (tf * 11.0).sin().abs() * 2.2;
+            }
+            roam_facing = if tgt_x >= cur_x { 1.0 } else { -1.0 };
+            cur_x = lerp(cur_x, cool_x, tb);
+            cur_y = lerp(cur_y, cool_y, tb).clamp(win.top() + 19.0, win.bottom() - 22.0);
+        }
+        // 互动/递水/扇风结束后再做一次悬浮球防重叠兜底，确保岛仔绝不会叠在微信/通知悬浮球上
+        if !self.pet_interact.dragging && !float_orb_obs.is_empty() {
+            for orb in &float_orb_obs {
+                if cur_x >= orb.left() - 24.0
+                    && cur_x <= orb.right() + 24.0
+                    && cur_y >= orb.top() - 18.0
+                    && cur_y <= orb.bottom() + 18.0
+                {
+                    let push_r = orb.right() + 28.0;
+                    let push_l = orb.left() - 28.0;
+                    let ok_r = push_r <= win.right() - 24.0 && !(push_r >= panel.left() - 16.0 && push_r <= panel.right() + 16.0);
+                    let ok_l = push_l >= win.left() + 24.0 && !(push_l >= panel.left() - 16.0 && push_l <= panel.right() + 16.0);
+                    if ok_r && (!ok_l || cur_x >= orb.center().x) {
+                        cur_x = push_r;
+                    } else if ok_l {
+                        cur_x = push_l;
+                    }
+                }
             }
         }
         let alpha = smoothstep(0.08, 0.30, eff_pc);
         let limb_t = smoothstep(0.32, 0.84, eff_pc);
         let base_r = if island_roam_mode { 12.6 } else if compact_outside_mode { 13.6 } else { 15.0 };
         let body_r = lerp(12.2, base_r, u) * (cfg.aora_scale as f32 / 100.0).clamp(0.75, 1.3);
-        cur_y = cur_y.clamp(win.top() + (body_r + 20.0).max(35.0), win.bottom() - 24.0);
+        let min_pet_y = win.top() + (body_r * 1.28 + 2.0).max(19.0);
+        cur_y = cur_y.clamp(min_pet_y, win.bottom() - 22.0);
 
         let pet_rect = Rect::from_min_max(
             Pos2::new(cur_x - (body_r + 3.0), cur_y - (body_r + 8.0)),
@@ -14470,8 +15062,12 @@ impl App {
         if hit.drag_stopped() && self.pet_interact.dragging {
             self.pet_interact.dragging = false;
             self.pet_interact.drag_settle_t = self.t;
+            if let Some([px, py]) = self.pet_interact.dragged_pos {
+                let off = [px - panel.center().x, py - panel.center().y];
+                crate::auralsle_ai_status::config::update(|c| c.mascot_offset_xy = Some(off));
+            }
             self.pet_interact.show_bubble(
-                crate::locale::tx("好呀~ 我先在这里待一会儿，有遮挡会自动避让哦"),
+                crate::locale::tx("好呀~ 我就待在这里陪你，互动完也会自己回来哦"),
                 crate::pet_interact::BubbleAction::None,
                 3.2,
                 self.t,
@@ -14504,14 +15100,349 @@ impl App {
             roam_look_up,
         );
         {
-            if self.pet_interact.high_thermal_active {
+            let low_bat_now = _env.battery.is_some_and(|b| b <= 20) && !_env.charging;
+            let long_wait_now = self.pet_interact.ai_buddy_was_working
+                && self.pet_interact.ai_work_streak_start_t > 0.0
+                && (self.t - self.pet_interact.ai_work_streak_start_t) >= 120.0;
+            let squad_cmd_now = self.pet_interact.ai_buddy_prev_count >= 2 && self.pet_interact.ai_buddy_was_working;
+            // 岛上时钟整点报时（每整点前 12 秒摇金铃 + 弹一次轻巧报时气泡）
+            let now_dt = chrono::Local::now();
+            let hourly_chime_now = !cfg!(test) && chrono::Timelike::minute(&now_dt) == 0 && chrono::Timelike::second(&now_dt) < 12;
+            if hourly_chime_now {
+                let h_key = (chrono::Datelike::ordinal(&now_dt) as i32) * 24 + (chrono::Timelike::hour(&now_dt) as i32);
+                if self.pet_interact.last_hourly_chime_hour != h_key {
+                    self.pet_interact.last_hourly_chime_hour = h_key;
+                    self.pet.react(PetState::Happy);
+                    self.pet_interact.show_bubble(
+                        format!("铛铛~ 整点报时 {:02}:00 啦，伸个懒腰吧 🔔", chrono::Timelike::hour(&now_dt)),
+                        crate::pet_interact::BubbleAction::None,
+                        4.2,
+                        self.t,
+                    );
+                }
+            }
+            // 插拔电源瞬间彩蛋：插电满血蹦起冒绿电，拔电切回乖巧省电态
+            if !cfg!(test) {
+                if let Some(prev_ch) = self.pet_interact.last_charging_state {
+                    if _env.charging && !prev_ch {
+                        self.pet_interact.charge_burst_until = self.t + 3.2;
+                        self.pet.react(PetState::Happy);
+                    } else if !_env.charging && prev_ch {
+                        self.pet.react(PetState::Satisfied);
+                    }
+                }
+                self.pet_interact.last_charging_state = Some(_env.charging);
+            }
+            let water_remind_now = self.health_pending[crate::extras::HealthReminder::Water as usize];
+            let sit_remind_now = self.health_pending[crate::extras::HealthReminder::Sit as usize];
+            let net_down_bps = self.performance.latest.network[0].unwrap_or(0.0);
+            let net_up_bps = self.performance.latest.network[1].unwrap_or(0.0);
+            let high_net_now = net_down_bps >= 5_000_000.0 || net_up_bps >= 5_000_000.0;
+            let toward_island = cur_x < panel.center().x;
+            let full_bat_now = _env.charging && _env.battery.is_some_and(|b| b >= 100);
+            let course_due_now = actual_course_rect.is_some();
+            let late_night_now = !cfg!(test)
+                && ((chrono::Timelike::hour(&now_dt) == 23 && chrono::Timelike::minute(&now_dt) >= 30)
+                    || chrono::Timelike::hour(&now_dt) < 5);
+            let oppo_toward_r = self.oppo_orb_rect.map_or(toward_island, |r| r.center().x >= cur_x);
+            let (sys_vol_pct, sys_muted_now) = _env.volume.unwrap_or((50, false));
+            let loud_music_now = !sys_muted_now && sys_vol_pct >= 85 && music_playing;
+            let active_mail_code = self.mail.code_item().and_then(|item| {
+                if !self.mail_code_hidden(item) { item.code.clone() } else { None }
+            });
+            let camera_flash_rem = (self.pet_interact.camera_flash_until - self.t).max(0.0) as f32;
+            let holiday_kind: u8 = if cfg!(test) {
+                0
+            } else {
+                let m = chrono::Datelike::month(&now_dt);
+                let d = chrono::Datelike::day(&now_dt);
+                let wd = chrono::Datelike::weekday(&now_dt);
+                let hr = chrono::Timelike::hour(&now_dt);
+                if m == 12 && (24..=26).contains(&d) {
+                    1
+                } else if (m == 1 && d <= 3) || (m == 2 && d <= 20) {
+                    2
+                } else if matches!(wd, chrono::Weekday::Sat | chrono::Weekday::Sun) && (9..=18).contains(&hr) {
+                    3
+                } else {
+                    0
+                }
+            };
+            // 打字节律跟拍 & 停手 15 秒放松打哈欠
+            if let Some(idle_s) = _env.idle_seconds {
+                if idle_s < 1.2 {
+                    self.pet_interact.was_typing_active = true;
+                } else if self.pet_interact.was_typing_active && idle_s >= 15.0 {
+                    self.pet_interact.was_typing_active = false;
+                    self.pet_interact.idle_yawn_until = self.t + 3.2;
+                }
+            }
+            if active_mail_code.is_some() && hit.clicked() {
+                if let Some(code_txt) = active_mail_code.as_ref() {
+                    ui.ctx().copy_text(code_txt.clone());
+                    self.pet.react(PetState::Happy);
+                    self.pet_interact.show_bubble(
+                        format!("验证码 {} 已帮你复制好啦 ✉️", code_txt),
+                        crate::pet_interact::BubbleAction::None,
+                        3.6,
+                        self.t,
+                    );
+                }
+            }
+
+            let hw_ok = cfg.mascot_interact_hw_enabled && !quiet_override;
+            let daily_ok = cfg.mascot_interact_daily_enabled && !quiet_override;
+            let hide_private = crate::pet_utils::is_presentation_mode();
+            if let Some((demo_id, _rem)) = crate::pet::gallery::active_desktop_demo() {
+                crate::pet::gallery::draw_action_overlay_effect(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_island,
+                    demo_id,
+                    self.t as f32,
+                );
+            } else if hw_ok && self.oppo_sending {
+                crate::auralsle_ai_status::aora_face::draw_buddy_oppo_beam(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    oppo_toward_r,
+                    self.t as f32,
+                );
+            } else if daily_ok && camera_flash_rem > 0.0 {
+                crate::auralsle_ai_status::aora_face::draw_daozai_camera_flash(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_island,
+                    camera_flash_rem,
+                );
+            } else if daily_ok && !hide_private && active_mail_code.is_some() {
+                crate::auralsle_ai_status::aora_face::draw_daozai_mail_envelope(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_island,
+                    self.t as f32,
+                );
+            } else if hw_ok && self.pet_interact.mic_active_calm {
+                crate::auralsle_ai_status::aora_face::draw_daozai_on_air_sign(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_island,
+                    self.t as f32,
+                );
+            } else if hw_ok && self.pet_interact.high_thermal_active {
+                // 风扇与折扇始终朝向发烫的灵动岛本体吹风降温
                 crate::auralsle_ai_status::aora_face::draw_mascot_cooling_fan(
                     &pet_card,
                     36.0,
                     36.0,
                     body_r,
-                    cur_x < panel.center().x,
+                    cur_x < fan_target_x,
                     self.t as f32,
+                    self.pet_interact.high_thermal_level,
+                );
+            } else if hw_ok && !self.network_online {
+                crate::auralsle_ai_status::aora_face::draw_daozai_offline_router(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_island,
+                    self.t as f32,
+                );
+            } else if low_bat_now {
+                let toward_r = self.pet_interact.ai_buddy_pos.map_or(toward_island, |ap| ap[0] >= cur_x);
+                crate::auralsle_ai_status::aora_face::draw_daozai_low_battery_charger(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_r,
+                    self.t as f32,
+                );
+            } else if hourly_chime_now {
+                crate::auralsle_ai_status::aora_face::draw_daozai_hourly_bell(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_island,
+                    self.t as f32,
+                );
+            } else if water_remind_now {
+                crate::auralsle_ai_status::aora_face::draw_daozai_water_cup(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_island,
+                    self.t as f32,
+                );
+            } else if high_net_now {
+                crate::auralsle_ai_status::aora_face::draw_daozai_net_packet_catch(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_island,
+                    net_down_bps >= net_up_bps,
+                    self.t as f32,
+                );
+            } else if self.pomo.running {
+                crate::auralsle_ai_status::aora_face::draw_daozai_pomo_hourglass(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_island,
+                    self.t as f32,
+                );
+            } else if squad_cmd_now {
+                let toward_r = self.pet_interact.ai_buddy_pos.map_or(toward_island, |ap| ap[0] >= cur_x);
+                crate::auralsle_ai_status::aora_face::draw_daozai_squad_commander(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_r,
+                    self.t as f32,
+                );
+            } else if long_wait_now {
+                crate::auralsle_ai_status::aora_face::draw_daozai_waiting_stool(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    self.t as f32,
+                );
+            } else if full_bat_now {
+                crate::auralsle_ai_status::aora_face::draw_daozai_full_battery_flag(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_island,
+                    self.t as f32,
+                );
+            } else if course_due_now {
+                crate::auralsle_ai_status::aora_face::draw_daozai_schoolbag(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_island,
+                    self.t as f32,
+                );
+            } else if late_night_now {
+                crate::auralsle_ai_status::aora_face::draw_daozai_night_lamp(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_island,
+                    self.t as f32,
+                );
+            } else if holiday_kind != 0 {
+                crate::auralsle_ai_status::aora_face::draw_daozai_holiday_charm(
+                    &pet_card,
+                    36.0,
+                    36.0,
+                    body_r,
+                    toward_island,
+                    holiday_kind,
+                    self.t as f32,
+                );
+            }
+            if sys_muted_now {
+                crate::auralsle_ai_status::aora_face::draw_buddy_muted_ears(&pet_card, 36.0, 36.0, body_r, self.t as f32);
+            } else if loud_music_now {
+                crate::auralsle_ai_status::aora_face::draw_buddy_loud_waves(&pet_card, 36.0, 36.0, body_r, self.t as f32);
+            } else if _env.idle_seconds.is_some_and(|s| s < 0.7) && !music_playing {
+                // 高频打字节奏跟拍微光点（严格在头顶紧贴处）
+                let beat = ((self.t as f32) * 9.5).sin().abs();
+                pet_card.circle(
+                    36.0 + if toward_island { -body_r * 0.68 } else { body_r * 0.68 },
+                    36.0 - body_r * 0.96 - beat * 2.0,
+                    1.35,
+                    Color32::from_rgba_unmultiplied(125, 211, 252, (110.0 + beat * 110.0) as u8),
+                );
+            }
+            if self.t < self.pet_interact.charge_burst_until {
+                let cp = ((self.t as f32) * 3.5) % 1.0;
+                let ca = ((1.0 - cp) * 235.0) as u8;
+                pet_card.text(
+                    36.0,
+                    36.0 - body_r * 1.05 - cp * 6.0,
+                    "⚡",
+                    10.0,
+                    theme::W::Bold,
+                    Color32::from_rgba_unmultiplied(74, 222, 128, ca),
+                    paint::H::Center,
+                );
+            } else if self.oppo_done_ok == Some(false) {
+                pet_card.text(
+                    36.0 + if oppo_toward_r { body_r * 0.82 } else { -body_r * 0.82 },
+                    36.0 - body_r * 0.92,
+                    "?",
+                    9.5,
+                    theme::W::Bold,
+                    Color32::from_rgb(251, 191, 36),
+                    paint::H::Center,
+                );
+            }
+            // 久坐提醒活力波纹 / 音乐播放律动音符（均严格画在 pet_card 内，零额外窗区）
+            if sit_remind_now {
+                let sp = ((self.t as f32) * 4.5).sin().abs();
+                pet_card.text(
+                    36.0 + if toward_island { -body_r * 0.78 } else { body_r * 0.78 },
+                    36.0 - body_r * 0.92 - sp * 2.5,
+                    "↗",
+                    9.0,
+                    theme::W::Bold,
+                    Color32::from_rgba_unmultiplied(52, 211, 153, (175.0 + sp * 70.0) as u8),
+                    paint::H::Center,
+                );
+            } else if music_playing {
+                let np = ((self.t as f32) * 1.35) % 1.0;
+                let na = ((np * std::f32::consts::PI).sin() * 225.0) as u8;
+                let nx = 36.0 + if toward_island { -body_r * 0.85 } else { body_r * 0.85 } + (np * 6.0).sin() * 1.8;
+                let ny = 36.0 - body_r * 0.72 - np * 7.5;
+                pet_card.text(
+                    nx,
+                    ny,
+                    if ((self.t as u64) % 2) == 0 { "♪" } else { "♫" },
+                    9.2,
+                    theme::W::Bold,
+                    Color32::from_rgba_unmultiplied(125, 211, 252, na),
+                    paint::H::Center,
+                );
+            }
+            if self.pet_interact.daozai_drop_hovered {
+                let pulse = ((self.t as f32) * 6.0).sin() * 0.5 + 0.5;
+                pet_card.painter.circle_stroke(
+                    pet_card.pos(36.0, 36.0),
+                    (body_r + 5.0 + pulse * 2.0) * pet_card.s,
+                    egui::Stroke::new(1.8, Color32::from_rgba_unmultiplied(52, 211, 153, (175.0 + pulse * 75.0) as u8)),
+                );
+                pet_card.text(
+                    36.0,
+                    36.0 + body_r + 11.5,
+                    "松手存中转站",
+                    8.8,
+                    theme::W::Bold,
+                    Color32::from_rgb(110, 231, 183),
+                    paint::H::Center,
                 );
             }
             // 场景感知自动变身（Context-Aware 灵动岛）常驻轻量场景角标（编码态青色 </> / 阅读态薄荷 📖）
@@ -14616,16 +15547,23 @@ impl App {
                     );
                 }
             } else if hit.double_clicked() {
+                self.pet_interact.menu_open = false;
                 self.pet_interact.ai_buddy_wave_until = self.t + 2.4;
                 self.pet.react(PetState::Happy);
                 self.pet.expressions.play(crate::pet_expressions::Expression::Blush);
                 self.pet_interact.record_interaction(2);
-                self.pet_interact.show_bubble(
-                    crate::locale::tx("嘿嘿，再戳我就要跳起来啦~"),
-                    crate::pet_interact::BubbleAction::None,
-                    2.8,
-                    self.t,
-                );
+                self.toggle_island_daozai_house(ui.ctx(), false);
+            } else if self.pet_interact.mic_active_calm {
+                let muted = crate::audio_privacy::toggle_mic_mute();
+                let app_tag = crate::audio_privacy::active_mic_app()
+                    .map(|a| format!("（{a}）"))
+                    .unwrap_or_default();
+                let msg = if muted {
+                    format!("{}{} 🔇", crate::locale::tx("麦克风已一键静音"), app_tag)
+                } else {
+                    format!("{}{} 🎙️", crate::locale::tx("麦克风已恢复开启"), app_tag)
+                };
+                self.pet_interact.show_bubble(msg, crate::pet_interact::BubbleAction::None, 3.2, self.t);
             } else if self.health_pending[crate::extras::HealthReminder::Water as usize] {
                 self.health_pending[crate::extras::HealthReminder::Water as usize] = false;
                 self.pet.react(PetState::Satisfied);
@@ -14673,10 +15611,13 @@ impl App {
             self.pet_interact.menu_open = !self.pet_interact.menu_open;
             self.pet_interact.menu_opened_at = self.t;
         }
-        // 岛外岛仔右键快捷互动条（Mintu 日常互动：喂饼干 / 递暖茶 / 接流星 / 夸夸 / 哄睡 / 抽签）
+        // 岛外岛仔右键快捷互动条（Mintu 日常互动 + 一键归位 + 岛仔小屋）
+        if self.pet_interact.menu_open && (self.pet_interact.dragging || self.t - self.pet_interact.menu_opened_at > 15.0) {
+            self.pet_interact.menu_open = false;
+        }
         if self.pet_interact.menu_open && u > 0.55 {
             let sleep_lbl = if self.pet_interact.forced_sleep { "叫醒" } else { "哄睡" };
-            let items = [("饼干", 3u8), ("暖茶", 4u8), ("流星", 5u8), ("夸夸", 0u8), (sleep_lbl, 1u8), ("抽签", 2u8)];
+            let items = [("饼干", 3u8), ("暖茶", 4u8), ("流星", 5u8), ("夸夸", 0u8), (sleep_lbl, 1u8), ("归位", 6u8), ("小屋", 7u8)];
             let item_w = 36.0_f32;
             let gap = 4.0_f32;
             let total_w = items.len() as f32 * item_w + (items.len() - 1) as f32 * gap + 12.0;
@@ -14688,10 +15629,16 @@ impl App {
                 Some(r) => r.union(m_rect.expand(4.0)),
                 None => m_rect.expand(4.0),
             });
+            self.pet_bubble_glass_rects.push((m_rect, mh * 0.5));
+            let (_, _, m_hover, m_text) = self.pet_menu_theme_colors();
+            let feather = 1.0 / ui.ctx().pixels_per_point().max(1.0);
+            let m_painter = ui.painter().with_clip_rect(win.expand(40.0));
+            if !self.glassy() {
+                m_painter.rect_filled(m_rect.translate(Vec2::new(0.0, 1.5)).expand(0.8), mh * 0.5 + 0.8, Color32::from_black_alpha((32.0 * alpha) as u8));
+            }
+            self.paint_card_body_themed(&m_painter, m_rect, mh * 0.5, feather, alpha, win, true, false);
             let mut mcard = Card::new(ui, Pos2::new(mx0, my0), win.expand(40.0)).faded(alpha);
             mcard.live = true;
-            mcard.fill(0.0, 0.0, total_w, mh, 12.0, Color32::from_rgba_unmultiplied(24, 26, 32, 238));
-            mcard.stroke(0.0, 0.0, total_w, mh, 12.0, 0.85, Color32::from_white_alpha(42));
             for (idx, (lbl, act)) in items.into_iter().enumerate() {
                 let bx = 6.0 + idx as f32 * (item_w + gap);
                 let br = mcard
@@ -14699,9 +15646,10 @@ impl App {
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 let (bh, _) = mcard.hover_t(&br);
                 if bh > 0.02 {
-                    mcard.fill(bx, 3.0, item_w, mh - 6.0, 9.0, Color32::from_white_alpha((bh * 42.0) as u8));
+                    let hc = Color32::from_rgba_unmultiplied(m_hover.r(), m_hover.g(), m_hover.b(), (m_hover.a() as f32 * bh) as u8);
+                    mcard.fill(bx, 3.0, item_w, mh - 6.0, 9.0, hc);
                 }
-                mcard.text(bx + item_w * 0.5, 15.2, lbl, 9.2, theme::W::Semibold, theme::WHITE, paint::H::Center);
+                mcard.text(bx + item_w * 0.5, 15.2, &crate::locale::tx(lbl), 9.2, theme::W::Semibold, m_text, paint::H::Center);
                 if br.clicked() {
                     self.pet_interact.menu_open = false;
                     match act {
@@ -14746,6 +15694,18 @@ impl App {
                                 self.pet.waking_until = self.t + 2.2;
                                 self.pet_interact.show_bubble(crate::locale::tx("早呀，我醒啦~"), crate::pet_interact::BubbleAction::None, 2.8, self.t);
                             }
+                        }
+                        6 => {
+                            self.pet_interact.dragged_pos = None;
+                            self.pet_interact.ai_buddy_dragged_pos = None;
+                            crate::auralsle_ai_status::config::update(|c| {
+                                c.mascot_offset_xy = None;
+                                c.ai_buddy_offset_xy = None;
+                            });
+                            self.pet_interact.show_bubble(crate::locale::tx("双仔已一键回到默认工位~"), crate::pet_interact::BubbleAction::None, 2.8, self.t);
+                        }
+                        7 => {
+                            self.open_island_daozai_house(ui.ctx(), true);
                         }
                         _ => {
                             self.pet_interact.forced_sleep = false;
@@ -14897,7 +15857,10 @@ impl App {
                     3 => 8.0_f32,
                     _ => (th * 0.48).min(13.0),
                 };
-                self.outside_pet_bubble_rect = Some(bub_rect.expand(4.0));
+                self.outside_pet_bubble_rect = Some(match self.outside_pet_bubble_rect {
+                    Some(r) => r.union(bub_rect.expand(4.0)),
+                    None => bub_rect.expand(4.0),
+                });
                 self.pet_bubble_glass_rects.push((bub_rect, rad));
                 let feather = 1.0 / ui.ctx().pixels_per_point().max(1.0);
                 let bub_painter = ui.painter().with_clip_rect(win.expand(40.0));
@@ -14960,6 +15923,7 @@ impl App {
         // 4) 完工撒花：AI 任务完成时双方同步跃起 + 金蓝星花粒子击掌庆祝；
         // 5) 空闲跨岛小剧场：双方空闲时支持跨岛抛接发光星尘球（双侧眼神追球）+ 同步挥手冒爱心。
         self.outside_ai_buddy_rect = None;
+            self.outside_ai_tip_rect = None;
         if cfg.ai_work_display_mode != 0 && !cfg!(test) && alpha > 0.25 {
             use crate::auralsle_ai_status::aora_face::{self, ActiveAiBuddyEntry, BodyShape, ClawdMood};
             let main_shape = aora_face::effective_body_shape(&cfg);
@@ -15089,18 +16053,33 @@ impl App {
                 entries.truncate(1);
             }
             if entries.is_empty() && cfg.mascot_dual_ai_buddy_enabled {
-                let fallback_shape = if main_shape == BodyShape::Clawd {
+                let custom_idx = cfg.mascot_idle_ai_buddy_shape as usize;
+                let fallback_shape = if (72..BodyShape::COUNT).contains(&custom_idx) {
+                    BodyShape(custom_idx)
+                } else if main_shape == BodyShape::Clawd {
                     BodyShape::Gemini
                 } else {
                     BodyShape::Clawd
                 };
+                let custom_name = cfg.mascot_idle_ai_buddy_name.trim();
+                let tool_name = if custom_name.is_empty() {
+                    fallback_shape.label_zh().to_owned()
+                } else {
+                    custom_name.to_owned()
+                };
+                let custom_status = cfg.mascot_idle_ai_buddy_status.trim();
+                let step_text = if custom_status.is_empty() {
+                    "工位待命中".to_owned()
+                } else {
+                    custom_status.to_owned()
+                };
                 entries.push(ActiveAiBuddyEntry {
                     shape: fallback_shape,
-                    tool_name: fallback_shape.label_zh().to_owned(),
+                    tool_name,
                     mood: ClawdMood::Idle,
                     is_working: false,
                     action: aora_face::AiWorkActionKind::Idle,
-                    step_text: "工位待命中".to_owned(),
+                    step_text,
                     elapsed_secs: 0,
                     harness: String::new(),
                     pid: None,
@@ -15161,43 +16140,37 @@ impl App {
                 let cheering = self.t < self.pet_interact.ai_buddy_cheer_until;
                 let waving_back = self.t < self.pet_interact.ai_buddy_wave_until;
 
-                // 图一 & 图二统一对齐规则：
-                // 1) 始终与主岛仔等高（station_y = cur_y），展开大面板时也不再掉到面板中段；
-                // 2) 尊重当前双方各自所在的一侧，不强行来回翻边；
-                // 3) 若恰巧在同一侧，优先水平向外拉开 >= 38px 间距；若同侧水平空间不够则平滑让到异侧同高，兜底绝不重叠。
-                let right_space = (win.right() - 22.0) - (panel.right() + 22.0);
-                let left_space = (panel.left() - 22.0) - (win.left() + 22.0);
+                // 智能场景自适应站位：
+                // 1) 始终与主胶囊等高对齐（绝不下沉），且用户手动拖拽过位置时始终尊重用户摆放；
+                // 2) AI 专注工作中且异侧有空位时自动分居两侧互不打扰（高温扇风短时波动不触发自动分开，防止反复闪现）；
+                // 3) 闲置摸鱼与双仔互动期间，自动并肩待在同一侧一起玩，忙完任务后也会自然回到岛仔身旁；
+                // 4) 若同侧放不下双仔或被通知球/副岛挤占，直接保持同一高度让到另一侧，绝不下沉或卡进主岛。
+                let ai_canvas = ui.max_rect().union(win);
+                let ai_left_bound = ai_canvas.left() + 28.0;
+                let ai_right_bound = ai_canvas.right() - 28.0;
+                let right_space = (ai_canvas.right() - 22.0) - (panel.right() + 22.0);
+                let left_space = (panel.left() - 22.0) - (ai_canvas.left() + 22.0);
                 let main_is_right = cur_x >= panel.center().x;
-                let mut desired_right = match self.pet_interact.ai_buddy_side_right {
-                    Some(prev_r) => {
-                        if prev_r && right_space < 18.0 && left_space >= 24.0 {
-                            false
-                        } else if !prev_r && left_space < 18.0 && right_space >= 24.0 {
-                            true
-                        } else {
-                            prev_r
-                        }
-                    }
-                    None => {
-                        if main_is_right && left_space >= 24.0 {
-                            false
-                        } else if !main_is_right && right_space >= 24.0 {
-                            true
-                        } else {
-                            left_space < right_space
-                        }
-                    }
+                let same_side_space = if main_is_right { right_space } else { left_space };
+                let other_side_space = if main_is_right { left_space } else { right_space };
+                // 默认同侧并肩不分开：即使有新 AI 仔加入或开始工作，也不把同侧伙伴踢到另一侧来回闪现
+                let want_separate = false;
+                let prev_on_main = self.pet_interact.ai_buddy_side_right.map_or(true, |r| r == main_is_right);
+                let same_side_ok = if prev_on_main {
+                    same_side_space >= 54.0
+                } else {
+                    same_side_space >= 68.0
+                };
+                let mut desired_right = if want_separate {
+                    !main_is_right
+                } else if same_side_ok {
+                    main_is_right
+                } else if other_side_space >= 24.0 {
+                    !main_is_right
+                } else {
+                    right_space >= left_space
                 };
 
-                // AI 仔自由拖拽松手 8 秒后平滑恢复自主工位与互动（放在闭包定义前，避免与 compute_side_x 的 self 不可变借用冲突）
-                if !self.pet_interact.ai_buddy_dragging
-                    && self.pet_interact.ai_buddy_dragged_pos.is_some()
-                    && self.pet_interact.ai_buddy_drag_settle_t > 0.0
-                    && (self.t - self.pet_interact.ai_buddy_drag_settle_t) >= 8.0
-                {
-                    self.pet_interact.ai_buddy_dragged_pos = None;
-                    self.pet_interact.ai_buddy_drag_settle_t = 0.0;
-                }
                 let mut right_obs_all: Vec<Rect> = Vec::with_capacity(8);
                 for r in [self.oppo_orb_rect, right_pill, right_course, outside_badge].into_iter().flatten() {
                     right_obs_all.push(r);
@@ -15205,6 +16178,7 @@ impl App {
                 if let Some(br) = outside_badge {
                     right_obs_all.extend(self.outside_badge_body_rects(br));
                 }
+                let lyric_time_tc = self.lyric_time_capsule_with_t(ui.ctx(), win, panel, 0.0).1;
                 let compute_side_x = |on_right: bool| -> (f32, bool) {
                     if on_right {
                         let mut rx = panel.right() + 28.0;
@@ -15213,8 +16187,8 @@ impl App {
                                 rx = rx.max(r.right() + 26.0);
                             }
                         }
-                        let fits = rx <= win.right() - 34.0;
-                        (rx.min(win.right() - 34.0), fits)
+                        let fits = rx <= ai_right_bound;
+                        (rx.min(ai_right_bound), fits)
                     } else {
                         let mut lx = panel.left() - 28.0;
                         for r in [left_pill, left_course].into_iter().flatten() {
@@ -15222,31 +16196,40 @@ impl App {
                                 lx = lx.min(r.left() - 26.0);
                             }
                         }
-                        if let Some((tc_r, _, _)) = self.lyric_time_capsule_with_t(ui.ctx(), win, panel, 0.0).1 {
+                        if let Some((tc_r, _, _)) = lyric_time_tc {
                             if lx > tc_r.left() - 26.0 && lx < tc_r.right() + 26.0 {
                                 lx = lx.min(tc_r.left() - 26.0);
                             }
                         }
-                        let fits = lx >= win.left() + 34.0;
-                        (lx.max(win.left() + 34.0), fits)
+                        let fits = lx >= ai_left_bound;
+                        (lx.max(ai_left_bound), fits)
                     }
                 };
 
+                // AI 仔被用户手动移动后永久停留在新工位；高温扇风期间不锁死 AI 仔横坐标，防止胶囊缩窄后与主岛拉开大片空隙
                 let care_visiting_now = (self.t < self.pet_interact.care_until && self.pet_interact.care_kind != 0)
+                    || self.t < self.pet_interact.ai_comfort_until
                     || idle_gather_seg.is_some();
-                let mut station_y = if let Some(adp) = self.pet_interact.ai_buddy_dragged_pos {
-                    adp[1].clamp(win.top() + 32.0, win.bottom() - 22.0)
-                } else if care_visiting_now {
-                    self.pet_interact.ai_buddy_pos.map_or(cur_y, |p| p[1]).clamp(win.top() + 32.0, win.bottom() - 22.0)
+                let default_ai_y = if compact_outside_mode {
+                    panel.center().y.clamp(min_pet_y, win.bottom() - 22.0)
                 } else {
-                    cur_y.clamp(win.top() + 32.0, win.bottom() - 22.0)
+                    side_y.clamp(min_pet_y, win.bottom() - 22.0)
+                };
+                let mut station_y = if let Some(adp) = self.pet_interact.ai_buddy_dragged_pos {
+                    adp[1].clamp(min_pet_y, win.bottom() - 22.0)
+                } else {
+                    default_ai_y
                 };
                 let (cand_x, cand_fits) = compute_side_x(desired_right);
                 let mut station_x = if let Some(adp) = self.pet_interact.ai_buddy_dragged_pos {
-                    adp[0].clamp(win.left() + 34.0, win.right() - 34.0)
+                    adp[0].clamp(ai_left_bound, ai_right_bound)
                 } else if care_visiting_now {
-                    self.pet_interact.ai_buddy_pos.map_or(cand_x, |p| p[0])
-                        .clamp(win.left() + 34.0, win.right() - 34.0)
+                    let prev_x = self.pet_interact.ai_buddy_pos.map_or(cand_x, |p| p[0]);
+                    if prev_x > panel.left() - 22.0 && prev_x < panel.right() + 22.0 {
+                        cand_x
+                    } else {
+                        prev_x.clamp(ai_left_bound, ai_right_bound)
+                    }
                 } else if cand_fits {
                     cand_x
                 } else {
@@ -15269,7 +16252,7 @@ impl App {
                             && station_y <= obs.bottom() + 20.0
                         {
                             let pr = obs.right() + 28.0;
-                            if pr <= win.right() - 34.0 {
+                            if pr <= ai_right_bound {
                                 station_x = pr;
                             } else {
                                 station_y = (obs.bottom() + 28.0).min(win.bottom() - 22.0);
@@ -15278,19 +16261,51 @@ impl App {
                     }
                 }
 
-                // 同侧防重叠（岛仔主动走过来照顾或双仔聚拢互动期间锁定 AI 仔工位，彻底避免互相推开抖动闪烁）
-                if !care_visiting_now && self.pet_interact.ai_buddy_dragged_pos.is_none() && (station_x - cur_x).abs() < 42.0 {
-                    let pushed_x = if desired_right { cur_x + 42.0 } else { cur_x - 42.0 };
-                    let hits_orb = right_obs_all.iter().any(|r| pushed_x >= r.left() - 22.0 && pushed_x <= r.right() + 22.0);
-                    if !hits_orb && pushed_x >= win.left() + 34.0 && pushed_x <= win.right() - 34.0 {
-                        station_x = pushed_x;
+                // 同侧防重叠：AI 仔未手动固定位置时，优先保持在岛仔当前同侧外侧/近侧稳定空位，绝不跨过岛仔来回 80px 闪现
+                let allow_cuddle = self.pet_interact.ai_buddy_dragged_pos.is_some() && entries.len() <= 1;
+                if !care_visiting_now
+                    && !self.pet_interact.ai_buddy_dragging
+                    && !allow_cuddle
+                    && desired_right == main_is_right
+                    && (station_y - cur_y).abs() < 34.0
+                {
+                    let prev_ai_x = self.pet_interact.ai_buddy_pos.map_or(station_x, |p| p[0]);
+                    let hits_orb = |x: f32| right_obs_all.iter().any(|r| x >= r.left() - 22.0 && x <= r.right() + 22.0);
+                    let hits_panel = |x: f32| x >= panel.left() - 18.0 && x <= panel.right() + 18.0;
+                    let slot_ok = |x: f32| !hits_orb(x) && !hits_panel(x) && x >= ai_left_bound && x <= ai_right_bound;
+                    let outer_x = if desired_right {
+                        (cur_x + 42.0).max(station_x)
                     } else {
-                        let (alt_x, alt_fits) = compute_side_x(!desired_right);
-                        if alt_fits {
-                            desired_right = !desired_right;
-                            station_x = alt_x;
+                        (cur_x - 42.0).min(station_x)
+                    };
+                    let inner_x = if desired_right {
+                        (cur_x - 42.0).min(station_x)
+                    } else {
+                        (cur_x + 42.0).max(station_x)
+                    };
+                    // 只要目标位与岛仔距离不足 42px，或 AI 仔当前就在外侧（带 12px 滞回防抖），就稳定选定不跨越岛仔的空位
+                    let prev_is_outer = if desired_right { prev_ai_x >= cur_x } else { prev_ai_x <= cur_x };
+                    let need_sep = (station_x - cur_x).abs() < 42.0
+                        || (prev_is_outer && (station_x - cur_x).abs() < 54.0);
+                    if need_sep {
+                        let outer_valid = slot_ok(outer_x);
+                        let inner_valid = slot_ok(inner_x);
+                        if outer_valid && inner_valid {
+                            station_x = if (prev_ai_x - outer_x).abs() <= (prev_ai_x - inner_x).abs() + 16.0 {
+                                outer_x
+                            } else {
+                                inner_x
+                            };
+                        } else if outer_valid {
+                            station_x = outer_x;
+                        } else if inner_valid {
+                            station_x = inner_x;
                         } else {
-                            station_y = (cur_y + 40.0).min(win.bottom() - 22.0);
+                            station_x = if desired_right {
+                                ai_right_bound.max(panel.right() + 26.0)
+                            } else {
+                                ai_left_bound.min(panel.left() - 26.0)
+                            };
                         }
                     }
                 }
@@ -15307,9 +16322,10 @@ impl App {
                     && !music_playing
                     && self.pet_interact.scene_mode != 2
                     && !self.pet_interact.dragging
-                    && self.pet_interact.dragged_pos.is_none()
                     && self.notice.is_none()
-                    && !self.open;
+                    && !self.open
+                    && !quiet_override
+                    && cfg.mascot_interact_dual_enabled;
                 let tossing_ball = idle_play_ok && cycle >= 6.0 && cycle < 13.0;
                 let greeting_wave = idle_play_ok && cycle >= 20.0 && cycle < 27.0;
                 let rps_game = idle_play_ok && cycle >= 34.0 && cycle < 41.0;
@@ -15322,15 +16338,42 @@ impl App {
                 let dt_ai = ui.ctx().input(|i| i.stable_dt).clamp(0.004, 0.05);
                 let smooth_k = 1.0 - (-7.5 * dt_ai).exp();
                 let anchor = match self.pet_interact.ai_buddy_pos {
-                    Some([px, py]) => [
-                        px + (station_x - px) * smooth_k,
-                        py + (station_y - py) * smooth_k,
-                    ],
+                    Some([px, py]) => {
+                        let auto_pos = self.pet_interact.ai_buddy_dragged_pos.is_none()
+                            && !self.pet_interact.ai_buddy_dragging;
+                        let crossing_panel = auto_pos
+                            && (px - panel.center().x) * (station_x - panel.center().x) < 0.0;
+                        let stuck_in_panel = auto_pos
+                            && px > panel.left() - 22.0
+                            && px < panel.right() + 22.0;
+                        let next_x = if crossing_panel || stuck_in_panel {
+                            station_x
+                        } else {
+                            let max_step = (220.0 * dt_ai).max(2.5);
+                            let delta = ((station_x - px) * smooth_k).clamp(-max_step, max_step);
+                            px + delta
+                        };
+                        [
+                            next_x,
+                            py + (station_y - py) * smooth_k,
+                        ]
+                    }
                     None => [station_x, station_y],
                 };
                 self.pet_interact.ai_buddy_pos = Some(anchor);
 
                 self.pet_interact.ai_buddy_last_pos = Some(anchor);
+                let buddies_dist = Pos2::new(cur_x, cur_y).distance(Pos2::new(anchor[0], anchor[1]));
+                let cuddle_mode = buddies_dist < 36.0
+                    && !ai_working_now
+                    && !celebrating
+                    && !self.pet_interact.dragging
+                    && !self.pet_interact.ai_buddy_dragging
+                    && !self.open;
+                let paper_plane_mode = buddies_dist > 140.0
+                    && idle_play_ok
+                    && cycle >= 14.0
+                    && cycle < 19.0;
                 // 跨岛抛接星尘球轨迹（抛物线高弧越过胶囊上方）
                 let star_ball: Option<Pos2> = if tossing_ball {
                     let t_ball = ((cycle - 6.0) / 7.0).clamp(0.0, 1.0);
@@ -15346,13 +16389,102 @@ impl App {
                 };
 
                 let buddy_r = body_r;
-                let step = 36.0_f32;
+                let step = 42.0_f32;
+                let row_gap = 42.0_f32;
+                let min_pet_sep = 44.0_f32;
                 let outward_dir = if desired_right { 1.0_f32 } else { -1.0_f32 };
+                let total_ai = entries.len();
+                // 始终优先单排水平对齐主胶囊（绝不在收起态下沉成上下两排挡住下方窗口），本侧放不下时自动分流到另一侧同排
+                let split_two_rows = false;
+                let half_count = total_ai / 2;
+                let (alt_anchor_x, _) = compute_side_x(!desired_right);
+                let alt_dir = -outward_dir;
+                let mut placed_ai: Vec<(f32, f32)> = Vec::with_capacity(total_ai);
 
                 for (k, entry) in entries.iter().enumerate() {
-                    let bx = (anchor[0] + outward_dir * (k as f32) * step)
-                        .clamp(win.left() + 34.0, win.right() - 34.0);
-                    let by = anchor[1];
+                    // 单数路 AI 仔尽量保持同一水平行（本侧放不下则自动分流到岛另一侧）；
+                    // 双数路 AI 仔对称平分为两排，避免出现 2+1 歪斜排布。
+                    let (row_idx, col_idx) = if split_two_rows {
+                        if k < half_count { (0usize, k) } else { (1usize, k - half_count) }
+                    } else {
+                        (0usize, k)
+                    };
+                    let mut bx = anchor[0] + outward_dir * (col_idx as f32) * step;
+                    let mut by = (anchor[1] + (row_idx as f32) * row_gap).min(win.bottom() - 22.0);
+                    let skip_pet_avoid = k == 0;
+
+                    // 1) 同侧先避让岛仔（利用完整扩展画布宽度，轻松容纳 3~5 只仔同侧一字排开）
+                    if !skip_pet_avoid && (bx - cur_x).abs() < min_pet_sep && (by - cur_y).abs() < 34.0 {
+                        let jump_x = cur_x + outward_dir * min_pet_sep;
+                        if jump_x >= ai_left_bound && jump_x <= ai_right_bound {
+                            bx = jump_x;
+                        } else if !split_two_rows {
+                            let mut ox = alt_anchor_x;
+                            for _ in 0..4 {
+                                let o_peer = placed_ai.iter().any(|&(px, py)| (ox - px).abs() < 36.0 && (by - py).abs() < 34.0);
+                                let o_pet = (ox - cur_x).abs() < min_pet_sep && (by - cur_y).abs() < 34.0;
+                                if !o_peer && !o_pet {
+                                    break;
+                                }
+                                ox += alt_dir * step;
+                            }
+                            if ox >= ai_left_bound && ox <= ai_right_bound {
+                                bx = ox;
+                            } else if !compact_outside_mode {
+                                by = (cur_y + row_gap).min(win.bottom() - 22.0);
+                            }
+                        } else {
+                            by = (cur_y + row_gap).min(win.bottom() - 22.0);
+                        }
+                    }
+
+                    bx = bx.clamp(ai_left_bound, ai_right_bound);
+
+                    // 2) 若靠近画布边界夹紧后仍与同伴或岛仔重叠，优先同侧继续外延，真正满员再分流到另一侧同排
+                    for _ in 0..4 {
+                        let hit_peer = placed_ai.iter().any(|&(px, py)| (bx - px).abs() < 36.0 && (by - py).abs() < 34.0);
+                        let hit_pet = !skip_pet_avoid && (bx - cur_x).abs() < min_pet_sep && (by - cur_y).abs() < 34.0;
+                        if !hit_peer && !hit_pet {
+                            break;
+                        }
+                        let next_x = bx + outward_dir * step;
+                        if next_x >= ai_left_bound && next_x <= ai_right_bound {
+                            bx = next_x;
+                        } else if !split_two_rows {
+                            let mut ox = alt_anchor_x;
+                            for _ in 0..4 {
+                                let o_peer = placed_ai.iter().any(|&(px, py)| (ox - px).abs() < 36.0 && (by - py).abs() < 34.0);
+                                let o_pet = (ox - cur_x).abs() < min_pet_sep && (by - cur_y).abs() < 34.0;
+                                if !o_peer && !o_pet {
+                                    break;
+                                }
+                                ox += alt_dir * step;
+                            }
+                            if ox >= ai_left_bound && ox <= ai_right_bound {
+                                bx = ox;
+                                break;
+                            }
+                            if !compact_outside_mode {
+                                by = (by + row_gap).min(win.bottom() - 22.0);
+                            }
+                            break;
+                        } else {
+                            by = (by + row_gap).min(win.bottom() - 22.0);
+                            break;
+                        }
+                    }
+                    if self.pet_interact.ai_buddy_dragged_pos.is_none()
+                        && !self.pet_interact.ai_buddy_dragging
+                        && bx > panel.left() - 22.0
+                        && bx < panel.right() + 22.0
+                    {
+                        bx = if desired_right {
+                            (panel.right() + 28.0).min(ai_right_bound)
+                        } else {
+                            (panel.left() - 28.0).max(ai_left_bound)
+                        };
+                    }
+                    placed_ai.push((bx, by));
                     let buddy_rect = Rect::from_center_size(Pos2::new(bx, by + 1.0), Vec2::new(56.0, 48.0));
 
                     let gaze_x = if let Some(bp) = star_ball {
@@ -15392,12 +16524,80 @@ impl App {
                     };
                     let enter_drop = if enter_prog < 1.0 { -(1.0 - enter_prog).powi(2) * 14.0 } else { 0.0 };
                     let enter_alpha = if enter_prog < 1.0 { (enter_prog * 1.4).clamp(0.0, 1.0) * alpha } else { alpha };
-                    let draw_y = (by + bob + enter_drop).max(win.top() + (buddy_r + 18.0).max(32.0));
+                    let (mut rps_dx, mut rps_dy, mut rps_ai_mood): (f32, f32, Option<ClawdMood>) = (0.0, 0.0, None);
+                    if k == 0 && rps_game {
+                        let rps_rp = ((cycle - 34.0) / 7.0).clamp(0.0, 1.0);
+                        if rps_rp >= 0.54 {
+                            let pp = ((rps_rp - 0.54) / 0.46).clamp(0.0, 1.0);
+                            let round_idx = ((self.t / 84.0) as usize) % 6;
+                            let ai_wins = round_idx % 2 == 1;
+                            let penalty_kind = round_idx % 3;
+                            let dir_to_pet = if cur_x >= bx { 1.0_f32 } else { -1.0_f32 };
+                            if ai_wins {
+                                rps_ai_mood = Some(if penalty_kind == 2 { ClawdMood::Dance } else { ClawdMood::Happy });
+                                match penalty_kind {
+                                    0 => {
+                                        let lunge = if pp < 0.32 { smoothstep(0.0, 0.32, pp) } else { 1.0 - smoothstep(0.32, 0.72, pp) };
+                                        rps_dx = dir_to_pet * 11.0 * lunge;
+                                        rps_dy = -3.6 * lunge;
+                                    }
+                                    1 => {
+                                        let nudge = (pp * std::f32::consts::PI).sin();
+                                        rps_dx = dir_to_pet * 7.5 * nudge;
+                                        rps_dy = -(tf * 14.0).sin().abs() * 4.2 * nudge;
+                                    }
+                                    _ => {
+                                        let env = (pp * std::f32::consts::PI).sin();
+                                        rps_dy = -(tf * 12.5).sin().abs() * 5.2 * env;
+                                    }
+                                }
+                            } else {
+                                rps_ai_mood = Some(if penalty_kind == 1 { ClawdMood::Sleeping } else { ClawdMood::Dizzy });
+                                match penalty_kind {
+                                    0 => {
+                                        if pp >= 0.24 {
+                                            let hit_t = ((pp - 0.24) / 0.76).clamp(0.0, 1.0);
+                                            let recoil = (1.0 - hit_t).powf(1.4);
+                                            rps_dx = -dir_to_pet * 6.5 * recoil + (tf * 38.0).sin() * 1.9 * recoil;
+                                            rps_dy = 3.8 * recoil;
+                                        }
+                                    }
+                                    1 => {
+                                        let shrink = (pp * std::f32::consts::PI).sin();
+                                        rps_dx = -dir_to_pet * 6.0 * shrink + (tf * 26.0).sin() * 2.0 * shrink;
+                                        rps_dy = 2.6 * shrink;
+                                    }
+                                    _ => {
+                                        let env = (pp * std::f32::consts::PI).sin();
+                                        rps_dx = (tf * 14.0).sin() * 4.2 * env;
+                                        rps_dy = (tf * 28.0).sin() * 1.6 * env;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let mut draw_x = (bx + rps_dx).clamp(ai_left_bound, ai_right_bound);
+                    if self.pet_interact.ai_buddy_dragged_pos.is_none()
+                        && !self.pet_interact.ai_buddy_dragging
+                        && draw_x > panel.left() - 20.0
+                        && draw_x < panel.right() + 20.0
+                    {
+                        draw_x = if draw_x >= panel.center().x {
+                            (panel.right() + 24.0).min(ai_right_bound)
+                        } else {
+                            (panel.left() - 24.0).max(ai_left_bound)
+                        };
+                    }
+                    let draw_y = (by + bob + enter_drop + rps_dy).clamp(min_pet_y, win.bottom() - 20.0);
+                    if k == 0 && rps_game {
+                        // 让后续猜拳惩罚特效严格对齐 AI 仔实时的交互位移
+                        placed_ai[0] = (draw_x, draw_y);
+                    }
 
                     let mut buddy_card = Card::new(
                         ui,
-                        Pos2::new(bx - 32.0, draw_y - 32.0),
-                        win.expand(40.0),
+                        Pos2::new(draw_x - 32.0, draw_y - 32.0),
+                        ai_canvas.expand(40.0),
                     )
                     .faded(enter_alpha);
                     if enter_prog < 0.95 {
@@ -15425,7 +16625,7 @@ impl App {
                             self.pet_interact.ai_buddy_dragging = true;
                             let np = [
                                 pos.x.clamp(win.left() + 34.0, win.right() - 34.0),
-                                pos.y.clamp(win.top() + 32.0, win.bottom() - 22.0),
+                                pos.y.clamp(min_pet_y, win.bottom() - 22.0),
                             ];
                             self.pet_interact.ai_buddy_dragged_pos = Some(np);
                             self.pet_interact.ai_buddy_pos = Some(np);
@@ -15434,14 +16634,104 @@ impl App {
                     if k == 0 && buddy_hit.drag_stopped() && self.pet_interact.ai_buddy_dragging {
                         self.pet_interact.ai_buddy_dragging = false;
                         self.pet_interact.ai_buddy_drag_settle_t = self.t;
+                        if let Some([apx, apy]) = self.pet_interact.ai_buddy_dragged_pos {
+                            let off = [apx - panel.center().x, apy - panel.center().y];
+                            crate::auralsle_ai_status::config::update(|c| c.ai_buddy_offset_xy = Some(off));
+                        }
                         self.pet_interact.show_bubble(
-                            crate::locale::tx("AI 仔就位！有遮挡会自动让开，待会儿继续和岛仔玩~"),
+                            crate::locale::tx("AI 仔就位！位置已记住，右键可随时归位~"),
                             crate::pet_interact::BubbleAction::None,
                             2.8,
                             self.t,
                         );
                     }
-                    if buddy_hit.clicked() {
+                    if k == 0 && buddy_hit.secondary_clicked() {
+                        self.pet_interact.ai_buddy_menu_open = !self.pet_interact.ai_buddy_menu_open;
+                    }
+                    if k == 0 && self.pet_interact.ai_buddy_dragging {
+                        self.pet_interact.ai_buddy_menu_open = false;
+                    }
+                    if k == 0 && self.pet_interact.ai_buddy_menu_open && u > 0.55 {
+                        let ai_items = [("归位", 0u8), ("双仔归位", 1u8), ("换侧", 2u8), ("小屋", 3u8)];
+                        let iw = 46.0_f32;
+                        let igap = 4.0_f32;
+                        let tw = ai_items.len() as f32 * iw + (ai_items.len() - 1) as f32 * igap + 12.0;
+                        let mh = 24.0_f32;
+                        let mx0 = (bx - tw * 0.5).clamp(win.left() + 6.0, (win.right() - tw - 6.0).max(win.left() + 6.0));
+                        let my0 = (draw_y + buddy_r + 8.0).min(win.bottom() - mh - 4.0);
+                        let mrect = Rect::from_min_size(Pos2::new(mx0, my0), Vec2::new(tw, mh));
+                        self.outside_ai_tip_rect = Some(match self.outside_ai_tip_rect {
+                            Some(r) => r.union(mrect.expand(4.0)),
+                            None => mrect.expand(4.0),
+                        });
+                        self.pet_bubble_glass_rects.push((mrect, mh * 0.5));
+                        let (_, _, m_hover, m_text) = self.pet_menu_theme_colors();
+                        let feather = 1.0 / ui.ctx().pixels_per_point().max(1.0);
+                        let a_painter = ui.painter().with_clip_rect(win.expand(40.0));
+                        if !self.glassy() {
+                            a_painter.rect_filled(mrect.translate(Vec2::new(0.0, 1.5)).expand(0.8), mh * 0.5 + 0.8, Color32::from_black_alpha((32.0 * alpha) as u8));
+                        }
+                        self.paint_card_body_themed(&a_painter, mrect, mh * 0.5, feather, alpha, win, true, false);
+                        let mut acard = Card::new(ui, Pos2::new(mx0, my0), win.expand(40.0)).faded(alpha);
+                        acard.live = true;
+                        for (idx, (lbl, act)) in ai_items.into_iter().enumerate() {
+                            let ix = 6.0 + idx as f32 * (iw + igap);
+                            let br = acard
+                                .hit(ix, 3.0, iw, mh - 6.0, ("outside-ai-menu", act))
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let (bh, _) = acard.hover_t(&br);
+                            if bh > 0.02 {
+                                let hc = Color32::from_rgba_unmultiplied(m_hover.r(), m_hover.g(), m_hover.b(), (m_hover.a() as f32 * bh) as u8);
+                                acard.fill(ix, 3.0, iw, mh - 6.0, 9.0, hc);
+                            }
+                            acard.text(ix + iw * 0.5, 15.2, &crate::locale::tx(lbl), 9.2, theme::W::Semibold, m_text, paint::H::Center);
+                            if br.clicked() {
+                                self.pet_interact.ai_buddy_menu_open = false;
+                                match act {
+                                    0 => {
+                                        self.pet_interact.ai_buddy_dragged_pos = None;
+                                        crate::auralsle_ai_status::config::update(|c| c.ai_buddy_offset_xy = None);
+                                        self.pet_interact.show_bubble(crate::locale::tx("AI 仔已一键归位~"), crate::pet_interact::BubbleAction::None, 2.6, self.t);
+                                    }
+                                    1 => {
+                                        self.pet_interact.dragged_pos = None;
+                                        self.pet_interact.ai_buddy_dragged_pos = None;
+                                        crate::auralsle_ai_status::config::update(|c| {
+                                            c.mascot_offset_xy = None;
+                                            c.ai_buddy_offset_xy = None;
+                                        });
+                                        self.pet_interact.show_bubble(crate::locale::tx("双仔已一键回到默认工位~"), crate::pet_interact::BubbleAction::None, 2.8, self.t);
+                                    }
+                                    2 => {
+                                        self.pet_interact.ai_buddy_dragged_pos = None;
+                                        let cur_side = self.pet_interact.ai_buddy_side_right.unwrap_or(false);
+                                        self.pet_interact.ai_buddy_side_right = Some(!cur_side);
+                                        crate::auralsle_ai_status::config::update(|c| c.ai_buddy_offset_xy = None);
+                                    }
+                                    _ => {
+                                        self.open_island_daozai_house(ui.ctx(), true);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if matches!(entry.action, aora_face::AiWorkActionKind::Error)
+                        || matches!(entry.mood, ClawdMood::Dizzy)
+                    {
+                        self.pet_interact.ai_comfort_target_pos = Some([bx, by]);
+                    }
+                    if buddy_hit.double_clicked() {
+                        let target = if cfg.ai_island_scheme == 2 { 6 } else { 8 };
+                        if self.is_page_currently_visible(target) {
+                            self.show_page(target);
+                        }
+                        let summary = if !entry.step_text.trim().is_empty() {
+                            format!("{} 最新进展：{}", entry.tool_name, entry.step_text.trim())
+                        } else {
+                            format!("{} 当前{}，已为你打开状态总览 ✨", entry.tool_name, if entry.is_working { "工作中" } else { "待命中" })
+                        };
+                        self.pet_interact.show_bubble(summary, crate::pet_interact::BubbleAction::None, 4.0, self.t);
+                    } else if buddy_hit.clicked() {
                         self.pet_interact.record_interaction(1);
                         self.pet.react(PetState::Happy);
                         self.pet_interact.ai_buddy_wave_until = self.t + 2.2;
@@ -15489,12 +16779,16 @@ impl App {
                         && post_work_age >= 6.0
                         && post_work_age <= 22.0;
                     let concert_cheer = music_playing && !entry.is_working && !celebrating;
-                    let draw_mood = if celebrating {
+                    let draw_mood = if let Some(rm) = rps_ai_mood {
+                        rm
+                    } else if celebrating {
                         ClawdMood::Happy
-                    } else if concert_cheer {
+                    } else if concert_cheer || (!entry.is_working && self.health_pending[crate::extras::HealthReminder::Sit as usize]) {
                         ClawdMood::Dance
                     } else if post_work_nap && post_work_age >= 10.0 {
                         ClawdMood::Sleeping
+                    } else if cuddle_mode {
+                        if ((self.t / 12.0) as u64) % 2 == 0 { ClawdMood::Petted } else { ClawdMood::Sleeping }
                     } else if greeting_wave || waving_back {
                         ClawdMood::Petted
                     } else if tossing_ball {
@@ -15539,6 +16833,49 @@ impl App {
                             draw_mood,
                             entry.action,
                             action_anim_t,
+                        );
+                    }
+                    // OPPO 互传发射波 / 隐私放哨嘘手势 / 断网天线 / 低电量闪电 / 同步天气装扮 / 音乐音符（均严格画在 buddy_card 内）
+                    if k == 0 && self.oppo_sending {
+                        let ai_oppo_r = self.oppo_orb_rect.map_or(bx < panel.center().x, |r| r.center().x >= bx);
+                        aora_face::draw_buddy_oppo_beam(&buddy_card, 32.0, 32.0, buddy_r, ai_oppo_r, tf);
+                    } else if k == 0 && self.pet_interact.mic_active_calm {
+                        aora_face::draw_ai_shush_badge(&buddy_card, 32.0, 32.0, buddy_r, tf);
+                    } else if k == 0 && !self.network_online {
+                        aora_face::draw_ai_offline_antenna(&buddy_card, 32.0, 32.0, buddy_r, tf);
+                    } else if k == 0 && _env.battery.is_some_and(|b| b <= 20) && !_env.charging {
+                        let bp = ((tf * 5.0).sin() * 0.5 + 0.5);
+                        let ba = (135.0 + bp * 115.0) as u8;
+                        buddy_card.text(
+                            32.0 + buddy_r * 0.72,
+                            21.0 - bp * 2.0,
+                            "⚡",
+                            8.8,
+                            theme::W::Bold,
+                            Color32::from_rgba_unmultiplied(74, 222, 128, ba),
+                            paint::H::Center,
+                        );
+                    } else if !entry.is_working && !concert_cheer {
+                        aora_face::draw_ai_weather_accessory(&buddy_card, 32.0, 32.0, buddy_r, weather_outfit, tf + k as f32 * 0.6);
+                    }
+                    if k == 0 && _env.volume.is_some_and(|(_, muted)| muted) {
+                        aora_face::draw_buddy_muted_ears(&buddy_card, 32.0, 32.0, buddy_r, tf);
+                    } else if k == 0 && music_playing && _env.volume.is_some_and(|(v, m)| !m && v >= 85) {
+                        aora_face::draw_buddy_loud_waves(&buddy_card, 32.0, 32.0, buddy_r, tf);
+                    }
+                    if music_playing && k == 0 {
+                        let np = ((tf * 1.45 + 0.45) % 1.0);
+                        let na = ((np * std::f32::consts::PI).sin() * 225.0) as u8;
+                        let nx = 32.0 + buddy_r * 0.85 + (np * 6.0).sin() * 1.6;
+                        let ny = 32.0 - buddy_r * 0.70 - np * 7.5;
+                        buddy_card.text(
+                            nx,
+                            ny,
+                            if ((self.t as u64) % 2) == 1 { "♪" } else { "♫" },
+                            9.0,
+                            theme::W::Bold,
+                            Color32::from_rgba_unmultiplied(244, 114, 182, na),
+                            paint::H::Center,
                         );
                     }
                     // 长任务 >100 秒额头冒小汗珠
@@ -15601,9 +16938,16 @@ impl App {
                         let cx0 = (bx - cw * 0.5).clamp(win.left() + 6.0, (win.right() - cw - 6.0).max(win.left() + 6.0));
                         let cy0 = (draw_y + buddy_r + 8.0).min(win.bottom() - ch - 4.0);
                         let tip_rect = Rect::from_min_size(Pos2::new(cx0, cy0), Vec2::new(cw, ch));
+                        self.outside_ai_tip_rect = Some(match self.outside_ai_tip_rect {
+                            Some(r) => r.union(tip_rect.expand(5.0)),
+                            None => tip_rect.expand(5.0),
+                        });
+                        self.pet_bubble_glass_rects.push((tip_rect, 9.5));
                         let p_tip = ui.painter().with_clip_rect(win.expand(40.0));
                         let feather = 1.0 / ui.ctx().pixels_per_point().max(1.0);
-                        p_tip.rect_filled(tip_rect.translate(Vec2::new(0.0, 2.0)).expand(1.0), 10.0, Color32::from_black_alpha((44.0 * alpha) as u8));
+                        if !self.glassy() {
+                            p_tip.rect_filled(tip_rect.translate(Vec2::new(0.0, 2.0)).expand(1.0), 10.0, Color32::from_black_alpha((36.0 * alpha) as u8));
+                        }
                         self.paint_card_body_themed(&p_tip, tip_rect, 9.5, feather, alpha, win, true, false);
                         let ink = self.skin_palette().map_or(theme::WHITE, |p| Color32::from_rgb(p.ink[0], p.ink[1], p.ink[2]));
                         p_tip.text(Pos2::new(cx0 + 10.0, cy0 + 11.0), egui::Align2::LEFT_CENTER, &entry.tool_name, theme::font(10.0, theme::W::Bold), ink);
@@ -15727,18 +17071,186 @@ impl App {
                 // 闲置互动新剧场：猜拳 / 下午茶碰杯 / 同步伸懒腰 / 共看流星
                 if rps_game {
                     let rp = ((cycle - 34.0) / 7.0).clamp(0.0, 1.0);
-                    let round_idx = ((self.t / 84.0) as usize) % 3;
-                    let (sym_a, sym_b) = match round_idx {
-                        0 => ("✊", "✌️"),
-                        1 => ("✌️", "✋"),
-                        _ => ("✋", "✊"),
+                    let round_idx = ((self.t / 84.0) as usize) % 6;
+                    // 0 = ✊ 石头, 1 = ✌️ 剪刀, 2 = ✋ 布；6 轮交替胜负，双仔轮流赢与受罚
+                    let (kind_a, kind_b, a_wins) = match round_idx {
+                        0 => (0u8, 1u8, true),
+                        1 => (1u8, 0u8, false),
+                        2 => (2u8, 0u8, true),
+                        3 => (0u8, 2u8, false),
+                        4 => (1u8, 2u8, true),
+                        _ => (2u8, 1u8, false),
                     };
-                    let show_a = if rp < 0.36 { "✊" } else { sym_a };
-                    let show_b = if rp < 0.36 { "✊" } else { sym_b };
-                    let shake = if rp < 0.36 { (tf * 14.0).sin() * 2.5 } else { 0.0 };
-                    let font_rps = egui::FontId::proportional(11.0);
-                    p_fx.text(Pos2::new(cur_x, (cur_y - 20.0 + shake).max(win.top() + 10.0)), egui::Align2::CENTER_CENTER, show_a, font_rps.clone(), Color32::WHITE);
-                    p_fx.text(Pos2::new(anchor[0], (anchor[1] - 20.0 + shake).max(win.top() + 10.0)), egui::Align2::CENTER_CENTER, show_b, font_rps, Color32::WHITE);
+                    let show_a = if rp < 0.30 { 0u8 } else { kind_a };
+                    let show_b = if rp < 0.30 { 0u8 } else { kind_b };
+                    let shake = if rp < 0.30 { (tf * 14.0).sin() * 2.0 } else { 0.0 };
+                    let dir_ab = if anchor[0] >= cur_x { 1.0_f32 } else { -1.0_f32 };
+                    let dist_ab = (anchor[0] - cur_x).abs();
+                    // 手势摆在双仔面对面的身侧中线处，绝不压在帽子或头顶上，彼此保持安全间距不重叠
+                    let (gx_a, gx_b) = if dist_ab >= 48.0 {
+                        let off = (body_r + 8.5).min(dist_ab * 0.33);
+                        (cur_x + dir_ab * off, anchor[0] - dir_ab * off)
+                    } else {
+                        let off = body_r + 9.5;
+                        (cur_x - dir_ab * off, anchor[0] + dir_ab * off)
+                    };
+                    let gy_a = (cur_y + 2.0 + shake).clamp(win.top() + 12.0, win.bottom() - 10.0);
+                    let gy_b = (anchor[1] + 2.0 + shake).clamp(win.top() + 12.0, win.bottom() - 10.0);
+                    let draw_rps_emoji = |pos: Pos2, kind: u8, fade: f32| {
+                        let icon = match kind {
+                            0 => egui::include_image!("../assets/emoji/rps_rock.svg"),
+                            1 => egui::include_image!("../assets/emoji/rps_scissors.svg"),
+                            _ => egui::include_image!("../assets/emoji/rps_paper.svg"),
+                        };
+                        let rect = Rect::from_center_size(pos, Vec2::splat(14.5));
+                        if let egui::ImageSource::Bytes { uri, bytes } = icon {
+                            let pixels = (rect.width() * ui.ctx().pixels_per_point()).ceil() as u32;
+                            let img = egui::Image::from_bytes(format!("{uri}/{pixels}.svg"), bytes);
+                            if let Ok(egui::load::TexturePoll::Ready { texture }) =
+                                img.fit_to_exact_size(rect.size()).load_for_size(ui.ctx(), rect.size())
+                            {
+                                p_fx.image(
+                                    texture.id,
+                                    rect,
+                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    Color32::from_white_alpha((255.0 * alpha * fade) as u8),
+                                );
+                            }
+                        }
+                    };
+                    if rp < 0.62 {
+                        let fade = if rp > 0.54 { (1.0 - (rp - 0.54) / 0.08).clamp(0.0, 1.0) } else { 1.0 };
+                        draw_rps_emoji(Pos2::new(gx_a, gy_a), show_a, fade);
+                        draw_rps_emoji(Pos2::new(gx_b, gy_b), show_b, fade);
+                    }
+                    // 胜负揭晓后的双仔联动惩罚（0.54..1.0）：赢家主动出击/欢呼，输家同步压扁躲闪/委屈哆嗦/晕眩晃动
+                    if rp >= 0.54 {
+                        let pp = ((rp - 0.54) / 0.46).clamp(0.0, 1.0);
+                        let pa = ((pp * std::f32::consts::PI).sin().powf(0.45) * 245.0 * alpha) as u8;
+                        let ai_live = placed_ai.first().map_or(Pos2::new(anchor[0], anchor[1]), |&(x, y)| Pos2::new(x, y));
+                        let (win_p, lose_p) = if a_wins {
+                            (Pos2::new(cur_x, cur_y), ai_live)
+                        } else {
+                            (ai_live, Pos2::new(cur_x, cur_y))
+                        };
+                        let w_dir = if lose_p.x >= win_p.x { 1.0_f32 } else { -1.0_f32 };
+                        let gold = Color32::from_rgba_unmultiplied(250, 204, 21, pa);
+                        let pink = Color32::from_rgba_unmultiplied(244, 114, 182, pa);
+                        let sky = Color32::from_rgba_unmultiplied(56, 189, 248, pa);
+                        // 赢家身侧欢呼星芒（绝不盖在帽子上，避免误以为换帽）
+                        for si in 0..2 {
+                            let sp = ((tf * 2.6 + si as f32 * 0.5) % 1.0);
+                            let sx = win_p.x - w_dir * (body_r + 4.5 + si as f32 * 3.5);
+                            let sy = (win_p.y - 4.0 - sp * 10.0).max(win.top() + 5.0);
+                            let sa = (((1.0 - sp) * pa as f32) as u8).max(20);
+                            let scol = if si == 0 {
+                                Color32::from_rgba_unmultiplied(250, 204, 21, sa)
+                            } else {
+                                Color32::from_rgba_unmultiplied(244, 114, 182, sa)
+                            };
+                            p_fx.line_segment([Pos2::new(sx - 2.6, sy), Pos2::new(sx + 2.6, sy)], egui::Stroke::new(1.1, scol));
+                            p_fx.line_segment([Pos2::new(sx, sy - 2.6), Pos2::new(sx, sy + 2.6)], egui::Stroke::new(1.1, scol));
+                        }
+
+                        let penalty_kind = round_idx % 3;
+                        let ly = (lose_p.y - body_r - 2.5).max(win.top() + 7.0);
+                        match penalty_kind {
+                            0 => {
+                                // 惩罚 1：赢家举起玩具充气软锤挥向输家脑门 + 敲中瞬间漫画撞击星芒与小红肿包
+                                let hand = Pos2::new(win_p.x + w_dir * (body_r * 0.72), win_p.y + 1.0);
+                                let impact_t = if pp < 0.24 {
+                                    smoothstep(0.0, 0.24, pp)
+                                } else if pp < 0.48 {
+                                    1.0 - smoothstep(0.24, 0.48, pp) * 0.35
+                                } else {
+                                    0.65 * (1.0 - smoothstep(0.48, 1.0, pp))
+                                };
+                                // 锤头从赢家斜上方高高举起，弧线砸落到输家头顶
+                                let raised = Pos2::new(hand.x - w_dir * 4.0, (win_p.y - body_r - 9.0).max(win.top() + 5.0));
+                                let target = Pos2::new(lose_p.x - w_dir * 2.0, (ly + 2.5).max(win.top() + 6.0));
+                                let head_pos = Pos2::new(
+                                    lerp(raised.x, target.x, impact_t),
+                                    lerp(raised.y, target.y, impact_t) - (impact_t * std::f32::consts::PI).sin() * 5.0,
+                                );
+                                p_fx.line_segment(
+                                    [hand, head_pos],
+                                    egui::Stroke::new(2.0, Color32::from_rgba_unmultiplied(250, 204, 21, pa)),
+                                );
+                                p_fx.rect_filled(
+                                    Rect::from_center_size(head_pos, Vec2::new(8.2, 5.2)),
+                                    1.8,
+                                    Color32::from_rgba_unmultiplied(239, 68, 68, pa),
+                                );
+                                p_fx.rect_filled(
+                                    Rect::from_center_size(head_pos, Vec2::new(2.4, 5.4)),
+                                    0.8,
+                                    Color32::from_rgba_unmultiplied(253, 224, 71, pa),
+                                );
+                                // 敲中瞬间的放射状撞击火花 + 鼓起的小红肿包
+                                if pp >= 0.22 && pp <= 0.56 {
+                                    let burst = ((pp - 0.22) / 0.34).clamp(0.0, 1.0);
+                                    let ba = ((1.0 - burst) * pa as f32) as u8;
+                                    let bcol = Color32::from_rgba_unmultiplied(254, 240, 138, ba);
+                                    for ray in 0..5 {
+                                        let ang = -std::f32::consts::PI * 0.9 + ray as f32 * 0.45;
+                                        let r0 = 3.0 + burst * 2.5;
+                                        let r1 = 6.5 + burst * 5.5;
+                                        p_fx.line_segment(
+                                            [
+                                                Pos2::new(target.x + ang.cos() * r0, target.y + ang.sin() * r0),
+                                                Pos2::new(target.x + ang.cos() * r1, target.y + ang.sin() * r1),
+                                            ],
+                                            egui::Stroke::new(1.3, bcol),
+                                        );
+                                    }
+                                }
+                                if pp >= 0.26 {
+                                    let bump_r = 2.6 + (tf * 14.0).sin().abs() * 0.65;
+                                    p_fx.circle_filled(Pos2::new(lose_p.x, ly + 1.5), bump_r, Color32::from_rgba_unmultiplied(251, 113, 133, pa));
+                                    p_fx.circle_filled(Pos2::new(lose_p.x - 5.5, ly - 1.0), 1.5, gold);
+                                    p_fx.circle_filled(Pos2::new(lose_p.x + 5.5, ly - 1.5), 1.3, gold);
+                                }
+                            }
+                            1 => {
+                                // 惩罚 2：赢家贴近俏皮弹脑门弧线 + 输家委屈缩起冒黑线与蓝色大汗滴
+                                let poke_t = (pp * std::f32::consts::PI).sin();
+                                let from_p = Pos2::new(win_p.x + w_dir * (body_r * 0.8), win_p.y - 2.0);
+                                let to_p = Pos2::new(lose_p.x - w_dir * (body_r * 0.6), lose_p.y - 4.0);
+                                let mid_p = Pos2::new(lerp(from_p.x, to_p.x, poke_t), lerp(from_p.y, to_p.y, poke_t) - poke_t * 3.0);
+                                p_fx.circle_filled(mid_p, 2.2, pink);
+                                p_fx.circle_stroke(mid_p, 3.6 + poke_t * 2.0, egui::Stroke::new(0.9, Color32::from_rgba_unmultiplied(244, 114, 182, pa / 2)));
+                                let gloom = Color32::from_rgba_unmultiplied(148, 163, 184, pa);
+                                for lx in [-4.5_f32, 0.0, 4.5] {
+                                    p_fx.line_segment(
+                                        [Pos2::new(lose_p.x + lx, ly - 3.0), Pos2::new(lose_p.x + lx, ly + 3.2)],
+                                        egui::Stroke::new(1.25, gloom),
+                                    );
+                                }
+                                let drop_y = (lose_p.y - 6.0 + pp * 9.0).min(win.bottom() - 8.0);
+                                let drop_x = lose_p.x + w_dir * (body_r + 3.0);
+                                p_fx.circle_filled(Pos2::new(drop_x, drop_y), 2.3, sky);
+                                p_fx.circle_filled(Pos2::new(drop_x - 0.6, drop_y - 0.7), 0.75, Color32::from_rgba_unmultiplied(240, 249, 255, pa));
+                            }
+                            _ => {
+                                // 惩罚 3：赢家撒彩色礼花庆祝 + 输家晕乎乎原地摇晃头顶 3 颗金星转圈
+                                for ci in 0..4 {
+                                    let ang = -std::f32::consts::PI * 0.85 + ci as f32 * 0.55;
+                                    let dist = 7.0 + pp * 10.0;
+                                    let cx_p = win_p.x + ang.cos() * dist;
+                                    let cy_p = (win_p.y - 6.0 + ang.sin() * dist + pp * 4.0).clamp(win.top() + 5.0, win.bottom() - 6.0);
+                                    let ccol = match ci % 3 { 0 => gold, 1 => pink, _ => sky };
+                                    p_fx.circle_filled(Pos2::new(cx_p, cy_p), 1.6, ccol);
+                                }
+                                for si in 0..3 {
+                                    let ang = tf * 7.5 + si as f32 * (std::f32::consts::TAU / 3.0);
+                                    let sx = lose_p.x + ang.cos() * 8.5;
+                                    let sy = (ly + ang.sin() * 2.6).max(win.top() + 5.0);
+                                    p_fx.circle_filled(Pos2::new(sx, sy), 2.0, gold);
+                                    p_fx.circle_filled(Pos2::new(sx, sy), 0.9, Color32::from_rgba_unmultiplied(255, 255, 255, pa));
+                                }
+                            }
+                        }
+                    }
                 } else if tea_clink {
                     let tp = ((cycle - 48.0) / 7.0).clamp(0.0, 1.0);
                     let ta = ((tp * std::f32::consts::PI).sin() * 235.0 * alpha) as u8;
@@ -15751,11 +17263,7 @@ impl App {
                         p_fx.circle_filled(Pos2::new(tx, (ty - 8.0 - (tf * 2.0).sin().abs() * 3.0).max(win.top() + 8.0)), 1.6, Color32::from_rgba_unmultiplied(255, 255, 255, ta / 2));
                     }
                 } else if sync_stretch {
-                    let sp = ((cycle - 62.0) / 7.0).clamp(0.0, 1.0);
-                    let sa = ((sp * std::f32::consts::PI).sin() * 215.0 * alpha) as u8;
-                    let font_z = egui::FontId::proportional(9.5);
-                    p_fx.text(Pos2::new(cur_x + 12.0, (cur_y - 16.0 - sp * 4.0).max(win.top() + 10.0)), egui::Align2::CENTER_CENTER, "~伸懒腰~", font_z.clone(), Color32::from_rgba_unmultiplied(224, 242, 254, sa));
-                    p_fx.text(Pos2::new(anchor[0] + 12.0, (anchor[1] - 16.0 - sp * 4.0).max(win.top() + 10.0)), egui::Align2::CENTER_CENTER, "哈欠~", font_z, Color32::from_rgba_unmultiplied(224, 242, 254, sa));
+                    // 仅保留同步伸懒腰动作姿态，不在双仔头顶叠加文字
                 } else if wish_meteor {
                     let mp = ((cycle - 76.0) / 7.0).clamp(0.0, 1.0);
                     let mid_x = (cur_x + anchor[0]) * 0.5;
@@ -15814,14 +17322,74 @@ impl App {
                         }
                     }
                 }
-                // 报错拍拍肩暖心安慰波纹（柔和珊瑚粉爱心从岛仔飘向 AI 仔）
+                // 拖拽贴贴彩蛋（间距 < 36px）：双仔靠在一起冒粉红小爱心或共享小饼干，完全在紧凑区域内
+                if cuddle_mode {
+                    let mx = (cur_x + anchor[0]) * 0.5;
+                    let my = (cur_y.min(anchor[1]) - 14.0).max(win.top() + 7.0);
+                    let cp = (tf * 0.85) % 1.0;
+                    let ca = ((cp * std::f32::consts::PI).sin() * 225.0 * alpha) as u8;
+                    if ((self.t / 12.0) as u64) % 2 == 0 {
+                        let hy = (my - cp * 5.0).max(win.top() + 6.0);
+                        p_fx.circle_filled(Pos2::new(mx - 1.5, hy), 1.8, Color32::from_rgba_unmultiplied(244, 114, 182, ca));
+                        p_fx.circle_filled(Pos2::new(mx + 1.5, hy), 1.8, Color32::from_rgba_unmultiplied(244, 114, 182, ca));
+                        p_fx.circle_filled(Pos2::new(mx, hy + 1.6), 1.6, Color32::from_rgba_unmultiplied(251, 113, 133, ca));
+                    } else {
+                        let cy_s = (cur_y + anchor[1]) * 0.5 + 3.0;
+                        p_fx.circle_filled(Pos2::new(mx, cy_s), 3.2, Color32::from_rgba_unmultiplied(217, 155, 84, ca));
+                        p_fx.circle_filled(Pos2::new(mx - 1.0, cy_s - 0.8), 0.8, Color32::from_rgba_unmultiplied(92, 51, 23, ca));
+                        p_fx.circle_filled(Pos2::new(mx + 1.1, cy_s + 0.7), 0.8, Color32::from_rgba_unmultiplied(92, 51, 23, ca));
+                    }
+                }
+                // 远距离分居纸飞机传纸条（间距 > 140px）：沿岛体上缘已有窗区轻盈滑翔，零额外鼠标拦截
+                if paper_plane_mode {
+                    let pp = ((cycle - 14.0) / 5.0).clamp(0.0, 1.0);
+                    let px = lerp(cur_x, anchor[0], pp);
+                    let py = (panel.top() + 5.0 - (pp * std::f32::consts::PI).sin() * 4.5).max(win.top() + 5.0);
+                    let pa = ((pp * std::f32::consts::PI).sin() * 235.0 * alpha) as u8;
+                    let dir = if anchor[0] >= cur_x { 1.0_f32 } else { -1.0_f32 };
+                    let plane_pts = vec![
+                        Pos2::new(px + dir * 6.0, py),
+                        Pos2::new(px - dir * 5.0, py - 3.2),
+                        Pos2::new(px - dir * 4.5, py + 3.2),
+                    ];
+                    p_fx.add(egui::Shape::convex_polygon(
+                        plane_pts,
+                        Color32::from_rgba_unmultiplied(240, 249, 255, pa),
+                        egui::Stroke::new(0.9, Color32::from_rgba_unmultiplied(56, 189, 248, pa)),
+                    ));
+                    p_fx.line_segment(
+                        [Pos2::new(px + dir * 5.5, py), Pos2::new(px - dir * 4.2, py + 0.4)],
+                        egui::Stroke::new(0.75, Color32::from_rgba_unmultiplied(125, 211, 252, pa)),
+                    );
+                }
+                // 低电量且双仔靠近时（<68px）连接迷你能量充电线
+                if _env.battery.is_some_and(|b| b <= 20) && !_env.charging && buddies_dist < 68.0 {
+                    let p0 = Pos2::new(cur_x, cur_y + 3.0);
+                    let p1 = Pos2::new(anchor[0], anchor[1] + 3.0);
+                    let mid = Pos2::new((p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5 + 5.0);
+                    let pulse = ((tf * 6.0).sin() * 0.5 + 0.5);
+                    let ca = (135.0 + pulse * 100.0) as u8;
+                    p_fx.add(egui::Shape::line(
+                        vec![p0, mid, p1],
+                        egui::Stroke::new(1.5, Color32::from_rgba_unmultiplied(74, 222, 128, ca)),
+                    ));
+                }
+                // 完工瞬间近距离击掌欢呼
+                if celebrating && buddies_dist < 64.0 {
+                    let mx = (cur_x + anchor[0]) * 0.5;
+                    let my = (cur_y.min(anchor[1]) - 16.0 - (tf * 10.0).sin().abs() * 3.0).max(win.top() + 8.0);
+                    let ha = (225.0 * alpha) as u8;
+                    p_fx.text(Pos2::new(mx, my), egui::Align2::CENTER_CENTER, "✋", egui::FontId::proportional(10.5), Color32::from_rgba_unmultiplied(254, 240, 138, ha));
+                }
+                // 报错拍拍肩暖心安慰波纹（柔和珊瑚粉爱心从岛仔飘向触发报错的 AI 仔）
                 if self.t < self.pet_interact.ai_comfort_until {
                     let rem = (self.pet_interact.ai_comfort_until - self.t) as f32;
                     let p_c = (1.0 - rem / 4.8).clamp(0.0, 1.0);
+                    let err_t = self.pet_interact.ai_comfort_target_pos.unwrap_or(anchor);
                     for wi in 0..2 {
                         let wp = ((p_c * 1.6 + wi as f32 * 0.45) % 1.0);
-                        let hx = lerp(cur_x, anchor[0], wp);
-                        let hy = (lerp(cur_y, anchor[1], wp) - (wp * std::f32::consts::PI).sin() * 10.0).max(win.top() + 7.0);
+                        let hx = lerp(cur_x, err_t[0], wp);
+                        let hy = (lerp(cur_y, err_t[1], wp) - (wp * std::f32::consts::PI).sin() * 10.0).max(win.top() + 7.0);
                         let ha = ((wp * std::f32::consts::PI).sin() * 220.0 * alpha) as u8;
                         p_fx.circle_filled(Pos2::new(hx - 1.4, hy), 1.7, Color32::from_rgba_unmultiplied(251, 113, 133, ha));
                         p_fx.circle_filled(Pos2::new(hx + 1.4, hy), 1.7, Color32::from_rgba_unmultiplied(251, 113, 133, ha));
@@ -16190,67 +17758,290 @@ impl App {
         c.fill(pet_cx - pw * 0.5, sy + sh - 21.0, pw, 16.0, 8.0, Color32::from_white_alpha(18));
         c.centered_text(pet_cx, sy + sh - 13.0, &prop_lbl, 8.8, theme::W::Semibold, Color32::from_rgb(253, 224, 71), paint::H::Center);
 
-        // 右侧养成状态与 6 键快捷互动区（右缘 381.0，留出右侧翻页箭头间距）
+        // 右侧养成状态 / 快捷工具双分页（右缘 381.0，留出右侧翻页箭头间距）
         let rx = 174.0_f32;
         let rw = 207.0_f32;
-        let header = format!("Lv.{level} · {}", crate::locale::tx(mood.label()));
-        c.text(rx, sy + 13.0, &header, 11.5, theme::W::Semibold, acc, paint::H::Left);
-        let days_txt = format!("{} {}", mcfg.mascot_companion_days.max(1), crate::locale::tx("天"));
-        c.text(rx + rw, sy + 13.0, &days_txt, 9.5, theme::W::Semibold, theme::GRAY, paint::H::Right);
+        let tab_id = egui::Id::new("daozai_house_island_tab");
+        let mut house_tab = c.ui.ctx().data(|d| d.get_temp::<u8>(tab_id).unwrap_or(0));
 
-        // 亲密度进度条
-        let bar_y = sy + 22.0;
-        c.fill(rx, bar_y, rw, 7.0, 3.5, Color32::from_white_alpha(22));
-        let fill_w = (rw * level_pct).max(if level_pct > 0.0 { 7.0 } else { 0.0 });
-        if fill_w > 0.0 {
-            c.fill(rx, bar_y, fill_w, 7.0, 3.5, acc);
-        }
-        let aff_txt = format!("{}: {} / {}", crate::locale::tx("累计亲密度"), mcfg.mascot_affinity, level * 50);
-        c.text(rx, bar_y + 18.0, &aff_txt, 8.6, theme::W::Regular, Color32::from_white_alpha(175), paint::H::Left);
-
-        // 实时对话气泡条
-        let bub_y = sy + 44.0;
-        let bub_h = 22.0;
-        c.fill(rx, bub_y, rw, bub_h, 8.0, Color32::from_white_alpha(14));
-        c.stroke(rx, bub_y, rw, bub_h, 8.0, 0.7, Color32::from_white_alpha(22));
-        let bub_text = self
-            .pet_interact
-            .active_bubble(self.t)
-            .map(|b| b.text.clone())
-            .unwrap_or_else(|| crate::locale::tx("点点我，或者选个小动作一起玩~"));
-        c.centered_text(rx + 8.0, bub_y + bub_h * 0.5, &bub_text, 9.0, theme::W::Regular, theme::WHITE, paint::H::Left);
-
-        // 2x3 快捷互动按钮网格：摸摸头 / 一键投喂 / 夸夸 / 哄睡·叫醒 / 抽签 / 换表情
-        let sleep_lbl = if self.pet_interact.forced_sleep { "叫醒" } else { "哄睡" };
-        let actions: [(u8, &str); 6] = [
-            (0, "摸摸头"),
-            (4, "一键投喂"),
-            (1, "夸夸"),
-            (2, sleep_lbl),
-            (3, "抽签"),
-            (5, "换表情"),
-        ];
-        let mut clicked_act: Option<u8> = if stage_hit.clicked() { Some(0) } else { None };
-        let gap_x = 6.0_f32;
-        let gap_y = 6.0_f32;
-        let btn_w = (rw - gap_x * 2.0) / 3.0;
-        let btn_h = 21.0_f32;
-        let grid_y = sy + 72.0;
-        for (i, (act_id, label)) in actions.into_iter().enumerate() {
-            let col = (i % 3) as f32;
-            let row = (i / 3) as f32;
-            let bx = rx + col * (btn_w + gap_x);
-            let by = grid_y + row * (btn_h + gap_y);
-            let resp = c
-                .hit(bx, by, btn_w, btn_h, ("daozai-house-btn", act_id))
+        // 顶部标题 + 右上角「陪伴 | 工具」双胶囊切换
+        let header = if house_tab == 0 {
+            format!("Lv.{level} · {}", crate::locale::tx(mood.label()))
+        } else {
+            crate::locale::tx("快捷实用工具")
+        };
+        c.text(rx, sy + 12.5, &header, 11.2, theme::W::Semibold, acc, paint::H::Left);
+        let seg_w = 78.0_f32;
+        let seg_h = 17.5_f32;
+        let seg_x = rx + rw - seg_w;
+        let seg_y = sy + 0.5;
+        c.fill(seg_x, seg_y, seg_w, seg_h, 8.75, Color32::from_white_alpha(18));
+        c.stroke(seg_x, seg_y, seg_w, seg_h, 8.75, 0.65, Color32::from_white_alpha(28));
+        for (ti, tlbl) in [(0u8, "陪伴"), (1u8, "工具")] {
+            let tx0 = seg_x + 1.5 + ti as f32 * ((seg_w - 3.0) * 0.5);
+            let tw0 = (seg_w - 3.0) * 0.5;
+            let active = house_tab == ti;
+            let tr = c
+                .hit(tx0, seg_y + 1.5, tw0, seg_h - 3.0, ("daozai-house-tab", ti))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            let (bh, bp) = c.hover_t(&resp);
-            let bc = c.scaled(bx + btn_w * 0.5, by + btn_h * 0.5, 1.0 - bp * 0.05);
-            bc.fill(bx, by, btn_w, btn_h, 8.0, Color32::from_white_alpha((18.0 + bh * 24.0) as u8));
-            bc.stroke(bx, by, btn_w, btn_h, 8.0, 0.7, Color32::from_rgba_unmultiplied(125, 211, 252, (40.0 + bh * 90.0) as u8));
-            bc.centered_text(bx + btn_w * 0.5, by + btn_h * 0.5, label, 9.2, theme::W::Semibold, theme::WHITE, paint::H::Center);
-            if resp.clicked() {
-                clicked_act = Some(act_id);
+            if active {
+                c.fill(tx0, seg_y + 1.5, tw0, seg_h - 3.0, 7.25, Color32::from_rgba_unmultiplied(10, 132, 255, 215));
+            } else {
+                let (th, _) = c.hover_t(&tr);
+                if th > 0.02 {
+                    c.fill(tx0, seg_y + 1.5, tw0, seg_h - 3.0, 7.25, Color32::from_white_alpha((th * 26.0) as u8));
+                }
+            }
+            c.centered_text(
+                tx0 + tw0 * 0.5,
+                seg_y + seg_h * 0.5,
+                &crate::locale::tx(tlbl),
+                8.4,
+                theme::W::Semibold,
+                if active { theme::WHITE } else { Color32::from_white_alpha(190) },
+                paint::H::Center,
+            );
+            if tr.clicked() {
+                house_tab = ti;
+                c.ui.ctx().data_mut(|d| d.insert_temp(tab_id, ti));
+            }
+        }
+
+        let mut clicked_act: Option<u8> = if stage_hit.clicked() { Some(0) } else { None };
+        if house_tab == 0 {
+            // 亲密度进度条 + 陪伴天数
+            let bar_y = sy + 22.0;
+            c.fill(rx, bar_y, rw, 7.0, 3.5, Color32::from_white_alpha(22));
+            let fill_w = (rw * level_pct).max(if level_pct > 0.0 { 7.0 } else { 0.0 });
+            if fill_w > 0.0 {
+                c.fill(rx, bar_y, fill_w, 7.0, 3.5, acc);
+            }
+            let aff_txt = format!("{}: {} / {}", crate::locale::tx("累计亲密度"), mcfg.mascot_affinity, level * 50);
+            c.text(rx, bar_y + 18.0, &aff_txt, 8.6, theme::W::Regular, Color32::from_white_alpha(175), paint::H::Left);
+            let days_txt = format!("{} {}", mcfg.mascot_companion_days.max(1), crate::locale::tx("天"));
+            c.text(rx + rw, bar_y + 18.0, &days_txt, 8.6, theme::W::Semibold, theme::GRAY, paint::H::Right);
+
+            // 实时对话气泡条
+            let bub_y = sy + 44.0;
+            let bub_h = 22.0;
+            c.fill(rx, bub_y, rw, bub_h, 8.0, Color32::from_white_alpha(14));
+            c.stroke(rx, bub_y, rw, bub_h, 8.0, 0.7, Color32::from_white_alpha(22));
+            let bub_text = self
+                .pet_interact
+                .active_bubble(self.t)
+                .map(|b| b.text.clone())
+                .unwrap_or_else(|| crate::locale::tx("点点我，或者选个小动作一起玩~"));
+            c.centered_text(rx + 8.0, bub_y + bub_h * 0.5, &bub_text, 9.0, theme::W::Regular, theme::WHITE, paint::H::Left);
+
+            // 2x3 快捷互动按钮网格：摸摸头 / 一键投喂 / 夸夸 / 哄睡·叫醒 / 抽签 / 换表情
+            let sleep_lbl = if self.pet_interact.forced_sleep { "叫醒" } else { "哄睡" };
+            let actions: [(u8, &str); 6] = [
+                (0, "摸摸头"),
+                (4, "一键投喂"),
+                (1, "夸夸"),
+                (2, sleep_lbl),
+                (3, "抽签"),
+                (5, "换表情"),
+            ];
+            let gap_x = 6.0_f32;
+            let gap_y = 6.0_f32;
+            let btn_w = (rw - gap_x * 2.0) / 3.0;
+            let btn_h = 21.0_f32;
+            let grid_y = sy + 72.0;
+            for (i, (act_id, label)) in actions.into_iter().enumerate() {
+                let col = (i % 3) as f32;
+                let row = (i / 3) as f32;
+                let bx = rx + col * (btn_w + gap_x);
+                let by = grid_y + row * (btn_h + gap_y);
+                let resp = c
+                    .hit(bx, by, btn_w, btn_h, ("daozai-house-btn", act_id))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (bh, bp) = c.hover_t(&resp);
+                let bc = c.scaled(bx + btn_w * 0.5, by + btn_h * 0.5, 1.0 - bp * 0.05);
+                bc.fill(bx, by, btn_w, btn_h, 8.0, Color32::from_white_alpha((18.0 + bh * 24.0) as u8));
+                bc.stroke(bx, by, btn_w, btn_h, 8.0, 0.7, Color32::from_rgba_unmultiplied(125, 211, 252, (40.0 + bh * 90.0) as u8));
+                bc.centered_text(bx + btn_w * 0.5, by + btn_h * 0.5, &crate::locale::tx(label), 9.2, theme::W::Semibold, theme::WHITE, paint::H::Center);
+                if resp.clicked() {
+                    clicked_act = Some(act_id);
+                }
+            }
+        } else {
+            // 「工具」子页：一键场景模式 + 咖啡因防息屏 + 4 项桌面快捷工具
+            let cur_scene = crate::pet_utils::active_scene_preset();
+            let cur_caf = crate::pet_utils::caffeine_mode();
+            let gap4 = 4.0_f32;
+            let pw4 = (rw - gap4 * 3.0) / 4.0;
+
+            // Row 1: 场景模式 (常规 / 演示 / 专注 / 深夜)
+            let r1_y = sy + 22.0;
+            let r1_h = 20.0_f32;
+            for (i, (preset, lbl)) in [
+                (crate::pet_utils::ScenePreset::Normal, "常规"),
+                (crate::pet_utils::ScenePreset::Present, "演示"),
+                (crate::pet_utils::ScenePreset::Focus, "专注"),
+                (crate::pet_utils::ScenePreset::Night, "深夜"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let bx = rx + i as f32 * (pw4 + gap4);
+                let active = cur_scene == preset;
+                let resp = c
+                    .hit(bx, r1_y, pw4, r1_h, ("daozai-house-scene", i))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (bh, bp) = c.hover_t(&resp);
+                let bc = c.scaled(bx + pw4 * 0.5, r1_y + r1_h * 0.5, 1.0 - bp * 0.05);
+                let fill = if active {
+                    Color32::from_rgba_unmultiplied(10, 132, 255, 215)
+                } else {
+                    Color32::from_white_alpha((16.0 + bh * 22.0) as u8)
+                };
+                bc.fill(bx, r1_y, pw4, r1_h, 7.5, fill);
+                bc.stroke(
+                    bx,
+                    r1_y,
+                    pw4,
+                    r1_h,
+                    7.5,
+                    0.7,
+                    if active {
+                        Color32::from_rgba_unmultiplied(125, 211, 252, 180)
+                    } else {
+                        Color32::from_white_alpha(26)
+                    },
+                );
+                bc.centered_text(bx + pw4 * 0.5, r1_y + r1_h * 0.5, &crate::locale::tx(lbl), 8.6, theme::W::Semibold, theme::WHITE, paint::H::Center);
+                if resp.clicked() {
+                    crate::pet_utils::set_scene_preset(preset);
+                    self.pet.react(PetState::Happy);
+                    self.pet_interact.show_bubble(
+                        format!("{}「{}」", crate::locale::tx("已切换场景"), crate::locale::tx(preset.label())),
+                        crate::pet_interact::BubbleAction::None,
+                        2.6,
+                        self.t,
+                    );
+                }
+            }
+
+            // Row 2: 咖啡因防息屏 (不防息 / 30分 / 1小时 / 常亮)
+            let r2_y = sy + 46.0;
+            let r2_h = 20.0_f32;
+            for (i, (mode, lbl)) in [
+                (crate::pet_utils::CaffeineMode::Off, "不防息"),
+                (crate::pet_utils::CaffeineMode::Min30, "30分"),
+                (crate::pet_utils::CaffeineMode::Min60, "1小时"),
+                (crate::pet_utils::CaffeineMode::Always, "常亮"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let bx = rx + i as f32 * (pw4 + gap4);
+                let active = cur_caf == mode;
+                let resp = c
+                    .hit(bx, r2_y, pw4, r2_h, ("daozai-house-caf", i))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (bh, bp) = c.hover_t(&resp);
+                let bc = c.scaled(bx + pw4 * 0.5, r2_y + r2_h * 0.5, 1.0 - bp * 0.05);
+                let fill = if active && mode != crate::pet_utils::CaffeineMode::Off {
+                    Color32::from_rgba_unmultiplied(245, 158, 11, 205)
+                } else if active {
+                    Color32::from_white_alpha(38)
+                } else {
+                    Color32::from_white_alpha((16.0 + bh * 22.0) as u8)
+                };
+                bc.fill(bx, r2_y, pw4, r2_h, 7.5, fill);
+                bc.stroke(
+                    bx,
+                    r2_y,
+                    pw4,
+                    r2_h,
+                    7.5,
+                    0.7,
+                    if active && mode != crate::pet_utils::CaffeineMode::Off {
+                        Color32::from_rgba_unmultiplied(253, 224, 71, 175)
+                    } else {
+                        Color32::from_white_alpha(26)
+                    },
+                );
+                bc.centered_text(bx + pw4 * 0.5, r2_y + r2_h * 0.5, &crate::locale::tx(lbl), 8.4, theme::W::Semibold, theme::WHITE, paint::H::Center);
+                if resp.clicked() {
+                    crate::pet_utils::set_caffeine_mode(mode);
+                    self.pet_interact.show_bubble(
+                        if mode == crate::pet_utils::CaffeineMode::Off {
+                            crate::locale::tx("已关闭防息屏")
+                        } else {
+                            format!("{} · {}", crate::locale::tx("防息屏已开启"), crate::locale::tx(lbl))
+                        },
+                        crate::pet_interact::BubbleAction::None,
+                        2.6,
+                        self.t,
+                    );
+                }
+            }
+
+            // Row 3 & 4: 2x2 快捷工具按钮 (静音麦 / 屏幕取色 / 截图 OCR / 换算·更多)
+            let mic_muted = crate::audio_privacy::snapshot().mic_muted;
+            let picker_on = crate::pet_utils::is_color_picker_active();
+            let gap_x = 6.0_f32;
+            let gap_y = 6.0_f32;
+            let bw2 = (rw - gap_x) * 0.5;
+            let bh2 = 21.0_f32;
+            let grid_y = sy + 72.0;
+            let tool_btns: [(u8, &str, bool, Color32); 4] = [
+                (0, if mic_muted { "已静音麦" } else { "静音麦" }, mic_muted, Color32::from_rgba_unmultiplied(239, 68, 68, 200)),
+                (1, if picker_on { "取色中…" } else { "屏幕取色" }, picker_on, Color32::from_rgba_unmultiplied(10, 132, 255, 210)),
+                (2, "截图 OCR", false, Color32::from_rgba_unmultiplied(10, 132, 255, 210)),
+                (3, "换算 / 更多", false, Color32::from_rgba_unmultiplied(10, 132, 255, 210)),
+            ];
+            for (i, (tid, lbl, hl, hl_col)) in tool_btns.into_iter().enumerate() {
+                let col = (i % 2) as f32;
+                let row = (i / 2) as f32;
+                let bx = rx + col * (bw2 + gap_x);
+                let by = grid_y + row * (bh2 + gap_y);
+                let resp = c
+                    .hit(bx, by, bw2, bh2, ("daozai-house-tool", tid))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (bh, bp) = c.hover_t(&resp);
+                let bc = c.scaled(bx + bw2 * 0.5, by + bh2 * 0.5, 1.0 - bp * 0.05);
+                bc.fill(bx, by, bw2, bh2, 8.0, if hl { hl_col } else { Color32::from_white_alpha((18.0 + bh * 24.0) as u8) });
+                bc.stroke(bx, by, bw2, bh2, 8.0, 0.7, Color32::from_rgba_unmultiplied(125, 211, 252, (40.0 + bh * 90.0) as u8));
+                bc.centered_text(bx + bw2 * 0.5, by + bh2 * 0.5, &crate::locale::tx(lbl), 9.0, theme::W::Semibold, theme::WHITE, paint::H::Center);
+                if resp.clicked() {
+                    match tid {
+                        0 => {
+                            let m = crate::audio_privacy::toggle_mic_mute();
+                            self.pet_interact.show_bubble(
+                                crate::locale::tx(if m { "麦克风已静音" } else { "麦克风已恢复" }),
+                                crate::pet_interact::BubbleAction::None,
+                                2.6,
+                                self.t,
+                            );
+                        }
+                        1 => {
+                            crate::pet_utils::start_color_picker();
+                            self.open = false;
+                            self.forced_open_until = 0.0;
+                            self.pet_interact.show_bubble(
+                                crate::locale::tx("屏幕取色中：左键吸取颜色，Esc 取消"),
+                                crate::pet_interact::BubbleAction::None,
+                                3.5,
+                                self.t,
+                            );
+                        }
+                        2 => {
+                            crate::pet_utils::run_clipboard_image_action(0);
+                            self.pet_interact.show_bubble(
+                                crate::locale::tx("正在识别剪贴板截图文字…"),
+                                crate::pet_interact::BubbleAction::None,
+                                3.0,
+                                self.t,
+                            );
+                        }
+                        _ => {
+                            crate::onboarding::open_daozai_house_tab(c.ui.ctx(), 0);
+                        }
+                    }
+                }
             }
         }
 

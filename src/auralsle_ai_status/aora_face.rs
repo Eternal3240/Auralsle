@@ -12,7 +12,7 @@
 
 use crate::paint::{Card, H};
 use crate::theme::{self, W};
-use eframe::egui::{self, Color32};
+use eframe::egui::{self, Color32, Rect, Vec2};
 
 const PI: f32 = std::f32::consts::PI;
 const TAU: f32 = std::f32::consts::TAU;
@@ -1502,7 +1502,7 @@ pub fn shape_points(shape: BodyShape) -> Vec<(f32, f32)> {
                 let star_r = 0.56 + 0.46 * (2.0 * t).cos().abs().powf(1.8);
                 (cos * star_r, sin * star_r)
             }
-            BodyShape::DeepSeek => (cos * 1.04, sin * 0.78),
+            BodyShape::DeepSeek => (cos * 0.96, sin * 0.90),
             BodyShape::Copilot => ray_rounded_poly(
                 cos, sin,
                 &[(-0.62, -0.58), (0.62, -0.58), (0.66, 0.50), (-0.66, 0.50)],
@@ -3059,17 +3059,6 @@ pub fn draw_gemini_sparkle(
     let violet_core = mix_rgb(body_color, GEMINI_VIOLET, 0.55);
     let cyan_glow = mix_rgb(body_color, Color32::from_rgb(165, 232, 255), 0.58);
 
-    // 柔和外星辉
-    if !cfg!(test) {
-        let pulse = match mood {
-            ClawdMood::Working | ClawdMood::Dance => 1.0 + (anim_t * 8.0).sin() * 0.08,
-            ClawdMood::Sleeping => 0.85,
-            _ => 1.0 + (anim_t * 2.6).sin() * 0.04,
-        };
-        let [gr, gg, gb, _] = body_color.to_srgba_unmultiplied();
-        c.circle(bx, by, body_r * 0.92 * pulse, Color32::from_rgba_unmultiplied(gr, gg, gb, 42));
-    }
-
     // 主体蓝紫双层四芒星 + 左上晶亮星光高光
     fill_star(c, (bx, by), &star_outer, body_color);
     fill_star(c, (bx, by), &star_inner, violet_core);
@@ -3770,7 +3759,7 @@ pub fn draw_ai_work_action(
     let (mot_sx, mot_sy, mot_hop_y, mot_sway_x) = agent_motion(mood, anim_t, u_mot);
     let head_cx = cx + mot_sway_x;
     let head_cy = cy + mot_hop_y;
-    let (hat_brim_dy, hat_rx_base, hat_h_base, eye_dy_base) = ai_shape_head_anchor(shape, body_r);
+    let (_hat_brim_dy, _hat_rx_base, _hat_h_base, eye_dy_base) = ai_shape_head_anchor(shape, body_r);
     let draw_line = |x1: f32, y1: f32, x2: f32, y2: f32, w: f32, col: Color32| {
         c.painter.line_segment([c.pos(x1, y1), c.pos(x2, y2)], egui::Stroke::new((w * c.s).max(0.5), col));
     };
@@ -3798,99 +3787,55 @@ pub fn draw_ai_work_action(
     };
     match eff {
         AiWorkActionKind::Reading => {
-            // 精准对齐各 AI 形象双眼的纤细黑金圆框阅读眼镜（随头部轻晃同步位移）+ 身前捧一本翻页小书
+            // 不挡脸微道具（clawd-pet 风格）：半透明纤细圆框阅读镜 + 左下侧迷你翻页小书
             let ey = head_cy + eye_dy_base * mot_sy;
             let gx = body_r * 0.29 * mot_sx;
-            let gr = body_r * 0.22;
+            let gr = body_r * 0.21;
             let frame_col = Color32::from_rgb(51, 65, 85);
-            let lens_col = Color32::from_rgba_unmultiplied(224, 242, 254, 62);
-            let glint_col = Color32::from_rgba_unmultiplied(255, 255, 255, 165);
-            // 半透明镜片
+            let lens_col = Color32::from_rgba_unmultiplied(224, 242, 254, 48);
+            let glint_col = Color32::from_rgba_unmultiplied(255, 255, 255, 160);
             c.circle(head_cx - gx, ey, gr, lens_col);
             c.circle(head_cx + gx, ey, gr, lens_col);
-            // 纤细深灰金属框 + 鼻梁连桥 + 两侧细镜腿
-            let fw = (0.62 * sc).max(0.55);
+            let fw = (0.60 * sc).max(0.55);
             draw_ring(head_cx - gx, ey, gr, fw, frame_col);
             draw_ring(head_cx + gx, ey, gr, fw, frame_col);
             draw_line(head_cx - gx + gr, ey - 0.15 * sc, head_cx + gx - gr, ey - 0.15 * sc, fw, frame_col);
-            draw_line(head_cx - gx - gr, ey - 0.2 * sc, head_cx - body_r * 0.62 * mot_sx, ey - 0.5 * sc, fw * 0.85, frame_col);
-            draw_line(head_cx + gx + gr, ey - 0.2 * sc, head_cx + body_r * 0.62 * mot_sx, ey - 0.5 * sc, fw * 0.85, frame_col);
-            // 镜片微反光高光
-            draw_line(head_cx - gx - gr * 0.45, ey - gr * 0.20, head_cx - gx - gr * 0.12, ey - gr * 0.48, 0.55 * sc, glint_col);
-            draw_line(head_cx + gx - gr * 0.45, ey - gr * 0.20, head_cx + gx - gr * 0.12, ey - gr * 0.48, 0.55 * sc, glint_col);
-            // 展开小书本 + 轻柔翻页动画
-            let bx = cx - 7.2 * sc;
-            let by = cy + 4.8 * sc;
-            c.fill(bx, by, 7.0 * sc, 6.8 * sc, 1.2 * sc, Color32::from_rgb(248, 250, 252));
-            c.fill(cx + 0.2 * sc, by, 7.0 * sc, 6.8 * sc, 1.2 * sc, Color32::from_rgb(241, 245, 249));
-            c.stroke(bx, by, 14.4 * sc, 6.8 * sc, 1.2 * sc, 0.75 * sc, Color32::from_rgb(96, 165, 250));
-            let flip = ((anim_t * 3.2).sin() * 2.2) * sc;
-            draw_line(cx, by + 0.8 * sc, cx + flip, by + 6.0 * sc, 0.85 * sc, Color32::from_rgb(56, 189, 248));
+            draw_line(head_cx - gx - gr, ey - 0.2 * sc, head_cx - body_r * 0.60 * mot_sx, ey - 0.45 * sc, fw * 0.85, frame_col);
+            draw_line(head_cx + gx + gr, ey - 0.2 * sc, head_cx + body_r * 0.60 * mot_sx, ey - 0.45 * sc, fw * 0.85, frame_col);
+            draw_line(head_cx - gx - gr * 0.42, ey - gr * 0.18, head_cx - gx - gr * 0.12, ey - gr * 0.45, 0.5 * sc, glint_col);
+            draw_line(head_cx + gx - gr * 0.42, ey - gr * 0.18, head_cx + gx - gr * 0.12, ey - gr * 0.45, 0.5 * sc, glint_col);
+            // 左下侧迷你翻页小书（不遮挡眼睛与嘴巴）
+            let bx = cx - body_r * 0.96;
+            let by = cy + body_r * 0.36;
+            let bw = 4.6 * sc;
+            let bh = 5.2 * sc;
+            c.fill(bx, by, bw, bh, 1.0 * sc, Color32::from_rgb(248, 250, 252));
+            c.fill(bx + bw + 0.2 * sc, by, bw, bh, 1.0 * sc, Color32::from_rgb(226, 232, 240));
+            c.stroke(bx, by, bw * 2.0 + 0.2 * sc, bh, 1.0 * sc, 0.7 * sc, Color32::from_rgb(96, 165, 250));
+            let flip = ((anim_t * 3.4).sin() * 1.8) * sc;
+            draw_line(bx + bw, by + 0.6 * sc, bx + bw + flip, by + bh - 0.6 * sc, 0.8 * sc, Color32::from_rgb(56, 189, 248));
         }
         AiWorkActionKind::Terminal => {
-            // 按当前 AI 形象头顶几何自适应定位的小巧工程师安全帽（随头部弹性动画同步位移）+ 身前绿色光标命令行
-            let brim_y = head_cy + hat_brim_dy * mot_sy;
-            let hat_rx = hat_rx_base * mot_sx;
-            let hat_h = hat_h_base * mot_sy;
-            // 帽檐下方柔和接触影，让帽子自然戴在头上
-            c.fill(
-                head_cx - hat_rx * 0.96,
-                brim_y + 0.5 * sc,
-                hat_rx * 1.92,
-                1.3 * sc,
-                0.65 * sc,
-                Color32::from_rgba_unmultiplied(120, 53, 15, 55),
-            );
-            let mut dome = Vec::with_capacity(15);
-            for i in 0..=14 {
-                let a = std::f32::consts::PI * (i as f32 / 14.0);
-                dome.push(c.pos(head_cx - a.cos() * hat_rx, brim_y - a.sin() * hat_h));
-            }
-            c.painter.add(egui::Shape::convex_polygon(
-                dome,
-                Color32::from_rgb(251, 191, 36),
-                egui::Stroke::new((0.75 * sc * c.s).max(0.5), Color32::from_rgb(180, 108, 12)),
-            ));
-            // 左侧柔和镜面高光弧
-            draw_line(
-                head_cx - hat_rx * 0.54,
-                brim_y - hat_h * 0.42,
-                head_cx - hat_rx * 0.28,
-                brim_y - hat_h * 0.74,
-                1.0 * sc,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 130),
-            );
-            // 纤细中央加固脊线
-            c.fill(
-                head_cx - 0.95 * sc,
-                brim_y - hat_h - 0.35 * sc,
-                1.9 * sc,
-                hat_h * 0.88,
-                0.9 * sc,
-                Color32::from_rgb(254, 243, 199),
-            );
-            // 利落贴合帽檐
-            c.fill(
-                head_cx - hat_rx * 1.12,
-                brim_y - 0.45 * sc,
-                hat_rx * 2.24,
-                1.55 * sc,
-                0.8 * sc,
-                Color32::from_rgb(217, 152, 8),
-            );
-            // 精致小矿灯徽章
-            c.circle(head_cx, brim_y - hat_h * 0.34, 1.1 * sc, Color32::from_rgb(254, 249, 195));
-            draw_ring(head_cx, brim_y - hat_h * 0.34, 1.1 * sc, 0.45 * sc, Color32::from_rgb(180, 108, 12));
-            // 黑底绿字终端屏
-            let tx = cx - 8.2 * sc;
-            let ty = cy + 3.2 * sc;
-            c.fill(tx, ty, 16.4 * sc, 8.8 * sc, 1.8 * sc, Color32::from_rgb(10, 15, 24));
-            c.stroke(tx, ty, 16.4 * sc, 8.8 * sc, 1.8 * sc, 0.9 * sc, Color32::from_rgb(34, 197, 94));
-            draw_line(tx + 2.5 * sc, ty + 2.8 * sc, tx + 4.8 * sc, ty + 4.4 * sc, 1.2 * sc, Color32::from_rgb(74, 222, 128));
-            draw_line(tx + 4.8 * sc, ty + 4.4 * sc, tx + 2.5 * sc, ty + 6.0 * sc, 1.2 * sc, Color32::from_rgb(74, 222, 128));
+            // 不挡脸侧置终端徽标：右下角迷你发光 `>_` 胶囊 + 右上角旋转翠绿运行环，完整保留角色辨识度
+            let tx = cx + body_r * 0.22;
+            let ty = cy + body_r * 0.38;
+            let tw = 10.6 * sc;
+            let th = 6.4 * sc;
+            c.fill(tx, ty, tw, th, 1.8 * sc, Color32::from_rgba_unmultiplied(10, 15, 24, 238));
+            c.stroke(tx, ty, tw, th, 1.8 * sc, 0.85 * sc, Color32::from_rgb(34, 197, 94));
+            draw_line(tx + 2.0 * sc, ty + 2.0 * sc, tx + 3.8 * sc, ty + 3.2 * sc, 1.05 * sc, Color32::from_rgb(74, 222, 128));
+            draw_line(tx + 3.8 * sc, ty + 3.2 * sc, tx + 2.0 * sc, ty + 4.4 * sc, 1.05 * sc, Color32::from_rgb(74, 222, 128));
             if ((anim_t * 4.5) as i32) % 2 == 0 {
-                c.fill(tx + 6.2 * sc, ty + 4.8 * sc, 4.2 * sc, 1.5 * sc, 0.4 * sc, Color32::from_rgb(74, 222, 128));
+                c.fill(tx + 5.0 * sc, ty + 3.6 * sc, 3.2 * sc, 1.15 * sc, 0.4 * sc, Color32::from_rgb(74, 222, 128));
             }
+            // 右上角迷你动态旋转执行指示环
+            let rx = cx + body_r * 0.76;
+            let ry = cy - body_r * 0.70;
+            let rr = 2.6 * sc;
+            draw_ring(rx, ry, rr, 0.75 * sc, Color32::from_rgba_unmultiplied(52, 211, 153, 75));
+            let spin = anim_t * 5.2;
+            c.circle(rx + spin.cos() * rr, ry + spin.sin() * rr, 1.1 * sc, Color32::from_rgb(52, 211, 153));
+            c.circle(rx + (spin + 2.1).cos() * rr, ry + (spin + 2.1).sin() * rr, 0.85 * sc, Color32::from_rgb(56, 189, 248));
         }
         AiWorkActionKind::Typing | AiWorkActionKind::Searching | AiWorkActionKind::Auto => {
             let phase = anim_t % 8.0;
@@ -3900,71 +3845,80 @@ pub fn draw_ai_work_action(
                 _ => phase < 5.2,
             };
             if do_typing {
-                // 1) 发光迷你笔记本电脑（置于 AI 仔身前偏下，清晰醒目）
-                let lx = cx - 8.5 * sc;
-                let ly = cy + 3.0 * sc;
-                let lw = 17.0 * sc;
-                let lh = 9.5 * sc;
-                let key_tap = (anim_t * 16.0).sin();
-                // 屏幕背壳 + 发光屏幕内框
-                c.fill(lx, ly - 1.5 * sc, lw, lh, 2.2 * sc, Color32::from_rgb(30, 36, 48));
-                c.stroke(lx, ly - 1.5 * sc, lw, lh, 2.2 * sc, 0.9 * sc, Color32::from_rgb(96, 165, 250));
-                c.fill(lx + 1.4 * sc, ly - 0.2 * sc, lw - 2.8 * sc, lh - 2.6 * sc, 1.3 * sc, Color32::from_rgb(15, 23, 42));
-                // 屏幕内 3 条滚动闪烁的代码行
-                let code_w1 = (4.5 + ((anim_t * 5.0).sin() * 0.5 + 0.5) * 6.5) * sc;
-                let code_w2 = (3.5 + ((anim_t * 6.3 + 1.4).sin() * 0.5 + 0.5) * 7.5) * sc;
-                let code_w3 = (2.8 + ((anim_t * 7.1 + 2.6).sin() * 0.5 + 0.5) * 5.5) * sc;
-                c.fill(lx + 2.4 * sc, ly + 1.0 * sc, code_w1, 1.4 * sc, 0.7 * sc, Color32::from_rgb(52, 211, 153));
-                c.fill(lx + 2.4 * sc, ly + 3.2 * sc, code_w2, 1.4 * sc, 0.7 * sc, Color32::from_rgb(56, 189, 248));
-                c.fill(lx + 2.4 * sc, ly + 5.4 * sc, code_w3, 1.4 * sc, 0.7 * sc, Color32::from_rgb(251, 191, 36));
-                // 键盘底座
-                c.fill(lx - 1.6 * sc, ly + lh - 1.8 * sc, lw + 3.2 * sc, 2.6 * sc, 1.2 * sc, Color32::from_rgb(148, 163, 184));
-                // 左右两只小爪子在键盘前高速交替敲击
-                let paw_l_y = ly + lh - 1.2 * sc - key_tap.max(0.0) * 2.6 * sc;
-                let paw_r_y = ly + lh - 1.2 * sc - (-key_tap).max(0.0) * 2.6 * sc;
-                c.circle(cx - 5.2 * sc, paw_l_y, 2.2 * sc, Color32::from_rgb(248, 250, 252));
-                c.circle(cx + 5.2 * sc, paw_r_y, 2.2 * sc, Color32::from_rgb(248, 250, 252));
+                // Bongo Cat 双爪敲击纤薄发光迷你键盘（位于角色下缘，完全不挡脸）
+                let kw = 14.4 * sc;
+                let kh = 3.4 * sc;
+                let kx = cx - kw * 0.5;
+                let ky = cy + body_r * 0.68;
+                let key_tap = (anim_t * 17.0).sin();
+                c.fill(kx, ky, kw, kh, 1.4 * sc, Color32::from_rgba_unmultiplied(24, 30, 44, 232));
+                c.stroke(kx, ky, kw, kh, 1.4 * sc, 0.75 * sc, Color32::from_rgb(96, 165, 250));
+                let key_cols = [
+                    Color32::from_rgb(56, 189, 248),
+                    Color32::from_rgb(52, 211, 153),
+                    Color32::from_rgb(251, 191, 36),
+                    Color32::from_rgb(167, 139, 250),
+                ];
+                let active_k = ((anim_t * 10.0) as usize) % key_cols.len();
+                for (ki, kcol) in key_cols.into_iter().enumerate() {
+                    let bright = ki == active_k;
+                    let col = if bright { kcol } else { Color32::from_white_alpha(65) };
+                    c.fill(kx + 1.4 * sc + ki as f32 * 3.1 * sc, ky + 1.0 * sc, 2.3 * sc, 1.3 * sc, 0.5 * sc, col);
+                }
+                // 双爪高速交替拍键（Bongo Cat 节奏感）
+                let paw_l_y = ky + 0.6 * sc - key_tap.max(0.0) * 2.5 * sc;
+                let paw_r_y = ky + 0.6 * sc - (-key_tap).max(0.0) * 2.5 * sc;
+                c.circle(cx - 4.4 * sc, paw_l_y, 2.0 * sc, Color32::from_rgb(248, 250, 252));
+                c.circle(cx + 4.4 * sc, paw_r_y, 2.0 * sc, Color32::from_rgb(248, 250, 252));
+                // 右侧飘起的一粒代码星花
+                let sp = (anim_t * 2.4) % 1.0;
+                let sa = ((1.0 - sp) * 185.0) as u8;
+                c.circle(cx + body_r * 0.85, cy + body_r * 0.2 - sp * 7.0 * sc, 1.15 * sc, Color32::from_rgba_unmultiplied(56, 189, 248, sa));
             } else {
-                // 2) 大号放大镜左右平移扫视（ItzSkyeYT/clawd-pet 查代码同款动作）
-                let sweep = ((phase - 5.2) * 3.6).sin() * 6.0 * sc;
-                let mx = cx + sweep;
-                let my = cy + 2.5 * sc + ((phase - 5.2) * 7.2).cos() * 1.2 * sc;
-                let mr = 5.4 * sc;
-                // 棕金色手柄
+                // clawd-pet 联网检索同款：脚下蓬松小白云 + 右侧手持放大镜扫视（完全不挡正脸）
+                let cl_y = cy + body_r * 0.88 + (anim_t * 3.0).sin() * 0.8 * sc;
+                let cloud_col = Color32::from_rgba_unmultiplied(241, 245, 249, 220);
+                c.circle(cx - 4.8 * sc, cl_y, 2.5 * sc, cloud_col);
+                c.circle(cx, cl_y - 0.8 * sc, 3.2 * sc, cloud_col);
+                c.circle(cx + 4.8 * sc, cl_y, 2.5 * sc, cloud_col);
+
+                let sweep = ((phase - 5.2) * 3.8).sin() * 2.6 * sc;
+                let mx = cx + body_r * 0.82 + sweep;
+                let my = cy + 1.0 * sc + ((phase - 5.2) * 7.6).cos() * 1.1 * sc;
+                let mr = 3.8 * sc;
                 draw_line(
                     mx + mr * 0.65,
                     my + mr * 0.65,
                     mx + mr * 1.45,
                     my + mr * 1.45,
-                    2.4 * sc,
+                    1.9 * sc,
                     Color32::from_rgb(180, 118, 58),
                 );
-                // 浅青透明镜片 + 亮蓝金属镜框 + 高光斜纹
-                c.circle(mx, my, mr, Color32::from_rgba_unmultiplied(186, 230, 253, 150));
-                draw_ring(mx, my, mr, 1.7 * sc, Color32::from_rgb(56, 189, 248));
+                c.circle(mx, my, mr, Color32::from_rgba_unmultiplied(186, 230, 253, 145));
+                draw_ring(mx, my, mr, 1.35 * sc, Color32::from_rgb(56, 189, 248));
                 draw_line(
-                    mx - mr * 0.42,
-                    my - mr * 0.15,
+                    mx - mr * 0.40,
+                    my - mr * 0.14,
                     mx - mr * 0.12,
-                    my - mr * 0.45,
-                    1.2 * sc,
+                    my - mr * 0.42,
+                    0.95 * sc,
                     Color32::from_white_alpha(230),
                 );
             }
         }
         AiWorkActionKind::Alert => {
-            // 高举并大幅挥舞醒目琥珀/红三角小旗催促审批
+            // 右侧高举摇晃琥珀三角小旗 + 顶部呼吸感提醒点
             let wave = (anim_t * 9.5).sin();
-            let px = cx + body_r * 0.78;
+            let px = cx + body_r * 0.80;
             let py_base = cy + body_r * 0.35;
             let py_top = cy - body_r * 0.85;
-            let tip_x = px + wave * 3.8 * sc;
-            draw_line(px, py_base, tip_x, py_top, 1.5 * sc, Color32::from_rgb(226, 232, 240));
-            let flag_w = 8.5 * sc;
-            let flag_h = 5.8 * sc;
+            let tip_x = px + wave * 3.5 * sc;
+            draw_line(px, py_base, tip_x, py_top, 1.4 * sc, Color32::from_rgb(226, 232, 240));
+            let flag_w = 8.0 * sc;
+            let flag_h = 5.4 * sc;
             let flag_pts = vec![
                 c.pos(tip_x, py_top),
-                c.pos(tip_x + flag_w, py_top + flag_h * 0.42 + wave * 1.5 * sc),
+                c.pos(tip_x + flag_w, py_top + flag_h * 0.42 + wave * 1.4 * sc),
                 c.pos(tip_x, py_top + flag_h),
             ];
             c.painter.add(egui::Shape::convex_polygon(
@@ -3972,28 +3926,46 @@ pub fn draw_ai_work_action(
                 Color32::from_rgb(245, 158, 11),
                 egui::Stroke::new((0.8 * sc * c.s).max(0.5), Color32::from_rgb(254, 243, 199)),
             ));
+            let pulse = (anim_t * 6.0).sin() * 0.5 + 0.5;
+            c.circle(tip_x, py_top - 1.2 * sc, (1.2 + pulse * 0.6) * sc, Color32::from_rgb(253, 224, 71));
         }
         AiWorkActionKind::Thinking => {
-            // 推理抛接 3 颗发光能量球
+            // 头顶 3 颗呼吸波浪 `· · ·` 发光思考气泡（简洁干净，绝不遮脸）
             let cols = [
                 Color32::from_rgb(56, 189, 248),
-                Color32::from_rgb(251, 191, 36),
                 Color32::from_rgb(167, 139, 250),
+                Color32::from_rgb(251, 191, 36),
             ];
+            let base_y = cy - body_r * 1.06;
             for (i, col) in cols.into_iter().enumerate() {
-                let a = anim_t * 4.2 + i as f32 * 2.094;
-                let ox = cx + a.cos() * (body_r * 0.92);
-                let oy = cy + (a * 2.0).sin() * (body_r * 0.36) - body_r * 0.12;
-                c.circle(ox, oy, 2.2 * sc, col);
+                let bounce = ((anim_t * 5.0 - i as f32 * 0.9).sin() * 0.5 + 0.5) * 2.4 * sc;
+                let dx = (i as f32 - 1.0) * 4.4 * sc;
+                c.circle(cx + dx, base_y - bounce, 1.75 * sc, col);
             }
         }
         AiWorkActionKind::Error => {
-            // 报错冒烟 + 旋转小晕星
+            // claude-notch / Codex Pets 风格：腮边滑落蓝汗滴 + 头顶旋转小晕星 + 左侧故障火花
+            let drop_p = (anim_t * 2.2) % 1.0;
+            let sa = ((1.0 - drop_p) * 225.0) as u8;
+            c.circle(cx + body_r * 0.72, cy - 1.0 * sc + drop_p * 5.2 * sc, 1.55 * sc, Color32::from_rgba_unmultiplied(56, 189, 248, sa));
             let spin = anim_t * 5.0;
-            c.circle(cx - 9.0 * sc + spin.cos() * 2.0 * sc, cy - 5.0 * sc, 2.2 * sc, Color32::from_rgba_unmultiplied(148, 163, 184, 150));
-            c.circle(cx + 9.0 * sc + spin.sin() * 2.0 * sc, cy - 6.0 * sc, 1.8 * sc, Color32::from_rgb(253, 224, 71));
+            let hy = cy - body_r * 0.96;
+            c.circle(cx + spin.cos() * 5.5 * sc, hy + spin.sin() * 1.4 * sc, 1.65 * sc, Color32::from_rgb(253, 224, 71));
+            c.circle(cx - spin.cos() * 5.5 * sc, hy - spin.sin() * 1.4 * sc, 1.35 * sc, Color32::from_rgb(248, 113, 113));
         }
-        AiWorkActionKind::Idle => {}
+        AiWorkActionKind::Idle => {
+            // claude-notch 待命休息彩蛋：右下侧端着一杯冒热气的迷你咖啡
+            let mx = cx + body_r * 0.70;
+            let my = cy + body_r * 0.34;
+            let mw = 4.8 * sc;
+            let mh = 5.2 * sc;
+            c.fill(mx, my, mw, mh, 1.1 * sc, Color32::from_rgb(248, 250, 252));
+            c.fill(mx + 0.7 * sc, my + 0.7 * sc, mw - 1.4 * sc, 1.5 * sc, 0.5 * sc, Color32::from_rgb(120, 53, 15));
+            draw_ring(mx + mw + 0.6 * sc, my + mh * 0.5, 1.25 * sc, 0.75 * sc, Color32::from_rgb(226, 232, 240));
+            let st = (anim_t * 1.8) % 1.0;
+            let sa = ((st * std::f32::consts::PI).sin() * 165.0) as u8;
+            c.circle(mx + mw * 0.5 + (anim_t * 3.5).sin() * 0.7 * sc, my - 1.2 * sc - st * 4.2 * sc, 1.0 * sc, Color32::from_rgba_unmultiplied(241, 245, 249, sa));
+        }
     }
 }
 
@@ -4058,48 +4030,692 @@ pub fn draw_ai_concert_lightsticks(c: &Card, cx: f32, cy: f32, body_r: f32, anim
     );
 }
 
-/// 高功耗/机身发烫互动：岛仔掏出迷你折扇朝灵动岛胶囊扇风降温 + 清凉气流线。
-pub fn draw_mascot_cooling_fan(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+/// 高功耗/机身发烫互动：按温度与功耗档位自动切换精致折扇（level=1）或强力桌面大风扇（level>=2）。
+pub fn draw_mascot_cooling_fan(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32, level: u8) {
     let sc = (body_r / 13.0).clamp(0.75, 1.35);
     let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
-    let swing = (anim_t * 11.5).sin();
-    let px = cx + dir * (body_r * 0.75);
-    let py = cy + 2.5 * sc;
-    let base_ang = if toward_right { 0.45 } else { -0.45 } + swing * 0.38;
-    let r_fan = 15.2 * sc;
-    // 放大折扇扇面（清晰可见的蓝白渐层折扇 + 3 条竹骨扇肋 + 金色扇钉 + 三道清凉风纹）
-    let a1 = base_ang - 0.62;
-    let a2 = base_ang + 0.62;
+    if level >= 2 {
+        // 精致迷你强力小风扇（高负载/高温）：紧贴岛仔外侧、绝不遮挡五官，也不侵占身旁 AI 仔空间
+        let vib = (anim_t * 32.0).sin() * 0.30 * sc;
+        let r_cage = 5.6 * sc;
+        let fx = cx + dir * (body_r * 1.06 + r_cage + 1.2 * sc);
+        let fy = cy + body_r * 0.14 + vib;
+
+        // 底座与立柱（稳立在岛仔侧下方）
+        let base_y = cy + body_r * 0.84;
+        c.painter.line_segment(
+            [c.pos(fx, fy + r_cage * 0.72), c.pos(fx, base_y)],
+            egui::Stroke::new((1.6 * sc * c.s).max(1.0), Color32::from_rgb(71, 85, 105)),
+        );
+        c.fill(
+            fx - 3.6 * sc,
+            base_y - 1.1 * sc,
+            7.2 * sc,
+            2.2 * sc,
+            1.1 * sc,
+            Color32::from_rgb(51, 65, 85),
+        );
+        c.fill(
+            fx - 2.4 * sc,
+            base_y - 0.75 * sc,
+            4.8 * sc,
+            0.85 * sc,
+            0.45 * sc,
+            Color32::from_rgb(148, 163, 184),
+        );
+
+        // 护网底盘（半透明冰蓝冷风腔）
+        c.circle(fx, fy, r_cage, Color32::from_rgba_unmultiplied(15, 23, 42, 165));
+        c.circle(fx, fy, r_cage * 0.86, Color32::from_rgba_unmultiplied(186, 230, 253, 55));
+
+        // 3 片高速旋转扇叶
+        let spin = anim_t * 17.5 * dir;
+        for b in 0..3 {
+            let a = spin + (b as f32) * (std::f32::consts::TAU / 3.0);
+            let a_l = a - 0.34;
+            let a_r = a + 0.34;
+            let r_in = 1.3 * sc;
+            let r_out = r_cage * 0.80;
+            let blade = vec![
+                c.pos(fx + a_l.cos() * r_in, fy + a_l.sin() * r_in),
+                c.pos(fx + (a - 0.24).cos() * r_out, fy + (a - 0.24).sin() * r_out),
+                c.pos(fx + a.cos() * (r_out * 1.04), fy + a.sin() * (r_out * 1.04)),
+                c.pos(fx + (a + 0.24).cos() * r_out, fy + (a + 0.24).sin() * r_out),
+                c.pos(fx + a_r.cos() * r_in, fy + a_r.sin() * r_in),
+            ];
+            c.painter.add(egui::Shape::convex_polygon(
+                blade,
+                Color32::from_rgba_unmultiplied(56, 189, 248, 225),
+                egui::Stroke::new((0.55 * sc * c.s).max(0.35), Color32::from_rgb(186, 230, 253)),
+            ));
+        }
+
+        // 细密十字护网 + 金属外圈 + 亮银中心轴盖
+        let wire_col = Color32::from_rgba_unmultiplied(203, 213, 225, 130);
+        c.painter.line_segment(
+            [c.pos(fx - r_cage * 0.86, fy), c.pos(fx + r_cage * 0.86, fy)],
+            egui::Stroke::new((0.55 * sc * c.s).max(0.35), wire_col),
+        );
+        c.painter.line_segment(
+            [c.pos(fx, fy - r_cage * 0.86), c.pos(fx, fy + r_cage * 0.86)],
+            egui::Stroke::new((0.55 * sc * c.s).max(0.35), wire_col),
+        );
+        c.painter.circle_stroke(
+            c.pos(fx, fy),
+            r_cage * c.s,
+            egui::Stroke::new((1.2 * sc * c.s).max(0.8), Color32::from_rgb(148, 163, 184)),
+        );
+        c.circle(fx, fy, 1.55 * sc, Color32::from_rgb(226, 232, 240));
+        c.circle(fx, fy, 0.75 * sc, Color32::from_rgb(56, 189, 248));
+
+        // 3 道紧凑冰蓝冷风流
+        for i in 0..3 {
+            let phase = (anim_t * 3.9 + i as f32 * 0.33) % 1.0;
+            let wx0 = fx + dir * (r_cage + 1.2 * sc + phase * 6.5 * sc);
+            let wy = fy + (-3.2 + i as f32 * 3.2) * sc + (phase * std::f32::consts::TAU).sin() * 0.55 * sc;
+            let wa = ((1.0 - phase).powf(0.85) * 225.0) as u8;
+            let wlen = (4.2 + (i % 2) as f32 * 1.4) * sc;
+            c.painter.line_segment(
+                [c.pos(wx0, wy), c.pos(wx0 + dir * wlen, wy)],
+                egui::Stroke::new((1.25 * sc * c.s).max(0.8), Color32::from_rgba_unmultiplied(125, 211, 252, wa)),
+            );
+        }
+        return;
+    }
+
+    // 温热档（level=1）：精致圆弧折扇 + 5 条暖竹扇骨 + 金色扇钉 + 柔和清风线
+    let swing = (anim_t * 10.5).sin();
+    let px = cx + dir * (body_r * 0.72);
+    let py = cy + 2.8 * sc;
+    let base_ang = if toward_right { 0.44 } else { -0.44 } + swing * 0.34;
+    let r_fan = 14.0 * sc;
+    let half_span = 0.60_f32;
+    let mut pts = Vec::with_capacity(8);
+    pts.push(c.pos(px, py));
+    for step in 0..=6 {
+        let f = step as f32 / 6.0;
+        let a = (base_ang - half_span) + f * (half_span * 2.0);
+        pts.push(c.pos(px + a.sin() * r_fan, py - a.cos() * r_fan));
+    }
+    c.painter.add(egui::Shape::convex_polygon(
+        pts,
+        Color32::from_rgba_unmultiplied(224, 242, 254, 242),
+        egui::Stroke::new((1.25 * sc * c.s).max(0.75), Color32::from_rgb(56, 189, 248)),
+    ));
+    // 扇面内侧浅蓝渐层弧带
+    let mut band = Vec::with_capacity(7);
+    for step in 0..=6 {
+        let f = step as f32 / 6.0;
+        let a = (base_ang - half_span * 0.92) + f * (half_span * 1.84);
+        band.push(c.pos(px + a.sin() * (r_fan * 0.84), py - a.cos() * (r_fan * 0.84)));
+    }
+    c.painter.add(egui::Shape::line(
+        band,
+        egui::Stroke::new((2.0 * sc * c.s).max(1.0), Color32::from_rgba_unmultiplied(125, 211, 252, 165)),
+    ));
+    // 5 条暖色竹骨扇肋
+    for rib_i in 0..5 {
+        let f = (rib_i as f32 / 4.0) * 2.0 - 1.0;
+        let ra = base_ang + f * (half_span * 0.82);
+        c.painter.line_segment(
+            [c.pos(px, py), c.pos(px + ra.sin() * (r_fan * 0.94), py - ra.cos() * (r_fan * 0.94))],
+            egui::Stroke::new((0.8 * sc * c.s).max(0.45), Color32::from_rgba_unmultiplied(217, 155, 84, 215)),
+        );
+    }
+    // 金色扇轴与小手握持
+    c.circle(px, py, 1.9 * sc, Color32::from_rgb(217, 119, 6));
+    c.circle(px, py, 0.9 * sc, Color32::from_rgb(254, 240, 138));
+    // 3 道飘向目标的柔和清凉微风线
+    let wind_p = (anim_t * 2.6) % 1.0;
+    let wx = px + dir * (7.0 + wind_p * 10.5) * sc;
+    let wa = ((1.0 - wind_p) * 215.0) as u8;
+    let wcol = Color32::from_rgba_unmultiplied(186, 230, 253, wa);
+    for (i, wy_off) in [-6.8_f32, -3.0, 0.8].iter().enumerate() {
+        let shift = (i as f32) * 1.3 * sc;
+        c.painter.line_segment(
+            [c.pos(wx + dir * shift, py + wy_off * sc), c.pos(wx + dir * (shift + 5.8 * sc), py + wy_off * sc)],
+            egui::Stroke::new((1.35 * sc * c.s).max(0.75), wcol),
+        );
+    }
+}
+
+/// 断网联动：岛仔身旁摆放迷你路由器并轻拍检修（严格收在本体紧凑包络内，不扩窗区）。
+pub fn draw_daozai_offline_router(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let pat = (anim_t * 7.5).sin().abs() * 1.4 * sc;
+    let rx = cx + dir * (body_r * 0.92 + 2.5 * sc);
+    let ry = cy + body_r * 0.42;
+    // 两根小天线
+    c.painter.line_segment(
+        [c.pos(rx - 2.6 * sc, ry - 2.0 * sc), c.pos(rx - 4.0 * sc, ry - 7.0 * sc)],
+        egui::Stroke::new((1.0 * sc * c.s).max(0.6), Color32::from_rgb(148, 163, 184)),
+    );
+    c.painter.line_segment(
+        [c.pos(rx + 2.6 * sc, ry - 2.0 * sc), c.pos(rx + 4.0 * sc, ry - 7.0 * sc)],
+        egui::Stroke::new((1.0 * sc * c.s).max(0.6), Color32::from_rgb(148, 163, 184)),
+    );
+    // 路由器小机身
+    c.fill(rx - 5.5 * sc, ry - 2.2 * sc + pat * 0.3, 11.0 * sc, 5.2 * sc, 1.6 * sc, Color32::from_rgb(51, 65, 85));
+    c.painter.rect_stroke(
+        Rect::from_min_size(c.pos(rx - 5.5 * sc, ry - 2.2 * sc + pat * 0.3), Vec2::new(11.0 * sc * c.s, 5.2 * sc * c.s)),
+        1.6 * sc * c.s,
+        egui::Stroke::new((0.7 * sc * c.s).max(0.45), Color32::from_rgb(148, 163, 184)),
+        egui::StrokeKind::Inside,
+    );
+    // 闪烁红灯（断网提示）
+    let blink = ((anim_t * 4.5).sin() * 0.5 + 0.5) * 240.0;
+    c.circle(rx - 2.4 * sc, ry + 0.4 * sc + pat * 0.3, 1.1 * sc, Color32::from_rgba_unmultiplied(248, 113, 113, blink as u8));
+    c.circle(rx + 1.2 * sc, ry + 0.4 * sc + pat * 0.3, 0.9 * sc, Color32::from_rgb(100, 116, 139));
+}
+
+/// 断网联动：AI 仔头侧举起迷你寻信号天线与微弱搜索波纹。
+pub fn draw_ai_offline_antenna(c: &Card, cx: f32, cy: f32, body_r: f32, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let sway = (anim_t * 3.8).sin() * 1.8 * sc;
+    let base = c.pos(cx + body_r * 0.62, cy - body_r * 0.45);
+    let tip = c.pos(cx + body_r * 0.85 + sway, cy - body_r * 1.12);
+    c.painter.line_segment([base, tip], egui::Stroke::new((1.15 * sc * c.s).max(0.65), Color32::from_rgb(148, 163, 184)));
+    let pulse = (anim_t * 3.2) % 1.0;
+    let pa = ((1.0 - pulse) * 210.0) as u8;
+    c.painter.circle_stroke(
+        tip,
+        (2.2 + pulse * 5.0) * sc * c.s,
+        egui::Stroke::new((0.9 * sc * c.s).max(0.5), Color32::from_rgba_unmultiplied(251, 191, 36, pa)),
+    );
+    c.circle(cx + body_r * 0.85 + sway, cy - body_r * 1.12, 1.5 * sc, Color32::from_rgb(251, 191, 36));
+}
+
+/// 低电量续命联动：岛仔举着迷你充电插头 + 脉冲能量火花准备给 AI 仔续命。
+pub fn draw_daozai_low_battery_charger(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let bob = (anim_t * 6.0).sin() * 1.1 * sc;
+    let px = cx + dir * (body_r * 0.92 + 2.0 * sc);
+    let py = cy + 0.5 * sc + bob;
+    // 迷你插头机身 + 双金属插脚
+    c.fill(px - 3.6 * sc, py - 3.0 * sc, 7.2 * sc, 6.0 * sc, 1.8 * sc, Color32::from_rgb(34, 197, 94));
+    c.painter.line_segment(
+        [c.pos(px + dir * 3.6 * sc, py - 1.4 * sc), c.pos(px + dir * 6.2 * sc, py - 1.4 * sc)],
+        egui::Stroke::new((1.1 * sc * c.s).max(0.6), Color32::from_rgb(226, 232, 240)),
+    );
+    c.painter.line_segment(
+        [c.pos(px + dir * 3.6 * sc, py + 1.4 * sc), c.pos(px + dir * 6.2 * sc, py + 1.4 * sc)],
+        egui::Stroke::new((1.1 * sc * c.s).max(0.6), Color32::from_rgb(226, 232, 240)),
+    );
+    // 迷你闪电火花
+    let spark_a = (((anim_t * 8.0).sin() * 0.5 + 0.5) * 235.0) as u8;
+    c.circle(px, py, 1.6 * sc, Color32::from_rgba_unmultiplied(254, 240, 138, spark_a));
+}
+
+/// 长任务等待联动（>120 秒）：岛仔搬出迷你木头小板凳坐着托腮等 AI 仔出结果。
+pub fn draw_daozai_waiting_stool(c: &Card, cx: f32, cy: f32, body_r: f32, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let sy = cy + body_r * 0.88;
+    // 凳面 + 两条稳稳的小木腿
+    c.fill(cx - 7.5 * sc, sy - 1.8 * sc, 15.0 * sc, 3.0 * sc, 1.2 * sc, Color32::from_rgb(180, 118, 66));
+    c.fill(cx - 6.6 * sc, sy - 1.5 * sc, 13.2 * sc, 1.0 * sc, 0.5 * sc, Color32::from_rgb(224, 168, 114));
+    c.painter.line_segment(
+        [c.pos(cx - 4.8 * sc, sy + 1.0 * sc), c.pos(cx - 5.6 * sc, sy + 4.8 * sc)],
+        egui::Stroke::new((1.5 * sc * c.s).max(0.8), Color32::from_rgb(146, 92, 48)),
+    );
+    c.painter.line_segment(
+        [c.pos(cx + 4.8 * sc, sy + 1.0 * sc), c.pos(cx + 5.6 * sc, sy + 4.8 * sc)],
+        egui::Stroke::new((1.5 * sc * c.s).max(0.8), Color32::from_rgb(146, 92, 48)),
+    );
+    // 头顶慢悠悠冒泡的等待三点（...）
+    for i in 0..3 {
+        let phase = ((anim_t * 2.2 - i as f32 * 0.28).sin() * 0.5 + 0.5);
+        let da = (95.0 + phase * 140.0) as u8;
+        c.circle(
+            cx + (-3.4 + i as f32 * 3.4) * sc,
+            cy - body_r * 1.08 - phase * 1.4 * sc,
+            1.15 * sc,
+            Color32::from_rgba_unmultiplied(224, 242, 254, da),
+        );
+    }
+}
+
+/// 多路 AI 并行督工模式：岛仔戴上迷你小指挥帽并挥动小三角指挥旗。
+pub fn draw_daozai_squad_commander(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let wave = (anim_t * 8.5).sin() * 0.24;
+    let px = cx + dir * (body_r * 0.82);
+    let py = cy + 1.5 * sc;
+    let tip_x = px + (dir * 0.25 + wave).sin() * (13.0 * sc);
+    let tip_y = py - (dir * 0.25 + wave).cos() * (13.0 * sc);
+    // 旗杆
+    c.painter.line_segment(
+        [c.pos(px, py + 3.0 * sc), c.pos(tip_x, tip_y)],
+        egui::Stroke::new((1.25 * sc * c.s).max(0.7), Color32::from_rgb(226, 232, 240)),
+    );
+    // 飘动珊瑚金小三角旗
+    let flutter = (anim_t * 14.0).sin() * 1.4 * sc;
+    let flag_pts = vec![
+        c.pos(tip_x, tip_y),
+        c.pos(tip_x + dir * 8.2 * sc, tip_y + 2.4 * sc + flutter),
+        c.pos(tip_x + dir * 0.8 * sc, tip_y + 5.2 * sc),
+    ];
+    c.painter.add(egui::Shape::convex_polygon(
+        flag_pts,
+        Color32::from_rgb(251, 146, 60),
+        egui::Stroke::new((0.8 * sc * c.s).max(0.5), Color32::from_rgb(254, 240, 138)),
+    ));
+    c.circle(tip_x, tip_y, 1.3 * sc, Color32::from_rgb(250, 204, 21));
+}
+
+/// 岛上时钟整点报时：岛仔摇动迷你金色手铃 + 两道柔光声波弧。
+pub fn draw_daozai_hourly_bell(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let swing = (anim_t * 14.0).sin() * 2.2 * sc;
+    let bx = cx + dir * (body_r * 0.88 + 1.5 * sc) + swing * 0.4;
+    let by = cy - 2.5 * sc;
+    // 铃铛主体（梯形圆顶金铃）
     let pts = vec![
-        c.pos(px, py),
-        c.pos(px + a1.sin() * r_fan, py - a1.cos() * r_fan),
-        c.pos(px + base_ang.sin() * (r_fan * 1.12), py - base_ang.cos() * (r_fan * 1.12)),
-        c.pos(px + a2.sin() * r_fan, py - a2.cos() * r_fan),
+        c.pos(bx - 2.6 * sc, by - 3.6 * sc),
+        c.pos(bx + 2.6 * sc, by - 3.6 * sc),
+        c.pos(bx + 4.4 * sc, by + 2.6 * sc),
+        c.pos(bx - 4.4 * sc, by + 2.6 * sc),
     ];
     c.painter.add(egui::Shape::convex_polygon(
         pts,
-        Color32::from_rgba_unmultiplied(186, 230, 253, 240),
-        egui::Stroke::new((1.35 * sc * c.s).max(0.8), Color32::from_rgb(14, 165, 233)),
+        Color32::from_rgb(250, 204, 21),
+        egui::Stroke::new((0.9 * sc * c.s).max(0.5), Color32::from_rgb(217, 119, 6)),
     ));
-    for rib_off in [-0.30_f32, 0.0, 0.30] {
-        let ra = base_ang + rib_off;
+    c.circle(bx, by - 4.2 * sc, 1.3 * sc, Color32::from_rgb(217, 119, 6));
+    c.circle(bx + swing * 0.5, by + 3.4 * sc, 1.35 * sc, Color32::from_rgb(245, 158, 11));
+    // 两道轻柔金色声波
+    let wa = (((anim_t * 6.0).sin().abs()) * 210.0) as u8;
+    let wc = Color32::from_rgba_unmultiplied(254, 240, 138, wa);
+    c.painter.line_segment(
+        [c.pos(bx + dir * 5.8 * sc, by - 2.2 * sc), c.pos(bx + dir * 7.6 * sc, by - 3.6 * sc)],
+        egui::Stroke::new((1.1 * sc * c.s).max(0.6), wc),
+    );
+    c.painter.line_segment(
+        [c.pos(bx + dir * 6.0 * sc, by + 1.2 * sc), c.pos(bx + dir * 8.0 * sc, by + 2.0 * sc)],
+        egui::Stroke::new((1.1 * sc * c.s).max(0.6), wc),
+    );
+}
+
+/// 岛上喝水提醒球联动：岛仔举起迷你透明水杯轻晃催你喝水。
+pub fn draw_daozai_water_cup(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let bob = (anim_t * 5.2).sin() * 1.4 * sc;
+    let wx = cx + dir * (body_r * 0.90 + 1.5 * sc);
+    let wy = cy + 0.8 * sc + bob;
+    // 透明杯身 + 蓝色水体 + 微晃水波
+    c.fill(wx - 3.6 * sc, wy - 4.5 * sc, 7.2 * sc, 9.0 * sc, 1.6 * sc, Color32::from_rgba_unmultiplied(224, 242, 254, 150));
+    let wave = (anim_t * 7.5).sin() * 0.6 * sc;
+    c.fill(wx - 2.9 * sc, wy - 0.6 * sc + wave, 5.8 * sc, 4.4 * sc - wave, 1.0 * sc, Color32::from_rgba_unmultiplied(56, 189, 248, 225));
+    c.painter.rect_stroke(
+        Rect::from_min_size(c.pos(wx - 3.6 * sc, wy - 4.5 * sc), Vec2::new(7.2 * sc * c.s, 9.0 * sc * c.s)),
+        1.6 * sc * c.s,
+        egui::Stroke::new((0.95 * sc * c.s).max(0.55), Color32::from_rgb(186, 230, 253)),
+        egui::StrokeKind::Inside,
+    );
+    // 杯口反光小水滴
+    let dp = (anim_t * 2.4) % 1.0;
+    let da = ((1.0 - dp) * 200.0) as u8;
+    c.circle(wx, wy - 6.2 * sc - dp * 3.0 * sc, 1.15 * sc, Color32::from_rgba_unmultiplied(125, 211, 252, da));
+}
+
+/// 岛上高速网速联动（>= 5 MB/s）：岛仔伸手接住/发出迷你光点数据包。
+pub fn draw_daozai_net_packet_catch(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, is_download: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let col = if is_download { Color32::from_rgb(56, 189, 248) } else { Color32::from_rgb(251, 191, 36) };
+    for i in 0..3 {
+        let p = (anim_t * 3.4 + i as f32 * 0.33) % 1.0;
+        let t = if is_download { 1.0 - p } else { p };
+        let px = cx + dir * (body_r * 0.72 + t * 11.5 * sc);
+        let py = cy + (-3.2 + i as f32 * 3.2) * sc + (p * std::f32::consts::TAU).sin() * 1.1 * sc;
+        let a = ((p * std::f32::consts::PI).sin() * 235.0) as u8;
+        c.fill(px - 2.0 * sc, py - 1.5 * sc, 4.0 * sc, 3.0 * sc, 0.8 * sc, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), a));
+    }
+}
+
+/// 岛上番茄钟专注联动：岛仔身旁立起迷你流沙沙漏陪伴倒计时。
+pub fn draw_daozai_pomo_hourglass(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let hx = cx + dir * (body_r * 0.90 + 1.5 * sc);
+    let hy = cy + 1.2 * sc;
+    let frame = Color32::from_rgb(217, 155, 84);
+    let glass = Color32::from_rgba_unmultiplied(224, 242, 254, 175);
+    let sand = Color32::from_rgb(251, 191, 36);
+    // 上下木框
+    c.fill(hx - 4.0 * sc, hy - 5.6 * sc, 8.0 * sc, 1.5 * sc, 0.6 * sc, frame);
+    c.fill(hx - 4.0 * sc, hy + 4.1 * sc, 8.0 * sc, 1.5 * sc, 0.6 * sc, frame);
+    // 上下玻璃三角
+    let top_tri = vec![c.pos(hx - 3.2 * sc, hy - 4.1 * sc), c.pos(hx + 3.2 * sc, hy - 4.1 * sc), c.pos(hx, hy)];
+    let bot_tri = vec![c.pos(hx, hy), c.pos(hx + 3.2 * sc, hy + 4.1 * sc), c.pos(hx - 3.2 * sc, hy + 4.1 * sc)];
+    c.painter.add(egui::Shape::convex_polygon(top_tri, glass, egui::Stroke::new((0.7 * sc * c.s).max(0.45), Color32::from_rgb(186, 230, 253))));
+    c.painter.add(egui::Shape::convex_polygon(bot_tri, glass, egui::Stroke::new((0.7 * sc * c.s).max(0.45), Color32::from_rgb(186, 230, 253))));
+    // 流沙与底部小沙堆
+    let drop_y = hy + ((anim_t * 2.2) % 1.0) * 3.2 * sc;
+    c.circle(hx, drop_y, 0.85 * sc, sand);
+    let mound = vec![c.pos(hx - 2.3 * sc, hy + 3.9 * sc), c.pos(hx, hy + 1.8 * sc), c.pos(hx + 2.3 * sc, hy + 3.9 * sc)];
+    c.painter.add(egui::Shape::convex_polygon(mound, sand, egui::Stroke::NONE));
+}
+
+/// 岛上天气联动：AI 仔同步迷你天气配饰（雨天小伞 / 晴热墨镜 / 冬雪哈气雾，严格留在紧凑包络内）。
+pub fn draw_ai_weather_accessory(c: &Card, cx: f32, cy: f32, body_r: f32, outfit: crate::pet_interact::WeatherOutfit, anim_t: f32) {
+    use crate::pet_interact::WeatherOutfit;
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    match outfit {
+        WeatherOutfit::RainUmbrella => {
+            let ux = cx + body_r * 0.55;
+            let uy = cy - body_r * 0.92;
+            c.painter.line_segment(
+                [c.pos(ux, uy), c.pos(ux, cy + body_r * 0.35)],
+                egui::Stroke::new((1.0 * sc * c.s).max(0.6), Color32::from_rgb(148, 163, 184)),
+            );
+            let mut dome = Vec::with_capacity(8);
+            for i in 0..=6 {
+                let a = std::f32::consts::PI * (i as f32 / 6.0);
+                dome.push(c.pos(ux - a.cos() * (8.5 * sc), uy - a.sin() * (4.8 * sc)));
+            }
+            c.painter.add(egui::Shape::convex_polygon(
+                dome,
+                Color32::from_rgba_unmultiplied(56, 189, 248, 225),
+                egui::Stroke::new((0.9 * sc * c.s).max(0.5), Color32::from_rgb(186, 230, 253)),
+            ));
+        }
+        WeatherOutfit::SnowWinter | WeatherOutfit::ColdCoat => {
+            // 周期性柔和冬日哈气雾团
+            let p = (anim_t * 0.42) % 1.0;
+            if p < 0.45 {
+                let bp = p / 0.45;
+                let ba = ((bp * std::f32::consts::PI).sin() * 145.0) as u8;
+                let bx = cx + body_r * 0.62 + bp * 5.2 * sc;
+                let by = cy + 0.5 * sc - bp * 3.8 * sc;
+                c.circle(bx, by, (1.4 + bp * 1.8) * sc, Color32::from_rgba_unmultiplied(241, 245, 249, ba));
+                c.circle(bx + 1.8 * sc, by - 0.8 * sc, (1.0 + bp * 1.2) * sc, Color32::from_rgba_unmultiplied(226, 232, 240, ba / 2));
+            }
+        }
+        WeatherOutfit::HotSun => {
+            // 迷你酷墨镜（贴合眼部位置）
+            let gy = cy - body_r * 0.06;
+            let dark = Color32::from_rgba_unmultiplied(15, 23, 42, 235);
+            let rim = Color32::from_rgb(250, 204, 21);
+            c.fill(cx - 5.2 * sc, gy - 1.8 * sc, 4.4 * sc, 3.2 * sc, 1.0 * sc, dark);
+            c.fill(cx + 0.8 * sc, gy - 1.8 * sc, 4.4 * sc, 3.2 * sc, 1.0 * sc, dark);
+            c.painter.line_segment(
+                [c.pos(cx - 0.9 * sc, gy - 0.4 * sc), c.pos(cx + 0.9 * sc, gy - 0.4 * sc)],
+                egui::Stroke::new((0.95 * sc * c.s).max(0.5), rim),
+            );
+        }
+        _ => {}
+    }
+}
+
+/// 隐私占用双人放哨：岛仔举起迷你 ON AIR 呼吸红灯牌（防误开麦）。
+pub fn draw_daozai_on_air_sign(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let sx = cx + dir * (body_r * 0.96 + 2.0 * sc);
+    let sy = cy - 4.0 * sc;
+    let pulse = (anim_t * 5.0).sin() * 0.5 + 0.5;
+    // 小举牌杆
+    c.painter.line_segment(
+        [c.pos(sx, sy + 3.8 * sc), c.pos(sx, cy + body_r * 0.65)],
+        egui::Stroke::new((1.1 * sc * c.s).max(0.6), Color32::from_rgb(148, 163, 184)),
+    );
+    // 深红灯牌 + 呼吸红点
+    c.fill(sx - 8.2 * sc, sy - 4.0 * sc, 16.4 * sc, 7.6 * sc, 2.2 * sc, Color32::from_rgba_unmultiplied(127, 29, 29, 238));
+    c.painter.rect_stroke(
+        Rect::from_min_size(c.pos(sx - 8.2 * sc, sy - 4.0 * sc), Vec2::new(16.4 * sc * c.s, 7.6 * sc * c.s)),
+        2.2 * sc * c.s,
+        egui::Stroke::new((0.85 * sc * c.s).max(0.5), Color32::from_rgba_unmultiplied(248, 113, 113, (165.0 + pulse * 85.0) as u8)),
+        egui::StrokeKind::Inside,
+    );
+    c.circle(sx - 5.2 * sc, sy - 0.2 * sc, 1.45 * sc, Color32::from_rgba_unmultiplied(239, 68, 68, (140.0 + pulse * 115.0) as u8));
+    c.text(sx + 1.6 * sc, sy + 1.8 * sc, "AIR", 6.2 * sc, theme::W::Bold, Color32::from_rgb(254, 226, 226), H::Center);
+}
+
+/// 隐私占用双人放哨：AI 仔头侧安静“嘘”微标。
+pub fn draw_ai_shush_badge(c: &Card, cx: f32, cy: f32, body_r: f32, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let bob = (anim_t * 3.0).sin() * 0.9 * sc;
+    let bx = cx + body_r * 0.85;
+    let by = cy - body_r * 0.72 + bob;
+    c.fill(bx - 5.5 * sc, by - 4.2 * sc, 11.0 * sc, 8.4 * sc, 3.6 * sc, Color32::from_rgba_unmultiplied(30, 41, 59, 225));
+    c.painter.rect_stroke(
+        Rect::from_min_size(c.pos(bx - 5.5 * sc, by - 4.2 * sc), Vec2::new(11.0 * sc * c.s, 8.4 * sc * c.s)),
+        3.6 * sc * c.s,
+        egui::Stroke::new((0.75 * sc * c.s).max(0.45), Color32::from_rgb(248, 113, 113)),
+        egui::StrokeKind::Inside,
+    );
+    c.text(bx, by + 2.0 * sc, "嘘", 6.8 * sc, theme::W::Bold, Color32::from_rgb(254, 202, 202), H::Center);
+}
+
+/// OPPO 互传发射联动：发送文件时朝悬浮球方向推出青色传输光波。
+pub fn draw_buddy_oppo_beam(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    for i in 0..3 {
+        let p = (anim_t * 3.2 + i as f32 * 0.33) % 1.0;
+        let wx = cx + dir * (body_r * 0.75 + p * 10.5 * sc);
+        let a = ((1.0 - p) * 235.0) as u8;
+        let col = Color32::from_rgba_unmultiplied(56, 189, 248, a);
         c.painter.line_segment(
-            [c.pos(px, py), c.pos(px + ra.sin() * (r_fan * 0.96), py - ra.cos() * (r_fan * 0.96))],
-            egui::Stroke::new((0.95 * sc * c.s).max(0.5), Color32::from_rgb(56, 189, 248)),
+            [c.pos(wx - dir * 1.5 * sc, cy - 3.6 * sc), c.pos(wx + dir * 2.2 * sc, cy)],
+            egui::Stroke::new((1.4 * sc * c.s).max(0.75), col),
+        );
+        c.painter.line_segment(
+            [c.pos(wx + dir * 2.2 * sc, cy), c.pos(wx - dir * 1.5 * sc, cy + 3.6 * sc)],
+            egui::Stroke::new((1.4 * sc * c.s).max(0.75), col),
         );
     }
-    c.circle(px, py, 1.8 * sc, Color32::from_rgb(245, 158, 11));
-    // 三道飘向胶囊的清凉微风线
-    let wind_p = (anim_t * 2.8) % 1.0;
-    let wx = px + dir * (6.5 + wind_p * 11.0) * sc;
-    let wa = ((1.0 - wind_p) * 225.0) as u8;
-    let wcol = Color32::from_rgba_unmultiplied(186, 230, 253, wa);
-    for (i, wy_off) in [-7.2_f32, -3.2, 0.8].iter().enumerate() {
-        let shift = (i as f32) * 1.4 * sc;
-        c.painter.line_segment(
-            [c.pos(wx + dir * shift, py + wy_off * sc), c.pos(wx + dir * (shift + 6.2 * sc), py + wy_off * sc)],
-            egui::Stroke::new((1.5 * sc * c.s).max(0.8), wcol),
-        );
+}
+
+/// 满电护电池彩蛋（100% 充电中）：岛仔举起迷你绿色满电小旗提醒拔电护电池。
+pub fn draw_daozai_full_battery_flag(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let wave = (anim_t * 6.5).sin() * 0.16;
+    let px = cx + dir * (body_r * 0.84);
+    let py = cy + 1.5 * sc;
+    let tip_x = px + (dir * 0.18 + wave).sin() * (12.5 * sc);
+    let tip_y = py - (dir * 0.18 + wave).cos() * (12.5 * sc);
+    c.painter.line_segment(
+        [c.pos(px, py + 3.0 * sc), c.pos(tip_x, tip_y)],
+        egui::Stroke::new((1.15 * sc * c.s).max(0.65), Color32::from_rgb(226, 232, 240)),
+    );
+    let flag_pts = vec![
+        c.pos(tip_x, tip_y),
+        c.pos(tip_x + dir * 9.5 * sc, tip_y + 2.2 * sc),
+        c.pos(tip_x + dir * 0.6 * sc, tip_y + 5.6 * sc),
+    ];
+    c.painter.add(egui::Shape::convex_polygon(
+        flag_pts,
+        Color32::from_rgb(34, 197, 94),
+        egui::Stroke::new((0.8 * sc * c.s).max(0.45), Color32::from_rgb(187, 247, 208)),
+    ));
+    c.circle(tip_x, tip_y, 1.25 * sc, Color32::from_rgb(250, 204, 21));
+}
+
+/// 课程岛催课联动：岛仔背着迷你小书包朝课程岛招手提醒上课。
+pub fn draw_daozai_schoolbag(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let bob = (anim_t * 5.0).sin().abs() * 1.2 * sc;
+    let bx = cx - dir * (body_r * 0.86);
+    let by = cy + 1.8 * sc - bob;
+    c.fill(bx - 4.0 * sc, by - 4.5 * sc, 8.0 * sc, 9.2 * sc, 2.2 * sc, Color32::from_rgb(59, 130, 246));
+    c.fill(bx - 3.2 * sc, by - 3.6 * sc, 6.4 * sc, 3.0 * sc, 1.2 * sc, Color32::from_rgb(96, 165, 250));
+    c.fill(bx - 1.5 * sc, by + 0.8 * sc, 3.0 * sc, 2.2 * sc, 0.7 * sc, Color32::from_rgb(250, 204, 21));
+}
+
+/// 深夜护眼陪伴（23:30–05:00）：岛仔身旁点亮一盏暖黄迷你小台灯静静陪伴。
+pub fn draw_daozai_night_lamp(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let lx = cx + dir * (body_r * 0.94 + 2.0 * sc);
+    let base_y = cy + body_r * 0.72;
+    let head_y = cy - 4.2 * sc;
+    let glow = 0.82 + 0.18 * (anim_t * 2.4).sin();
+    // 柔暖光锥（严格在 pet_card 紧凑包络内）
+    let cone = vec![
+        c.pos(lx - 2.2 * sc, head_y + 1.2 * sc),
+        c.pos(lx + 2.2 * sc, head_y + 1.2 * sc),
+        c.pos(lx + 6.8 * sc, base_y),
+        c.pos(lx - 6.8 * sc, base_y),
+    ];
+    c.painter.add(egui::Shape::convex_polygon(
+        cone,
+        Color32::from_rgba_unmultiplied(254, 240, 138, (48.0 * glow) as u8),
+        egui::Stroke::NONE,
+    ));
+    // 底座 + 灯杆 + 暖黄灯罩
+    c.fill(lx - 3.8 * sc, base_y - 1.4 * sc, 7.6 * sc, 2.4 * sc, 1.0 * sc, Color32::from_rgb(100, 116, 139));
+    c.painter.line_segment(
+        [c.pos(lx, base_y - 1.4 * sc), c.pos(lx, head_y + 0.6 * sc)],
+        egui::Stroke::new((1.25 * sc * c.s).max(0.7), Color32::from_rgb(148, 163, 184)),
+    );
+    let shade = vec![
+        c.pos(lx - 2.6 * sc, head_y - 2.8 * sc),
+        c.pos(lx + 2.6 * sc, head_y - 2.8 * sc),
+        c.pos(lx + 4.4 * sc, head_y + 1.4 * sc),
+        c.pos(lx - 4.4 * sc, head_y + 1.4 * sc),
+    ];
+    c.painter.add(egui::Shape::convex_polygon(
+        shade,
+        Color32::from_rgb(251, 191, 36),
+        egui::Stroke::new((0.8 * sc * c.s).max(0.45), Color32::from_rgb(254, 240, 138)),
+    ));
+    c.circle(lx, head_y + 1.4 * sc, 1.3 * sc, Color32::from_rgb(255, 253, 235));
+}
+
+/// 系统静音联动：右上角浮出直观的「小喇叭 + 红色 ×」静音圆徽（不再画易误解的两侧灰黑耳罩）。
+pub fn draw_buddy_muted_ears(c: &Card, cx: f32, cy: f32, body_r: f32, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let bob = (anim_t * 2.6).sin() * 0.65 * sc;
+    let bx = cx + body_r * 0.88;
+    let by = cy - body_r * 0.78 + bob;
+    let badge_r = 5.4 * sc;
+    // 深色微透圆底 + 珊瑚红细环
+    c.circle(bx, by, badge_r, Color32::from_rgba_unmultiplied(24, 32, 48, 232));
+    c.painter.circle_stroke(
+        c.pos(bx, by),
+        badge_r * c.s,
+        egui::Stroke::new((0.95 * sc * c.s).max(0.55), Color32::from_rgba_unmultiplied(248, 113, 113, 195)),
+    );
+    // 左侧白色小喇叭（音箱底座 + 梯形号角）
+    let spk_col = Color32::from_rgb(241, 245, 249);
+    c.fill(bx - 3.3 * sc, by - 1.2 * sc, 1.5 * sc, 2.4 * sc, 0.45 * sc, spk_col);
+    let horn = vec![
+        c.pos(bx - 2.0 * sc, by - 1.2 * sc),
+        c.pos(bx - 0.1 * sc, by - 2.6 * sc),
+        c.pos(bx - 0.1 * sc, by + 2.6 * sc),
+        c.pos(bx - 2.0 * sc, by + 1.2 * sc),
+    ];
+    c.painter.add(egui::Shape::convex_polygon(horn, spk_col, egui::Stroke::NONE));
+    // 右侧醒目珊瑚红 × 静音叉号
+    let x_col = Color32::from_rgb(248, 113, 113);
+    let x_stroke = egui::Stroke::new((1.15 * sc * c.s).max(0.65), x_col);
+    let x0 = bx + 1.0 * sc;
+    let x1 = bx + 3.2 * sc;
+    c.painter.line_segment([c.pos(x0, by - 1.25 * sc), c.pos(x1, by + 1.25 * sc)], x_stroke);
+    c.painter.line_segment([c.pos(x1, by - 1.25 * sc), c.pos(x0, by + 1.25 * sc)], x_stroke);
+}
+
+/// 高音量播放联动（>=85% 音量）：双仔头顶冒出迷你脉冲声波环。
+pub fn draw_buddy_loud_waves(c: &Card, cx: f32, cy: f32, body_r: f32, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let p = (anim_t * 4.2) % 1.0;
+    let a = ((1.0 - p) * 200.0) as u8;
+    let wy = cy - body_r * 0.92 - p * 3.5 * sc;
+    c.painter.circle_stroke(
+        c.pos(cx, wy),
+        (3.5 + p * 4.8) * sc * c.s,
+        egui::Stroke::new((1.0 * sc * c.s).max(0.55), Color32::from_rgba_unmultiplied(250, 204, 21, a)),
+    );
+}
+
+/// 邮件验证码小信使：岛仔举着迷你发光小信封朝岛体招手（点击岛仔可直接复制验证码）。
+pub fn draw_daozai_mail_envelope(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let bob = (anim_t * 6.5).sin() * 1.4 * sc;
+    let ex = cx + dir * (body_r * 0.94 + 2.0 * sc);
+    let ey = cy - 1.0 * sc + bob;
+    c.fill(ex - 5.2 * sc, ey - 3.6 * sc, 10.4 * sc, 7.2 * sc, 1.4 * sc, Color32::from_rgb(248, 250, 252));
+    c.painter.rect_stroke(
+        Rect::from_min_size(c.pos(ex - 5.2 * sc, ey - 3.6 * sc), Vec2::new(10.4 * sc * c.s, 7.2 * sc * c.s)),
+        1.4 * sc * c.s,
+        egui::Stroke::new((0.85 * sc * c.s).max(0.5), Color32::from_rgb(56, 189, 248)),
+        egui::StrokeKind::Inside,
+    );
+    c.painter.line_segment(
+        [c.pos(ex - 4.8 * sc, ey - 3.2 * sc), c.pos(ex, ey + 0.6 * sc)],
+        egui::Stroke::new((0.85 * sc * c.s).max(0.5), Color32::from_rgb(148, 163, 184)),
+    );
+    c.painter.line_segment(
+        [c.pos(ex + 4.8 * sc, ey - 3.2 * sc), c.pos(ex, ey + 0.6 * sc)],
+        egui::Stroke::new((0.85 * sc * c.s).max(0.5), Color32::from_rgb(148, 163, 184)),
+    );
+    c.circle(ex, ey + 0.6 * sc, 1.25 * sc, Color32::from_rgb(244, 63, 94));
+}
+
+/// 截图/剪贴板复制彩蛋：岛仔举起迷你小相机闪一道柔白快门光。
+pub fn draw_daozai_camera_flash(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, flash_rem: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let kx = cx + dir * (body_r * 0.92 + 1.8 * sc);
+    let ky = cy + 0.5 * sc;
+    // 迷你复古小相机
+    c.fill(kx - 4.8 * sc, ky - 3.2 * sc, 9.6 * sc, 6.4 * sc, 1.5 * sc, Color32::from_rgb(51, 65, 85));
+    c.fill(kx - 2.0 * sc, ky - 4.4 * sc, 4.0 * sc, 1.4 * sc, 0.5 * sc, Color32::from_rgb(71, 85, 105));
+    c.circle(kx, ky, 2.2 * sc, Color32::from_rgb(15, 23, 42));
+    c.circle(kx, ky, 1.2 * sc, Color32::from_rgb(56, 189, 248));
+    // 柔白快门闪光（前 0.55 秒内闪一下）
+    if flash_rem > 1.85 {
+        let fp = ((flash_rem - 1.85) / 0.55).clamp(0.0, 1.0);
+        let fa = (fp * 235.0) as u8;
+        let fx = kx + dir * 2.8 * sc;
+        let fy = ky - 2.6 * sc;
+        c.circle(fx, fy, (3.2 + (1.0 - fp) * 3.8) * sc, Color32::from_rgba_unmultiplied(255, 255, 255, fa / 2));
+        let rc = Color32::from_rgba_unmultiplied(255, 255, 255, fa);
+        c.painter.line_segment([c.pos(fx - 4.5 * sc, fy), c.pos(fx + 4.5 * sc, fy)], egui::Stroke::new((1.0 * sc * c.s).max(0.55), rc));
+        c.painter.line_segment([c.pos(fx, fy - 4.5 * sc), c.pos(fx, fy + 4.5 * sc)], egui::Stroke::new((1.0 * sc * c.s).max(0.55), rc));
+    }
+}
+
+/// 节日与周末限定小挂件（1=圣诞小袜，2=新春红灯笼，3=周末休闲小甜筒）。
+pub fn draw_daozai_holiday_charm(c: &Card, cx: f32, cy: f32, body_r: f32, toward_right: bool, kind: u8, anim_t: f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let dir = if toward_right { 1.0_f32 } else { -1.0_f32 };
+    let bob = (anim_t * 3.2).sin() * 1.0 * sc;
+    let hx = cx + dir * (body_r * 0.90 + 1.5 * sc);
+    let hy = cy + 0.8 * sc + bob;
+    match kind {
+        1 => {
+            // 圣诞小红袜
+            c.fill(hx - 2.6 * sc, hy - 4.2 * sc, 5.2 * sc, 1.8 * sc, 0.8 * sc, Color32::from_rgb(248, 250, 252));
+            c.fill(hx - 2.2 * sc, hy - 2.6 * sc, 4.4 * sc, 5.2 * sc, 1.2 * sc, Color32::from_rgb(239, 68, 68));
+            c.fill(hx - 2.2 * sc, hy + 0.8 * sc, 6.4 * sc, 3.0 * sc, 1.4 * sc, Color32::from_rgb(239, 68, 68));
+        }
+        2 => {
+            // 新春迷你红灯笼
+            c.fill(hx - 2.2 * sc, hy - 4.6 * sc, 4.4 * sc, 1.2 * sc, 0.5 * sc, Color32::from_rgb(250, 204, 21));
+            c.circle(hx, hy - 0.5 * sc, 3.8 * sc, Color32::from_rgb(239, 68, 68));
+            c.fill(hx - 2.0 * sc, hy + 2.8 * sc, 4.0 * sc, 1.1 * sc, 0.5 * sc, Color32::from_rgb(250, 204, 21));
+            c.painter.line_segment(
+                [c.pos(hx, hy + 3.8 * sc), c.pos(hx, hy + 6.2 * sc)],
+                egui::Stroke::new((1.0 * sc * c.s).max(0.55), Color32::from_rgb(250, 204, 21)),
+            );
+        }
+        _ => {
+            // 周末休闲小冰淇淋
+            let cone = vec![c.pos(hx - 2.6 * sc, hy - 0.4 * sc), c.pos(hx + 2.6 * sc, hy - 0.4 * sc), c.pos(hx, hy + 5.0 * sc)];
+            c.painter.add(egui::Shape::convex_polygon(cone, Color32::from_rgb(217, 155, 84), egui::Stroke::NONE));
+            c.circle(hx, hy - 1.8 * sc, 2.8 * sc, Color32::from_rgb(251, 182, 206));
+            c.circle(hx, hy - 4.2 * sc, 1.0 * sc, Color32::from_rgb(244, 63, 94));
+        }
     }
 }
 
@@ -4139,42 +4755,67 @@ fn draw_deepseek_whale(
     let u = (body_r * 0.16).max(1.0);
     let (sx, sy, hop_y, sway_x) = agent_motion(mood, anim_t, u);
     let bx = cx + sway_x;
-    let by = cy + hop_y + 0.65 * u;
+    let by = cy + hop_y + 0.22 * u;
     let belly = Color32::from_rgb(235, 244, 255);
     let fin_col = mix_rgb(body_color, Color32::BLACK, 0.14);
 
     // 右侧摇摆小尾鳍
-    let wag = (anim_t * if matches!(mood, ClawdMood::Dance | ClawdMood::Working) { 9.0 } else { 3.5 }).sin() * 0.55 * u;
-    let tx = bx + 4.8 * u * sx;
-    let ty = by - 0.5 * u + wag;
-    c.circle(tx + 0.9 * u, ty - 1.0 * u, 1.25 * u, fin_col);
-    c.circle(tx + 1.1 * u, ty + 0.7 * u, 1.15 * u, fin_col);
-    c.seg((bx + 3.4 * u * sx, by + 0.2 * u), (tx + 0.6 * u, ty), 1.6 * u, fin_col);
+    let wag = (anim_t * if matches!(mood, ClawdMood::Dance | ClawdMood::Working) { 9.0 } else { 3.5 }).sin() * 0.52 * u;
+    let tx = bx + 4.35 * u * sx;
+    let ty = by - 0.35 * u + wag;
+    c.circle(tx + 0.85 * u, ty - 0.95 * u, 1.2 * u, fin_col);
+    c.circle(tx + 1.05 * u, ty + 0.65 * u, 1.1 * u, fin_col);
+    c.seg((bx + 3.1 * u * sx, by + 0.25 * u), (tx + 0.55 * u, ty), 1.5 * u, fin_col);
 
-    // 鲸鱼圆润身躯 + 奶白小肚皮
-    let bw = 8.4 * u * sx;
-    let bh = 6.2 * u * sy;
-    c.fill(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.48, body_color);
-    c.fill(bx - bw * 0.42, by + 0.55 * u * sy, bw * 0.84, bh * 0.42, bh * 0.24, belly);
+    // 圆润饱满的小胖鲸鱼身躯（无平顶/平底感，近圆形柔美椭圆轮廓）
+    let rx = 4.18 * u * sx;
+    let ry = 3.82 * u * sy;
+    let body_pts: Vec<(f32, f32)> = (0..32)
+        .map(|i| {
+            let a = (i as f32 / 32.0) * TAU;
+            (bx + a.cos() * rx, by + a.sin() * ry)
+        })
+        .collect();
+    c.poly(&body_pts, body_color);
+
+    // 贴合底部圆弧的奶白圆润小肚皮
+    let belly_pts: Vec<(f32, f32)> = (0..24)
+        .map(|i| {
+            let a = (i as f32 / 24.0) * TAU;
+            let x = bx + a.cos() * (rx * 0.78);
+            let y = by + 1.62 * u * sy + a.sin() * (ry * 0.44);
+            (x, y.min(by + ry * 0.94))
+        })
+        .collect();
+    c.poly(&belly_pts, belly);
+
+    // 额头柔和圆润高光
+    c.circle(
+        bx - 1.45 * u * sx,
+        by - 1.85 * u * sy,
+        0.85 * u,
+        Color32::from_rgba_unmultiplied(255, 255, 255, 58),
+    );
+
     if let Some(oc) = outline_override {
-        c.stroke(bx - bw * 0.5, by - bh * 0.5, bw, bh, bh * 0.48, (0.55 * u).max(1.0), oc);
+        closed_path(c, &body_pts, (0.55 * u).max(1.0), oc);
     }
 
     // 侧鳍
-    let fin_y = by + 1.1 * u + (anim_t * 4.5).sin() * 0.25 * u;
-    c.circle(bx - 4.5 * u * sx, fin_y, 1.15 * u, fin_col);
+    let fin_y = by + 1.25 * u + (anim_t * 4.5).sin() * 0.25 * u;
+    c.circle(bx - 4.15 * u * sx, fin_y, 1.1 * u, fin_col);
 
     // 开心/起舞/工作时头顶喷小水柱
     if !cfg!(test) && matches!(mood, ClawdMood::Happy | ClawdMood::Dance | ClawdMood::Working) {
         let sp = (anim_t * 4.2).fract();
         let wc = Color32::from_rgba_unmultiplied(147, 215, 255, ((1.0 - sp * 0.6) * 230.0) as u8);
-        c.seg((bx, by - bh * 0.5), (bx, by - bh * 0.5 - (0.75 + sp * 0.65) * u), (0.55 * u).max(1.1), wc);
-        c.circle(bx - (0.65 + sp * 0.65) * u, by - bh * 0.5 - (0.95 + sp * 0.45) * u, 0.46 * u, wc);
-        c.circle(bx + (0.65 + sp * 0.65) * u, by - bh * 0.5 - (0.95 + sp * 0.45) * u, 0.46 * u, wc);
+        c.seg((bx, by - ry), (bx, by - ry - (0.75 + sp * 0.65) * u), (0.55 * u).max(1.1), wc);
+        c.circle(bx - (0.65 + sp * 0.65) * u, by - ry - (0.95 + sp * 0.45) * u, 0.46 * u, wc);
+        c.circle(bx + (0.65 + sp * 0.65) * u, by - ry - (0.95 + sp * 0.45) * u, 0.46 * u, wc);
     }
 
     let eye_col = if luminance(body_color) < 140.0 { Color32::WHITE } else { Color32::from_rgb(20, 32, 68) };
-    draw_ai_spirit_face_and_fx(c, bx - 0.35 * u, by - 0.25 * u, body_r, mood, anim_t, gaze, eye_col, Color32::from_rgb(125, 211, 252), by - bh * 0.5, (bx + 4.2 * u, by + 0.6 * u));
+    draw_ai_spirit_face_and_fx(c, bx - 0.30 * u, by - 0.15 * u, body_r, mood, anim_t, gaze, eye_col, Color32::from_rgb(125, 211, 252), by - ry, (bx + 4.1 * u, by + 0.6 * u));
 }
 
 /// 2) GitHub Copilot 飞行员机器人：圆顶头盔 + 双目护目镜（工作/思考时激光横扫）+ 耳机耳罩。
@@ -5550,10 +6191,10 @@ fn shape_prop_anchors(shape: BodyShape) -> ShapePropAnchors {
             neck_y: 0.28, head_w: 0.48, face_y: 0.0, tall_top: true,
         },
         BodyShape::DeepSeek => return ShapePropAnchors {
-            left_x: -0.74, right_x: 0.86,
-            ear_left_x: -0.68, ear_right_x: 0.68, ear_y: 0.08,
-            top_y: -0.39, crown_y: -0.44, bottom_y: 0.60,
-            neck_y: 0.28, head_w: 0.62, face_y: 0.04, tall_top: false,
+            left_x: -0.72, right_x: 0.82,
+            ear_left_x: -0.66, ear_right_x: 0.66, ear_y: 0.04,
+            top_y: -0.58, crown_y: -0.64, bottom_y: 0.65,
+            neck_y: 0.28, head_w: 0.62, face_y: 0.0, tall_top: false,
         },
         BodyShape::Copilot => return ShapePropAnchors {
             left_x: -0.78, right_x: 0.78,
@@ -5892,29 +6533,22 @@ pub fn draw_shape_adapted_prop_xform(
             c.fill(cup_x, desk_y - cup_h + 0.2 * k, cup_w, cup_h, 0.6 * k, Color32::from_rgb(251, 191, 36));
         }
         crate::pet_interact::PetProp::SleepCap => {
-            // 紧贴各形态真实头顶 + 与呼吸同步的轻晃与绒球弹动（修复帽子不动与悬空问题）
-            let sway = (anim_t * 2.6).sin() * 0.65 * k;
-            let pom_bob = (anim_t * 5.2 + 0.7).sin() * 0.55 * k;
-            let cap_y = cy + (a.top_y * sy + 0.04) * body_r;
-            let w_half = (a.head_w * sx * body_r * 0.88).clamp(body_r * 0.44, body_r * 0.72);
-            let tip_x = cx + w_half * 1.12 + sway * 1.4;
-            let tip_y = cap_y - body_r * 0.36 + pom_bob;
-            let cap_pts = [
-                (cx - w_half, cap_y + 0.35 * k),
-                (cx - w_half * 0.14 + sway * 0.5, cap_y - body_r * 0.50),
-                (tip_x, tip_y),
-                (cx + w_half * 0.88, cap_y + 0.35 * k),
-            ];
-            c.poly(&cap_pts, Color32::from_rgb(129, 140, 248));
-            c.fill(
-                cx - w_half * 1.04,
-                cap_y - 1.0 * k,
-                w_half * 2.02,
-                2.2 * k,
-                1.05 * k,
-                Color32::from_rgb(224, 231, 255),
-            );
-            c.circle(tip_x + 0.5 * k, tip_y + 0.2 * k, 1.85 * k, Color32::from_rgb(248, 250, 252));
+            // 使用活力棒球帽造型替代原蓝色尖顶帽
+            let base_y = cy + (a.top_y * sy + 0.05) * body_r;
+            let hw = (a.head_w * sx * body_r * 0.94).clamp(body_r * 0.48, body_r * 0.80);
+            let dome: Vec<(f32, f32)> = (0..=16)
+                .map(|i| {
+                    let ang = std::f32::consts::PI * (1.0 + i as f32 / 16.0);
+                    (cx + ang.cos() * hw * 0.98, base_y + ang.sin() * (body_r * 0.42))
+                })
+                .collect();
+            c.poly(&dome, Color32::from_rgb(37, 99, 235));
+            c.path(&dome, 0.72 * k, Color32::from_rgb(30, 58, 138));
+            c.seg((cx, base_y - body_r * 0.40), (cx, base_y - 0.8 * k), 0.65 * k, Color32::from_rgba_unmultiplied(191, 219, 254, 150));
+            c.fill(cx - hw * 0.94, base_y - 1.1 * k, hw * 2.46, 2.2 * k, 1.1 * k, Color32::from_rgb(29, 78, 216));
+            c.stroke(cx - hw * 0.94, base_y - 1.1 * k, hw * 2.46, 2.2 * k, 1.1 * k, 0.60 * k, Color32::from_rgb(147, 197, 253));
+            c.circle(cx + hw * 0.22, base_y - body_r * 0.18, 1.15 * k, Color32::from_rgb(239, 246, 255));
+            c.circle(cx, base_y - body_r * 0.42, 1.05 * k, Color32::from_rgb(191, 219, 254));
         }
     }
 }
@@ -5990,22 +6624,7 @@ pub fn draw_custom_hat_adapted(
             c.fill(cx - 1.3 * k, base_y - 2.8 * k, 2.6 * k, 2.2 * k, 0.5 * k, Color32::from_rgb(254, 249, 195));
             c.circle(tip_x, tip_y, 1.35 * k, Color32::from_rgb(253, 224, 71));
         }
-        3 => {
-            // 活力棒球帽：立体帽顶缝线 + 前伸帽檐 + 白色前徽标
-            let dome: Vec<(f32, f32)> = (0..=16)
-                .map(|i| {
-                    let ang = std::f32::consts::PI * (1.0 + i as f32 / 16.0);
-                    (cx + ang.cos() * hw * 0.98, base_y + ang.sin() * (body_r * 0.42))
-                })
-                .collect();
-            c.poly(&dome, Color32::from_rgb(37, 99, 235));
-            c.path(&dome, 0.72 * k, Color32::from_rgb(30, 58, 138));
-            c.seg((cx, base_y - body_r * 0.40), (cx, base_y - 0.8 * k), 0.65 * k, Color32::from_rgba_unmultiplied(191, 219, 254, 150));
-            c.fill(cx - hw * 0.94, base_y - 1.1 * k, hw * 2.46, 2.2 * k, 1.1 * k, Color32::from_rgb(29, 78, 216));
-            c.stroke(cx - hw * 0.94, base_y - 1.1 * k, hw * 2.46, 2.2 * k, 1.1 * k, 0.60 * k, Color32::from_rgb(147, 197, 253));
-            c.circle(cx + hw * 0.22, base_y - body_r * 0.18, 1.15 * k, Color32::from_rgb(239, 246, 255));
-            c.circle(cx, base_y - body_r * 0.42, 1.05 * k, Color32::from_rgb(191, 219, 254));
-        }
+        3 | 5 => {}
         4 => {
             // 小皇冠：丝绒内衬 + 金属三峰金冠 + 宝石反光
             let cw = hw * 1.54;
@@ -6028,17 +6647,7 @@ pub fn draw_custom_hat_adapted(
             c.circle(cx - cw * 0.30, base_y - ch * 0.26, 0.9 * k, Color32::from_rgb(56, 189, 248));
             c.circle(cx + cw * 0.30, base_y - ch * 0.26, 0.9 * k, Color32::from_rgb(56, 189, 248));
         }
-        5 => {
-            // 画家贝雷帽：蓬松斜戴轮廓 + 顶部柔光 + 暗酒红帽圈
-            let beret_cx = cx - hw * 0.12 + sway * 0.38;
-            let beret_w = hw * 2.34;
-            let beret_h = body_r * 0.40;
-            c.fill(beret_cx - beret_w * 0.5, base_y - beret_h, beret_w, beret_h + 1.0 * k, beret_h * 0.55, Color32::from_rgb(190, 24, 93));
-            c.stroke(beret_cx - beret_w * 0.5, base_y - beret_h, beret_w, beret_h + 1.0 * k, beret_h * 0.55, 0.72 * k, Color32::from_rgb(112, 16, 58));
-            c.fill(beret_cx - beret_w * 0.28, base_y - beret_h * 0.82, beret_w * 0.46, beret_h * 0.24, 1.0 * k, Color32::from_rgba_unmultiplied(251, 207, 232, 110));
-            c.fill(cx - hw * 0.94, base_y - 1.1 * k, hw * 1.88, 2.0 * k, 0.95 * k, Color32::from_rgb(131, 24, 67));
-            c.seg((beret_cx, base_y - beret_h), (beret_cx + 1.5 * k + sway, base_y - beret_h - 2.2 * k), 1.25 * k, Color32::from_rgb(112, 16, 58));
-        }
+
         _ => {
             // 6: 晴雨渔夫帽：柔弧斜檐 + 深蓝织带 + 顶部描边质感
             let brim_w = hw * 2.58;

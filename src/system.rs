@@ -109,13 +109,7 @@ impl Snapshot {
                     a.GetMute().ok()?.as_bool(),
                 ))
             });
-            let profile=windows::Networking::Connectivity::NetworkInformation::GetInternetConnectionProfile().ok();
-            let network=profile.as_ref().and_then(|p|p.GetNetworkConnectivityLevel().ok()).is_some_and(|v|v==windows::Networking::Connectivity::NetworkConnectivityLevel::InternetAccess);
-            let network_kind=profile.as_ref().map(|p| {
-                if p.IsWlanConnectionProfile().unwrap_or(false){NetworkKind::Wifi}
-                else if p.NetworkAdapter().ok().and_then(|a|a.IanaInterfaceType().ok())==Some(6){NetworkKind::Ethernet}
-                else{NetworkKind::Other}
-            }).unwrap_or_default();
+            let (network, network_kind) = read_network_status();
             // 采样线程没有窗口循环，先检查自己的消息队列，再读取三个锁定键的切换位。
             let _=PeekMessageW(&mut MSG::default(),None,WM_KEYFIRST,WM_KEYLAST,PM_NOREMOVE);
             let toggled=|key:windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY|GetKeyState(i32::from(key.0))&1!=0;
@@ -153,6 +147,116 @@ impl Snapshot {
         out
     }
 }
+
+fn classify_profile_kind(p: &windows::Networking::Connectivity::ConnectionProfile) -> NetworkKind {
+    if p.IsWlanConnectionProfile().unwrap_or(false) {
+        NetworkKind::Wifi
+    } else if p.NetworkAdapter().ok().and_then(|a| a.IanaInterfaceType().ok()) == Some(6) {
+        NetworkKind::Ethernet
+    } else {
+        NetworkKind::Other
+    }
+}
+
+/// 非阻塞公网连通性异步复核：解决 Windows NCSI 在代理/TUN/校园网/刚重连时长期停留在
+/// LocalAccess 或 ConstrainedInternetAccess 导致岛仔一直停在「断网修路由」动作的问题。
+fn poll_async_internet_probe(ncsi_online: bool) -> bool {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, OnceLock};
+
+    static PROBE_ONLINE: AtomicBool = AtomicBool::new(true);
+    static PROBE_RUNNING: AtomicBool = AtomicBool::new(false);
+    static LAST_PROBE: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+
+    if ncsi_online {
+        PROBE_ONLINE.store(true, Ordering::Relaxed);
+        return true;
+    }
+
+    let cached = PROBE_ONLINE.load(Ordering::Relaxed);
+    let ttl = if cached { Duration::from_secs(4) } else { Duration::from_millis(1500) };
+    let need_probe = {
+        let lock = LAST_PROBE.get_or_init(|| Mutex::new(None));
+        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        guard.map_or(true, |at| at.elapsed() >= ttl)
+    };
+    if need_probe && !PROBE_RUNNING.swap(true, Ordering::AcqRel) {
+        let _ = std::thread::Builder::new()
+            .name("auralsle-net-probe".into())
+            .spawn(|| {
+                let timeout = Duration::from_millis(300);
+                let endpoints = [
+                    SocketAddr::new(IpAddr::V4(Ipv4Addr::new(223, 5, 5, 5)), 53),
+                    SocketAddr::new(IpAddr::V4(Ipv4Addr::new(119, 29, 29, 29)), 53),
+                    SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), 53),
+                ];
+                let ok = endpoints
+                    .iter()
+                    .any(|addr| TcpStream::connect_timeout(addr, timeout).is_ok());
+                PROBE_ONLINE.store(ok, Ordering::Relaxed);
+                let lock = LAST_PROBE.get_or_init(|| Mutex::new(None));
+                if let Ok(mut guard) = lock.lock() {
+                    *guard = Some(Instant::now());
+                }
+                PROBE_RUNNING.store(false, Ordering::Release);
+            });
+    }
+    PROBE_ONLINE.load(Ordering::Relaxed)
+}
+
+fn read_network_status() -> (bool, NetworkKind) {
+    use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
+    let primary = NetworkInformation::GetInternetConnectionProfile().ok();
+    let mut online = false;
+    let mut has_active_link = false;
+    let mut kind = NetworkKind::Other;
+
+    if let Some(p) = primary.as_ref() {
+        kind = classify_profile_kind(p);
+        if let Ok(lvl) = p.GetNetworkConnectivityLevel() {
+            if lvl == NetworkConnectivityLevel::InternetAccess {
+                online = true;
+            } else if lvl == NetworkConnectivityLevel::LocalAccess
+                || lvl == NetworkConnectivityLevel::ConstrainedInternetAccess
+            {
+                has_active_link = true;
+            }
+        }
+    }
+
+    if !online {
+        if let Ok(profiles) = NetworkInformation::GetConnectionProfiles() {
+            let count = profiles.Size().unwrap_or(0);
+            for i in 0..count {
+                if let Ok(p) = profiles.GetAt(i) {
+                    if let Ok(lvl) = p.GetNetworkConnectivityLevel() {
+                        if lvl == NetworkConnectivityLevel::InternetAccess {
+                            online = true;
+                            if kind == NetworkKind::Other {
+                                kind = classify_profile_kind(&p);
+                            }
+                            break;
+                        } else if lvl == NetworkConnectivityLevel::LocalAccess
+                            || lvl == NetworkConnectivityLevel::ConstrainedInternetAccess
+                        {
+                            has_active_link = true;
+                            if kind == NetworkKind::Other {
+                                kind = classify_profile_kind(&p);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let _ = has_active_link;
+    online = poll_async_internet_probe(online);
+
+    (online, kind)
+}
+
 unsafe fn audio_device() -> Result<IMMDevice> {    thread_local! {static INITIALIZED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
     INITIALIZED.with(|v| {
         if !v.replace(true) {

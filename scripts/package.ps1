@@ -1,5 +1,8 @@
 ﻿param(
     [switch]$SkipBuild,
+    [switch]$Fast,
+    [switch]$FullCheck,
+    [int]$Jobs = [Environment]::ProcessorCount,
     [string]$Executable,
     [string]$NsisCompiler,
     [string]$OutputDirectory,
@@ -65,7 +68,8 @@ try {
         Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
         $env:CARGO_ENCODED_RUSTFLAGS = $rustflagsList -join [char]0x1f
         if (-not $SkipBuild) {
-            $env:CARGO_BUILD_JOBS = '3'
+            $effectiveJobs = if ($Jobs -gt 0) { $Jobs } else { [Environment]::ProcessorCount }
+            $env:CARGO_BUILD_JOBS = "$effectiveJobs"
             $originalCL = $env:CL
             $originalAuralsleTestBuild = $env:AURALSLE_TEST_BUILD
             $originalDaozaiTestBuild = $env:DAOZAI_TEST_BUILD
@@ -77,10 +81,17 @@ try {
                 if ($originalCL) { $clParts += $originalCL }
                 $clParts += $trimFlags
                 $env:CL = $clParts -join ' '
-                cargo +stable-x86_64-pc-windows-msvc check --locked --offline --all-targets --features sdk-js,sdk-material --target x86_64-pc-windows-msvc
-                if ($LASTEXITCODE -ne 0) { throw 'cargo check failed, aborting package' }
-                cargo +stable-x86_64-pc-windows-msvc build --locked --offline --release --features sdk-js,sdk-material --bin AuraIsle --bin aura --target x86_64-pc-windows-msvc
-                if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
+                if ($Fast) {
+                    cargo +stable-x86_64-pc-windows-msvc build --locked --offline --profile release-fast -j $effectiveJobs --features sdk-js,sdk-material --bin AuraIsle --bin aura --target x86_64-pc-windows-msvc
+                    if ($LASTEXITCODE -ne 0) { throw 'Fast release build failed' }
+                } else {
+                    if ($FullCheck) {
+                        cargo +stable-x86_64-pc-windows-msvc check --locked --offline --all-targets -j $effectiveJobs --features sdk-js,sdk-material --target x86_64-pc-windows-msvc
+                        if ($LASTEXITCODE -ne 0) { throw 'cargo check failed, aborting package' }
+                    }
+                    cargo +stable-x86_64-pc-windows-msvc build --locked --offline --release -j $effectiveJobs --features sdk-js,sdk-material --bin AuraIsle --bin aura --target x86_64-pc-windows-msvc
+                    if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
+                }
             } finally {
                 if ($null -ne $originalCL) { $env:CL = $originalCL } else { Remove-Item Env:CL -ErrorAction SilentlyContinue }
                 if ($null -ne $originalAuralsleTestBuild) { $env:AURALSLE_TEST_BUILD = $originalAuralsleTestBuild } else { Remove-Item Env:AURALSLE_TEST_BUILD -ErrorAction SilentlyContinue }
@@ -93,7 +104,8 @@ try {
         if ($null -ne $originalBuildJobs) { $env:CARGO_BUILD_JOBS = $originalBuildJobs } else { Remove-Item Env:CARGO_BUILD_JOBS -ErrorAction SilentlyContinue }
     }
     if (-not $Executable) {
-        $Executable = Join-Path $targetDirectory 'x86_64-pc-windows-msvc\release\AuraIsle.exe'
+        $profileDir = if ($Fast) { 'release-fast' } else { 'release' }
+        $Executable = Join-Path $targetDirectory "x86_64-pc-windows-msvc\$profileDir\AuraIsle.exe"
     }
     $binary = Get-Item -LiteralPath $Executable
     $AuraExecutable = Join-Path (Split-Path -Parent $binary.FullName) 'aura.exe'

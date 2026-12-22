@@ -122,6 +122,7 @@ pub mod smtc;
 pub mod music_volume;
 pub mod audio_privacy;
 pub mod pet_interact;
+pub mod pet_utils;
 pub mod stability;
 pub mod onboarding;
 pub mod theme;

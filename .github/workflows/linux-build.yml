@@ -2,8 +2,6 @@ name: Linux 构建与打包
 
 on:
   push:
-    branches:
-      - '**'
     tags-ignore:
       - 'v*'
   pull_request:

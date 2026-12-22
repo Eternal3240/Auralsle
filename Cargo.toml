@@ -1,6 +1,6 @@
 [package]
 name = "auralsle"
-version = "5.2.0"
+version = "5.3.0"
 edition = "2021"
 license = "MIT"
 description = "灵屿 AuraIsle：Windows 屏幕边缘的桌面伙伴与智能信息岛"
@@ -162,7 +162,22 @@ keyring = { version = "3", features = ["windows-native"] }
 
 [profile.release]
 opt-level = 3
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 strip = true
 panic = "abort"
+
+[profile.fast]
+inherits = "dev"
+opt-level = 1
+incremental = true
+debug = 0
+
+[profile.fast.package."*"]
+opt-level = 2
+
+[profile.release-fast]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+incremental = true

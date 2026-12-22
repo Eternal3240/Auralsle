@@ -159,7 +159,16 @@ impl Shell {
 
     #[cfg(windows)]
     fn clear_exited_messengers(&mut self,ctx:&egui::Context){
-        for unread in self.messengers.exited(&self.app.pending_messengers){
+        // 手机镜像未读（pid == 0 且带 OPPO 镜像标记）不依赖电脑端本地 QQ/微信进程，
+        // 避免电脑未运行 QQ/微信时被当成「已退出」在同一帧立刻清除悬浮球与通知。
+        let local_unreads: Vec<app::Unread> = self
+            .app
+            .pending_messengers
+            .iter()
+            .copied()
+            .filter(|u| !(u.pid == 0 && self.app.has_oppo_messenger(u.source)))
+            .collect();
+        for unread in self.messengers.exited(&local_unreads){
             messenger::windows::trace(format!("清除已退出的{}提醒 账号 {}",unread.source.name(),unread.pid));
             if self.tray_opening.as_ref().is_some_and(|(target,_)|*target==unread) || self.opening_messenger.is_some_and(|(target,_)|target==unread){
                 self.app.messenger_unavailable(format!("{} 账号已退出",unread.source.name()));
@@ -681,7 +690,7 @@ impl Shell {
             network: {
                 #[cfg(windows)]
                 {
-                    Some(self.system_state.network)
+                    self.system_ready.then_some(self.system_state.network)
                 }
                 #[cfg(not(windows))]
                 {

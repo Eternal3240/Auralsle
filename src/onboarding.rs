@@ -308,10 +308,33 @@ pub fn open_shortcuts_guide(ctx: &egui::Context) {
 
 
 pub fn open_daozai_house(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_daozai_house_open"), true));
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new("auraisle_daozai_house_open"), true);
+        d.insert_temp(egui::Id::new("auraisle_daozai_house_focus"), true);
+    });
 }
 
-/// 渲染可选的「岛仔小屋」独立互动浮窗（默认关闭，需在「功能模块」中开启 `mod_daozai_house_enabled`）。
+pub fn open_daozai_house_tab(ctx: &egui::Context, tab: u8) {
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new("auraisle_daozai_house_open"), true);
+        d.insert_temp(egui::Id::new("auraisle_daozai_house_tab"), tab);
+        d.insert_temp(egui::Id::new("auraisle_daozai_house_focus"), true);
+    });
+}
+
+pub fn toggle_daozai_house(ctx: &egui::Context) {
+    let open_id = egui::Id::new("auraisle_daozai_house_open");
+    let was_open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+    ctx.data_mut(|d| {
+        d.insert_temp(open_id, !was_open);
+        if !was_open {
+            d.insert_temp(egui::Id::new("auraisle_daozai_house_focus"), true);
+        }
+    });
+}
+
+/// 渲染升级版「岛仔小屋」独立系统浮窗（集快捷工具箱与岛仔陪伴互动于一体）。
+/// 支持通过全局快捷键 Alt+H、双击岛仔、或双仔右键「小屋」随时呼出/收起。
 pub fn draw_daozai_house(
     ctx: &egui::Context,
     now_t: f64,
@@ -322,113 +345,229 @@ pub fn draw_daozai_house(
     if cfg!(test) {
         return;
     }
-    let mcfg = crate::auralsle_ai_status::config::get();
-    if !mcfg.mod_daozai_house_enabled {
-        return;
-    }
-    let id = egui::Id::new("auraisle_daozai_house_open");
-    let mut is_open = ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+    let open_id = egui::Id::new("auraisle_daozai_house_open");
+    let tab_id = egui::Id::new("auraisle_daozai_house_tab");
+    let focus_id = egui::Id::new("auraisle_daozai_house_focus");
+    let is_open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
     if !is_open {
         return;
     }
+    let mut tab = ctx.data(|d| d.get_temp::<u8>(tab_id).unwrap_or(0));
+    let focus = ctx.data_mut(|d| {
+        let f = d.get_temp::<bool>(focus_id).unwrap_or(false);
+        if f {
+            d.insert_temp(focus_id, false);
+        }
+        f
+    });
+
+    let mcfg = crate::auralsle_ai_status::config::get();
     let mood = crate::pet_interact::PetMood::from_stats(
         mcfg.mascot_today_interactions,
         mcfg.mascot_affinity,
     );
     let level = (mcfg.mascot_affinity / 50) + 1;
     let level_pct = ((mcfg.mascot_affinity % 50) as f32 / 50.0).clamp(0.0, 1.0);
-    let mut keep = is_open;
-    egui::Window::new(crate::locale::tx("岛仔小屋"))
-        .open(&mut keep)
-        .collapsible(false)
-        .resizable(false)
-        .default_width(320.0)
-        .show(ctx, |ui| {
-            // 顶部状态栏：等级 + 心情 + 当前小道具 + 陪伴天数
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(format!("Lv.{level} · {}", crate::locale::tx(mood.label())))
-                        .strong()
-                        .size(13.5)
-                        .color(egui::Color32::from_rgb(125, 211, 252)),
-                );
-                ui.label(
-                    egui::RichText::new(format!("· {}", crate::locale::tx(active_prop.label())))
-                        .size(11.0)
-                        .color(egui::Color32::from_rgb(253, 224, 71)),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} {}",
-                            mcfg.mascot_companion_days.max(1),
-                            crate::locale::tx("天")
-                        ))
-                        .size(11.0)
-                        .color(ui.visuals().weak_text_color()),
-                    );
-                });
-            });
-            ui.add_space(6.0);
-            // 放大版实时动画岛仔本体 + 当前天气/音乐/专注小道具
-            let (stage, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 96.0), egui::Sense::hover());
-            let p = ui.painter_at(stage);
-            p.rect_filled(stage, 12.0, egui::Color32::from_rgba_unmultiplied(15, 23, 42, 185));
-            p.rect_stroke(
-                stage,
-                12.0,
-                egui::Stroke::new(1.0, egui::Color32::from_white_alpha(24)),
-                egui::StrokeKind::Inside,
-            );
-            let stage_card = crate::paint::Card::new(ui, stage.min, stage);
-            crate::auralsle_ai_status::aora_face::draw_daozai_showcase(
-                &stage_card,
-                stage.width() * 0.5,
-                stage.height() * 0.52,
-                28.0,
-                now_t,
-                pet_interact.forced_sleep,
-                active_prop,
-            );
-            ctx.request_repaint_after(std::time::Duration::from_millis(80));
-            ui.add_space(6.0);
-            ui.add(
-                egui::ProgressBar::new(level_pct).text(format!(
-                    "{}: {} / {}",
-                    crate::locale::tx("累计亲密度"),
-                    mcfg.mascot_affinity,
-                    level * 50
-                )),
-            );
-            ui.add_space(6.0);
-            if let Some(bub) = pet_interact.active_bubble(now_t) {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label(egui::RichText::new(&bub.text).size(12.0));
-                });
-                ui.add_space(6.0);
+    let mut close = false;
+
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("auralsle-daozai-house"),
+        egui::ViewportBuilder::default()
+            .with_title(crate::locale::tx("岛仔小屋 · 灵屿 AuraIsle"))
+            .with_inner_size([456.0, 536.0])
+            .with_min_inner_size([380.0, 400.0])
+            .with_always_on_top(),
+        |vctx, _| {
+            if focus {
+                vctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
-            ui.horizontal_wrapped(|ui| {
-                if ui.button(crate::locale::tx("摸摸头")).clicked() {
-                    *on_action = Some(0);
-                }
-                if ui.button(crate::locale::tx("一键投喂")).clicked() {
-                    *on_action = Some(4);
-                }
-                if ui.button(crate::locale::tx("夸夸")).clicked() {
-                    *on_action = Some(1);
-                }
-                let sleep_lbl = if pet_interact.forced_sleep { "叫醒" } else { "哄睡" };
-                if ui.button(crate::locale::tx(sleep_lbl)).clicked() {
-                    *on_action = Some(2);
-                }
-                if ui.button(crate::locale::tx("抽签")).clicked() {
-                    *on_action = Some(3);
-                }
-                if ui.button(crate::locale::tx("换表情")).clicked() {
-                    *on_action = Some(5);
-                }
+            crate::extras::drive_responsive_scroll(vctx);
+            close = vctx.input(|i| {
+                i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)
             });
-        });
-    is_open = keep;
-    ctx.data_mut(|d| d.insert_temp(id, is_open));
+
+            let dark = vctx.style().visuals.dark_mode;
+            let bg = if dark {
+                egui::Color32::from_rgb(24, 24, 26)
+            } else {
+                egui::Color32::from_rgb(245, 246, 250)
+            };
+            let title_col = if dark {
+                egui::Color32::from_rgb(244, 244, 246)
+            } else {
+                egui::Color32::from_rgb(24, 24, 28)
+            };
+            let sub_col = if dark {
+                egui::Color32::from_rgb(154, 158, 168)
+            } else {
+                egui::Color32::from_rgb(104, 110, 122)
+            };
+            let accent = egui::Color32::from_rgb(10, 132, 255);
+            let stage_bg = if dark {
+                egui::Color32::from_rgb(31, 31, 33)
+            } else {
+                egui::Color32::from_rgb(240, 242, 246)
+            };
+            let stage_border = if dark {
+                egui::Color32::from_rgb(56, 56, 58)
+            } else {
+                egui::Color32::from_rgb(220, 223, 230)
+            };
+            let btn_fill = if dark {
+                egui::Color32::from_rgb(44, 44, 46)
+            } else {
+                egui::Color32::from_rgb(232, 235, 242)
+            };
+
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(bg).inner_margin(16))
+                .show(vctx, |ui| {
+                    // 顶部标题栏：岛仔小屋 + 等级心情 + 陪伴天数
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(crate::locale::tx("岛仔小屋"))
+                                .strong()
+                                .size(17.0)
+                                .color(title_col),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Lv.{level} · {}",
+                                crate::locale::tx(mood.label())
+                            ))
+                            .size(11.5)
+                            .color(accent),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} {} · {}",
+                                    mcfg.mascot_companion_days.max(1),
+                                    crate::locale::tx("天"),
+                                    crate::locale::tx(active_prop.label())
+                                ))
+                                .size(11.0)
+                                .color(sub_col),
+                            );
+                        });
+                    });
+                    ui.add_space(8.0);
+
+                    // 顶部双分页分段切换（与设置页完全一致的圆角分段控件）
+                    crate::extras::settings_segmented(
+                        ui,
+                        &mut tab,
+                        &[(0u8, "快捷工具"), (1u8, "陪伴互动")],
+                        96.0,
+                    );
+                    ui.add_space(10.0);
+
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if tab == 0 {
+                                crate::extras::settings_card(ui, |ui| {
+                                    crate::pet_utils::draw_utility_panel(ui);
+                                });
+                                ui.add_space(4.0);
+                                ui.label(
+                                    egui::RichText::new(crate::locale::tx(
+                                        "提示：按 Alt+H、双击岛仔、或右键「小屋」可随时呼出或收起本窗（Esc 关闭）。",
+                                    ))
+                                    .size(10.5)
+                                    .color(sub_col),
+                                );
+                            } else {
+                                crate::extras::settings_card(ui, |ui| {
+                                    let (stage, _) = ui.allocate_exact_size(
+                                        egui::vec2(ui.available_width(), 108.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    let p = ui.painter_at(stage);
+                                    p.rect_filled(stage, 10.0, stage_bg);
+                                    p.rect_stroke(
+                                        stage,
+                                        10.0,
+                                        egui::Stroke::new(1.0, stage_border),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    let stage_card = crate::paint::Card::new(ui, stage.min, stage);
+                                    crate::auralsle_ai_status::aora_face::draw_daozai_showcase(
+                                        &stage_card,
+                                        stage.width() * 0.5,
+                                        stage.height() * 0.52,
+                                        30.0,
+                                        now_t,
+                                        pet_interact.forced_sleep,
+                                        active_prop,
+                                    );
+                                    vctx.request_repaint_after(std::time::Duration::from_millis(60));
+                                    ui.add_space(8.0);
+                                    ui.add(
+                                        egui::ProgressBar::new(level_pct)
+                                            .fill(accent)
+                                            .text(format!(
+                                                "{}: {} / {}",
+                                                crate::locale::tx("累计亲密度"),
+                                                mcfg.mascot_affinity,
+                                                level * 50
+                                            )),
+                                    );
+                                    ui.add_space(8.0);
+                                    if let Some(bub) = pet_interact.active_bubble(now_t) {
+                                        egui::Frame::new()
+                                            .fill(stage_bg)
+                                            .stroke(egui::Stroke::new(1.0, stage_border))
+                                            .corner_radius(egui::CornerRadius::same(8))
+                                            .inner_margin(egui::Margin::symmetric(10, 6))
+                                            .show(ui, |ui| {
+                                                ui.label(
+                                                    egui::RichText::new(&bub.text)
+                                                        .size(11.5)
+                                                        .color(title_col),
+                                                );
+                                            });
+                                        ui.add_space(8.0);
+                                    }
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                                        let sleep_lbl = if pet_interact.forced_sleep {
+                                            "叫醒"
+                                        } else {
+                                            "哄睡"
+                                        };
+                                        for (lbl, act) in [
+                                            ("摸摸头", 0u8),
+                                            ("一键投喂", 4u8),
+                                            ("夸夸", 1u8),
+                                            (sleep_lbl, 2u8),
+                                            ("抽签", 3u8),
+                                            ("换表情", 5u8),
+                                        ] {
+                                            let b = egui::Button::new(
+                                                egui::RichText::new(crate::locale::tx(lbl))
+                                                    .size(11.5)
+                                                    .color(title_col),
+                                            )
+                                            .fill(btn_fill)
+                                            .corner_radius(egui::CornerRadius::same(7));
+                                            if ui.add(b).clicked() {
+                                                *on_action = Some(act);
+                                            }
+                                        }
+                                    });
+                                });
+                            }
+                        });
+                });
+        },
+    );
+
+    ctx.data_mut(|d| {
+        d.insert_temp(tab_id, tab);
+        if close {
+            d.insert_temp(open_id, false);
+        }
+    });
 }

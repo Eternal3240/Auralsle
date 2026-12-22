@@ -1714,18 +1714,19 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
         let shape_cat_id = egui::Id::new("aora_shape_family_filter");
         let mut shape_cat = ui.data(|d| d.get_temp::<usize>(shape_cat_id)).unwrap_or(0).min(7);
         let cur_shape_obj = BodyShape::ALL[shape_idx];
+        ui.label(
+            egui::RichText::new(crate::locale::tx(&format!(
+                "身体形态（{} 款 · 当前：{}）",
+                BodyShape::ALL.len(),
+                crate::locale::tx(cur_shape_obj.label_zh())
+            )))
+            .size(11.0)
+            .strong()
+            .color(if dark { egui::Color32::from_gray(220) } else { egui::Color32::from_rgb(51, 51, 51) }),
+        );
+        ui.add_space(3.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
-            ui.label(
-                egui::RichText::new(crate::locale::tx(&format!(
-                    "身体形态（{} 款 · 当前：{}）",
-                    BodyShape::ALL.len(),
-                    crate::locale::tx(cur_shape_obj.label_zh())
-                )))
-                .size(11.0)
-                .strong()
-                .color(if dark { egui::Color32::from_gray(220) } else { egui::Color32::from_rgb(51, 51, 51) }),
-            );
             let all_label = format!("全部 {}", BodyShape::ALL.len());
             let ai_label = format!("AI 专属 {}", BodyShape::ALL.len().saturating_sub(72));
             for (ci, clabel) in [

@@ -6222,6 +6222,7 @@ pub(crate) fn settings_card(ui:&mut egui::Ui,add:impl FnOnce(&mut egui::Ui)){
     ui.add_space(6.0);
 }
 
+
 /// [Twinkle `.settings-child-elem > .child-panel { border-top: 1px solid var(--button-border) }`]
 /// 在同一张 `.settings-option-elem` 卡片内部绘制贯通全卡左右边缘的 `1px` `--button-border` 子项分隔线（杜绝切断外框圆角）。
 pub(crate) fn twinkle_card_break(ui: &mut egui::Ui) {
@@ -9598,12 +9599,16 @@ impl App {
                                 );
                                 if mcfg_pet.mascot_interact_enabled {
                                     twinkle_card_break(ui);
-                                    setting_row(
-                                        ui,
-                                        "  └ 每日时段与节日问候",
-                                        "每日首次唤醒展示轻量早/中/晚或节日问候",
-                                        &mut mcfg_pet.mascot_greeting_enabled,
-                                    );
+                                    egui::Frame::new()
+                                        .inner_margin(egui::Margin { left: 16, right: 0, top: 0, bottom: 0 })
+                                        .show(ui, |ui| {
+                                            setting_row(
+                                                ui,
+                                                "每日时段与节日问候",
+                                                "每日首次唤醒展示轻量早/中/晚或节日问候",
+                                                &mut mcfg_pet.mascot_greeting_enabled,
+                                            );
+                                        });
                                 }
                                 twinkle_card_break(ui);
                                 setting_row(
@@ -9614,19 +9619,23 @@ impl App {
                                 );
                                 if mcfg_pet.mascot_bubble_enabled {
                                     twinkle_card_break(ui);
-                                    settings_control_row_right(ui, "  └ 气泡样式", |ui| {
-                                        settings_segmented(
-                                            ui,
-                                            &mut mcfg_pet.mascot_bubble_style,
-                                            &[
-                                                (0u8, "玻璃胶囊"),
-                                                (1u8, "漫画尖角"),
-                                                (2u8, "云朵泡"),
-                                                (3u8, "霓虹微光"),
-                                            ],
-                                            72.0,
-                                        );
-                                    });
+                                    egui::Frame::new()
+                                        .inner_margin(egui::Margin { left: 16, right: 0, top: 0, bottom: 0 })
+                                        .show(ui, |ui| {
+                                            settings_control_row_right(ui, "气泡样式", |ui| {
+                                                settings_segmented(
+                                                    ui,
+                                                    &mut mcfg_pet.mascot_bubble_style,
+                                                    &[
+                                                        (0u8, "玻璃胶囊"),
+                                                        (1u8, "漫画尖角"),
+                                                        (2u8, "云朵泡"),
+                                                        (3u8, "霓虹微光"),
+                                                    ],
+                                                    72.0,
+                                                );
+                                            });
+                                        });
                                 }
                             });
                             ui.add_space(6.0);
@@ -9645,12 +9654,16 @@ impl App {
                                 );
                                 if mcfg_pet.mascot_stay_outside_enabled {
                                     twinkle_card_break(ui);
-                                    setting_row(
-                                        ui,
-                                        "  └ 极简岛下在岛外显示岛仔",
-                                        "极简模式下依然在岛外显示岛仔",
-                                        &mut mcfg_pet.mascot_mini_outside_enabled,
-                                    );
+                                    egui::Frame::new()
+                                        .inner_margin(egui::Margin { left: 16, right: 0, top: 0, bottom: 0 })
+                                        .show(ui, |ui| {
+                                            setting_row(
+                                                ui,
+                                                "极简岛下在岛外显示岛仔",
+                                                "极简模式下依然在岛外显示岛仔",
+                                                &mut mcfg_pet.mascot_mini_outside_enabled,
+                                            );
+                                        });
                                 } else {
                                     twinkle_card_break(ui);
                                     setting_row(
@@ -9697,19 +9710,88 @@ impl App {
                                 });
                                 if mcfg_pet.ai_work_display_mode != 0 {
                                     twinkle_card_break(ui);
-                                    setting_row(
-                                        ui,
-                                        "  └ 多 AI 并发时多只 AI 仔出场",
-                                        "按实际运行的 AI 工具精准匹配造型，最多同屏 4 只",
-                                        &mut mcfg_pet.mascot_multi_ai_squad_enabled,
-                                    );
-                                    twinkle_card_break(ui);
-                                    setting_row(
-                                        ui,
-                                        "  └ 无 AI 任务时常驻 AI 仔陪伴",
-                                        "空闲时在独立工位待命，支持丰富双仔闲置互动",
-                                        &mut mcfg_pet.mascot_dual_ai_buddy_enabled,
-                                    );
+                                    egui::Frame::new()
+                                        .inner_margin(egui::Margin { left: 16, right: 0, top: 0, bottom: 0 })
+                                        .show(ui, |ui| {
+                                            setting_row(
+                                                ui,
+                                                "多 AI 并发时多只 AI 仔出场",
+                                                "按实际运行的 AI 工具精准匹配造型，最多同屏 4 只",
+                                                &mut mcfg_pet.mascot_multi_ai_squad_enabled,
+                                            );
+                                            twinkle_card_break(ui);
+                                            setting_row(
+                                                ui,
+                                                "无 AI 任务时常驻 AI 仔陪伴",
+                                                "空闲时在独立工位待命，支持丰富双仔闲置互动",
+                                                &mut mcfg_pet.mascot_dual_ai_buddy_enabled,
+                                            );
+                                            if mcfg_pet.mascot_dual_ai_buddy_enabled {
+                                                let mut idle_shape = mcfg_pet.mascot_idle_ai_buddy_shape;
+                                                let mut idle_name = mcfg_pet.mascot_idle_ai_buddy_name.clone();
+                                                let mut idle_status = mcfg_pet.mascot_idle_ai_buddy_status.clone();
+                                                let cur_shape_label = if (72..crate::auralsle_ai_status::aora_face::BodyShape::COUNT).contains(&(idle_shape as usize)) {
+                                                    crate::auralsle_ai_status::aora_face::BodyShape(idle_shape as usize).label_zh().to_owned()
+                                                } else {
+                                                    crate::locale::tx("自动（智能避开岛仔造型）")
+                                                };
+                                                egui::Frame::new()
+                                                    .inner_margin(egui::Margin { left: 16, right: 0, top: 2, bottom: 2 })
+                                                    .show(ui, |ui| {
+                                                        settings_control_row_right(ui, "常驻 AI 仔造型", |ui| {
+                                                            egui::ComboBox::from_id_salt("idle-ai-buddy-shape")
+                                                                .width(176.0)
+                                                                .selected_text(&cur_shape_label)
+                                                                .show_ui(ui, |ui| {
+                                                                    ui.selectable_value(
+                                                                        &mut idle_shape,
+                                                                        0u8,
+                                                                        crate::locale::tx("自动（智能避开岛仔造型）"),
+                                                                    );
+                                                                    for idx in 72..crate::auralsle_ai_status::aora_face::BodyShape::COUNT {
+                                                                        let lbl = crate::auralsle_ai_status::aora_face::BodyShape(idx).label_zh();
+                                                                        ui.selectable_value(&mut idle_shape, idx as u8, lbl);
+                                                                    }
+                                                                });
+                                                        });
+                                                        settings_control_row_right(ui, "自定义称呼", |ui| {
+                                                            ui.add(
+                                                                egui::TextEdit::singleline(&mut idle_name)
+                                                                    .desired_width(176.0)
+                                                                    .min_size(egui::vec2(176.0, 26.0))
+                                                                    .margin(egui::Margin::symmetric(10, 5))
+                                                                    .vertical_align(egui::Align::Center)
+                                                                    .char_limit(24)
+                                                                    .hint_text(crate::locale::tx("默认跟随造型名称")),
+                                                            );
+                                                        });
+                                                        settings_control_row_right(ui, "自定义待命状态", |ui| {
+                                                            ui.add(
+                                                                egui::TextEdit::singleline(&mut idle_status)
+                                                                    .desired_width(176.0)
+                                                                    .min_size(egui::vec2(176.0, 26.0))
+                                                                    .margin(egui::Margin::symmetric(10, 5))
+                                                                    .vertical_align(egui::Align::Center)
+                                                                    .char_limit(32)
+                                                                    .hint_text(crate::locale::tx("默认：工位待命中")),
+                                                            );
+                                                        });
+                                                    });
+                                                if idle_shape != mcfg_pet.mascot_idle_ai_buddy_shape
+                                                    || idle_name != mcfg_pet.mascot_idle_ai_buddy_name
+                                                    || idle_status != mcfg_pet.mascot_idle_ai_buddy_status
+                                                {
+                                                    mcfg_pet.mascot_idle_ai_buddy_shape = idle_shape;
+                                                    mcfg_pet.mascot_idle_ai_buddy_name = idle_name.clone();
+                                                    mcfg_pet.mascot_idle_ai_buddy_status = idle_status.clone();
+                                                    crate::auralsle_ai_status::config::update(|c| {
+                                                        c.mascot_idle_ai_buddy_shape = idle_shape;
+                                                        c.mascot_idle_ai_buddy_name = idle_name;
+                                                        c.mascot_idle_ai_buddy_status = idle_status;
+                                                    });
+                                                }
+                                            }
+                                        });
                                 }
                                 twinkle_card_break(ui);
                                 let mut th_w = mcfg_pet.thermal_power_watts;
@@ -9740,16 +9822,50 @@ impl App {
                                         .strong(),
                                 );
                                 ui.add_space(4.0);
-                                setting_row(
-                                    ui,
-                                    "岛仔与实时天气互动换装",
-                                    "按实时天气与温度自动穿衣、戴帽、围围巾或打伞",
-                                    &mut mcfg_pet.mascot_weather_interact_enabled,
-                                );
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    ui.add_sized(
+                                        [72.0, 22.0],
+                                        egui::Label::new(egui::RichText::new("穿戴与帽子").size(12.5).strong()),
+                                    );
+                                    let is_off = !mcfg_pet.mascot_weather_interact_enabled
+                                        && matches!(mcfg_pet.mascot_hat_style, 0 | 3 | 5);
+                                    if ui.selectable_label(is_off, "关闭").clicked() {
+                                        mcfg_pet.mascot_weather_interact_enabled = false;
+                                        mcfg_pet.mascot_hat_style = 0;
+                                    }
+                                    let is_weather = mcfg_pet.mascot_weather_interact_enabled
+                                        && matches!(mcfg_pet.mascot_hat_style, 0 | 3 | 5);
+                                    if ui
+                                        .selectable_label(is_weather, "跟随天气换装")
+                                        .on_hover_text("按实时天气与温度自动穿衣、戴帽、围围巾或打伞")
+                                        .clicked()
+                                    {
+                                        mcfg_pet.mascot_weather_interact_enabled = true;
+                                        mcfg_pet.mascot_hat_style = 0;
+                                    }
+                                    for (idx, name) in [
+                                        (1u8, "暖冬毛线帽"),
+                                        (2u8, "魔法尖顶帽"),
+                                        (4u8, "小皇冠"),
+                                        (6u8, "晴雨渔夫帽"),
+                                    ] {
+                                        if ui
+                                            .selectable_label(mcfg_pet.mascot_hat_style == idx, name)
+                                            .clicked()
+                                        {
+                                            mcfg_pet.mascot_weather_interact_enabled = false;
+                                            mcfg_pet.mascot_hat_style = idx;
+                                        }
+                                    }
+                                });
                                 twinkle_card_break(ui);
                                 ui.horizontal_wrapped(|ui| {
-                                    ui.label(egui::RichText::new("耳机样式").size(12.5).strong());
-                                    ui.add_space(6.0);
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    ui.add_sized(
+                                        [72.0, 22.0],
+                                        egui::Label::new(egui::RichText::new("耳机样式").size(12.5).strong()),
+                                    );
                                     for (idx, name) in [
                                         (0u8, "经典蓝白"),
                                         (1u8, "赛博霓虹"),
@@ -9759,24 +9875,6 @@ impl App {
                                     ] {
                                         if ui.selectable_label(mcfg_pet.mascot_headphone_style == idx, name).clicked() {
                                             mcfg_pet.mascot_headphone_style = idx;
-                                        }
-                                    }
-                                });
-                                twinkle_card_break(ui);
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(egui::RichText::new("帽子样式").size(12.5).strong());
-                                    ui.add_space(6.0);
-                                    for (idx, name) in [
-                                        (0u8, "跟随天气/自动"),
-                                        (1u8, "暖冬毛线帽"),
-                                        (2u8, "魔法尖顶帽"),
-                                        (3u8, "活力棒球帽"),
-                                        (4u8, "小皇冠"),
-                                        (5u8, "画家贝雷帽"),
-                                        (6u8, "晴雨渔夫帽"),
-                                    ] {
-                                        if ui.selectable_label(mcfg_pet.mascot_hat_style == idx, name).clicked() {
-                                            mcfg_pet.mascot_hat_style = idx;
                                         }
                                     }
                                 });
@@ -9824,58 +9922,31 @@ impl App {
                             settings_card(ui, |ui| {
                                 crate::pet::preview::settings(ui);
                             });
-                            ui.add_space(6.0);
-                            let mut house_action: Option<u8> = None;
-                            let active_prop = self.pet_prop();
-                            crate::onboarding::draw_daozai_house(ui.ctx(), self.t, active_prop, &mut self.pet_interact, &mut house_action);
-                            if let Some(act) = house_action {
-                                match act {
-                                    0 => {
-                                        self.pet.react(PetState::Happy);
-                                        self.pet.expressions.play(crate::pet_expressions::Expression::Blush);
-                                        self.pet_interact.record_interaction(2);
-                                        self.pet_interact.show_bubble(crate::locale::tx("嘿嘿，被摸头好开心~"), crate::pet_interact::BubbleAction::None, 3.2, self.t);
-                                    }
-                                    1 => {
-                                        self.pet_interact.forced_sleep = false;
-                                        self.pet.react(PetState::Happy);
-                                        self.pet.expressions.play(crate::pet_expressions::Expression::Praised);
-                                        self.pet_interact.record_interaction(3);
-                                        let reply = crate::pet_interact::PetInteractState::praise_reply(self.t);
-                                        self.pet_interact.show_bubble(crate::locale::tx(reply), crate::pet_interact::BubbleAction::None, 3.5, self.t);
-                                    }
-                                    2 => {
-                                        self.pet_interact.forced_sleep = !self.pet_interact.forced_sleep;
-                                        if self.pet_interact.forced_sleep {
-                                            self.pet_interact.show_bubble(crate::locale::tx("晚安，我先眯一会儿…"), crate::pet_interact::BubbleAction::None, 2.6, self.t);
-                                        } else {
-                                            self.pet.waking_until = self.t + 2.2;
-                                            self.pet_interact.show_bubble(crate::locale::tx("早呀，我醒啦~"), crate::pet_interact::BubbleAction::None, 2.8, self.t);
+                            settings_card(ui, |ui| {
+                                crate::pet::gallery::draw_pet_interaction_svg_gallery(ui);
+                            });
+                            settings_card(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    settings_hint(ui, crate::tr!(
+                                        "快捷工具已集成至独立「岛仔小屋」：按 Alt+H、双击岛仔、或右键「小屋」可随时呼出",
+                                        "Quick utilities live in the standalone Daozai House: press Alt+H, double-click Daozai, or right-click → House"
+                                    ));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        let pop_btn = egui::Button::new(
+                                            egui::RichText::new(crate::locale::tx("打开岛仔小屋"))
+                                                .size(11.0)
+                                                .color(egui::Color32::WHITE),
+                                        )
+                                        .fill(egui::Color32::from_rgb(10, 132, 255))
+                                        .corner_radius(egui::CornerRadius::same(6));
+                                        if ui.add(pop_btn).clicked() {
+                                            crate::onboarding::open_daozai_house_tab(ui.ctx(), 0);
                                         }
-                                    }
-                                    3 => {
-                                        self.pet.expressions.play(crate::pet_expressions::Expression::Smug);
-                                        self.pet_interact.record_interaction(1);
-                                        let fortune = crate::pet_interact::PetInteractState::draw_fortune(self.t);
-                                        self.pet_interact.show_bubble(crate::locale::tx(fortune), crate::pet_interact::BubbleAction::None, 4.5, self.t);
-                                    }
-                                    4 => {
-                                        self.pet_interact.forced_sleep = false;
-                                        self.pet.react(PetState::Happy);
-                                        self.pet.expressions.play(crate::pet_expressions::Expression::Delighted);
-                                        self.pet_interact.feed_celebrate_until = self.t + 1.6;
-                                        self.pet_interact.record_interaction(3);
-                                        self.pet_interact.show_bubble(crate::locale::tx("啊呜，超好吃！谢谢投喂~"), crate::pet_interact::BubbleAction::None, 3.4, self.t);
-                                    }
-                                    _ => {
-                                        let all = crate::pet_expressions::Expression::ALL;
-                                        let idx = ((self.t * 10.0) as usize) % all.len();
-                                        self.pet.expressions.play(all[idx]);
-                                        self.pet_interact.record_interaction(1);
-                                        self.pet_interact.show_bubble(crate::locale::tx("换了个新表情，好看吗~"), crate::pet_interact::BubbleAction::None, 2.8, self.t);
-                                    }
-                                }
-                            }
+                                    });
+                                });
+                                ui.add_space(6.0);
+                                crate::pet_utils::draw_utility_panel(ui);
+                            });
                             crate::auralsle_ai_status::aora_ui::draw_mascot_settings(ui);
                             #[cfg(feature="sdk-js")]
                             {

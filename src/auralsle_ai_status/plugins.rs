@@ -568,6 +568,7 @@ fn ureq_get_json(url: &str, timeout_secs: u64) -> Option<serde_json::Value> {
     None
 }
 
+#[allow(dead_code)]
 fn ureq_post_json(
     url: &str,
     payload: &serde_json::Value,
@@ -2404,7 +2405,7 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
                         rect,
                         8.0,
                         Stroke::new(
-                            if enabled { 1.3 } else { 0.8 },
+                            if enabled { 1.3 } else { 0.8_f32 },
                             if enabled { wcol } else { Color32::from_white_alpha(18) },
                         ),
                         egui::StrokeKind::Inside,
@@ -3034,7 +3035,7 @@ pub fn draw_shadcn_plugin_island_page(
     let samples = sysmon::history();
     let cpu_col = Color32::from_rgb(56, 189, 248);
     let gpu_col = Color32::from_rgb(168, 85, 247);
-    let muted = Color32::from_rgb(161, 161, 170);
+    let _muted = Color32::from_rgb(161, 161, 170);
 
     let f_scale = (cfg.plugin_font_scale.clamp(75, 130) as f32) / 100.0;
     let card_rad = (cfg.plugin_card_radius.clamp(4, 22) as f32).max(6.0);
@@ -4127,335 +4128,358 @@ fn draw_breezy_daily_card(
 // 3. 独立「翻译」岛内页面 (`page == 11`) — 支持「暂时冻结岛体，不收回岛体」
 // ---------------------------------------------------------------
 
-pub fn draw_weather_island_preview_card(app: &mut crate::app::App, ui: &mut egui::Ui) {
+pub fn draw_weather_island_preview_inner(app: &mut crate::app::App, ui: &mut egui::Ui) {
     let cfg = config::get();
     let acc = Color32::from_rgb(56, 189, 248);
-    settings_label(ui, "天气岛实时预览");
-    crate::extras::settings_card(ui, |ui| {
-        let preview_h = 278.0_f32;
-        let avail_w = (crate::extras::layout_avail_w(ui) - 8.0).max(180.0);
-        let scale_k = ((avail_w - 8.0) / 419.0).clamp(0.52, 1.06);
-        let draw_w = 419.0 * scale_k;
-        let draw_h = preview_h * scale_k;
-        ui.vertical_centered(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, draw_h + 12.0), Sense::hover());
-            let island_r = Rect::from_center_size(rect.center(), egui::vec2(draw_w, draw_h));
-            let is_light_skin = matches!(app.settings.skin, crate::model::Skin::Cream | crate::model::Skin::GlassLight);
-            let preview_bg = match app.settings.skin {
-                crate::model::Skin::Fluid => {
-                    let c0 = app.fluid.compose(209.5, 139.0, 419.0, preview_h, 1.0);
-                    if c0.a() > 0 {
-                        let af = c0.a() as f32 / 255.0;
-                        Color32::from_rgb(
-                            (c0.r() as f32 / af).clamp(24.0, 96.0) as u8,
-                            (c0.g() as f32 / af).clamp(24.0, 96.0) as u8,
-                            (c0.b() as f32 / af).clamp(26.0, 102.0) as u8,
-                        )
-                    } else {
-                        Color32::from_rgb(40, 42, 46)
-                    }
-                }
-                crate::model::Skin::Cream | crate::model::Skin::GlassLight => app.preview_fill(),
-                crate::model::Skin::GlassDark => Color32::from_rgb(30, 32, 38),
-                crate::model::Skin::LiquidGlass => Color32::from_rgb(36, 40, 48),
-            };
-            let rim_col = if is_light_skin {
-                Color32::from_black_alpha(28)
-            } else {
-                Color32::from_rgba_premultiplied(28, 30, 34, 28)
-            };
-            ui.painter().rect_filled(island_r.translate(egui::vec2(0.0, 2.0)), 24.0 * scale_k, Color32::from_black_alpha(48));
-            ui.painter().rect_filled(island_r, 24.0 * scale_k, preview_bg);
-            ui.painter().rect_stroke(
-                island_r,
-                24.0 * scale_k,
-                Stroke::new(1.0_f32, rim_col),
-                egui::StrokeKind::Inside,
-            );
-            let mut pcard = crate::paint::Card::new(ui, island_r.min, island_r).scaled(0.0, 0.0, scale_k);
-            pcard.live = true;
-            let content_from = crate::skin_paint::shape_count(ui.ctx(), pcard.painter.layer_id());
-            if cfg.show_island_page_title {
-                pcard.text(34.0, 24.0, "实时", 15.0, crate::theme::W::Bold, Color32::WHITE, crate::paint::H::Left);
-                let w1 = pcard.text_w("实时", 15.0, crate::theme::W::Bold);
-                pcard.text(34.0 + w1 + 1.5, 24.0, "天气", 15.0, crate::theme::W::Bold, acc, crate::paint::H::Left);
-            }
-            let now_dt = Local::now();
-            let wk = ["一", "二", "三", "四", "五", "六", "日"][now_dt.weekday().num_days_from_monday() as usize];
-            let top_clock = format!("{}月{}日 周{}  {}", now_dt.month(), now_dt.day(), wk, now_dt.format("%H:%M:%S"));
-            pcard.text(209.5, 23.0, &top_clock, 10.8, crate::theme::W::Semibold, Color32::from_gray(225), crate::paint::H::Center);
-            crate::paint::gear(&pcard, 385.0, 19.0, Color32::from_gray(180));
-            let body_card = pcard.shifted(0.0, 24.0);
-            match cfg.weather_ui_mode {
-                1 => {
-                    app.draw_classic_weather_preview(&body_card);
-                }
-                2 => {
-                    let _ = draw_shadcn_weather_island_page(&body_card);
-                }
-                _ => {
-                    let _ = draw_weather_island_page(&body_card);
-                }
-            }
-            // 底部简洁页指示点，与真实天气岛 278px 高度比例一致
-            let dot_y = preview_h - 10.5;
-            for i in 0..5 {
-                let dx = 209.5 + (i as f32 - 2.0) * 10.0;
-                if i == 2 {
-                    pcard.fill(dx - 7.0, dot_y - 2.4, 14.0, 4.8, 2.4, acc);
+    let preview_h = 278.0_f32;
+    let avail_w = (crate::extras::layout_avail_w(ui) - 8.0).max(180.0);
+    let scale_k = ((avail_w - 8.0) / 419.0).clamp(0.52, 1.06);
+    let draw_w = 419.0 * scale_k;
+    let draw_h = preview_h * scale_k;
+    ui.vertical_centered(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, draw_h + 12.0), Sense::hover());
+        let island_r = Rect::from_center_size(rect.center(), egui::vec2(draw_w, draw_h));
+        let is_light_skin = matches!(app.settings.skin, crate::model::Skin::Cream | crate::model::Skin::GlassLight);
+        let preview_bg = match app.settings.skin {
+            crate::model::Skin::Fluid => {
+                let c0 = app.fluid.compose(209.5, 139.0, 419.0, preview_h, 1.0);
+                if c0.a() > 0 {
+                    let af = c0.a() as f32 / 255.0;
+                    Color32::from_rgb(
+                        (c0.r() as f32 / af).clamp(24.0, 96.0) as u8,
+                        (c0.g() as f32 / af).clamp(24.0, 96.0) as u8,
+                        (c0.b() as f32 / af).clamp(26.0, 102.0) as u8,
+                    )
                 } else {
-                    pcard.circle(dx, dot_y, 2.2, Color32::from_white_alpha(48));
+                    Color32::from_rgb(40, 42, 46)
                 }
             }
-            // 关键：对预览层执行与主岛一致的 skin_paint::recolor_layer，消除 egui sRGB 预乘导致卡片发白灰块的问题
-            let content_end = crate::skin_paint::shape_count(ui.ctx(), pcard.painter.layer_id());
-            let preview_palette = app.skin_palette().unwrap_or(crate::skin_paint::GLASS_DARK);
-            crate::skin_paint::recolor_layer(ui.ctx(), pcard.painter.layer_id(), &[(content_from, content_end)], &preview_palette);
-        });
+            crate::model::Skin::Cream | crate::model::Skin::GlassLight => app.preview_fill(),
+            crate::model::Skin::GlassDark => Color32::from_rgb(30, 32, 38),
+            crate::model::Skin::LiquidGlass => Color32::from_rgb(36, 40, 48),
+        };
+        let rim_col = if is_light_skin {
+            Color32::from_black_alpha(28)
+        } else {
+            Color32::from_rgba_premultiplied(28, 30, 34, 28)
+        };
+        ui.painter().rect_filled(island_r.translate(egui::vec2(0.0, 2.0)), 24.0 * scale_k, Color32::from_black_alpha(48));
+        ui.painter().rect_filled(island_r, 24.0 * scale_k, preview_bg);
+        ui.painter().rect_stroke(
+            island_r,
+            24.0 * scale_k,
+            Stroke::new(1.0_f32, rim_col),
+            egui::StrokeKind::Inside,
+        );
+        let mut pcard = crate::paint::Card::new(ui, island_r.min, island_r).scaled(0.0, 0.0, scale_k);
+        pcard.live = true;
+        let content_from = crate::skin_paint::shape_count(ui.ctx(), pcard.painter.layer_id());
+        if cfg.show_island_page_title {
+            pcard.text(34.0, 24.0, "实时", 15.0, crate::theme::W::Bold, Color32::WHITE, crate::paint::H::Left);
+            let w1 = pcard.text_w("实时", 15.0, crate::theme::W::Bold);
+            pcard.text(34.0 + w1 + 1.5, 24.0, "天气", 15.0, crate::theme::W::Bold, acc, crate::paint::H::Left);
+        }
+        let now_dt = Local::now();
+        let wk = ["一", "二", "三", "四", "五", "六", "日"][now_dt.weekday().num_days_from_monday() as usize];
+        let top_clock = format!("{}月{}日 周{}  {}", now_dt.month(), now_dt.day(), wk, now_dt.format("%H:%M:%S"));
+        pcard.text(209.5, 23.0, &top_clock, 10.8, crate::theme::W::Semibold, Color32::from_gray(225), crate::paint::H::Center);
+        crate::paint::gear(&pcard, 385.0, 19.0, Color32::from_gray(180));
+        let body_card = pcard.shifted(0.0, 24.0);
+        match cfg.weather_ui_mode {
+            1 => {
+                app.draw_classic_weather_preview(&body_card);
+            }
+            2 => {
+                let _ = draw_shadcn_weather_island_page(&body_card);
+            }
+            _ => {
+                let _ = draw_weather_island_page(&body_card);
+            }
+        }
+        // 底部简洁页指示点，与真实天气岛 278px 高度比例一致
+        let dot_y = preview_h - 10.5;
+        for i in 0..5 {
+            let dx = 209.5 + (i as f32 - 2.0) * 10.0;
+            if i == 2 {
+                pcard.fill(dx - 7.0, dot_y - 2.4, 14.0, 4.8, 2.4, acc);
+            } else {
+                pcard.circle(dx, dot_y, 2.2, Color32::from_white_alpha(48));
+            }
+        }
+        // 关键：对预览层执行与主岛一致的 skin_paint::recolor_layer，消除 egui sRGB 预乘导致卡片发白灰块的问题
+        let content_end = crate::skin_paint::shape_count(ui.ctx(), pcard.painter.layer_id());
+        let preview_palette = app.skin_palette().unwrap_or(crate::skin_paint::GLASS_DARK);
+        crate::skin_paint::recolor_layer(ui.ctx(), pcard.painter.layer_id(), &[(content_from, content_end)], &preview_palette);
     });
 }
 
-pub fn draw_weather_settings_page(ui: &mut egui::Ui) {
-    let mut cfg = config::get();
-    let mut before = cfg.clone();
-    let acc = active_accent_color();
-    let w_st = weather_state();
-    let mut preset_switched = false;
-
-    // 街道级高精定位
-    settings_label(ui, "街道级定位");
+#[allow(dead_code)]
+pub fn draw_weather_island_preview_card(app: &mut crate::app::App, ui: &mut egui::Ui) {
+    settings_label(ui, "天气岛实时预览");
     crate::extras::settings_card(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(crate::locale::tx("城市：")).size(11.5).strong());
-            ui.add_sized([78.0, 24.0], egui::TextEdit::singleline(&mut cfg.weather_city));
-            ui.label(RichText::new(crate::locale::tx("区县与街道：")).size(11.5).strong());
-            ui.add_sized(
-                [175.0, 24.0],
-                egui::TextEdit::singleline(&mut cfg.weather_street).hint_text(crate::locale::tx("如：岳麓区 · 麓山南路街道")),
-            );
-            let locating = STREET_LOCATING.load(Ordering::Relaxed);
-            if ui
-                .button(if locating { "正在定位…" } else { "自动定位到当前街道" })
-                .on_hover_text(crate::locale::tx("通过公网/网络位置 + OpenStreetMap Nominatim 18 级逆地理编码定位到当前所在区县与街道"))
-                .clicked()
+        draw_weather_island_preview_inner(app, ui);
+    });
+}
+
+/// 精简街道定位快捷栏（用于设置页「城市与定位」卡片底部）。
+pub fn draw_weather_street_quick_bar(ui: &mut egui::Ui) {
+    let cfg = config::get();
+    let w_st = weather_state();
+    let city_lbl = if cfg.weather_city.trim().is_empty() {
+        w_st.city.as_str()
+    } else {
+        cfg.weather_city.as_str()
+    };
+    let street_lbl = if cfg.weather_street.trim().is_empty() {
+        w_st.street.as_str()
+    } else {
+        cfg.weather_street.as_str()
+    };
+    let locating = STREET_LOCATING.load(Ordering::Relaxed);
+    let fetching = WEATHER_FETCHING.load(Ordering::Relaxed);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+        ui.label(
+            RichText::new(format!(
+                "{} {} · {}",
+                crate::locale::tx("当前街道："),
+                city_lbl,
+                street_lbl
+            ))
+            .size(12.0)
+            .strong(),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if crate::extras::twinkle_button(
+                ui,
+                if fetching { "↻ 同步中…" } else { "立即刷新天气" },
+                false,
+            )
+            .clicked()
+            {
+                apply_street_selection(&cfg.weather_city, &cfg.weather_street, cfg.weather_lat, cfg.weather_lon);
+                ui.ctx().request_repaint();
+            }
+            if crate::extras::twinkle_button(
+                ui,
+                if locating { "正在定位…" } else { "自动定位到当前街道" },
+                false,
+            )
+            .on_hover_text(crate::locale::tx("通过网络位置与逆地理编码定位到当前所在区县与街道"))
+            .clicked()
             {
                 locate_street_async();
                 ui.ctx().request_repaint();
             }
-            if ui
-                .button("检索街道坐标")
-                .on_hover_text(crate::locale::tx("根据上方填写的城市与街道名称解析精确经纬度并同步天气"))
-                .clicked()
-            {
-                config::update(|c| {
-                    c.weather_city = cfg.weather_city.clone();
-                    c.weather_street = cfg.weather_street.clone();
-                });
-                before = config::get();
-                let q = format!("{} {}", cfg.weather_city, cfg.weather_street);
-                search_street_async(q);
-                preset_switched = true;
-                ui.ctx().request_repaint();
-            }
         });
-
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(crate::locale::tx("街道经纬度：")).size(11.0).color(dim_text(ui)));
-            ui.label(RichText::new(crate::locale::tx("纬度 Lat")).size(11.0));
-            ui.add(egui::DragValue::new(&mut cfg.weather_lat).range(-90.0..=90.0).speed(0.001).fixed_decimals(4));
-            ui.label(RichText::new(crate::locale::tx("经度 Lon")).size(11.0));
-            ui.add(egui::DragValue::new(&mut cfg.weather_lon).range(-180.0..=180.0).speed(0.001).fixed_decimals(4));
-            ui.label(RichText::new(crate::locale::tx("实况")).size(11.0));
-            ui.add_sized([64.0, 22.0], egui::TextEdit::singleline(&mut cfg.weather_desc));
-            ui.add(egui::DragValue::new(&mut cfg.weather_temp).range(-40..=50).suffix("°C"));
-            let fetching = WEATHER_FETCHING.load(Ordering::Relaxed);
-            if ui.button(crate::locale::tx(if fetching { "↻ 同步中…" } else { "立即刷新天气" })).clicked() {
-                apply_street_selection(&cfg.weather_city, &cfg.weather_street, cfg.weather_lat, cfg.weather_lon);
-                cfg = config::get();
-                before = cfg.clone();
-                preset_switched = true;
-                ui.ctx().request_repaint();
-            }
-        });
-
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(crate::locale::tx("热门街道预设秒切：")).size(10.5).color(dim_text(ui)));
-            for &(c_name, st_name, la, lo) in &STREET_PRESETS {
-                let active = cfg.weather_city == c_name && cfg.weather_street == st_name;
-                let tag = format!("{}·{}", c_name.trim_end_matches('市'), st_name.split('·').next_back().unwrap_or(st_name).trim());
-                if ui.selectable_label(active, RichText::new(tag).size(10.5)).clicked() {
-                    apply_street_selection(c_name, st_name, la, lo);
-                    cfg = config::get();
-                    before = cfg.clone();
-                    preset_switched = true;
-                    ui.ctx().request_repaint();
-                }
-            }
-        });
-        ui.label(RichText::new(&w_st.locate_status).size(10.5).color(Color32::from_rgb(56, 189, 248)));
     });
+    if !w_st.locate_status.trim().is_empty() {
+        ui.label(RichText::new(&w_st.locate_status).size(11.0).color(dim_text(ui)));
+    }
+}
 
-    // 3) 天气源管理与自定义接入天气源（与图三设备胶囊视觉方案统一的 Fluent 双列选卡）
-    settings_label(ui, "天气数据源与自定义接入");
-    crate::extras::settings_card(ui, |ui| {
-        let avail_w = crate::extras::layout_avail_w(ui).max(160.0);
-        let dark = ui.ctx().style().visuals.dark_mode;
-        let gap = 10.0_f32;
-        let per_row: usize = if avail_w >= 400.0 { 2 } else { 1 };
-        let card_w = if per_row == 2 {
-            ((avail_w - gap) * 0.5).floor().max(160.0)
-        } else {
-            avail_w
-        };
-        let card_h = 62.0_f32;
-        let rows = (WEATHER_SOURCES.len() + per_row - 1) / per_row;
-        let stage_h = rows as f32 * card_h + (rows.saturating_sub(1) as f32) * gap;
-        let (stage_r, _) = ui.allocate_exact_size(egui::vec2(avail_w, stage_h), Sense::hover());
-        let title_col = if dark { Color32::WHITE } else { Color32::from_rgb(24, 26, 32) };
-        let sub_col = if dark { Color32::from_gray(165) } else { Color32::from_gray(95) };
-        let hint_col = if dark { Color32::from_gray(160) } else { Color32::from_gray(105) };
+/// 精简天气显示模块勾选组（用于「刷新与显示」卡片）。
+pub fn draw_weather_display_toggles_inner(ui: &mut egui::Ui) {
+    let mut cfg = config::get();
+    let before = cfg.clone();
+    ui.label(RichText::new(crate::locale::tx("岛内显示内容")).size(12.5).strong());
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut cfg.weather_show_hourly, crate::locale::tx("24小时逐时温度趋势曲线"));
+        ui.checkbox(&mut cfg.weather_show_daily, crate::locale::tx("未来 5 日温差胶囊条预报"));
+        ui.checkbox(&mut cfg.weather_show_aqi, crate::locale::tx("空气质量 AQI 与 PM2.5"));
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut cfg.weather_show_wind, crate::locale::tx("风向风速与大气压"));
+        ui.checkbox(&mut cfg.weather_show_uv_hum, crate::locale::tx("☀ 紫外线指数与相对湿度"));
+        ui.checkbox(&mut cfg.weather_show_sun, crate::locale::tx("日出日落时间与生活提示"));
+    });
+    if cfg != before {
+        config::update(|c| *c = cfg);
+    }
+}
 
-        for (idx, &(src_id, src_title, src_desc)) in WEATHER_SOURCES.iter().enumerate() {
-            let col = idx % per_row;
-            let row = idx / per_row;
-            let x = stage_r.left() + col as f32 * (card_w + gap);
-            let y = stage_r.top() + row as f32 * (card_h + gap);
-            let rect = Rect::from_min_size(Pos2::new(x, y), egui::vec2(card_w, card_h));
-            let resp = ui.interact(rect, ui.make_persistent_id(("weather-src-card", src_id)), Sense::click());
-            let selected = cfg.weather_source == src_id;
-            if resp.clicked() {
-                cfg.weather_source = src_id;
-                config::update(|c| c.weather_source = src_id);
-                if let Ok(mut g) = WISLAND_WEATHER.get_or_init(|| Mutex::new(WislandWeatherState::default())).lock() {
-                    g.source_name = active_weather_source_info().0;
-                }
-                refresh_weather_async(cfg.weather_city.clone());
+/// 默认折叠的「高级设置与数据源」内容：数据源选择、自定义 API 与街道经纬度微调。
+pub fn draw_weather_advanced_drawer_content(ui: &mut egui::Ui) {
+    let mut cfg = config::get();
+    let mut before = cfg.clone();
+    let acc = active_accent_color();
+    let avail_w = crate::extras::layout_avail_w(ui).max(160.0);
+    let dark = ui.ctx().style().visuals.dark_mode;
+    let gap = 10.0_f32;
+    let per_row: usize = if avail_w >= 400.0 { 2 } else { 1 };
+    let card_w = if per_row == 2 {
+        ((avail_w - gap) * 0.5).floor().max(160.0)
+    } else {
+        avail_w
+    };
+    let card_h = 62.0_f32;
+    let rows = (WEATHER_SOURCES.len() + per_row - 1) / per_row;
+    let stage_h = rows as f32 * card_h + (rows.saturating_sub(1) as f32) * gap;
+    let (stage_r, _) = ui.allocate_exact_size(egui::vec2(avail_w, stage_h), Sense::hover());
+    let title_col = if dark { Color32::WHITE } else { Color32::from_rgb(24, 26, 32) };
+    let sub_col = if dark { Color32::from_gray(165) } else { Color32::from_gray(95) };
+    let hint_col = if dark { Color32::from_gray(160) } else { Color32::from_gray(105) };
+
+    for (idx, &(src_id, src_title, src_desc)) in WEATHER_SOURCES.iter().enumerate() {
+        let col = idx % per_row;
+        let row = idx / per_row;
+        let x = stage_r.left() + col as f32 * (card_w + gap);
+        let y = stage_r.top() + row as f32 * (card_h + gap);
+        let rect = Rect::from_min_size(Pos2::new(x, y), egui::vec2(card_w, card_h));
+        let resp = ui.interact(rect, ui.make_persistent_id(("weather-src-card", src_id)), Sense::click());
+        let selected = cfg.weather_source == src_id;
+        if resp.clicked() {
+            cfg.weather_source = src_id;
+            config::update(|c| c.weather_source = src_id);
+            before.weather_source = src_id;
+            if let Ok(mut g) = WISLAND_WEATHER.get_or_init(|| Mutex::new(WislandWeatherState::default())).lock() {
+                g.source_name = active_weather_source_info().0;
             }
-            let hovered = resp.hovered();
-            let bg = if dark {
-                if selected {
-                    Color32::from_rgb(0x2B, 0x33, 0x42)
-                } else if hovered {
-                    Color32::from_rgb(0x2B, 0x2C, 0x31)
-                } else {
-                    Color32::from_rgb(0x23, 0x24, 0x28)
-                }
-            } else if selected {
-                Color32::from_rgb(0xEA, 0xF1, 0xFD)
-            } else if hovered {
-                Color32::from_rgb(0xF5, 0xF6, 0xFA)
-            } else {
-                Color32::from_rgb(0xFA, 0xFB, 0xFE)
-            };
-            let stroke_col = if selected {
-                acc
-            } else if dark {
-                if hovered { Color32::from_gray(96) } else { Color32::from_rgb(0x36, 0x37, 0x3F) }
-            } else if hovered {
-                Color32::from_rgb(180, 188, 204)
-            } else {
-                Color32::from_rgb(220, 224, 232)
-            };
-            ui.painter().rect(
-                rect,
-                8.0,
-                bg,
-                Stroke::new(if selected { 1.5 } else { 1.0 }, stroke_col),
-                egui::StrokeKind::Inside,
-            );
-
-            let tag_w = 46.0_f32;
-            let tag_r = Rect::from_min_size(Pos2::new(rect.right() - tag_w - 10.0, rect.top() + 9.0), egui::vec2(tag_w, 17.0));
-            let tag_bg = if selected {
-                acc
-            } else if dark {
-                Color32::from_rgb(0x33, 0x35, 0x3C)
-            } else {
-                Color32::from_rgb(0xE8, 0xEB, 0xF2)
-            };
-            ui.painter().rect_filled(tag_r, 8.5, tag_bg);
-            ui.painter().text(
-                tag_r.center(),
-                egui::Align2::CENTER_CENTER,
-                if selected { "当前" } else { "切换" },
-                egui::FontId::proportional(9.2),
-                if selected { Color32::WHITE } else { hint_col },
-            );
-
-            let title_clip = Rect::from_min_max(rect.min, Pos2::new(tag_r.left() - 6.0, rect.bottom()));
-            ui.painter().with_clip_rect(title_clip).text(
-                Pos2::new(rect.left() + 12.0, rect.top() + 18.0),
-                egui::Align2::LEFT_CENTER,
-                src_title,
-                egui::FontId::proportional(11.8),
-                title_col,
-            );
-            ui.painter().with_clip_rect(rect.shrink2(egui::vec2(10.0, 0.0))).text(
-                Pos2::new(rect.left() + 12.0, rect.bottom() - 15.0),
-                egui::Align2::LEFT_CENTER,
-                src_desc,
-                egui::FontId::proportional(10.0),
-                sub_col,
-            );
+            refresh_weather_async(cfg.weather_city.clone());
         }
+        let hovered = resp.hovered();
+        let bg = if dark {
+            if selected {
+                Color32::from_rgb(0x2B, 0x33, 0x42)
+            } else if hovered {
+                Color32::from_rgb(0x2B, 0x2C, 0x31)
+            } else {
+                Color32::from_rgb(0x23, 0x24, 0x28)
+            }
+        } else if selected {
+            Color32::from_rgb(0xEA, 0xF1, 0xFD)
+        } else if hovered {
+            Color32::from_rgb(0xF5, 0xF6, 0xFA)
+        } else {
+            Color32::from_rgb(0xFA, 0xFB, 0xFE)
+        };
+        let stroke_col = if selected {
+            acc
+        } else if dark {
+            if hovered { Color32::from_gray(96) } else { Color32::from_rgb(0x36, 0x37, 0x3F) }
+        } else if hovered {
+            Color32::from_rgb(180, 188, 204)
+        } else {
+            Color32::from_rgb(220, 224, 232)
+        };
+        ui.painter().rect(
+            rect,
+            8.0,
+            bg,
+            Stroke::new(if selected { 1.5 } else { 1.0_f32 }, stroke_col),
+            egui::StrokeKind::Inside,
+        );
 
-        if cfg.weather_source == 3 || cfg.weather_source == 4 {
-            crate::extras::twinkle_card_break(ui);
-            ui.label(RichText::new(crate::locale::tx(if cfg.weather_source == 3 { "彩云天气 Token 配置" } else { "自定义天气接口配置" })).size(11.5).strong());
+        let tag_w = 46.0_f32;
+        let tag_r = Rect::from_min_size(Pos2::new(rect.right() - tag_w - 10.0, rect.top() + 9.0), egui::vec2(tag_w, 17.0));
+        let tag_bg = if selected {
+            acc
+        } else if dark {
+            Color32::from_rgb(0x33, 0x35, 0x3C)
+        } else {
+            Color32::from_rgb(0xE8, 0xEB, 0xF2)
+        };
+        ui.painter().rect_filled(tag_r, 8.5, tag_bg);
+        ui.painter().text(
+            tag_r.center(),
+            egui::Align2::CENTER_CENTER,
+            crate::locale::tx(if selected { "当前" } else { "切换" }),
+            egui::FontId::proportional(9.5),
+            if selected { Color32::WHITE } else { hint_col },
+        );
+
+        let title_clip = Rect::from_min_max(rect.min, Pos2::new(tag_r.left() - 6.0, rect.bottom()));
+        ui.painter().with_clip_rect(title_clip).text(
+            Pos2::new(rect.left() + 12.0, rect.top() + 18.0),
+            egui::Align2::LEFT_CENTER,
+            crate::locale::tx(src_title),
+            egui::FontId::proportional(11.8),
+            title_col,
+        );
+        ui.painter().with_clip_rect(rect.shrink2(egui::vec2(10.0, 0.0))).text(
+            Pos2::new(rect.left() + 12.0, rect.bottom() - 15.0),
+            egui::Align2::LEFT_CENTER,
+            crate::locale::tx(src_desc),
+            egui::FontId::proportional(10.0),
+            sub_col,
+        );
+    }
+
+    if cfg.weather_source == 3 || cfg.weather_source == 4 {
+        crate::extras::twinkle_card_break(ui);
+        ui.label(RichText::new(crate::locale::tx(if cfg.weather_source == 3 { "彩云天气 Token 配置" } else { "自定义天气接口配置" })).size(12.0).strong());
+        ui.horizontal_wrapped(|ui| {
+            ui.set_max_width(avail_w);
+            if cfg.weather_source == 4 {
+                ui.label(RichText::new(crate::locale::tx("数据源名称：")).size(11.5));
+                ui.add_sized([110.0, 24.0], egui::TextEdit::singleline(&mut cfg.weather_custom_name).hint_text(crate::locale::tx("如：自建气象源")));
+            }
+            ui.label(RichText::new("API Key / Token：").size(11.5));
+            ui.add_sized(
+                [200.0_f32.min((avail_w - 110.0).max(96.0)), 24.0],
+                egui::TextEdit::singleline(&mut cfg.weather_api_key)
+                    .password(true)
+                    .hint_text(crate::locale::tx("填写接口密钥 / Token")),
+            );
+        });
+        if cfg.weather_source == 4 {
             ui.horizontal_wrapped(|ui| {
                 ui.set_max_width(avail_w);
-                if cfg.weather_source == 4 {
-                    ui.label(RichText::new(crate::locale::tx("数据源名称：")).size(11.0));
-                    ui.add_sized([110.0, 24.0], egui::TextEdit::singleline(&mut cfg.weather_custom_name).hint_text(crate::locale::tx("如：自建气象源")));
-                }
-                ui.label(RichText::new("API Key / Token：").size(11.0));
+                ui.label(RichText::new(crate::locale::tx("接口 URL 模板：")).size(11.5));
+                let w = (avail_w - 220.0).max(110.0);
                 ui.add_sized(
-                    [200.0_f32.min((avail_w - 110.0).max(96.0)), 24.0],
-                    egui::TextEdit::singleline(&mut cfg.weather_api_key)
-                        .password(true)
-                        .hint_text(crate::locale::tx("填写接口密钥 / Token")),
+                    [w, 24.0],
+                    egui::TextEdit::singleline(&mut cfg.weather_custom_url)
+                        .hint_text("https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m"),
                 );
+                if crate::extras::twinkle_button(ui, "⚡ 测试并接入", false).clicked() {
+                    cfg.weather_source = 4;
+                    let city = cfg.weather_city.clone();
+                    config::update(|c| *c = cfg.clone());
+                    before = cfg.clone();
+                    refresh_weather_async(city);
+                }
             });
-            if cfg.weather_source == 4 {
-                ui.horizontal_wrapped(|ui| {
-                    ui.set_max_width(avail_w);
-                    ui.label(RichText::new(crate::locale::tx("接口 URL 模板：")).size(11.0));
-                    let w = (avail_w - 220.0).max(110.0);
-                    ui.add_sized(
-                        [w, 24.0],
-                        egui::TextEdit::singleline(&mut cfg.weather_custom_url)
-                            .hint_text("https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m"),
-                    );
-                    if ui.button(crate::locale::tx("⚡ 测试并接入")).clicked() {
-                        cfg.weather_source = 4;
-                        let city = cfg.weather_city.clone();
-                        config::update(|c| *c = cfg.clone());
-                        refresh_weather_async(city);
-                    }
-                });
-                ui.label(
-                    RichText::new(crate::locale::tx("支持占位符：{lat} 街道纬度 · {lon} 街道经度 · {city} 城市 · {street} 街道名 · {key} API密钥"))
-                        .size(10.0)
-                        .color(dim_text(ui)),
-                );
-            }
+            ui.label(
+                RichText::new(crate::locale::tx("支持占位符：{lat} 街道纬度 · {lon} 街道经度 · {city} 城市 · {street} 街道名 · {key} API密钥"))
+                    .size(10.5)
+                    .color(dim_text(ui)),
+            );
+        }
+    }
+
+    crate::extras::twinkle_card_break(ui);
+    ui.label(RichText::new(crate::locale::tx("街道名称与经纬度微调")).size(12.0).strong());
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(crate::locale::tx("城市：")).size(11.5));
+        ui.add_sized([78.0, 24.0], egui::TextEdit::singleline(&mut cfg.weather_city));
+        ui.label(RichText::new(crate::locale::tx("区县与街道：")).size(11.5));
+        ui.add_sized(
+            [175.0, 24.0],
+            egui::TextEdit::singleline(&mut cfg.weather_street).hint_text(crate::locale::tx("如：岳麓区 · 麓山南路街道")),
+        );
+        if crate::extras::twinkle_button(ui, "检索街道坐标", false)
+            .on_hover_text(crate::locale::tx("根据上方填写的城市与街道名称解析精确经纬度并同步天气"))
+            .clicked()
+        {
+            config::update(|c| {
+                c.weather_city = cfg.weather_city.clone();
+                c.weather_street = cfg.weather_street.clone();
+            });
+            before = config::get();
+            let q = format!("{} {}", cfg.weather_city, cfg.weather_street);
+            search_street_async(q);
+            ui.ctx().request_repaint();
         }
     });
-
-    // 4) 显示信息自由勾选
-    settings_label(ui, "显示信息模块开关");
-    crate::extras::settings_card(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut cfg.weather_show_hourly, crate::locale::tx("24小时逐时温度趋势曲线"));
-            ui.checkbox(&mut cfg.weather_show_daily, crate::locale::tx("未来 5 日温差胶囊条预报"));
-            ui.checkbox(&mut cfg.weather_show_aqi, crate::locale::tx("空气质量 AQI 与 PM2.5"));
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut cfg.weather_show_wind, crate::locale::tx("风向风速与大气压"));
-            ui.checkbox(&mut cfg.weather_show_uv_hum, crate::locale::tx("☀ 紫外线指数与相对湿度"));
-            ui.checkbox(&mut cfg.weather_show_sun, crate::locale::tx("日出日落时间与生活提示"));
-        });
-
+    ui.add_space(3.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(crate::locale::tx("纬度 Lat")).size(11.5));
+        ui.add(egui::DragValue::new(&mut cfg.weather_lat).range(-90.0..=90.0).speed(0.001).fixed_decimals(4));
+        ui.label(RichText::new(crate::locale::tx("经度 Lon")).size(11.5));
+        ui.add(egui::DragValue::new(&mut cfg.weather_lon).range(-180.0..=180.0).speed(0.001).fixed_decimals(4));
     });
 
     if cfg != before {
@@ -4463,10 +4487,24 @@ pub fn draw_weather_settings_page(ui: &mut egui::Ui) {
     }
 }
 
+#[allow(dead_code)]
+pub fn draw_weather_settings_page(ui: &mut egui::Ui) {
+    crate::extras::settings_card(ui, |ui| {
+        draw_weather_street_quick_bar(ui);
+    });
+    crate::extras::settings_card(ui, |ui| {
+        draw_weather_display_toggles_inner(ui);
+    });
+    crate::extras::settings_card(ui, |ui| {
+        draw_weather_advanced_drawer_content(ui);
+    });
+}
+
 // ---------------------------------------------------------------
 // 5. 独立「翻译」设置页 (`settings_tab == 19`) — 支持「暂时冻结岛体」与快捷互译工作台
 // ---------------------------------------------------------------
 
+#[allow(dead_code)]
 fn bar_y(tile_y: f32) -> f32 {
     tile_y + 42.0
 }

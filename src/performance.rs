@@ -53,6 +53,7 @@ impl Metric {
     }
     pub(crate) const POWER_MASK: u16 = Self::CpuPower.bit() | Self::GpuPower.bit() | Self::SystemPower.bit();
     pub(crate) const TEMPERATURE_MASK: u16 = Self::CpuTemp.bit() | Self::GpuTemp.bit();
+    #[allow(dead_code)]
     pub(crate) const NETWORK_MASK: u16 = Self::Download.bit() | Self::Upload.bit();
     pub(crate) const fn bit(self) -> u16 { 1 << self as u16 }
     pub(crate) fn ordered(order: &[Self]) -> impl Iterator<Item = Self> + '_ {
@@ -147,6 +148,7 @@ impl BarStyle {
         })
     }
     /// 侧边停靠时，同组且相邻的速率合用一格，其余指标各占一格。
+    #[allow(dead_code)]
     pub(crate) fn side_height(self, mask: u16, order: &[Metric]) -> f32 {
         self.side_height_for(mask, order, true)
     }

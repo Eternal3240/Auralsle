@@ -11,7 +11,7 @@
 use crate::crypto_win::dpapi_unprotect;
 use crate::quota_brim::catalog::BrimSource;
 use crate::quota_brim::metrics::{
-    CreditHours, CreditPeriod, MetricKind, ProviderResult, UsageMetric, now_epoch_secs,
+    CreditHours, CreditPeriod, ProviderResult, UsageMetric, now_epoch_secs,
     parse_datetime_secs,
 };
 use crate::quota_brim::providers::{
@@ -1129,13 +1129,12 @@ pub fn fetch_workbuddy(source: BrimSource, secrets: &EntrySecrets) -> FetchOutco
         return FetchOutcome::err(format!("请在设置中登录 {} 官网账号", ed.name));
     };
     let agent = http_agent();
-    let mut updated_session = None;
     match query_workbuddy_once(&agent, ed, &session) {
         Ok(res) => FetchOutcome::ok(res),
         Err(WbErr::Rejected) => {
             if !session.refresh_token.is_empty() {
                 if let Ok(renewed) = renew_workbuddy(&agent, ed, &session) {
-                    updated_session = serde_json::to_string(&renewed).ok();
+                    let updated_session = serde_json::to_string(&renewed).ok();
                     session = renewed;
                     match query_workbuddy_once(&agent, ed, &session) {
                         Ok(res) => return FetchOutcome::ok(res).with_session(updated_session),
@@ -1326,7 +1325,7 @@ fn workbuddy_curl_billing(session: &WorkBuddySession) -> Result<Vec<u8>, WbErr> 
         let _ = stdin.write_all(config.as_bytes());
     }
     let mut output = Vec::new();
-    if let Some(mut stdout) = child.stdout.take() {
+    if let Some(stdout) = child.stdout.take() {
         let _ = stdout.take(524288 + 16).read_to_end(&mut output);
     }
     let status = child

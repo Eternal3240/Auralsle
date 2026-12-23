@@ -12,6 +12,10 @@ pub mod display_layout;
 pub mod bencho_ui;
 pub mod diagnostics_tool;
 pub mod hotkeys;
+pub mod launcher;
+pub mod scenes;
+pub mod ai_workflow;
+pub mod cloud_sync;
 pub mod monitors;
 pub mod twinkle_page;
 pub mod rtl_text;
@@ -61,6 +65,7 @@ mod mail_reader;
 pub mod mail_manage;
 mod mail_manage_ui;
 pub mod clipboard;
+pub mod ocr;
 pub mod side_dock;
 mod task_picker;
 pub mod model;
@@ -125,6 +130,7 @@ pub mod pet_interact;
 pub mod pet_utils;
 pub mod stability;
 pub mod onboarding;
+pub mod opening_splash;
 pub mod theme;
 pub mod graphics;
 pub mod auralsle_music;
@@ -157,8 +163,11 @@ pub mod tray;
 #[cfg(test)]
 mod ui_tests;
 #[cfg(test)]
+mod visual_regression_tests;
+#[cfg(test)]
+#[allow(dead_code)]
 #[path = "bin/auralsle-record/raster.rs"]
-mod preview_raster;
+pub(crate) mod preview_raster;
 
 pub mod frame_watch;
 pub mod winsqlite;

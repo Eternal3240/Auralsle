@@ -250,6 +250,7 @@ impl App {
     }
 
     /// 统一获取当前音乐页面应展示的实时歌词文本（修复图六红框显示固定占位词的问题）。
+    #[allow(dead_code)]
     pub(crate) fn current_music_lyric_text(&self) -> (String, f32) {
         let np = &self.media;
         if np.title.is_empty() {
@@ -1641,6 +1642,7 @@ impl App {
             if r.clicked() { self.settings.clipboard_history = true; self.clipboard.set_enabled(true); self.settings.save(); }
             return;
         }
+        self.clipboard.lock().purge_expired();
         static CLIP_SNAP_CACHE: std::sync::OnceLock<std::sync::Mutex<(u64, std::sync::Arc<Vec<crate::clipboard::Clip>>)>> = std::sync::OnceLock::new();
         let cur_ver = self.clipboard.lock().version;
         let items_arc = {
@@ -1653,6 +1655,9 @@ impl App {
             guard.1.clone()
         };
         let items = items_arc.as_slice();
+        if items.iter().any(|it| it.expires_at.is_some()) {
+            c.ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        }
         if !cfg!(test) {
             if crate::auralsle_ai_status::config::get().clipboard_ui_mode == 0 {
                 self.draw_brimdeck_clipboard_ui(c, items);
@@ -1726,11 +1731,21 @@ impl App {
             } else {
                 c.circle(54.0, y, 2.2, Color32::from_gray(110));
             }
-            let text = c.fit(&crate::clipboard::preview(&clip.text), size::BODY, W::Regular, 206.0);
+            let display_raw = if let Some(sk) = clip.secret_kind {
+                let rem = clip.remaining_secret_secs(std::time::Instant::now()).unwrap_or(0);
+                format!("{} · {rem}s", crate::clipboard::mask_secret_preview(&clip.text, sk))
+            } else {
+                crate::clipboard::preview(&clip.text)
+            };
+            let text = c.fit(&display_raw, size::BODY, W::Regular, 206.0);
             c.text(64.0, y + 3.8, &text, size::BODY, W::Regular, Color32::from_gray(238), H::Left);
             c.text(302.0, y + 3.5, &clip.at, size::TINY, W::Regular, theme::DIM, H::Right);
-            let tip: String = clip.text.chars().take(240).collect();
-            let r = r.on_hover_text(crate::locale::tx(&format!("{tip}{}\n点击复制", if clip.text.chars().count() > 240 { "…" } else { "" })));
+            let tip: String = if clip.secret_kind.is_some() {
+                display_raw.clone()
+            } else {
+                clip.text.chars().take(240).collect()
+            };
+            let r = r.on_hover_text(crate::locale::tx(&format!("{tip}{}\n点击复制", if clip.secret_kind.is_none() && clip.text.chars().count() > 240 { "…" } else { "" })));
             let topped = clip.top_order.is_some();
             let top = c.hit(307.0, y - 9.0, 18.0, 18.0, ("clip-top", widget_key)).on_hover_text(if topped {
                 "取消置顶"
@@ -2700,9 +2715,10 @@ impl App {
         filtered: &[usize],
     ) {
         let dark = !matches!(self.settings.skin, crate::model::Skin::GlassLight | crate::model::Skin::Cream);
+        let notice_pal = crate::theme::IslandSurfacePalette::for_dark(dark);
         let surface_rgb = if dark { [18, 20, 26] } else { [245, 247, 252] };
-        let primary_ink = if dark { theme::WHITE } else { Color32::from_gray(24) };
-        let secondary_ink = if dark { theme::GRAY } else { Color32::from_gray(96) };
+        let primary_ink = notice_pal.text_primary;
+        let secondary_ink = notice_pal.text_secondary;
         let body_top = 38.0_f32;
         let total_w = (panel_right - panel_left).max(280.0);
 
@@ -2721,9 +2737,9 @@ impl App {
 
         let card_keep_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
         let left_bg = if dark {
-            Color32::from_rgba_unmultiplied(16, 18, 24, 152)
+            notice_pal.card_bg
         } else {
-            Color32::from_rgba_unmultiplied(245, 247, 252, 224)
+            Color32::from_rgba_unmultiplied(245, 247, 252, 232)
         };
         c.fill(panel_left, body_top, left_w, card_h, 14.0, left_bg);
 
@@ -2992,11 +3008,7 @@ impl App {
             (split_x, body_top + 6.0),
             (split_x, body_bottom - 6.0),
             1.0,
-            if dark {
-                Color32::from_white_alpha(20)
-            } else {
-                Color32::from_black_alpha(18)
-            },
+            notice_pal.divider,
         );
         if c.live {
             let drag_rect = c.rect(split_x - 3.5, body_top + 4.0, 7.0, card_h - 8.0);
@@ -3050,17 +3062,9 @@ impl App {
                     let row_resp = row_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                     let is_sel = focus_real == Some(real_idx);
                     let row_fill = if is_sel {
-                        if dark {
-                            Color32::from_white_alpha(24)
-                        } else {
-                            Color32::from_black_alpha(18)
-                        }
+                        notice_pal.card_bg_alt
                     } else if row_resp.hovered() {
-                        if dark {
-                            Color32::from_white_alpha(14)
-                        } else {
-                            Color32::from_black_alpha(10)
-                        }
+                        notice_pal.card_hover
                     } else {
                         Color32::TRANSPARENT
                     };
@@ -3320,9 +3324,10 @@ impl App {
     ) {
         use crate::mail_manage::{Action, Folder};
         let dark = !matches!(self.settings.skin, crate::model::Skin::GlassLight | crate::model::Skin::Cream);
+        let notice_pal = crate::theme::IslandSurfacePalette::for_dark(dark);
         let surface_rgb = if dark { [18, 20, 26] } else { [245, 247, 252] };
-        let primary_ink = if dark { theme::WHITE } else { Color32::from_gray(24) };
-        let secondary_ink = if dark { theme::GRAY } else { Color32::from_gray(96) };
+        let primary_ink = notice_pal.text_primary;
+        let secondary_ink = notice_pal.text_secondary;
         let folder = self.mail.manage.folder();
         let trash = folder == Folder::Trash;
         let total_w = (panel_right - panel_left).max(280.0);
@@ -3366,9 +3371,9 @@ impl App {
 
         let card_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
         let left_bg = if dark {
-            Color32::from_rgba_unmultiplied(16, 18, 24, 152)
+            notice_pal.card_bg
         } else {
-            Color32::from_rgba_unmultiplied(245, 247, 252, 224)
+            Color32::from_rgba_unmultiplied(245, 247, 252, 232)
         };
         c.fill(panel_left, body_top, left_w, card_h, 14.0, left_bg);
 
@@ -3901,7 +3906,28 @@ impl App {
             self.mail_manage_request(Some(&item.account), folder, action);
         }
 
-        let from = c.fit(&item.from, 11.5, W::Semibold, (seen_x - 56.0 - inner_l).max(60.0));
+        let ai_x = seen_x - 52.0;
+        let ai_hit = c.hit(ai_x - 48.0, body_top + 6.0, 48.0, 18.0, ("mail-wide-ai-extract", item.uid))
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(crate::locale::tx("用 Ollama / AI 提炼邮件摘要、待办与日程"));
+        c.text(ai_x, body_top + 18.0, "✨ 提炼", 10.0, W::Semibold, if ai_hit.hovered() { theme::WHITE } else { Color32::from_rgb(167, 139, 250) }, H::Right);
+        if ai_hit.clicked() {
+            let full_body = body
+                .as_ref()
+                .iter()
+                .map(|l| l.text.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let text_payload = if full_body.trim().is_empty() {
+                format!("{}\n{}", item.subject, item.summary.as_ref())
+            } else {
+                format!("{}\n\n{}", item.subject, full_body)
+            };
+            crate::ai_workflow::trigger_message_extract(item.subject.clone(), text_payload, c.ui.ctx().clone());
+        }
+
+        let from = c.fit(&item.from, 11.5, W::Semibold, (ai_x - 54.0 - inner_l).max(52.0));
         c.text(inner_l, body_top + 18.0, &from, 11.5, W::Semibold, primary_ink, H::Left);
 
         let subject = c.fit(&item.subject, 13.5, W::Bold, (inner_r - inner_l).max(80.0));
@@ -4001,8 +4027,27 @@ impl App {
             c.text(252.0,50.0,"删除",9.0,W::Regular,if ready{theme::RED}else{theme::DIM},H::Right);
             if c.hit(220.0,39.0,35.0,18.0,("mail-detail-delete",item.uid)).on_hover_text(crate::locale::tx(if self.settings.mail_sync_operations{"移到邮箱回收站"}else{"移到本机回收站，不更改邮箱"})).clicked()&&ready{self.mail_manage_request(Some(&item.account),folder,crate::mail_manage::Action::Move{uid:item.uid});}
         }
-        let from = c.fit(&item.from, 11.5, W::Semibold, 112.0);
+        let from = c.fit(&item.from, 11.5, W::Semibold, 98.0);
         c.text(46.0, 50.0, &from, 11.5, W::Semibold, theme::WHITE, H::Left);
+        let ai_hit = c.hit(158.0, 39.0, 48.0, 18.0, ("mail-detail-ai-extract", item.uid))
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(crate::locale::tx("用 AI 提炼此邮件摘要、待办与日程"));
+        c.text(204.0, 50.0, "✨ 提炼", 9.6, W::Semibold, if ai_hit.hovered() { theme::WHITE } else { Color32::from_rgb(167, 139, 250) }, H::Right);
+        if ai_hit.clicked() {
+            let full_body = body
+                .as_ref()
+                .iter()
+                .map(|l| l.text.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let text_payload = if full_body.trim().is_empty() {
+                format!("{}\n{}", item.subject, item.summary.as_ref())
+            } else {
+                format!("{}\n\n{}", item.subject, full_body)
+            };
+            crate::ai_workflow::trigger_message_extract(item.subject.clone(), text_payload, c.ui.ctx().clone());
+        }
         let read=c.hit(266.0,42.0,60.0,14.0,("mail-read",&item.account,item.uid)).on_hover_text(crate::locale::tx("在独立窗口阅读完整正文"));
         c.text(324.0,50.0,"阅读全文",10.5,W::Regular,if read.hovered(){theme::BLUE}else{theme::GRAY},H::Right);
         if read.clicked(){self.mail_open_reader(raw);}
@@ -4642,11 +4687,30 @@ impl App {
         }
         right_reserve += 40.0;
 
+        let ai_hit = c.hit(252.0, 42.0, 42.0, 16.0, "msg-detail-ai-extract")
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(crate::locale::tx("用 AI 提炼通知摘要、待办与日程"));
+        let aih = c.hover_t(&ai_hit).0;
+        c.text(
+            290.0,
+            51.0,
+            "✨ 提炼",
+            9.6,
+            W::Semibold,
+            if aih > 0.5 { theme::WHITE } else { Color32::from_rgb(167, 139, 250) },
+            H::Right,
+        );
+        if ai_hit.clicked() {
+            let text_payload = format!("{}\n{}", title_str, detail.body);
+            crate::ai_workflow::trigger_message_extract(title_str.to_string(), text_payload, c.ui.ctx().clone());
+        }
+        right_reserve += 44.0;
+
         if let Some(u) = detail.unread.filter(|u| u.pid != 0) {
-            let open_hit = c.hit(242.0, 42.0, 50.0, 16.0, "msg-detail-open-app");
+            let open_hit = c.hit(196.0, 42.0, 50.0, 16.0, "msg-detail-open-app");
             let oh = c.hover_t(&open_hit).0;
             c.text(
-                290.0,
+                244.0,
                 51.0,
                 "打开应用",
                 9.6,
@@ -4788,14 +4852,49 @@ impl App {
     /// - 次栏：左侧 `全部` / `收藏` 选项卡（带底边指示线），右侧圆角搜索框 `🔍 搜索内容或备注`
     /// - 列表：平滑滚动列表（`📋` 图标 + 单行内容 + `✎ 备注` + `★` 收藏按钮 + 细分割线）
     /// [MoFeng2223/BrimDeck 移植] 图文混合剪贴板面板（需求 6a：支持保存之前复制的文字与图片、图片缩略图预览、链接/代码/颜色专属卡片样式，点击一键再次粘贴）：
+    /// 剪贴板图片后台 OCR 异步回传队列：`(ocr_and_translate, Result<识别文本, 错误文案>)`
+    fn clip_ocr_results() -> &'static std::sync::Mutex<Vec<(bool, Result<String, String>)>> {
+        static Q: std::sync::OnceLock<std::sync::Mutex<Vec<(bool, Result<String, String>)>>> =
+            std::sync::OnceLock::new();
+        Q.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+    }
+
     fn draw_brimdeck_clipboard_ui(&mut self, c: &Card, items: &[crate::clipboard::Clip]) {
+        // 消费后台 WinRT 离线 OCR 完成结果（永不阻塞 UI 线程）
+        let completed_ocr: Vec<(bool, Result<String, String>)> = Self::clip_ocr_results()
+            .lock()
+            .map(|mut g| g.drain(..).collect())
+            .unwrap_or_default();
+        for (to_translate, res) in completed_ocr {
+            match res {
+                Ok(text) => {
+                    if !crate::clipboard::copy_history(&text) {
+                        c.ui.ctx().copy_text(text.clone());
+                    }
+                    self.clipboard.record(&text);
+                    if to_translate {
+                        crate::translation::on_island_open_with_clipboard(text);
+                        crate::translation::trigger_translate();
+                        let order = self.active_page_order();
+                        self.navigate_to_page_in(11, &order);
+                    } else {
+                        self.say("离线 OCR 已识别并复制文字");
+                    }
+                }
+                Err(err) => {
+                    self.say(format!("OCR：{err}"));
+                }
+            }
+        }
+
         let c_shifted = c.shifted(0.0, if cfg!(test) { 0.0 } else { 8.0 });
         let c = &c_shifted;
         let cfg = crate::auralsle_ai_status::config::get();
         let acc = crate::auralsle_ai_status::plugins::active_accent_color();
+        let filter_tab = cfg.clip_filter_tab % 6;
 
         // 1) 独立次顶栏（已在 render_page 下移避让状态栏，位于日期时间正下方 y=32..50，绝不遮挡顶栏日期时间）：
-        // 左侧显示记录统计，右侧排列 [+ 演示图片] [⚡ 一键粘贴] [清空]
+        // 左侧显示记录统计，右侧排列 [+ 演示图片 / + 存为模板] [⚡ 一键粘贴] [清空]
         let total_n = items.len();
         let starred_n = items.iter().filter(|it| it.pinned).count();
         Self::draw_fly_clip_row_icon(c, 44.0, 10.8, Color32::from_gray(210));
@@ -4811,18 +4910,40 @@ impl App {
 
         let auto_p = cfg.clipboard_auto_paste;
         let ap_lbl = if auto_p { "⚡ 一键粘贴" } else { "仅复制" };
+        let mid_btn_lbl = if filter_tab == 5 { "＋ 存为模板" } else { "＋ 演示图片" };
         let clr_w = (c.text_w("清空", 7.8, W::Semibold) + 14.0).clamp(38.0, 62.0);
         let ap_w = (c.text_w(ap_lbl, 7.8, W::Semibold) + 14.0).clamp(54.0, 92.0);
-        let img_w = (c.text_w("＋ 演示图片", 7.8, W::Semibold) + 14.0).clamp(54.0, 88.0);
+        let img_w = (c.text_w(mid_btn_lbl, 7.8, W::Semibold) + 14.0).clamp(54.0, 90.0);
         let clr_x = 378.0 - clr_w;
         let ap_x = clr_x - 4.0 - ap_w;
         let img_x = (ap_x - 4.0 - img_w).max(162.0);
         let img_w = (ap_x - 4.0 - img_x).max(46.0);
 
         let (img_r, img_c) = capsule(c, img_x, 2.0, img_w, 17.5, "bd-clip-demo-img", theme::BTN, theme::BTN_HOVER);
-        img_c.text(img_x + img_w * 0.5, 13.8, &img_c.fit("＋ 演示图片", 7.8, W::Semibold, img_w - 8.0), 7.8, W::Semibold, Color32::from_rgb(125, 211, 252), H::Center);
-        if img_r.on_hover_text(crate::locale::tx("向剪贴板历史插入一张高分辨率演示图片，体验 BrimDeck 图片卡片与一键粘贴")).clicked() {
-            if crate::clipboard::insert_demo_image_clip(&self.clipboard).is_some() {
+        img_c.text(img_x + img_w * 0.5, 13.8, &img_c.fit(mid_btn_lbl, 7.8, W::Semibold, img_w - 8.0), 7.8, W::Semibold, Color32::from_rgb(125, 211, 252), H::Center);
+        let mid_tip = if filter_tab == 5 {
+            "将最近一条普通文本剪贴板内容快捷保存为可复用模板片段"
+        } else {
+            "向剪贴板历史插入一张高分辨率演示图片，体验 BrimDeck 图片卡片与一键粘贴"
+        };
+        if img_r.on_hover_text(crate::locale::tx(mid_tip)).clicked() {
+            if filter_tab == 5 {
+                let latest = items.iter().find(|it| {
+                    it.secret_kind.is_none()
+                        && !crate::clipboard::is_image_clip(&it.text)
+                        && !it.text.trim().is_empty()
+                });
+                if let Some(clip) = latest {
+                    let preview = crate::clipboard::preview(&clip.text);
+                    let title: String = preview.chars().take(12).collect();
+                    match crate::clipboard::add_snippet(&title, "", &clip.text) {
+                        Ok(_) => self.say("已将最近文本存入模板片段"),
+                        Err(err) => self.say(err),
+                    }
+                } else {
+                    self.say("暂无可用的普通文本记录可存为模板");
+                }
+            } else if crate::clipboard::insert_demo_image_clip(&self.clipboard).is_some() {
                 self.say("已添加演示图片至剪贴板面板");
             }
         }
@@ -4857,33 +4978,32 @@ impl App {
             self.say("已清空未固定的剪贴板记录");
         }
 
-        // 2) 次栏 (y = 26..48)：BrimDeck 分类胶囊栏 (`全部` / `收藏` / `图片` / `链接` / `代码`) —
-        // [修复需求 4 图三 `image_aa5c1c.jpg`]：引入 React Bits 120Hz 丝滑滑动胶囊底座 (`bd-cat-slide-x`) + 选中缩放与列表平滑入场过渡动画！
-        let filter_tab = cfg.clip_filter_tab % 5;
+        // 2) 次栏 (y = 26..48)：BrimDeck 分类胶囊栏 (`全部` / `收藏` / `图片` / `链接` / `代码` / `模板`)
         let cats = [
             (0u8, "全部"),
             (1u8, "收藏"),
             (2u8, "图片"),
             (3u8, "链接"),
             (4u8, "代码"),
+            (5u8, "模板"),
         ];
         let ctx_anim = c.ui.ctx().clone();
         let cgap = 2.0_f32;
-        let max_track_inner = 196.0_f32;
-        let mut raw_ws: [f32; 5] = [36.0; 5];
+        let max_track_inner = 198.0_f32;
+        let mut raw_ws: [f32; 6] = [32.0; 6];
         for (idx, &(_, lbl)) in cats.iter().enumerate() {
-            raw_ws[idx] = (c.text_w(lbl, 8.6, W::Bold) + 10.0).max(28.0);
+            raw_ws[idx] = (c.text_w(lbl, 8.2, W::Bold) + 8.0).max(24.0);
         }
-        let sum_raw: f32 = raw_ws.iter().sum::<f32>() + 4.0 * cgap;
+        let sum_raw: f32 = raw_ws.iter().sum::<f32>() + 5.0 * cgap;
         if sum_raw > max_track_inner {
-            let scale = (max_track_inner - 4.0 * cgap) / raw_ws.iter().sum::<f32>().max(1.0);
+            let scale = (max_track_inner - 5.0 * cgap) / raw_ws.iter().sum::<f32>().max(1.0);
             for w in &mut raw_ws {
-                *w = (*w * scale).max(24.0);
+                *w = (*w * scale).max(22.0);
             }
         }
-        let mut cat_xs: [f32; 5] = [38.0; 5];
+        let mut cat_xs: [f32; 6] = [38.0; 6];
         let mut cur_cx = 38.0_f32;
-        for idx in 0..5 {
+        for idx in 0..6 {
             cat_xs[idx] = cur_cx;
             cur_cx += raw_ws[idx] + cgap;
         }
@@ -4987,9 +5107,128 @@ impl App {
             }
         }
 
-        // 3) 过滤并分类条目（识别：图片 / 链接 / 颜色 / 代码 / 文本）
-        let classify = |txt: &str| -> u8 {
-            let t = txt.trim();
+        // 3) 过滤并分类条目（识别：敏感凭据 / 图片 / 链接 / 颜色 / 代码 / 文本；或切至「模板」分栏）
+        let q_low = cfg.clip_search_query.trim().to_lowercase();
+        let tab_inset = if !cfg!(test) && crate::auralsle_ai_status::config::get().bottom_tabs_active() {
+            8.0
+        } else {
+            0.0
+        };
+        let box_bottom = ((self.h.pos / c.s) - 30.0 - 18.0 - tab_inset).max(182.0);
+        let box_h = (box_bottom - 54.0).max(128.0);
+        let clip_pal = crate::theme::IslandSurfacePalette::dark();
+
+        if filter_tab == 5 {
+            let snips = crate::clipboard::snippets_snapshot();
+            let filtered_snips: Vec<crate::clipboard::Snippet> = snips
+                .into_iter()
+                .filter(|s| {
+                    q_low.is_empty()
+                        || s.title.to_lowercase().contains(&q_low)
+                        || s.trigger.to_lowercase().contains(&q_low)
+                        || s.body.to_lowercase().contains(&q_low)
+                })
+                .collect();
+            if filtered_snips.is_empty() {
+                c.fill(36.0, 54.0, 344.0, box_h, 11.0, clip_pal.card_bg);
+                c.stroke(36.0, 54.0, 344.0, box_h, 11.0, 0.8, clip_pal.card_border);
+                let mid_y = 54.0 + box_h * 0.5;
+                c.centered_text(208.0, mid_y - 10.0, "暂无匹配的模板片段", 10.5, W::Semibold, clip_pal.text_secondary, H::Center);
+                c.centered_text(208.0, mid_y + 10.0, "可点上方「＋ 存为模板」或在 设置 › 待办与置物 管理常用模板", 9.0, W::Regular, clip_pal.text_muted, H::Center);
+                return;
+            }
+            let list_rect = Rect::from_min_max(Pos2::new(36.0, 54.0), Pos2::new(380.0, box_bottom));
+            let row_h = 47.0_f32;
+            let row_count = (filtered_snips.len() + 1) / 2;
+            let clip_viewport_rect = c.rect(list_rect.left(), list_rect.top(), list_rect.width(), list_rect.height());
+            let mut content = egui::Ui::new(
+                c.ui.ctx().clone(),
+                egui::Id::new(("bd-snip-grid", c.live)),
+                egui::UiBuilder::new()
+                    .max_rect(clip_viewport_rect)
+                    .layer_id(c.painter.layer_id())
+                    .style(c.ui.style().clone()),
+            );
+            content.visuals_mut().extreme_bg_color = Color32::TRANSPARENT;
+            content.set_clip_rect(clip_viewport_rect.intersect(c.painter.clip_rect()));
+            content.set_opacity(c.painter.opacity());
+            if !c.live {
+                content.disable();
+            }
+            content.spacing_mut().item_spacing.y = 0.0;
+            let mut paste_snip: Option<crate::clipboard::Snippet> = None;
+            let mut remove_id: Option<String> = None;
+            let _ = egui::ScrollArea::vertical()
+                .id_salt(("bd-snip-scroll", c.live))
+                .max_height(list_rect.height() * c.s)
+                .auto_shrink([false, false])
+                .show_rows(&mut content, row_h * c.s, row_count, |ui, range| {
+                    let vp_r = ui.clip_rect();
+                    for r_idx in range {
+                        let total_w = list_rect.width() - 14.0;
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(total_w * c.s, row_h * c.s), egui::Sense::hover());
+                        let edge_vis = Self::scroll_row_edge_alpha(rect, vp_r, c.s);
+                        if edge_vis <= 0.02 {
+                            continue;
+                        }
+                        let mut rc = Card::new(ui, rect.min, ui.clip_rect()).faded(edge_vis);
+                        rc.s = c.s;
+                        rc.live = c.live && edge_vis > 0.25;
+                        let card_w = (total_w - 6.0) * 0.5;
+                        let card_h = row_h - 5.0;
+                        for col_i in 0..2 {
+                            let idx = r_idx * 2 + col_i;
+                            let Some(snip) = filtered_snips.get(idx) else { continue };
+                            let cx = col_i as f32 * (card_w + 6.0);
+                            let cy = 1.5_f32;
+                            let hit = rc.hit(cx, cy, card_w, card_h, ("bd-snip-card", idx));
+                            let card_rect = rc.rect(cx, cy, card_w, card_h);
+                            let hov = hit.hovered()
+                                || ui.input(|i| i.pointer.hover_pos().is_some_and(|p| card_rect.contains(p)));
+                            let col = Color32::from_rgb(52, 211, 153);
+                            rc.fill(cx, cy, card_w, card_h, 8.5, if hov { clip_pal.card_hover } else { clip_pal.card_bg });
+                            rc.stroke(cx, cy, card_w, card_h, 8.5, 0.9, if hov { col.gamma_multiply(0.85) } else { clip_pal.card_border });
+                            rc.fill(cx + 2.2, cy + 7.0, 2.2, card_h - 14.0, 1.1, col);
+                            let hdr_cy = cy + 9.8;
+                            rc.fill(cx + 8.0, cy + 4.0, 24.0, 11.6, 4.0, col.gamma_multiply(0.22));
+                            rc.centered_text(cx + 20.0, hdr_cy, "模板", 7.2, W::Bold, col, H::Center);
+                            rc.centered_text(cx + 36.0, hdr_cy, &rc.fit(&snip.trigger, 7.2, W::Regular, 56.0), 7.2, W::Regular, clip_pal.text_muted, H::Left);
+                            if hov {
+                                let del_hit = rc.hit(cx + card_w - 17.5, cy + 2.5, 14.5, 14.5, ("bd-snip-del", &snip.id))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                rc.centered_text(cx + card_w - 10.0, hdr_cy, "×", 10.0, W::Bold, if del_hit.hovered() { Color32::from_rgb(248, 113, 113) } else { clip_pal.text_muted }, H::Center);
+                                if del_hit.clicked() {
+                                    remove_id = Some(snip.id.clone());
+                                }
+                            }
+                            let expanded_preview = crate::clipboard::preview(&crate::clipboard::expand_snippet_template(&snip.body, chrono::Local::now()));
+                            rc.text(cx + 8.0, cy + 27.0, &rc.fit(&snip.title, 8.8, W::Bold, card_w - 14.0), 8.8, W::Bold, clip_pal.text_primary, H::Left);
+                            rc.text(cx + 8.0, cy + 38.2, &rc.fit(&expanded_preview, 7.6, W::Regular, card_w - 14.0), 7.6, W::Regular, clip_pal.text_muted, H::Left);
+                            if hit.clicked() && remove_id.is_none() {
+                                paste_snip = Some(snip.clone());
+                            }
+                        }
+                    }
+                });
+            c.seg((38.0, 53.0), (381.0, 53.0), 0.6, clip_pal.divider);
+            if let Some(id) = remove_id {
+                crate::clipboard::remove_snippet(&id);
+                self.say("已删除模板片段");
+            } else if let Some(snip) = paste_snip {
+                let expanded = crate::clipboard::expand_snippet_template(&snip.body, chrono::Local::now());
+                c.ui.ctx().memory_mut(|m| m.surrender_focus(egui::Id::new("bd-clip-search-in")));
+                self.inline_input_focused = false;
+                crate::clipboard::paste_clip_to_active_window(c.ui.ctx(), &expanded, auto_p);
+                self.apply_clipboard_post_paste_mode(auto_p, false);
+            }
+            return;
+        }
+
+        let classify = |clip: &crate::clipboard::Clip| -> u8 {
+            if clip.secret_kind.is_some() {
+                return 6; // 敏感凭据
+            }
+            let t = clip.text.trim();
             if crate::clipboard::is_image_clip(t) {
                 2 // 图片
             } else if t.starts_with("http://") || t.starts_with("https://") || t.starts_with("www.") {
@@ -5003,12 +5242,11 @@ impl App {
             }
         };
 
-        let q_low = cfg.clip_search_query.trim().to_lowercase();
         let filtered: Vec<(usize, &crate::clipboard::Clip, u8)> = items
             .iter()
             .enumerate()
             .filter_map(|(idx, clip)| {
-                let kind = classify(&clip.text);
+                let kind = classify(clip);
                 match filter_tab {
                     1 if !clip.pinned => return None,
                     2 if kind != 2 => return None,
@@ -5016,23 +5254,15 @@ impl App {
                     4 if kind != 4 => return None,
                     _ => {}
                 }
-                if !q_low.is_empty() && !clip.text.to_lowercase().contains(&q_low) {
+                if !q_low.is_empty() && (clip.secret_kind.is_some() || !clip.text.to_lowercase().contains(&q_low)) {
                     return None;
                 }
                 Some((idx, clip, kind))
             })
             .collect();
-
-        let tab_inset = if !cfg!(test) && crate::auralsle_ai_status::config::get().bottom_tabs_active() {
-            8.0
-        } else {
-            0.0
-        };
-        let box_bottom = ((self.h.pos / c.s) - 30.0 - 18.0 - tab_inset).max(182.0);
-        let box_h = (box_bottom - 54.0).max(128.0);
         if filtered.is_empty() {
-            c.fill(36.0, 54.0, 344.0, box_h, 11.0, Color32::from_white_alpha(9));
-            c.stroke(36.0, 54.0, 344.0, box_h, 11.0, 0.8, Color32::from_white_alpha(18));
+            c.fill(36.0, 54.0, 344.0, box_h, 11.0, clip_pal.card_bg);
+            c.stroke(36.0, 54.0, 344.0, box_h, 11.0, 0.8, clip_pal.card_border);
             let empty_msg = match filter_tab {
                 2 => "暂无复制的图片记录 · 可复制任意截图或点击上方「＋ 演示图片」",
                 3 => "暂无复制的网页链接",
@@ -5137,13 +5367,14 @@ impl App {
                             3 => ("链接", Color32::from_rgb(52, 211, 153)),
                             4 => ("代码", Color32::from_rgb(168, 85, 247)),
                             5 => ("颜色", Color32::from_rgb(244, 114, 182)),
+                            6 => ("密盾", Color32::from_rgb(245, 158, 11)),
                             _ => ("文本", Color32::from_rgb(161, 161, 170)),
                         };
 
                         let bg = if hov {
-                            Color32::from_rgba_unmultiplied(32, 36, 48, 225)
+                            clip_pal.card_hover
                         } else {
-                            Color32::from_rgba_unmultiplied(18, 20, 27, 195)
+                            clip_pal.card_bg
                         };
                         let border = if hov {
                             type_col.gamma_multiply(0.85)
@@ -5154,11 +5385,23 @@ impl App {
                         rc.stroke(cx, cy, card_w, card_h, 8.5, 0.9, border);
                         rc.fill(cx + 2.2, cy + 7.0, 2.2, card_h - 14.0, 1.1, type_col);
 
-                        // 卡片顶栏：类型胶囊 + 时间 + 悬停紧凑操作胶囊 + 右上角星标（严格对齐 cy + 9.8，绝不遮挡正文/分辨率）
+                        // 卡片顶栏：类型胶囊 + 时间/倒计时 + 悬停紧凑操作胶囊 + 右上角星标
                         let hdr_cy = cy + 9.8;
                         rc.fill(cx + 8.0, cy + 4.0, 24.0, 11.6, 4.0, type_col.gamma_multiply(0.22));
                         rc.centered_text(cx + 20.0, hdr_cy, type_badge, 7.2, W::Bold, type_col, H::Center);
-                        rc.centered_text(cx + 36.0, hdr_cy, &clip.at, 7.2, W::Regular, Color32::from_gray(142), H::Left);
+                        if !(hov && kind == 2) {
+                            let time_lbl = if let Some(rem) = clip.remaining_secret_secs(std::time::Instant::now()) {
+                                format!("{rem}s")
+                            } else {
+                                clip.at.clone()
+                            };
+                            let time_col = if clip.secret_kind.is_some() {
+                                Color32::from_rgb(251, 191, 36)
+                            } else {
+                                Color32::from_gray(142)
+                            };
+                            rc.centered_text(cx + 36.0, hdr_cy, &time_lbl, 7.2, W::Regular, time_col, H::Left);
+                        }
                         let mut smart_act: Option<u8> = None;
                         if hov {
                             let act_lbl = if auto_p { "粘贴" } else { "复制" };
@@ -5177,17 +5420,42 @@ impl App {
                                 smart_act = Some(0);
                             }
                             if kind == 2 {
-                                let sh_w = 24.0_f32;
-                                let sh_x = act_x - 3.5 - sh_w;
+                                let sh_w = 16.0_f32;
+                                let sh_x = act_x - 3.0 - sh_w;
                                 let sh_hit = rc.hit(sh_x, cy + 3.0, sh_w, 13.6, ("bd-smart-shelf", orig_idx))
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(crate::locale::tx("存入文件置物架"));
                                 let sh_a = if sh_hit.hovered() { 96 } else { 54 };
                                 rc.fill(sh_x, cy + 4.0, sh_w, 11.6, 4.0, Color32::from_rgba_unmultiplied(168, 85, 247, sh_a));
-                                rc.centered_text(sh_x + sh_w * 0.5, hdr_cy, "→架", 7.0, W::Bold, Color32::from_rgb(216, 180, 254), H::Center);
+                                rc.centered_text(sh_x + sh_w * 0.5, hdr_cy, "架", 7.0, W::Bold, Color32::from_rgb(216, 180, 254), H::Center);
                                 if sh_hit.clicked() {
                                     smart_act = Some(3);
                                 }
-                            } else if kind != 5 {
+
+                                let otr_w = 24.0_f32;
+                                let otr_x = sh_x - 3.0 - otr_w;
+                                let otr_hit = rc.hit(otr_x, cy + 3.0, otr_w, 13.6, ("bd-smart-ocr-tr", orig_idx))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(crate::locale::tx("离线 OCR 识别并发送到翻译页"));
+                                let otr_a = if otr_hit.hovered() { 96 } else { 54 };
+                                rc.fill(otr_x, cy + 4.0, otr_w, 11.6, 4.0, Color32::from_rgba_unmultiplied(56, 189, 248, otr_a));
+                                rc.centered_text(otr_x + otr_w * 0.5, hdr_cy, "OCR译", 6.6, W::Bold, Color32::from_rgb(125, 211, 252), H::Center);
+                                if otr_hit.clicked() {
+                                    smart_act = Some(6);
+                                }
+
+                                let ocr_w = 22.0_f32;
+                                let ocr_x = otr_x - 3.0 - ocr_w;
+                                let ocr_hit = rc.hit(ocr_x, cy + 3.0, ocr_w, 13.6, ("bd-smart-ocr", orig_idx))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(crate::locale::tx("使用 Windows 离线 OCR 提取图片文字"));
+                                let ocr_a = if ocr_hit.hovered() { 96 } else { 54 };
+                                rc.fill(ocr_x, cy + 4.0, ocr_w, 11.6, 4.0, Color32::from_rgba_unmultiplied(16, 185, 129, ocr_a));
+                                rc.centered_text(ocr_x + ocr_w * 0.5, hdr_cy, "OCR", 6.8, W::Bold, Color32::from_rgb(110, 231, 183), H::Center);
+                                if ocr_hit.clicked() {
+                                    smart_act = Some(5);
+                                }
+                            } else if kind != 5 && kind != 6 {
                                 let tr_w = 18.0_f32;
                                 let tr_x = act_x - 3.5 - tr_w;
                                 let tr_hit = rc.hit(tr_x, cy + 3.0, tr_w, 13.6, ("bd-smart-tr", orig_idx))
@@ -5203,7 +5471,7 @@ impl App {
 
                         let star_hit = rc.hit(cx + card_w - 17.5, cy + 2.5, 15.0, 14.6, ("bd-star", orig_idx))
                             .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if clip.pinned || hov || star_hit.hovered() {
+                        if kind != 6 && (clip.pinned || hov || star_hit.hovered()) {
                             Self::draw_fly_star_icon(
                                 &rc,
                                 cx + card_w - 10.0,
@@ -5212,6 +5480,8 @@ impl App {
                                 clip.pinned,
                                 if clip.pinned { Color32::from_rgb(250, 204, 21) } else { Color32::from_gray(165) },
                             );
+                        } else if kind == 6 && hov {
+                            rc.centered_text(cx + card_w - 10.0, hdr_cy, "×", 9.6, W::Bold, Color32::from_rgb(248, 113, 113), H::Center);
                         }
 
                         // 卡片主体：根据条目类型呈现专属视觉样式
@@ -5261,6 +5531,17 @@ impl App {
                             rc.fill(cx + 8.0, cy + 20.0, 32.0, 18.0, 4.5, swatch);
                             rc.stroke(cx + 8.0, cy + 20.0, 32.0, 18.0, 4.5, 0.8, Color32::from_white_alpha(65));
                             rc.text(cx + 46.0, cy + 33.0, &rc.fit(hex, 9.5, W::Bold, card_w - 52.0), 9.5, W::Bold, theme::WHITE, H::Left);
+                        } else if let Some(sk) = clip.secret_kind {
+                            let masked = crate::clipboard::mask_secret_preview(&clip.text, sk);
+                            rc.text(
+                                cx + 8.0,
+                                cy + 33.0,
+                                &rc.fit(&masked, 8.8, W::Semibold, card_w - 14.0),
+                                8.8,
+                                W::Semibold,
+                                Color32::from_rgb(251, 191, 36),
+                                H::Left,
+                            );
                         } else {
                             let one_line = crate::clipboard::preview(&clip.text);
                             rc.text(
@@ -5277,7 +5558,7 @@ impl App {
                         if let Some(sa) = smart_act {
                             clicked_action = Some((orig_idx, sa));
                         } else if star_hit.clicked() {
-                            clicked_action = Some((orig_idx, 1));
+                            clicked_action = Some((orig_idx, if kind == 6 { 2 } else { 1 }));
                         } else if hit.secondary_clicked() {
                             clicked_action = Some((orig_idx, 2));
                         } else if hit.clicked() && clicked_action.is_none() {
@@ -5325,6 +5606,24 @@ impl App {
                         crate::translation::trigger_translate();
                         let order = self.active_page_order();
                         self.navigate_to_page_in(11, &order);
+                    }
+                }
+                5 | 6 => {
+                    if let Some(txt) = key_txt {
+                        if let Some((_, _, path)) = crate::clipboard::parse_image_clip(&txt) {
+                            let ctx_bg = c.ui.ctx().clone();
+                            let to_tr = act == 6;
+                            self.say("正在运行 Windows 离线 OCR…");
+                            std::thread::spawn(move || {
+                                let res = crate::ocr::recognize_png_file(&path);
+                                if let Ok(mut q) = Self::clip_ocr_results().lock() {
+                                    q.push((to_tr, res));
+                                }
+                                ctx_bg.request_repaint();
+                            });
+                        } else {
+                            self.say("无法定位剪贴板图片文件");
+                        }
                     }
                 }
                 _ => {
@@ -5634,10 +5933,23 @@ impl App {
                         }
                     }
 
-                    // 中间单行剪贴板文本（完全对齐图一）
-                    let preview_one_line = crate::clipboard::preview(&clip.text);
+                    // 中间单行剪贴板文本（完全对齐图一；敏感凭据强制脱敏）
+                    let preview_one_line = if let Some(sk) = clip.secret_kind {
+                        let rem = clip.remaining_secret_secs(std::time::Instant::now()).unwrap_or(0);
+                        format!("{} ({rem}s)", crate::clipboard::mask_secret_preview(&clip.text, sk))
+                    } else {
+                        crate::clipboard::preview(&clip.text)
+                    };
                     let fit_txt = rc.fit(&preview_one_line, 11.0, W::Semibold, (r_w - 26.0 - right_reserved).max(80.0));
-                    rc.text(24.0, row_h * 0.5 + 3.8, &fit_txt, 11.0, W::Semibold, theme::WHITE, H::Left);
+                    rc.text(
+                        24.0,
+                        row_h * 0.5 + 3.8,
+                        &fit_txt,
+                        11.0,
+                        W::Semibold,
+                        if clip.secret_kind.is_some() { Color32::from_rgb(251, 191, 36) } else { theme::WHITE },
+                        H::Left,
+                    );
 
                     // 底部分割细线
                     rc.seg((2.0, row_h - 0.6), (r_w - 2.0, row_h - 0.6), 0.6, Color32::from_white_alpha(14));
@@ -6238,6 +6550,7 @@ pub(crate) fn is_strict_qq_chat_record(r: &crate::model::NotificationRecord) -> 
 }
 
 impl crate::app::App {
+    #[allow(dead_code)]
     pub(crate) fn glance_lyric_triplet(&self) -> (String, String, String, f32) {
         if let Some(lyrics) = &self.ly.lyrics {
             if !lyrics.lines.is_empty() {
@@ -6275,6 +6588,7 @@ impl crate::app::App {
         (String::new(), self.current_music_lyric_text().0, String::new(), 1.0)
     }
 
+    #[allow(dead_code)]
     pub(crate) fn current_music_lyric_translation(&self) -> Option<String> {
         if self.media.title.is_empty() || !self.show_lyrics {
             return None;

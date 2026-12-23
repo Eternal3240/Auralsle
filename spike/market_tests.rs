@@ -614,6 +614,8 @@ fn apply_wireless_market_action(host: &mut LocalPlugins) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+#[allow(dead_code)]
 impl LocalPlugins {
     pub(crate) fn test_market_install_wireless_compat(&mut self) -> Result<()> {
         let root = self.dir.join("test-wireless-market");

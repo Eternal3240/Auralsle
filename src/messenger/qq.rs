@@ -76,6 +76,7 @@ fn ready_with_paths(target:Target,paths:&[String])->bool{
     })
 }
 
+#[allow(dead_code)]
 pub(crate) fn is_pc_qq_logged_in() -> bool {
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};

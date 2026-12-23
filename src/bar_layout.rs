@@ -161,7 +161,7 @@ impl Layout {
         let Some(slot_x) = self.x.get(slot).copied().flatten() else { return 1.0; };
         let Some(pet) = self.x.get(PET).copied().flatten() else { return 1.0; };
         let slot_w = self.widths.get(slot).copied().unwrap_or(27.0);
-        smoothstep(slot_w/2.0+14.0,slot_w/2.0+24.0,(slot_x-pet).abs())
+        smoothstep(slot_w/2.0+11.0,slot_w/2.0+20.5,(slot_x-pet).abs())
     }
 }
 
@@ -314,7 +314,7 @@ mod tests {
                 let (clock,weather)=match (layout.x[CLOCK],layout.x[WEATHER]) {(Some(c),Some(w))=>(c,w),_=>panic!("时钟与天气都应就位：{layout:?}")};
                 assert!(weather>clock+22.0+6.9,"天气应紧跟时钟右侧：时钟 {clock}，天气 {weather}");
                 // 相邻排列的时钟与天气保持标准组件间距。
-                assert!((weather-clock-(38.0+44.0)/2.0-12.0).abs()<0.01);
+                assert!((weather-clock-(WEATHER_WIDTH+WIDTHS[CLOCK])/2.0-10.0).abs()<0.01);
                 let mut boxes:Vec<_>=layout.x.iter().enumerate().filter_map(|(i,x)|x.map(|x|(x-layout.widths[i]/2.0,x+layout.widths[i]/2.0))).collect();
                 boxes.sort_by(|a,b|a.0.total_cmp(&b.0));
                 assert!(boxes.windows(2).all(|p|p[1].0-p[0].1>=6.9));
@@ -328,7 +328,7 @@ mod tests {
         let mut layout=Layout::new(true,3,true,true,false,true,true);
         let before=layout.x.clone();
         layout.widen(WEATHER,18.0);
-        assert!((layout.widths[WEATHER]-56.0).abs()<0.01);
+        assert!((layout.widths[WEATHER]-(WEATHER_WIDTH+18.0)).abs()<0.01);
         for (slot,x) in layout.x.iter().enumerate() {
             match (slot,x) {
                 (crate::bar_layout::WEATHER,Some(_))=>{},
@@ -378,7 +378,7 @@ mod tests {
         let perf=layout.x[PERFORMANCE].unwrap();
         let bt=layout.x[BLUETOOTH].unwrap();
         assert!(quota<music && music<perf && perf<bt);
-        assert!(bt-layout.widths[BLUETOOTH]/2.0>=perf+layout.widths[PERFORMANCE]/2.0+12.0-0.01);
+        assert!(bt-layout.widths[BLUETOOTH]/2.0>=perf+layout.widths[PERFORMANCE]/2.0+10.0-0.01);
         assert!(layout.width<crate::app::WIN_W);
     }
     #[test]

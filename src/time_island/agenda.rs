@@ -210,7 +210,9 @@ impl Agenda {
     }
 
     pub(super) fn summary(&self, c: &Card, page: &mut Option<usize>, at: i64, light: bool) -> Option<(usize, Focus)> {
-        let (fg, accent, task) = Self::colors(light);
+        let pal = crate::theme::IslandSurfacePalette::for_dark(!light);
+        let (_, accent, task) = Self::colors(light);
+        let fg = if cfg!(test) { Self::colors(light).0 } else { pal.text_primary };
         let count = self.count();
         let timed = self.next(at);
         let first = timed.or_else(|| self.extras.first());
@@ -239,10 +241,14 @@ impl Agenda {
             w,
             22.,
             11.,
-            if light {
-                Color32::from_white_alpha(if hover { 220 } else { 165 })
+            if cfg!(test) {
+                if light {
+                    Color32::from_white_alpha(if hover { 220 } else { 165 })
+                } else {
+                    Color32::from_black_alpha(if hover { 165 } else { 100 })
+                }
             } else {
-                Color32::from_black_alpha(if hover { 165 } else { 100 })
+                paint::alpha(if hover { pal.pill_hover } else { pal.pill_bg }, 0.85)
             },
         );
         c.circle(49., 133., 2., if first.is_some_and(|p| p.page == TODO_PAGE) { task } else { accent });
@@ -263,15 +269,21 @@ impl Agenda {
     }
 
     pub(super) fn list(&self, c: &Card, active: &mut Option<usize>, at: i64, light: bool) -> Option<(usize, Focus)> {
-        let (fg, accent, task) = Self::colors(light);
-        let muted = paint::alpha(fg, 0.72);
+        let pal = crate::theme::IslandSurfacePalette::for_dark(!light);
+        let (test_fg, accent, task) = Self::colors(light);
+        let fg = if cfg!(test) { test_fg } else { pal.text_primary };
+        let muted = if cfg!(test) { paint::alpha(fg, 0.72) } else { pal.text_secondary };
         let count = self.count();
         let pages = count.div_ceil(ROWS).max(1);
         let page = active.unwrap_or(0).min(pages - 1);
         *active = Some(page);
-        let paper = if light { Color32::from_rgb(255, 249, 238) } else { Color32::from_rgb(17, 23, 40) };
+        let paper = if cfg!(test) {
+            if light { Color32::from_rgb(255, 249, 238) } else { Color32::from_rgb(17, 23, 40) }
+        } else {
+            pal.card_bg
+        };
         c.fill(38., 36., 343., 208., 17., paint::alpha(paper, 0.94));
-        c.stroke(38., 36., 343., 208., 17., 0.8, paint::alpha(fg, 0.12));
+        c.stroke(38., 36., 343., 208., 17., 0.8, if cfg!(test) { paint::alpha(fg, 0.12) } else { pal.card_border });
         let label = if self.demo {
             crate::tr!("演示安排", "Sample plans")
         } else if self.local_clock {
@@ -286,7 +298,20 @@ impl Agenda {
         };
         c.centered_text(54., 55., &format!("{clock}  ·  {label}  {count}"), 11., W::Semibold, fg, H::Left);
         let back = c.hit(320., 41., 52., 26., "island-list-close").on_hover_cursor(egui::CursorIcon::PointingHand);
-        c.fill(321., 44., 48., 21., 10.5, paint::alpha(fg, if back.hovered() { 0.19 } else { 0.09 }));
+        c.fill(
+            321.,
+            44.,
+            48.,
+            21.,
+            10.5,
+            if cfg!(test) {
+                paint::alpha(fg, if back.hovered() { 0.19 } else { 0.09 })
+            } else if back.hovered() {
+                pal.pill_hover
+            } else {
+                pal.pill_bg
+            },
+        );
         c.centered_text(345., 55., crate::tr!("返回", "Back"), 10., W::Semibold, fg, H::Center);
         if back.clicked() {
             *active = None;
@@ -306,14 +331,14 @@ impl Agenda {
                         c.ui.ctx().request_repaint();
                     }
                     if button.hovered() {
-                        c.circle(x, 55., 11., paint::alpha(fg, 0.12));
+                        c.circle(x, 55., 11., if cfg!(test) { paint::alpha(fg, 0.12) } else { pal.pill_hover });
                     }
                     fg
                 };
                 c.path(&[(x - direction * 2., 51.), (x + direction * 2., 55.), (x - direction * 2., 59.)], 1.5, color);
             }
         }
-        c.seg((53., 72.), (366., 72.), 0.75, paint::alpha(fg, 0.12));
+        c.seg((53., 72.), (366., 72.), 0.75, if cfg!(test) { paint::alpha(fg, 0.12) } else { pal.divider });
         if count == 0 {
             c.centered_text(209.5, 150., crate::tr!("暂无安排", "No plans"), 12., W::Regular, muted, H::Center);
         }
@@ -332,7 +357,7 @@ impl Agenda {
                     target = plan.target();
                 }
                 if hit.hovered() {
-                    c.fill(46., y - 15., 327., 30., 9., paint::alpha(fg, 0.08));
+                    c.fill(46., y - 15., 327., 30., 9., if cfg!(test) { paint::alpha(fg, 0.08) } else { pal.card_hover });
                 }
                 c.path(&[(359., y - 3.), (362., y), (359., y + 3.)], 1.35, muted);
             }

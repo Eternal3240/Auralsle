@@ -512,7 +512,7 @@ fn run_helper_server(pipe_base: &str, parent_pid: u32) -> i32 {
         COLORREF, E_NOINTERFACE, E_POINTER, HINSTANCE, HWND, LPARAM, LRESULT, POINTL, S_OK, WPARAM,
     };
     use windows::Win32::System::Com::{
-        IDataObject, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED_HGLOBAL,
+        IDataObject, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Ole::{

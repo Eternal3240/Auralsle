@@ -84,6 +84,7 @@ impl EditorState {
     }
 }
 
+#[allow(dead_code)]
 fn auralsle_slider(
     ui: &mut egui::Ui,
     id_salt: impl std::hash::Hash,
@@ -336,6 +337,7 @@ fn draw_wireframe_layout_cards(ui: &mut egui::Ui, selected: &mut String) -> bool
     changed
 }
 
+#[allow(dead_code)]
 fn draw_bar_style_strip_preview(
     ui: &mut egui::Ui,
     bar_style: BarStyle,
@@ -831,6 +833,7 @@ fn show_tab_effects_motion(
 }
 
 /// 进度条风格与游标 + 播放按钮主题（已推广应用至全部音乐岛 UI 样式）。
+#[allow(dead_code)]
 pub(crate) fn show_music_bar_and_transport_settings(
     ui: &mut egui::Ui,
     mcfg: &mut crate::auralsle_ai_status::config::Config,

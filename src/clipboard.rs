@@ -35,6 +35,10 @@ pub fn clear_recent_external_copy() {
 
 /// 未固定条目的上限；固定的不占这个名额。
 pub const MAX_RECENT: usize = 100;
+/// 剪贴板图片目录最多保留的未固定 PNG 数量。
+pub const MAX_CLIP_IMAGES: usize = 20;
+/// 敏感凭据在仅内存脱敏模式下保留的秒数，到期自动销毁。
+pub const SECRET_TTL_SECS: u64 = 60;
 /// 单条最长字符数，超过的不记录（大段日志、整份文件内容）。
 pub const MAX_CHARS: usize = 20_000;
 pub const MAX_PINNED: usize = 20;
@@ -47,6 +51,80 @@ pub struct Clip {
     pub pinned: bool,
     /// 置顶条目按此值升序显示，0 表示最近置顶。
     pub(crate) top_order: Option<u64>,
+    /// 非持久化敏感凭据类别（若为 `Some`，仅驻留内存、脱敏展示，永不写入磁盘）。
+    pub secret_kind: Option<&'static str>,
+    /// 敏感凭据内存自动销毁时间点。
+    pub expires_at: Option<std::time::Instant>,
+}
+
+/// 识别 API Key / JWT / Token / 私钥 等高敏感凭据，避免明文落盘与常驻历史。
+pub fn detect_sensitive_secret(text: &str) -> Option<&'static str> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.starts_with("[图片 ") {
+        return None;
+    }
+    if trimmed.contains("-----BEGIN ") && trimmed.contains("PRIVATE KEY-----") {
+        return Some("私钥");
+    }
+    if trimmed.len() >= 20
+        && trimmed
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("bearer "))
+        && !trimmed[7..].trim().is_empty()
+    {
+        return Some("Bearer Token");
+    }
+    for raw_tok in trimmed.split_whitespace() {
+        let tok = raw_tok.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | ')' | ']' | '}'));
+        if tok.starts_with("eyJ") && tok.len() >= 30 {
+            let parts: Vec<&str> = tok.split('.').collect();
+            if parts.len() == 3 && parts.iter().all(|p| p.len() >= 6 && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
+                return Some("JWT");
+            }
+        }
+        if (tok.starts_with("sk-ant-") && tok.len() >= 24)
+            || (tok.starts_with("sk-") && tok.len() >= 24 && tok.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        {
+            return Some("API Key");
+        }
+        if (tok.starts_with("ghp_")
+            || tok.starts_with("gho_")
+            || tok.starts_with("ghu_")
+            || tok.starts_with("ghs_")
+            || tok.starts_with("github_pat_"))
+            && tok.len() >= 20
+        {
+            return Some("GitHub Token");
+        }
+        if tok.starts_with("AKIA")
+            && tok.len() == 20
+            && tok[4..].chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        {
+            return Some("AWS Key");
+        }
+    }
+    None
+}
+
+/// 生成安全脱敏预览文案，界面与快照绝不暴露完整密钥原文。
+pub fn mask_secret_preview(text: &str, kind: &str) -> String {
+    let clean = text.trim();
+    let chars: Vec<char> = clean.chars().collect();
+    let snippet = if chars.len() >= 12 {
+        let head: String = chars[..4].iter().collect();
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("{head}••••{tail}")
+    } else {
+        "••••••••".to_string()
+    };
+    format!("[{kind} 已脱敏] {snippet}")
+}
+
+impl Clip {
+    pub fn remaining_secret_secs(&self, now: std::time::Instant) -> Option<u64> {
+        self.expires_at
+            .map(|exp| exp.saturating_duration_since(now).as_secs())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -60,9 +138,34 @@ pub struct History {
 impl History {
     /// 新内容放到最近复制的第一条，同样的文字保留原有固定和置顶状态。
     pub fn push(&mut self, text: &str, at: &str) -> bool {
-        if text.trim().is_empty() || text.chars().count() > MAX_CHARS { return false; }
+        self.push_with_secret_mode(text, at, 0, SECRET_TTL_SECS)
+    }
+
+    pub fn push_with_secret_mode(
+        &mut self,
+        text: &str,
+        at: &str,
+        secret_mode: u8,
+        ttl_secs: u64,
+    ) -> bool {
+        if text.trim().is_empty() || text.chars().count() > MAX_CHARS {
+            return false;
+        }
+        let secret_kind = detect_sensitive_secret(text);
+        if secret_kind.is_some() && secret_mode >= 1 {
+            return false;
+        }
+        let expires_at = secret_kind.map(|_| {
+            std::time::Instant::now() + std::time::Duration::from_secs(ttl_secs.max(1))
+        });
         let item = match self.position(text) {
             Some(0) => {
+                if secret_kind.is_some() {
+                    self.items[0].at = at.to_string();
+                    self.items[0].expires_at = expires_at;
+                    self.version += 1;
+                    return true;
+                }
                 if !cfg!(test) {
                     self.items[0].at = at.to_string();
                     self.changed();
@@ -70,14 +173,46 @@ impl History {
                 }
                 return false;
             }
-            Some(i) => Clip { at: at.to_string(), ..self.items.remove(i) },
-            None => Clip { text: text.to_string(), at: at.to_string(), pinned: false, top_order: None },
+            Some(i) => {
+                let mut prev = self.items.remove(i);
+                prev.at = at.to_string();
+                prev.secret_kind = secret_kind;
+                prev.expires_at = expires_at;
+                prev
+            }
+            None => Clip {
+                text: text.to_string(),
+                at: at.to_string(),
+                pinned: false,
+                top_order: None,
+                secret_kind,
+                expires_at,
+            },
         };
         self.items.insert(0, item);
         let mut recent = 0;
         self.items.retain(|c| c.pinned || { recent += 1; recent <= MAX_RECENT });
-        self.changed();
+        if secret_kind.is_some() {
+            // 敏感凭据仅放内存，不触发磁盘写入；但更新版本号与固定图片集合。
+            self.version += 1;
+        } else {
+            self.changed();
+        }
         true
+    }
+
+    /// 清理所有已到期的内存态敏感凭据条目；若发生清理返回 true。
+    pub fn purge_expired(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        let before = self.items.len();
+        self.items
+            .retain(|c| !c.expires_at.is_some_and(|exp| exp <= now));
+        if self.items.len() != before {
+            self.version += 1;
+            true
+        } else {
+            false
+        }
     }
 
     /// 完整文字是去重键。界面在持锁时按此键定位要操作的记录。
@@ -94,6 +229,9 @@ impl History {
 
     pub(crate) fn toggle_top(&mut self, text: &str) -> Option<bool> {
         let index = self.position(text)?;
+        if self.items[index].secret_kind.is_some() {
+            return None;
+        }
         let topped = self.items[index].top_order.take().is_none();
         if topped {
             for order in self.items.iter_mut().filter_map(|clip| clip.top_order.as_mut()) {
@@ -107,8 +245,13 @@ impl History {
 
     pub fn remove(&mut self, index: usize) {
         if index < self.items.len() {
+            let was_secret = self.items[index].secret_kind.is_some();
             self.items.remove(index);
-            self.changed();
+            if was_secret {
+                self.version += 1;
+            } else {
+                self.changed();
+            }
         }
     }
 
@@ -121,6 +264,9 @@ impl History {
     pub fn toggle_pin(&mut self, index: usize) -> bool {
         let pinned_count = self.items.iter().filter(|c| c.pinned).count();
         let Some(item) = self.items.get_mut(index) else { return false; };
+        if item.secret_kind.is_some() {
+            return false;
+        }
         if !item.pinned && pinned_count >= MAX_PINNED { return false; }
         item.pinned = !item.pinned;
         self.changed();
@@ -128,20 +274,30 @@ impl History {
     }
 
     fn to_json(&self) -> Vec<u8> {
-        let rows: Vec<_> = self.items.iter().map(|c| serde_json::json!({
-            "pinned": c.pinned, "text": c.text, "at": c.at, "top_order": c.top_order,
-        })).collect();
+        let rows: Vec<_> = self
+            .items
+            .iter()
+            .filter(|c| c.secret_kind.is_none())
+            .map(|c| {
+                serde_json::json!({
+                    "pinned": c.pinned, "text": c.text, "at": c.at, "top_order": c.top_order,
+                })
+            })
+            .collect();
         serde_json::to_vec(&rows).unwrap_or_default()
     }
 
     pub fn from_json(raw: &[u8]) -> Self {
         let rows: Vec<serde_json::Value> = serde_json::from_slice(raw).unwrap_or_default();
-        let items = rows.iter().filter_map(|row| Some(Clip {
+        let items: Vec<Clip> = rows.iter().filter_map(|row| Some(Clip {
             text: row.get("text")?.as_str()?.to_string(),
             at: row.get("at").and_then(|v| v.as_str()).unwrap_or("").to_string(),
             pinned: row.get("pinned").and_then(|v| v.as_bool()).unwrap_or(true),
             top_order: row.get("top_order").and_then(|v| v.as_u64()),
-        })).filter(|c| !c.text.is_empty()).take(MAX_PINNED + MAX_RECENT).collect();
+            secret_kind: None,
+            expires_at: None,
+        })).filter(|c| !c.text.is_empty() && detect_sensitive_secret(&c.text).is_none()).take(MAX_PINNED + MAX_RECENT).collect();
+        sync_pinned_image_names(&items);
         Self { items, ..Self::default() }
     }
 
@@ -159,6 +315,7 @@ impl History {
 
     fn changed(&mut self) {
         self.version += 1;
+        sync_pinned_image_names(&self.items);
         if let Some(path) = &self.path {
             let bytes = self.to_json();
             if cfg!(test) {
@@ -211,7 +368,8 @@ impl Shared {
     pub fn record(&self, text: &str) -> bool {
         if !self.is_enabled() { return false; }
         let at = chrono::Local::now().format("%H:%M").to_string();
-        self.lock().push(text, &at)
+        let mode = crate::auralsle_ai_status::config::get().clipboard_secret_mode;
+        self.lock().push_with_secret_mode(text, &at, mode, SECRET_TTL_SECS)
     }
 }
 
@@ -554,9 +712,81 @@ pub struct ClipImagePreview {
 }
 
 static CLIP_IMAGES: std::sync::OnceLock<Mutex<std::collections::HashMap<String, ClipImagePreview>>> = std::sync::OnceLock::new();
+static PINNED_IMAGE_NAMES: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
 
 fn clip_image_cache() -> &'static Mutex<std::collections::HashMap<String, ClipImagePreview>> {
     CLIP_IMAGES.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn pinned_image_names() -> &'static Mutex<std::collections::HashSet<String>> {
+    PINNED_IMAGE_NAMES.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+}
+
+fn sync_pinned_image_names(items: &[Clip]) {
+    let mut names = std::collections::HashSet::new();
+    for item in items {
+        if item.pinned {
+            if let Some((_, _, path)) = parse_image_clip(&item.text) {
+                if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
+                    names.insert(fname.to_string());
+                }
+            }
+        }
+    }
+    if let Ok(mut guard) = pinned_image_names().lock() {
+        *guard = names;
+    }
+}
+
+/// 按最近修改时间淘汰超出 `max_unpinned`（默认 20 张）的未固定剪贴板图片 PNG。
+pub fn enforce_image_dir_lru(
+    dir: &std::path::Path,
+    pinned_names: &std::collections::HashSet<String>,
+    max_unpinned: usize,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut unpinned: Vec<(std::time::SystemTime, std::path::PathBuf, String)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("png") {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+            continue;
+        };
+        if pinned_names.contains(&name) {
+            continue;
+        }
+        let mtime = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        unpinned.push((mtime, path, name));
+    }
+    if unpinned.len() <= max_unpinned {
+        return;
+    }
+    unpinned.sort_by(|a, b| b.0.cmp(&a.0));
+    let evicted_names: std::collections::HashSet<String> = unpinned
+        .into_iter()
+        .skip(max_unpinned)
+        .filter_map(|(_, path, name)| {
+            let _ = std::fs::remove_file(&path);
+            Some(name)
+        })
+        .collect();
+    if !evicted_names.is_empty() {
+        if let Ok(mut map) = clip_image_cache().lock() {
+            map.retain(|_, v| {
+                !v.png_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| evicted_names.contains(n))
+            });
+        }
+    }
 }
 
 /// 判断剪贴板条目是否为图片记录（格式：`[图片 WxH] <path>`）。
@@ -589,6 +819,9 @@ pub fn store_clipboard_rgba_image(w: u32, h: u32, rgba: Vec<u8>, hash: u64) -> O
     let img_buf = image::RgbaImage::from_raw(w, h, rgba)?;
     if !file_path.exists() {
         let _ = img_buf.save(&file_path);
+    }
+    if let Ok(pinned) = pinned_image_names().lock() {
+        enforce_image_dir_lru(&dir, &pinned, MAX_CLIP_IMAGES);
     }
     let thumb_w = w.min(180);
     let thumb_h = ((h as f32 * (thumb_w as f32 / w.max(1) as f32)).round() as u32).clamp(24, 110);
@@ -867,6 +1100,141 @@ fn write_rgba_to_windows_clipboard(w: usize, h: usize, rgba: &[u8]) -> bool {
     }
 }
 
+// ---------------------------------------------------------------- 可复用剪贴板模板片段 (`snippets.json`)
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Snippet {
+    pub id: String,
+    pub title: String,
+    pub trigger: String,
+    pub body: String,
+}
+
+fn default_snippets() -> Vec<Snippet> {
+    vec![
+        Snippet {
+            id: "snip-daily".to_string(),
+            title: "工作日报抬头".to_string(),
+            trigger: "/daily".to_string(),
+            body: "【工作日报 · {date}（{weekday}）】\n今日完成：\n- \n明日计划：\n- ".to_string(),
+        },
+        Snippet {
+            id: "snip-reply".to_string(),
+            title: "礼貌确认回复".to_string(),
+            trigger: "/ok".to_string(),
+            body: "收到，感谢同步！我已记录，会在 {time} 前确认跟进。".to_string(),
+        },
+        Snippet {
+            id: "snip-stamp".to_string(),
+            title: "时间戳备注".to_string(),
+            trigger: "/now".to_string(),
+            body: "[{datetime}] ".to_string(),
+        },
+    ]
+}
+
+static SNIPPETS_CACHE: std::sync::OnceLock<Mutex<Vec<Snippet>>> = std::sync::OnceLock::new();
+
+fn snippets_path() -> std::path::PathBuf {
+    crate::model::config_dir().join("snippets.json")
+}
+
+fn snippets_store() -> &'static Mutex<Vec<Snippet>> {
+    SNIPPETS_CACHE.get_or_init(|| {
+        let path = snippets_path();
+        let list = std::fs::read(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_slice::<Vec<Snippet>>(&raw).ok())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(default_snippets);
+        Mutex::new(list)
+    })
+}
+
+pub fn snippets_snapshot() -> Vec<Snippet> {
+    snippets_store()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+pub fn replace_snippets(mut next: Vec<Snippet>) {
+    if next.is_empty() {
+        next = default_snippets();
+    }
+    if let Ok(mut guard) = snippets_store().lock() {
+        *guard = next;
+        persist_snippets(&guard);
+    }
+}
+
+fn persist_snippets(list: &[Snippet]) {
+    let bytes = serde_json::to_vec_pretty(list).unwrap_or_default();
+    let path = snippets_path();
+    if cfg!(test) {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = crate::model::atomic_write(&path, &bytes);
+    } else {
+        std::thread::spawn(move || {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = crate::model::atomic_write(&path, &bytes);
+        });
+    }
+}
+
+pub fn add_snippet(title: &str, trigger: &str, body: &str) -> Result<Snippet, String> {
+    let title = title.trim();
+    let body = body.trim();
+    if title.is_empty() || body.is_empty() {
+        return Err("模板标题与内容不能为空".to_string());
+    }
+    let trig = if trigger.trim().is_empty() {
+        format!("/{}", title.chars().take(8).collect::<String>())
+    } else {
+        trigger.trim().to_string()
+    };
+    let snip = Snippet {
+        id: format!("snip-{}", now_epoch_ms()),
+        title: title.to_string(),
+        trigger: trig,
+        body: body.to_string(),
+    };
+    if let Ok(mut guard) = snippets_store().lock() {
+        guard.insert(0, snip.clone());
+        persist_snippets(&guard);
+    }
+    Ok(snip)
+}
+
+pub fn remove_snippet(id: &str) -> bool {
+    if let Ok(mut guard) = snippets_store().lock() {
+        let before = guard.len();
+        guard.retain(|s| s.id != id);
+        if guard.len() != before {
+            persist_snippets(&guard);
+            return true;
+        }
+    }
+    false
+}
+
+/// 展开 `{date}` / `{time}` / `{datetime}` / `{weekday}` 动态占位符。
+pub fn expand_snippet_template(body: &str, now: chrono::DateTime<chrono::Local>) -> String {
+    use chrono::Datelike;
+    let date = now.format("%Y-%m-%d").to_string();
+    let time = now.format("%H:%M").to_string();
+    let datetime = now.format("%Y-%m-%d %H:%M").to_string();
+    let weekday = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        [now.weekday().num_days_from_monday() as usize];
+    body.replace("{datetime}", &datetime)
+        .replace("{date}", &date)
+        .replace("{time}", &time)
+        .replace("{weekday}", weekday)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -978,5 +1346,72 @@ mod tests {
         assert_eq!(back.items, h.items);
         assert_eq!(preview(&back.items[1].text), "第一行 第二行 末尾");
         assert!(History::from_json(b"not json").items.is_empty());
+    }
+
+    #[test]
+    fn secret_detection_masks_never_persists_and_expires() {
+        let token = "sk-proj-abcdefghijklmnopqrstuvwxyz123456";
+        assert_eq!(detect_sensitive_secret(token), Some("API Key"));
+        assert_eq!(
+            detect_sensitive_secret("ghp_1234567890abcdefghij123456"),
+            Some("GitHub Token")
+        );
+        assert_eq!(
+            detect_sensitive_secret("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.signaturepart"),
+            Some("JWT")
+        );
+        let masked = mask_secret_preview(token, "API Key");
+        assert!(!masked.contains("abcdef"));
+        assert!(masked.contains("API Key"));
+
+        let mut h = History::default();
+        assert!(!h.push_with_secret_mode(token, "12:00", 1, 60));
+        assert!(h.items.is_empty());
+
+        assert!(h.push_with_secret_mode(token, "12:00", 0, 1));
+        assert_eq!(h.items.len(), 1);
+        assert!(!h.toggle_pin(0), "敏感凭据禁止固定收藏");
+        assert_eq!(h.toggle_top(token), None, "敏感凭据禁止置顶");
+        let persisted = String::from_utf8_lossy(&h.to_json()).to_string();
+        assert!(!persisted.contains(token), "敏感凭据绝不能序列化落盘");
+
+        h.items[0].expires_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+        assert!(h.purge_expired());
+        assert!(h.items.is_empty());
+    }
+
+    #[test]
+    fn snippet_template_expands_placeholders() {
+        use chrono::TimeZone;
+        let dt = chrono::Local
+            .with_ymd_and_hms(2026, 12, 23, 14, 5, 0)
+            .single()
+            .unwrap();
+        let out = expand_snippet_template("日期={date} 时间={time} 全={datetime} {weekday}", dt);
+        assert_eq!(out, "日期=2026-12-23 时间=14:05 全=2026-12-23 14:05 周三");
+    }
+
+    #[test]
+    fn image_lru_evicts_oldest_unpinned_over_20() {
+        let dir = std::env::temp_dir().join(format!("auralsle-img-lru-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut pinned = std::collections::HashSet::new();
+        pinned.insert("pinned_00.png".to_string());
+        std::fs::write(dir.join("pinned_00.png"), b"p").unwrap();
+        for i in 0..24u32 {
+            let p = dir.join(format!("clip_{i:02}.png"));
+            std::fs::write(&p, format!("d{i}")).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        enforce_image_dir_lru(&dir, &pinned, MAX_CLIP_IMAGES);
+        let remaining: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        assert!(remaining.contains(&"pinned_00.png".to_string()));
+        assert_eq!(remaining.len(), MAX_CLIP_IMAGES + 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -6,17 +6,18 @@
 use crate::{
     app::Cmd,
     auralsle_ai_status::{
-        self, config, state, GAP, ICON, ICON_CY, OUT_GAP, TEXT_BASE,
+        self, config, state, GAP, ICON, ICON_CY, OUT_GAP,
     },
-    extras::{setting_row, settings_card, settings_label},
+    extras::{settings_card, settings_label},
     paint::{self, Card, H},
-    theme::{self, size, W},
+    theme::{self, W},
 };
 use eframe::egui::{self, Color32};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 /// 0..1 的平滑插值（去硬边），用于淡入淡出。
+#[allow(dead_code)]
 fn ramp(v: f32, lo: f32, hi: f32) -> f32 {
     let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -128,6 +129,7 @@ fn marquee(
 /// 顺序：设置里手填的目标 → 已在运行的应用（切到前台，最小化则还原）
 /// → 本机已安装的应用（启动）→ 官方网页。
 /// 以前直接开网页，点「回到 AI」跳到的是浏览器而不是桌面客户端。
+#[allow(dead_code)]
 fn expand_env_vars(raw: &str) -> String {
     let mut s = raw.trim().trim_matches(['"', '\'', ' ']).to_owned();
     for var in ["LOCALAPPDATA", "APPDATA", "USERPROFILE", "PROGRAMFILES", "PROGRAMFILES(X86)"] {
@@ -145,6 +147,7 @@ fn expand_env_vars(raw: &str) -> String {
 }
 
 /// 直接按指定的 `key` 唤醒或启动对应的 AI 工具（用于点击具体 AI 工具芯片或条目时，不被全局 `open_target` 覆盖）。
+#[allow(dead_code)]
 fn launch_specific_agent(ctx: &egui::Context, key: &str) {
     if let Some(exe) = activate_app(key) {
         if !exe.is_empty() {
@@ -163,6 +166,7 @@ fn launch_specific_agent(ctx: &egui::Context, key: &str) {
     }
 }
 
+#[allow(dead_code)]
 fn launch(ctx: &egui::Context, key: &str) {
     let raw = config::get().open_target;
     let t = expand_env_vars(&raw);
@@ -197,6 +201,7 @@ fn launch(ctx: &egui::Context, key: &str) {
 // ---------------------------------------------------------------
 
 /// 各 AI 客户端的进程名 / 快捷方式关键词（小写）。
+#[allow(dead_code)]
 fn app_keywords(key: &str) -> &'static [&'static str] {
     let k = key.to_ascii_lowercase();
     if k.contains("doubao") || key.contains("豆包") {
@@ -237,6 +242,7 @@ fn app_keywords(key: &str) -> &'static [&'static str] {
 }
 
 /// 把已在运行的 AI 客户端切到前台。返回它的 exe 路径（记下来，下次没开着也能启动）。
+#[allow(dead_code)]
 #[cfg(windows)]
 fn activate_app(key: &str) -> Option<String> {
     let kw = app_keywords(key);
@@ -247,6 +253,7 @@ fn activate_app(key: &str) -> Option<String> {
 }
 
 /// 启动本机安装的 AI 客户端：先试上次激活时记下的路径，再找常见安装位置与开始菜单。
+#[allow(dead_code)]
 #[cfg(windows)]
 fn spawn_app(key: &str) -> bool {
     let saved = config::get().app_path(key).map(|p| p.to_owned());
@@ -275,6 +282,7 @@ fn spawn_app(_key: &str) -> bool {
 }
 
 /// 记住这次激活成功的程序路径：应用关掉后再点图标能直接把它启动起来。
+#[allow(dead_code)]
 fn remember_app(key: &str, exe: &str) {
     if config::get().app_path(key) == Some(exe) {
         return; // 没变化就不写盘
@@ -284,6 +292,7 @@ fn remember_app(key: &str, exe: &str) {
 
 /// 本机应用的窗口发现与启动。用上游同一套 `windows` crate（微信窗口激活也是这么做的），
 /// 不额外链接 user32，避免和上游的 extern 声明打架。
+#[allow(dead_code)]
 #[cfg(windows)]
 mod app_win {
     use std::cell::{Cell, RefCell};
@@ -715,6 +724,7 @@ pub(crate) fn icon_texture(ctx: &egui::Context, key: &str, px: u32) -> Option<eg
 }
 
 /// 画 AI 工具自己的图标；没有对应品牌图时退回「AI」圆环。
+#[allow(dead_code)]
 fn draw_icon(c: &Card, key: &str, cx: f32, cy: f32, side: f32, color: Color32) {
     let ctx = c.ui.ctx();
     let ppp = ctx.pixels_per_point();
@@ -986,6 +996,7 @@ fn parse_layout(
     lines
 }
 
+#[allow(dead_code)]
 fn text_card_height(a: &auralsle_ai_status::course::Alert, cfg: &config::Config, l: &CourseLooks) -> f32 {
     let body: f32 = parse_layout(a, cfg, l).iter().map(|ln| ln.h).sum();
     (14.0 + body + 12.0).max(118.0)
@@ -1953,6 +1964,7 @@ impl DevicePill {
     }
 
     /// 紧凑 14×8 电池壳 + 正极 + 电量填充（与右侧百分比动态排布，绝不与文字重叠）。
+    #[allow(dead_code)]
     fn battery_icon(c: &Card, x: f32, y: f32, b: u8, col: Color32) {
         c.stroke(x, y, 14.0, 8.0, 2.2, 1.0, col);
         c.fill(x + 14.4, y + 2.2, 1.5, 3.6, 0.7, col);
@@ -1982,6 +1994,7 @@ impl DevicePill {
         );
     }
 
+    #[allow(dead_code)]
     fn icon_badge(&self, c: &Card, d: &crate::bt::Device, x: f32, cy: f32, fade: f32, _acc: Color32) {
         let t = self.theme;
         let bg = Color32::from_rgba_unmultiplied(t.ink.r(), t.ink.g(), t.ink.b(), 16);
@@ -2404,9 +2417,12 @@ pub(crate) fn take_picked_xlsx() -> Option<String> {
     PICKED_XLSX.lock().ok().and_then(|mut slot| slot.take())
 }
 
+#[allow(dead_code)]
 static PICKED_TARGET_EXE: Mutex<Option<String>> = Mutex::new(None);
+#[allow(dead_code)]
 static PICKING_TARGET_EXE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+#[allow(dead_code)]
 pub(crate) fn pick_target_exe_async() {
     use std::sync::atomic::Ordering;
     if PICKING_TARGET_EXE.swap(true, Ordering::SeqCst) {
@@ -2421,10 +2437,12 @@ pub(crate) fn pick_target_exe_async() {
     });
 }
 
+#[allow(dead_code)]
 pub(crate) fn picking_target_exe() -> bool {
     PICKING_TARGET_EXE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+#[allow(dead_code)]
 pub(crate) fn take_picked_target_exe() -> Option<String> {
     PICKED_TARGET_EXE.lock().ok().and_then(|mut slot| slot.take())
 }
@@ -2463,8 +2481,8 @@ mod win_file_dialog {
         fn GetOpenFileNameW(lpofn: *mut OpenFileNameW) -> i32;
     }
 
-    pub fn open_file_dialog(filter_NullSeparated: &str, title: &str, def_ext: &str) -> Option<String> {
-        let filter_w: Vec<u16> = filter_NullSeparated.encode_utf16().collect();
+    pub fn open_file_dialog(filter_null_separated: &str, title: &str, def_ext: &str) -> Option<String> {
+        let filter_w: Vec<u16> = filter_null_separated.encode_utf16().collect();
         let title_w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let ext_w: Vec<u16> = def_ext.encode_utf16().chain(std::iter::once(0)).collect();
         let mut file_buf = vec![0u16; 1024];
@@ -2523,6 +2541,7 @@ fn system_pick_xlsx() -> String {
     String::new()
 }
 
+#[allow(dead_code)]
 #[cfg(windows)]
 fn system_pick_target_exe() -> String {
     if let Some(p) = win_file_dialog::open_file_dialog(

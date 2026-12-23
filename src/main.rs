@@ -1681,6 +1681,8 @@ impl eframe::App for Shell {
             { base_o }
         };
         self.app.floating_pet_ui(ctx, float_origin, env.cursor);
+        auralsle::hotkeys::set_repaint_ctx(ctx);
+        self.app.auxiliary_windows_ui(ctx);
         #[cfg(windows)]
         if Self::sync_capture_exclusion(&mut self.app, self.native.as_mut()) {
             ctx.request_repaint();
@@ -1727,6 +1729,8 @@ impl eframe::App for Shell {
         } else if !hidden && out.animating {
             schedule_repaint(ctx, repaint_after);
         } else if !hidden && self.app.open {
+            ctx.request_repaint_after(Duration::from_millis(33));
+        } else if auralsle::launcher::is_open() || auralsle::translation::is_expanded_window_open() {
             ctx.request_repaint_after(Duration::from_millis(33));
         } else {
             schedule_repaint(ctx, repaint_after);

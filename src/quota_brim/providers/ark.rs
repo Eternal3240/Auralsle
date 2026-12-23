@@ -4,7 +4,7 @@
 //! - OAuth 2.0 设备码会话刷新与凭据轮换
 
 use crate::quota_brim::catalog::BrimSource;
-use crate::quota_brim::metrics::{MetricKind, ProviderResult, UsageMetric};
+use crate::quota_brim::metrics::{ProviderResult, UsageMetric};
 use crate::quota_brim::providers::{FetchOutcome, http_agent, num_f64};
 use crate::quota_brim::vault::EntrySecrets;
 use ring::{digest, hmac};
@@ -512,6 +512,7 @@ pub fn fetch(source: BrimSource, secrets: &EntrySecrets) -> FetchOutcome {
 }
 
 enum ReadErr {
+    #[allow(dead_code)]
     Rejected(String),
     Msg(String),
 }

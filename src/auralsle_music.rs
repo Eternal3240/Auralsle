@@ -2287,7 +2287,7 @@ pub fn paint_outer_glow(painter: &egui::Painter, rect: Rect, radius: f32, accent
     }
     for (expand, sw, alpha) in [
         (1.5, 3.2, 0.52),
-        (4.5, 3.4, 0.32),
+        (4.5, 3.4_f32, 0.32),
         (8.0, 3.6, 0.18),
         (12.0, 3.8, 0.09),
     ] {

@@ -162,3 +162,102 @@ fn is_han(ch: char) -> bool {
             | '\u{20000}'..='\u{2EBEF}'
     )
 }
+
+fn is_kana(ch: char) -> bool {
+    matches!(ch, '\u{3040}'..='\u{309F}' | '\u{30A0}'..='\u{30FF}')
+}
+
+fn is_hangul(ch: char) -> bool {
+    matches!(ch, '\u{AC00}'..='\u{D7AF}' | '\u{1100}'..='\u{11FF}')
+}
+
+fn is_cyrillic(ch: char) -> bool {
+    matches!(ch, '\u{0400}'..='\u{04FF}')
+}
+
+fn looks_like_code(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    let has_error_or_stack = low.contains("traceback")
+        || low.contains("exception:")
+        || low.contains("panicked at")
+        || low.contains("error[")
+        || low.contains("syntaxerror")
+        || low.contains("typeerror")
+        || low.contains("referenceerror")
+        || low.contains("nullpointerexception");
+    if has_error_or_stack {
+        return true;
+    }
+
+    let mut score = 0usize;
+    for kw in [
+        "fn ", "pub fn ", "impl ", "struct ", "enum ", "def ", "class ", "function ",
+        "const ", "let mut ", "import ", "#include", "-> ", " => ", "::", "&&", "||",
+        "ORG ", "MOV ", "LOOP:", "JMP ", "SELECT ", "FROM ",
+    ] {
+        if text.contains(kw) {
+            score += 2;
+        }
+    }
+    let braces = text.chars().filter(|c| matches!(c, '{' | '}' | ';')).count();
+    let lines = text.lines().count();
+    if braces >= 2 && lines >= 2 {
+        score += 2;
+    } else if text.contains('(') && text.contains(')') && text.contains(';') {
+        score += 2;
+    }
+    score >= 2
+}
+
+/// 自动检测输入文本徽标（代码 / 日语 / 韩语 / 俄语 / 中文 / 英文）。
+pub fn detect_source_badge(text: &str) -> Option<&'static str> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if looks_like_code(trimmed) {
+        return Some("代码");
+    }
+    if trimmed.chars().any(is_kana) {
+        return Some("日语");
+    }
+    if trimmed.chars().any(is_hangul) {
+        return Some("韩语");
+    }
+    if trimmed.chars().any(is_cyrillic) {
+        return Some("俄语");
+    }
+    let (han, words) = count_scripts(trimmed);
+    if (han == 0 && words == 0 && trimmed.chars().any(is_han))
+        || (han > 0 && han as f64 >= words as f64 * HAN_PER_WORD)
+    {
+        Some("中文")
+    } else if words > 0 {
+        Some("英文")
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detect_source_badge_identifies_languages_and_code() {
+        assert_eq!(detect_source_badge("   "), None);
+        assert_eq!(detect_source_badge("你好，世界"), Some("中文"));
+        assert_eq!(detect_source_badge("Good morning, how are you today?"), Some("英文"));
+        assert_eq!(detect_source_badge("おはようございます"), Some("日语"));
+        assert_eq!(detect_source_badge("안녕하세요"), Some("韩语"));
+        assert_eq!(detect_source_badge("Привет мир"), Some("俄语"));
+        assert_eq!(
+            detect_source_badge("fn main() {\n    println!(\"hi\");\n}"),
+            Some("代码")
+        );
+        assert_eq!(
+            detect_source_badge("ORG 0000H\n    MOV R0,#7FH\nLOOP: MOV @R0,#0"),
+            Some("代码")
+        );
+    }
+}

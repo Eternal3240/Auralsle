@@ -577,6 +577,12 @@ pub struct Config {
     pub dnd_auto_focus: bool,
     /// 空闲收起或离电状态下自动降频后台采样
     pub idle_low_power_enabled: bool,
+    /// 笔记本电池省电策略：0 = 智能分级，1 = 极致省电，2 = 始终满帧
+    pub battery_power_policy: u8,
+    /// 剪贴板敏感凭据（API Key / Token / JWT / 私钥）防护策略：0 = 仅内存脱敏 60 秒后自动销毁，1 = 彻底跳过不记录
+    pub clipboard_secret_mode: u8,
+    /// AI 助手拖入/提炼在本地 Ollama 不可用时允许回落到已配置云端大模型
+    pub ai_workflow_cloud_fallback: bool,
     /// 剪贴板捕获新截图时自动收入置物架首位
     pub shelf_auto_capture_screenshots: bool,
     /// 在顶栏显示麦克风 / 摄像头实时占用指示与静音入口
@@ -608,12 +614,18 @@ pub struct Config {
     pub ai_work_display_mode: u8,
     /// AI 仔空闲常驻陪伴：无 AI 任务时是否仍保留一只 AI 仔在岛仔身旁常驻互动。
     pub mascot_dual_ai_buddy_enabled: bool,
-    /// 无 AI 任务时常驻 AI 仔自定义造型（0=自动避开岛仔造型，72..=119=指定 48 款 AI Agent 造型）。
+    /// 无 AI 任务时常驻 AI 仔自定义造型（0=自动避开岛仔造型，72..=119=48 款 AI 品牌造型，120..=125=6 款原创桌宠造型）。
     pub mascot_idle_ai_buddy_shape: u8,
     /// 无 AI 任务时常驻 AI 仔自定义称呼（留空默认跟随造型名称）。
     pub mascot_idle_ai_buddy_name: String,
     /// 无 AI 任务时常驻 AI 仔自定义待命文案（留空默认「工位待命中」）。
     pub mascot_idle_ai_buddy_status: String,
+    /// AI 仔轻量配饰（0=自动跟随场景，1=无配饰，2..=9=手动指定耳机/眼镜/墨镜/领结/工牌/皇冠/光环/贝雷帽）。
+    pub ai_buddy_accessory: u8,
+    /// 原创 AI 桌宠专属配色索引（0=原色，1..=6=6 组治愈/赛博调色；48 款 AI 品牌造型始终保留官方原色）。
+    pub ai_buddy_color_idx: u8,
+    /// AI 仔待机生活微动作节奏：0=极简安静仅呼吸，1=舒缓 22s（默认），2=灵动 14s。
+    pub ai_buddy_idle_cadence: u8,
     /// 多 AI 并发时是否同时召唤多只对应 AI 岛仔组成小分队一起出场互动。
     pub mascot_multi_ai_squad_enabled: bool,
     /// 岛仔手动摆放相对灵动岛中心的偏移量 `[dx, dy]`（持久化跨重启与分辨率）。
@@ -632,6 +644,10 @@ pub struct Config {
     pub scene_preset: u8,
     /// 开启吉祥物每日时段与节日问候彩蛋
     pub mascot_greeting_enabled: bool,
+    /// 开启 Claude × Ollama 连续专注 45 分钟主动递咖啡与休息关怀
+    pub mascot_focus_care_enabled: bool,
+    /// 开启剪贴板长段英文/报错堆栈主动识别与快捷翻译/解释气泡
+    pub mascot_clipboard_assist_enabled: bool,
     /// 吉祥物累计亲密度（本地持久化）
     pub mascot_affinity: u32,
     /// 吉祥物今日互动次数
@@ -651,8 +667,14 @@ pub struct Config {
     pub island_keyboard_nav_enabled: bool,
     /// 是否已完成首次启动新手引导
     pub onboarding_completed: bool,
+    /// 是否已完成 v5.3+ 交互式真岛实操引导（升级用户也强制体验一次）
+    pub interactive_onboarding_v2_done: bool,
+    /// 打开设置窗口时是否播放字符矩阵开屏动画
+    pub opening_splash_enabled: bool,
     /// 上次已阅览「本次更新亮点」的版本号
     pub last_seen_version: String,
+    /// 版本更新后首次启动是否自动弹出设置并进入更新引导
+    pub auto_open_settings_on_update: bool,
     /// 可选「岛仔小屋」独立互动面板（默认关闭）
     pub mod_daozai_house_enabled: bool,
     pub mod_time_island_enabled: bool,
@@ -697,7 +719,7 @@ impl Default for Config {
             islo_face: true,
             islo_fixed: 0,
             aora_style: 0,
-            aora_shape: 0,
+            aora_shape: 72,
             aora_auto_agent_shape: true,
             aora_color: 0,
             aora_face_style: 0,
@@ -955,6 +977,9 @@ impl Default for Config {
             dnd_mode: false,
             dnd_auto_focus: true,
             idle_low_power_enabled: true,
+            battery_power_policy: 0,
+            clipboard_secret_mode: 0,
+            ai_workflow_cloud_fallback: true,
             shelf_auto_capture_screenshots: true,
             privacy_indicator_enabled: true,
             mascot_interact_enabled: true,
@@ -974,6 +999,9 @@ impl Default for Config {
             mascot_idle_ai_buddy_shape: 0,
             mascot_idle_ai_buddy_name: String::new(),
             mascot_idle_ai_buddy_status: String::new(),
+            ai_buddy_accessory: 0,
+            ai_buddy_color_idx: 0,
+            ai_buddy_idle_cadence: 1,
             mascot_multi_ai_squad_enabled: true,
             mascot_offset_xy: None,
             ai_buddy_offset_xy: None,
@@ -983,6 +1011,8 @@ impl Default for Config {
             mascot_fullscreen_quiet: true,
             scene_preset: 0,
             mascot_greeting_enabled: true,
+            mascot_focus_care_enabled: true,
+            mascot_clipboard_assist_enabled: true,
             mascot_affinity: 0,
             mascot_today_interactions: 0,
             mascot_companion_days: 1,
@@ -994,7 +1024,10 @@ impl Default for Config {
             mascot_last_greeting_day: String::new(),
             island_keyboard_nav_enabled: true,
             onboarding_completed: false,
+            interactive_onboarding_v2_done: false,
+            opening_splash_enabled: true,
             last_seen_version: String::new(),
+            auto_open_settings_on_update: true,
             mod_daozai_house_enabled: false,
             mod_time_island_enabled: true,
         }
@@ -1338,7 +1371,7 @@ impl Config {
                 }
             }).unwrap_or(d.msg_hub_order),
             clipboard_page_visible: bool_or(field(&v, "clipboard_page_visible"), d.clipboard_page_visible),
-            clip_filter_tab: i64_or(field(&v, "clip_filter_tab"), d.clip_filter_tab as i64).clamp(0, 4) as u8,
+            clip_filter_tab: i64_or(field(&v, "clip_filter_tab"), d.clip_filter_tab as i64).clamp(0, 5) as u8,
             clip_search_query: str_or(field(&v, "clip_search_query"), &d.clip_search_query),
             clip_notes: v.get("clip_notes").and_then(Value::as_object).map(|m| {
                 m.iter().filter_map(|(k, val)| val.as_str().map(|s| (k.clone(), s.to_owned()))).collect()
@@ -1547,6 +1580,9 @@ impl Config {
             dnd_mode: bool_or(field(&v, "dnd_mode"), d.dnd_mode),
             dnd_auto_focus: bool_or(field(&v, "dnd_auto_focus"), d.dnd_auto_focus),
             idle_low_power_enabled: bool_or(field(&v, "idle_low_power_enabled"), d.idle_low_power_enabled),
+            battery_power_policy: i64_or(field(&v, "battery_power_policy"), d.battery_power_policy as i64).clamp(0, 2) as u8,
+            clipboard_secret_mode: i64_or(field(&v, "clipboard_secret_mode"), d.clipboard_secret_mode as i64).clamp(0, 1) as u8,
+            ai_workflow_cloud_fallback: bool_or(field(&v, "ai_workflow_cloud_fallback"), d.ai_workflow_cloud_fallback),
             shelf_auto_capture_screenshots: bool_or(field(&v, "shelf_auto_capture_screenshots"), d.shelf_auto_capture_screenshots),
             privacy_indicator_enabled: bool_or(field(&v, "privacy_indicator_enabled"), d.privacy_indicator_enabled),
             mascot_interact_enabled: bool_or(field(&v, "mascot_interact_enabled"), d.mascot_interact_enabled),
@@ -1563,9 +1599,12 @@ impl Config {
             clawd_icon_fixed: i64_or(field(&v, "clawd_icon_fixed"), d.clawd_icon_fixed as i64).clamp(0, 65) as u8,
             ai_work_display_mode: i64_or(field(&v, "ai_work_display_mode"), d.ai_work_display_mode as i64).clamp(0, 2) as u8,
             mascot_dual_ai_buddy_enabled: bool_or(field(&v, "mascot_dual_ai_buddy_enabled"), d.mascot_dual_ai_buddy_enabled),
-            mascot_idle_ai_buddy_shape: i64_or(field(&v, "mascot_idle_ai_buddy_shape"), d.mascot_idle_ai_buddy_shape as i64).clamp(0, 119) as u8,
+            mascot_idle_ai_buddy_shape: i64_or(field(&v, "mascot_idle_ai_buddy_shape"), d.mascot_idle_ai_buddy_shape as i64).clamp(0, (super::aora_face::BodyShape::COUNT - 1) as i64) as u8,
             mascot_idle_ai_buddy_name: str_or(field(&v, "mascot_idle_ai_buddy_name"), &d.mascot_idle_ai_buddy_name),
             mascot_idle_ai_buddy_status: str_or(field(&v, "mascot_idle_ai_buddy_status"), &d.mascot_idle_ai_buddy_status),
+            ai_buddy_accessory: i64_or(field(&v, "ai_buddy_accessory"), d.ai_buddy_accessory as i64).clamp(0, 9) as u8,
+            ai_buddy_color_idx: i64_or(field(&v, "ai_buddy_color_idx"), d.ai_buddy_color_idx as i64).clamp(0, 6) as u8,
+            ai_buddy_idle_cadence: i64_or(field(&v, "ai_buddy_idle_cadence"), d.ai_buddy_idle_cadence as i64).clamp(0, 2) as u8,
             mascot_multi_ai_squad_enabled: bool_or(field(&v, "mascot_multi_ai_squad_enabled"), d.mascot_multi_ai_squad_enabled),
             mascot_offset_xy: field(&v, "mascot_offset_xy")
                 .and_then(|x| x.as_array())
@@ -1581,6 +1620,8 @@ impl Config {
             mascot_fullscreen_quiet: bool_or(field(&v, "mascot_fullscreen_quiet"), d.mascot_fullscreen_quiet),
             scene_preset: i64_or(field(&v, "scene_preset"), d.scene_preset as i64).clamp(0, 3) as u8,
             mascot_greeting_enabled: bool_or(field(&v, "mascot_greeting_enabled"), d.mascot_greeting_enabled),
+            mascot_focus_care_enabled: bool_or(field(&v, "mascot_focus_care_enabled"), d.mascot_focus_care_enabled),
+            mascot_clipboard_assist_enabled: bool_or(field(&v, "mascot_clipboard_assist_enabled"), d.mascot_clipboard_assist_enabled),
             mascot_affinity: i64_or(field(&v, "mascot_affinity"), d.mascot_affinity as i64).max(0) as u32,
             mascot_today_interactions: i64_or(field(&v, "mascot_today_interactions"), d.mascot_today_interactions as i64).max(0) as u32,
             mascot_companion_days: i64_or(field(&v, "mascot_companion_days"), d.mascot_companion_days as i64).max(1) as u32,
@@ -1592,7 +1633,10 @@ impl Config {
             mascot_last_greeting_day: str_or(field(&v, "mascot_last_greeting_day"), &d.mascot_last_greeting_day),
             island_keyboard_nav_enabled: bool_or(field(&v, "island_keyboard_nav_enabled"), d.island_keyboard_nav_enabled),
             onboarding_completed: bool_or(field(&v, "onboarding_completed"), d.onboarding_completed),
+            interactive_onboarding_v2_done: bool_or(field(&v, "interactive_onboarding_v2_done"), d.interactive_onboarding_v2_done),
+            opening_splash_enabled: bool_or(field(&v, "opening_splash_enabled"), d.opening_splash_enabled),
             last_seen_version: str_or(field(&v, "last_seen_version"), &d.last_seen_version),
+            auto_open_settings_on_update: bool_or(field(&v, "auto_open_settings_on_update"), d.auto_open_settings_on_update),
             mod_daozai_house_enabled: bool_or(field(&v, "mod_daozai_house_enabled"), d.mod_daozai_house_enabled),
             mod_time_island_enabled: bool_or(field(&v, "mod_time_island_enabled"), d.mod_time_island_enabled),
         }
@@ -1943,6 +1987,9 @@ impl Config {
             head.insert("dnd_mode".to_owned(), json!(self.dnd_mode));
             head.insert("dnd_auto_focus".to_owned(), json!(self.dnd_auto_focus));
             head.insert("idle_low_power_enabled".to_owned(), json!(self.idle_low_power_enabled));
+            head.insert("battery_power_policy".to_owned(), json!(self.battery_power_policy.min(2)));
+            head.insert("clipboard_secret_mode".to_owned(), json!(self.clipboard_secret_mode.min(1)));
+            head.insert("ai_workflow_cloud_fallback".to_owned(), json!(self.ai_workflow_cloud_fallback));
             head.insert("shelf_auto_capture_screenshots".to_owned(), json!(self.shelf_auto_capture_screenshots));
             head.insert("privacy_indicator_enabled".to_owned(), json!(self.privacy_indicator_enabled));
             head.insert("mascot_interact_enabled".to_owned(), json!(self.mascot_interact_enabled));
@@ -1962,6 +2009,9 @@ impl Config {
             head.insert("mascot_idle_ai_buddy_shape".to_owned(), json!(self.mascot_idle_ai_buddy_shape));
             head.insert("mascot_idle_ai_buddy_name".to_owned(), json!(self.mascot_idle_ai_buddy_name));
             head.insert("mascot_idle_ai_buddy_status".to_owned(), json!(self.mascot_idle_ai_buddy_status));
+            head.insert("ai_buddy_accessory".to_owned(), json!(self.ai_buddy_accessory));
+            head.insert("ai_buddy_color_idx".to_owned(), json!(self.ai_buddy_color_idx));
+            head.insert("ai_buddy_idle_cadence".to_owned(), json!(self.ai_buddy_idle_cadence));
             head.insert("mascot_multi_ai_squad_enabled".to_owned(), json!(self.mascot_multi_ai_squad_enabled));
             if let Some([dx, dy]) = self.mascot_offset_xy {
                 head.insert("mascot_offset_xy".to_owned(), json!([dx, dy]));
@@ -1975,6 +2025,8 @@ impl Config {
             head.insert("mascot_fullscreen_quiet".to_owned(), json!(self.mascot_fullscreen_quiet));
             head.insert("scene_preset".to_owned(), json!(self.scene_preset));
             head.insert("mascot_greeting_enabled".to_owned(), json!(self.mascot_greeting_enabled));
+            head.insert("mascot_focus_care_enabled".to_owned(), json!(self.mascot_focus_care_enabled));
+            head.insert("mascot_clipboard_assist_enabled".to_owned(), json!(self.mascot_clipboard_assist_enabled));
             head.insert("mascot_affinity".to_owned(), json!(self.mascot_affinity));
             head.insert("mascot_today_interactions".to_owned(), json!(self.mascot_today_interactions));
             head.insert("mascot_companion_days".to_owned(), json!(self.mascot_companion_days));
@@ -1986,7 +2038,10 @@ impl Config {
             head.insert("mascot_last_greeting_day".to_owned(), json!(self.mascot_last_greeting_day));
             head.insert("island_keyboard_nav_enabled".to_owned(), json!(self.island_keyboard_nav_enabled));
             head.insert("onboarding_completed".to_owned(), json!(self.onboarding_completed));
+            head.insert("interactive_onboarding_v2_done".to_owned(), json!(self.interactive_onboarding_v2_done));
+            head.insert("opening_splash_enabled".to_owned(), json!(self.opening_splash_enabled));
             head.insert("last_seen_version".to_owned(), json!(self.last_seen_version));
+            head.insert("auto_open_settings_on_update".to_owned(), json!(self.auto_open_settings_on_update));
             head.insert("mod_daozai_house_enabled".to_owned(), json!(self.mod_daozai_house_enabled));
             head.insert("mod_time_island_enabled".to_owned(), json!(self.mod_time_island_enabled));
         }
@@ -2185,6 +2240,38 @@ pub fn update(f: impl FnOnce(&mut Config)) {
         let snap = c.clone();
         drop(c);
         async_save_config(snap);
+    }
+}
+
+/// 智能无损默认升级：仅对尚未体验新版引导且仍停留在旧版默认素圆（未自定义过外观）的老用户，
+/// 自动升级为 Claude 螃蟹（`BodyShape::Clawd = 72`），并与 Ollama 羊驼（`95`）协同；已自定义过的用户完整保留原造型。
+pub fn upgrade_legacy_default_mascot_if_needed() {
+    if cfg!(test) {
+        return;
+    }
+    let (need_shape, need_unlock_expr) = {
+        let c = get();
+        let shape_default = !c.interactive_onboarding_v2_done
+            && c.aora_style == 0
+            && c.aora_shape == 0
+            && c.aora_color == 0
+            && c.aora_face_style == 0
+            && !c.aora_custom_fill_enabled
+            && !c.aora_custom_outline_enabled
+            && !c.aora_custom_ink_enabled;
+        let unlock_expr = c.islo_fixed != 0 || c.clawd_icon_fixed != 0;
+        (shape_default, unlock_expr)
+    };
+    if need_shape || need_unlock_expr {
+        update(|c| {
+            if need_shape {
+                c.aora_shape = 72;
+            }
+            if need_unlock_expr {
+                c.islo_fixed = 0;
+                c.clawd_icon_fixed = 0;
+            }
+        });
     }
 }
 
@@ -2739,5 +2826,25 @@ mod tab_and_glass_config_tests {
         let clamped = Config::from_json_value(&json!({ "nav_bar_style": 99, "expanded_tab_style": 99 }));
         assert_eq!(clamped.nav_bar_style, 3);
         assert_eq!(clamped.expanded_tab_style, 1);
+    }
+
+    #[test]
+    fn claude_default_mascot_and_onboarding_splash_flags_roundtrip() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.aora_shape, 72);
+        assert!(cfg.opening_splash_enabled);
+        assert!(!cfg.interactive_onboarding_v2_done);
+
+        cfg.opening_splash_enabled = false;
+        cfg.interactive_onboarding_v2_done = true;
+        let v = cfg.to_json_value();
+        let parsed = Config::from_json_value(&v);
+        assert_eq!(parsed.aora_shape, 72);
+        assert!(!parsed.opening_splash_enabled);
+        assert!(parsed.interactive_onboarding_v2_done);
+
+        let parsed_str = Config::from_json_str(&v.to_string());
+        assert!(!parsed_str.opening_splash_enabled);
+        assert!(parsed_str.interactive_onboarding_v2_done);
     }
 }

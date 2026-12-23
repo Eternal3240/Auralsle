@@ -31,6 +31,7 @@ impl Config {
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+#[allow(dead_code)]
 pub(crate) enum Error {Invalid,Auth,Rate,Limit,Network,Response,Storage,Disabled}
 impl Error {
     pub fn text(self)->&'static str {match self {

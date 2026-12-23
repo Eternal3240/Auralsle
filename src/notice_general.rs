@@ -1382,4 +1382,5 @@ mod tests {
     }
 }
 
+#[allow(dead_code)]
 const DESIGN_SEED_DEFAULT: u32 = 769_243_480;

@@ -3,10 +3,10 @@
 use crate::crypto_win::decrypt_chromium_utf8;
 use crate::quota_brim::catalog::BrimSource;
 use crate::quota_brim::metrics::now_epoch_secs;
-use crate::quota_brim::providers::ark::{self, ArkEdition, ArkSession};
+use crate::quota_brim::providers::ark::{self, ArkEdition};
 use crate::quota_brim::providers::cloud::{
     DOUBAO_CHINA, DOUBAO_INTL, QIANWEN_CHINA, QIANWEN_INTL, WORKBUDDY_CHINA, WORKBUDDY_INTL,
-    DoubaoEdition, QianwenEdition, QianwenSession, WorkBuddyEdition, WorkBuddySession,
+    QianwenEdition, QianwenSession, WorkBuddyEdition, WorkBuddySession,
     mimo_cookie_value, validate_doubao_session, validate_mimo_session,
 };
 use crate::quota_brim::providers::http_agent;

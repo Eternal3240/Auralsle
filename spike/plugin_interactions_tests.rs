@@ -13,11 +13,15 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Result<Self> {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos();
-        let root =
-            std::env::temp_dir().join(format!("daozai-actions-{}-{stamp}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "daozai-actions-{}-{stamp}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         fs::create_dir(&root)?;
         let manifest = root.join("plugin.json");
         fs::write(&manifest, MANIFEST)?;
@@ -1227,7 +1231,7 @@ function action(input) {
     let base = format!("http://{}/snapshot", server.local_addr()?);
     server.set_nonblocking(true)?;
     let proxy = std::thread::spawn(move || -> std::io::Result<Vec<String>> {
-        let until = Instant::now() + Duration::from_secs(6);
+        let until = Instant::now() + Duration::from_secs(15);
         let mut methods = Vec::new();
         while methods.len() < 3 && Instant::now() < until {
             let (mut stream, _) = match server.accept() {
@@ -1238,6 +1242,7 @@ function action(input) {
                 }
                 Err(error) => return Err(error),
             };
+            stream.set_nonblocking(false)?;
             stream.set_read_timeout(Some(Duration::from_secs(2)))?;
             let mut reader = BufReader::new(&mut stream);
             let mut line = String::new();

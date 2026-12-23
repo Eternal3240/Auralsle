@@ -147,6 +147,7 @@ fn source_credentials_ui(ui: &mut egui::Ui, network: &source_https::Network, dia
 #[cfg(all(test, windows))]
 #[test]
 fn source_credential_fields_show_destinations_and_keep_inputs_separate() -> Result<()> {
+    let _lock = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     use super::management_test::{frame, has_text};
     let ctx = egui::Context::default();
     crate::theme::load_fonts(&ctx);
@@ -246,7 +247,7 @@ fn plugin_cover(
                 pending = true;
                 None
             }
-            Some(result) if !take_decode_budget(ui, cache_id.with("decode")) => {
+            Some(_result) if !take_decode_budget(ui, cache_id.with("decode")) => {
                 pending = true;
                 None
             }
@@ -370,6 +371,7 @@ pub(crate) fn plugin_tag(ui: &mut egui::Ui) {
     small_tag(ui, crate::tr!("插件", "Plugin"));
 }
 
+#[allow(dead_code)]
 pub(crate) fn sidebar_plugin_tag(ui: &egui::Ui, row: egui::Rect) {
     let (galley, fg, bg) = tag_style(ui, crate::tr!("插件", "Plugin"));
     let size = galley.size() + egui::vec2(12.0, 2.0);

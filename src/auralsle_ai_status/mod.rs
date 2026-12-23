@@ -15,6 +15,7 @@ pub mod course_import;
 pub mod course_ui;
 pub mod aora_shapes_data;
 pub mod aora_face;
+pub mod ai_buddy_extras;
 pub mod clawd_icons;
 pub mod aora_ui;
 pub mod islo_face;
@@ -124,6 +125,7 @@ pub(crate) struct Shown {
 }
 
 /// 这些状态意味着「人该回去看一眼 AI 工具了」。
+#[allow(dead_code)]
 pub(crate) fn needs_return(p: state::Phase) -> bool {
     matches!(p, state::Phase::Done | state::Phase::Waiting | state::Phase::Error)
 }
@@ -151,6 +153,7 @@ pub(crate) fn shown() -> Option<Shown> {
 
 /// 状态字号：比药丸时钟小两号（15.5 → 13.5）。
 /// 同样字号下中文字面比数字大，取齐时钟会显得偏大，所以按视觉大小回收两号。
+#[allow(dead_code)]
 pub(crate) fn label_size() -> f32 {
     crate::theme::size::PILL_CLOCK - 2.0
 }
@@ -158,6 +161,7 @@ pub(crate) fn label_size() -> f32 {
 /// 估算文字宽度（CJK 按 1em、ASCII 按 0.56em）。
 /// 布局留位在 `extend_layout` 里算，那里拿不到 `Card`，所以统一用估算；
 /// 绘制时再用实测宽度画，最多差 1~2pt，不影响右对齐。
+#[allow(dead_code)]
 pub(crate) fn text_width(t: &str) -> f32 {
     t.chars()
         .map(|ch| if ch.is_ascii() { 0.56 } else { 1.0 })
@@ -167,12 +171,14 @@ pub(crate) fn text_width(t: &str) -> f32 {
 
 /// 紧凑状态的宽度：只有「图标 + 状态文字」。
 /// 「回到 AI」由任务结束提示卡片提供，不再占用岛体宽度。
+#[allow(dead_code)]
 pub(crate) fn compact_width(label: &str) -> f32 {
     let tr = crate::locale::translate_text(label);
     COMPACT_ICON + ICON_TEXT_GAP + text_width(tr.as_ref())
 }
 
 /// 多个紧凑状态并排占用的总宽度。
+#[allow(dead_code)]
 pub(crate) fn compact_list_width_for(items: &[Shown]) -> f32 {
     if items.is_empty() {
         return 0.0;
@@ -316,6 +322,7 @@ pub(crate) fn record_course_icon(rect: Option<egui::Rect>) {
         *slot = rect;
     }
 }
+#[allow(dead_code)]
 pub(crate) fn course_icon_rect() -> Option<egui::Rect> {
     course_icon_slot().lock().ok().and_then(|slot| *slot)
 }

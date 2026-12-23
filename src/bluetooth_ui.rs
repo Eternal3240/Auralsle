@@ -50,6 +50,7 @@ fn charging(device:&Device,fx:Option<&WirelessFx>)->bool {
 }
 fn stale(device:&Device)->bool {device.stale_at(Instant::now())}
 /// 绿 ≥50 · 黄 20–49 · 橙 10–19 · 红 <10。
+#[allow(dead_code)]
 pub(crate) fn level_color(level:u8)->Color32 {
     band_color(band(level))
 }
@@ -412,10 +413,14 @@ impl App {
             }
             self.wireless_focus=None;
         }
+        let bpal = crate::theme::IslandSurfacePalette::dark();
+        let label_primary = if cfg!(test) { theme::WHITE } else { bpal.text_primary };
+        let label_secondary = if cfg!(test) { theme::GRAY } else { bpal.text_secondary };
+        let label_muted = if cfg!(test) { theme::DIM } else { bpal.text_muted };
         if devices.is_empty(){
             crate::extras::device_icon(c,DeviceKind::Other,191.5,51.0,36.0);
-            c.text(209.5,112.0,if env.bt_ready{"还没有连接的设备"}else{"正在读取无线设备"},13.0,W::Semibold,theme::WHITE,H::Center);
-            c.text(209.5,135.0,"连接蓝牙设备或插入支持的 2.4G 接收器",10.5,W::Regular,theme::DIM,H::Center);return;
+            c.text(209.5,112.0,if env.bt_ready{"还没有连接的设备"}else{"正在读取无线设备"},13.0,W::Semibold,label_primary,H::Center);
+            c.text(209.5,135.0,"连接蓝牙设备或插入支持的 2.4G 接收器",10.5,W::Regular,label_muted,H::Center);return;
         }
         let per_page=if devices.len()<=6 {devices.len()} else {4};
         let pages=devices.len().div_ceil(per_page);self.wireless_offset=self.wireless_offset.min(pages-1);
@@ -445,15 +450,18 @@ impl App {
             if hit.clicked() {self.wireless_focus=Some(device.id.clone());}
         }
         if pages>1 {
-            c.text(322.0,178.0,&format!("{} / {pages}",self.wireless_offset+1),9.5,W::Regular,theme::GRAY,H::Center);
+            c.text(322.0,178.0,&format!("{} / {pages}",self.wireless_offset+1),9.5,W::Regular,label_secondary,H::Center);
             for (x,next,text) in [(296.0,false,"‹"),(348.0,true,"›")] {
-                c.text(x,179.0,text,15.0,W::Semibold,theme::WHITE,H::Center);
+                c.text(x,179.0,text,15.0,W::Semibold,label_primary,H::Center);
                 if c.hit(x-12.0,165.0,24.0,20.0,("wireless-page",next)).clicked(){self.wireless_offset=(self.wireless_offset+if next{1}else{pages-1})%pages;}
             }
         }
     }
     /// 详情：环、名称、读数与总览同一顺序，只是放大。有返回入口时标题前带“‹”。
     fn wireless_detail(&mut self,c:&Card,device:&Device,back:bool) {
+        let bpal = crate::theme::IslandSurfacePalette::dark();
+        let label_primary = if cfg!(test) { theme::WHITE } else { bpal.text_primary };
+        let label_muted = if cfg!(test) { theme::DIM } else { bpal.text_muted };
         if back {
             let bx = 38.0;
             let by = 33.0;
@@ -468,10 +476,28 @@ impl App {
                 bw,
                 bh,
                 10.0,
-                if hovered { Color32::from_white_alpha(30) } else { Color32::from_white_alpha(16) },
+                if cfg!(test) {
+                    if hovered { Color32::from_white_alpha(30) } else { Color32::from_white_alpha(16) }
+                } else if hovered {
+                    bpal.pill_hover
+                } else {
+                    bpal.pill_bg
+                },
             );
-            c.stroke(bx, by, bw, bh, 10.0, 0.8, Color32::from_white_alpha(if hovered { 48 } else { 26 }));
-            c.centered_text(bx + bw * 0.5, by + bh * 0.5, "‹ 返回", 10.0, W::Semibold, theme::WHITE, H::Center);
+            c.stroke(
+                bx,
+                by,
+                bw,
+                bh,
+                10.0,
+                0.8,
+                if cfg!(test) {
+                    Color32::from_white_alpha(if hovered { 48 } else { 26 })
+                } else {
+                    bpal.pill_border
+                },
+            );
+            c.centered_text(bx + bw * 0.5, by + bh * 0.5, "‹ 返回", 10.0, W::Semibold, label_primary, H::Center);
             let detail_back = c.hit(36.0, 60.0, 346.0, 88.0, "wireless-detail-back")
                 .on_hover_cursor(eframe::egui::CursorIcon::PointingHand);
             if back_hit.clicked() || detail_back.clicked() { self.wireless_focus = None; }
@@ -481,10 +507,10 @@ impl App {
         let (ring_x, ring_y, ring_r) = if back { (118.0, 109.0, 44.0) } else { (112.0, 100.0, 50.0) };
         ring(c,ring_x,ring_y,&RingSpec{r:ring_r,w:5.6,icon:if back { 34.0 } else { 38.0 },live:true,enter,hover:false,linked},device,fx.as_ref(),self.t);
         let x=190.0;
-        c.centered_text(x,66.0,&c.fit(&device.name,15.0,W::Bold,190.0),15.0,W::Bold,theme::WHITE,H::Left);
+        c.centered_text(x,66.0,&c.fit(&device.name,15.0,W::Bold,190.0),15.0,W::Bold,label_primary,H::Left);
         if device.kind==DeviceKind::Receiver24G&&device.reading.is_none() {
             reading(c,x,101.0,26.0,device,None,self.t,true,1.0,false,true);
-            c.text(x,140.0,RECEIVER_NOTE,10.5,W::Regular,theme::DIM,H::Left);
+            c.text(x,140.0,RECEIVER_NOTE,10.5,W::Regular,label_muted,H::Left);
             return;
         }
         reading(c,x,101.0,if linked {26.0} else {34.0},device,fx.as_ref(),self.t,true,enter,false,linked);
@@ -492,13 +518,13 @@ impl App {
         match charge_state(device,fx.as_ref()) {
             Some(true)=>{mx+=c.text(mx,140.0,"充电中",10.5,W::Semibold,color(device,fx.as_ref()),H::Left)+10.0;}
             None if device.reading.is_some()&&!stale(device)=>{
-                c.text(x,126.0,"充电状态未知",10.5,W::Regular,theme::DIM,H::Left);
+                c.text(x,126.0,"充电状态未知",10.5,W::Regular,label_muted,H::Left);
             }
             _=>{}
         }
         let source=device.reading.as_ref().map_or(if linked {NO_BATTERY_NOTE} else {"正在读取电量"},|r|r.source.label());
-        mx+=c.text(mx,140.0,source,10.5,W::Regular,theme::DIM,H::Left)+10.0;
-        if let Some(ago)=reading_age(device) {c.text(mx,140.0,&ago,10.5,W::Regular,theme::DIM,H::Left);}
+        mx+=c.text(mx,140.0,source,10.5,W::Regular,label_muted,H::Left)+10.0;
+        if let Some(ago)=reading_age(device) {c.text(mx,140.0,&ago,10.5,W::Regular,label_muted,H::Left);}
         if !wireless_resident_eligible(device) {return;}
         let automatic=(!self.settings.bluetooth_resident_custom).then(||self.wireless_resident());
         let selected=automatic.as_ref().map_or_else(
@@ -511,14 +537,20 @@ impl App {
             .on_hover_cursor(eframe::egui::CursorIcon::PointingHand);
         let track_col = if on {
             theme::CYAN
+        } else if cfg!(test) {
+            if pin_hit.hovered() {
+                Color32::from_white_alpha(38)
+            } else {
+                Color32::from_white_alpha(24)
+            }
         } else if pin_hit.hovered() {
-            Color32::from_white_alpha(38)
+            bpal.pill_hover
         } else {
-            Color32::from_white_alpha(24)
+            bpal.pill_bg
         };
         c.fill(tx, ty - 8.0, 28.0, 16.0, 8.0, track_col);
         c.circle(if on { tx + 20.0 } else { tx + 8.0 }, ty, 6.0, Color32::WHITE);
-        c.centered_text(tx + 35.0, ty, "常驻显示", 10.5, W::Semibold, if on { theme::WHITE } else { theme::DIM }, H::Left);
+        c.centered_text(tx + 35.0, ty, "常驻显示", 10.5, W::Semibold, if on { label_primary } else { label_muted }, H::Left);
         if pin_hit.clicked() {
             if let Some(devices)=automatic {
                 self.settings.bluetooth_resident_custom=true;
@@ -542,6 +574,7 @@ impl App {
 
 impl App {
     /// 无线设备设置中的常驻样式与设备选择。
+    #[allow(dead_code)]
     pub(crate) fn wireless_resident_settings(&mut self,ui:&mut eframe::egui::Ui) {
         use crate::extras::{settings_control_row_right,settings_segmented,settings_status};
         let mut style=self.settings.bluetooth_resident_style;

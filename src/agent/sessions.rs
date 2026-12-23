@@ -225,7 +225,7 @@ impl AgentSessions {
     pub fn save(&self) {
         let p = Self::storage_path();
         if let Ok(json) = serde_json::to_string(&self.all()) {
-            crate::model::atomic_write(&p, json.as_bytes());
+            let _ = crate::model::atomic_write(&p, json.as_bytes());
         }
     }
 

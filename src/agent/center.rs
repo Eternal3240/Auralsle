@@ -9,15 +9,14 @@
 
 use crate::agent::harnesses::find_harness;
 use crate::agent::pipe::{
-    close_signal_event, create_signal_event, notify_wait_ready, NoticePipeServer, PipeAnswer,
-    WaitHandle,
+    create_signal_event, notify_wait_ready, NoticePipeServer, PipeAnswer, WaitHandle,
 };
 use crate::agent::protocol::{
     agent_ask_parts, agent_done_parts, agent_key_done, agent_key_for, agent_key_start,
     clean_single_line, msg_result, msg_type, wait_result, NoticeActionInfo, NoticeAnswer,
     NoticeMessage, NoticeOption, NoticeQuestion, KEY_ALLOW, KEY_DENY, KEY_TERMINAL,
 };
-use crate::agent::sessions::{AgentSession, AgentSessions, AgentState, AgentTurnEnd};
+use crate::agent::sessions::{AgentSession, AgentSessions, AgentState};
 use crate::agent::styles::{AgentMoment, AgentMomentLook, AgentSettings, AgentShow, AgentStyle};
 use crate::agent::transcripts::{
     file_length, is_interrupted_record, is_local_drive_path, read_last_prompt, read_session_title,

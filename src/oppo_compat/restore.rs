@@ -89,6 +89,7 @@ pub fn restore_official(exe_path: &Path, asar_path: &Path) -> Result<DetectRepor
         Err((true, msg)) => {
             #[cfg(all(windows, not(test)))]
             {
+                let _ = msg;
                 match patch::run_elevated_worker(
                     "--oppo-compat-restore",
                     exe_path,

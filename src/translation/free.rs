@@ -38,7 +38,9 @@ pub fn translate(
             }
             Ok(output.trim().to_string())
         }
-        ProviderKind::Chat => Err(format!("{} 需要 API 密钥。", provider.name)),
+        ProviderKind::Chat | ProviderKind::Ollama => {
+            Err(format!("{} 请走大模型对话接口。", provider.name))
+        }
     }
 }
 

@@ -553,6 +553,7 @@ fn claude_disclaimer(ui:&mut egui::Ui){
     ui.add(egui::Label::new(egui::RichText::new(crate::locale::tx("灵屿 AuraIsle 为非官方辅助工具，数据仅供参考，以 Claude 官方显示为准；本地读取不构成账号安全保证。")).size(12.0).color(crate::settings_theme::color(ui.ctx(),Color32::from_gray(180),Color32::from_gray(75)))).wrap());
 }
 impl App {
+    #[allow(dead_code)]
     fn quota_badge_skin(&self)->crate::model::Skin {
         use crate::model::Skin;
         if !self.glassy() { return self.settings.skin; }
@@ -1075,6 +1076,7 @@ impl App {
         }
 
         // 顶栏右侧：刷新额度与设置按钮
+        let qpal = crate::theme::IslandSurfacePalette::dark();
         let (r_ref, b_ref) = crate::paint::capsule(
             c,
             304.0,
@@ -1082,8 +1084,8 @@ impl App {
             36.0,
             17.0,
             "fly-merged-quota-refresh",
-            Color32::from_white_alpha(14),
-            theme::BTN_HOVER,
+            qpal.pill_bg,
+            qpal.pill_hover,
         );
         b_ref.text(
             322.0,
@@ -1091,7 +1093,7 @@ impl App {
             if self.quota.busy.is_empty() { "刷新" } else { "…" },
             8.4,
             W::Semibold,
-            theme::GRAY,
+            qpal.text_secondary,
             H::Center,
         );
         if r_ref.on_hover_text(crate::locale::tx("立即刷新所有 AI 额度")).clicked() {
@@ -1107,10 +1109,10 @@ impl App {
             38.0,
             17.0,
             "fly-merged-ai-settings",
-            Color32::from_white_alpha(14),
-            theme::BTN_HOVER,
+            qpal.pill_bg,
+            qpal.pill_hover,
         );
-        b_cfg.text(363.0, ring_cy + 3.2, "设置", 8.4, W::Semibold, theme::GRAY, H::Center);
+        b_cfg.text(363.0, ring_cy + 3.2, "设置", 8.4, W::Semibold, qpal.text_secondary, H::Center);
         if r_cfg.on_hover_text(crate::locale::tx("打开 AI（AI 额度 / AI 工作）设置与方案切换")).clicked() {
             self.settings_tab = 11;
             self.open_settings();
@@ -1152,6 +1154,7 @@ impl App {
                 c.text(43.0,80.0,"连接 AI 账号，查看剩余额度",10.5,W::Regular,theme::GRAY,H::Left);
                 let(r,b)=crate::paint::capsule(c,43.0,92.0,94.0,24.0,"add-quota-account",theme::BTN,theme::BTN_HOVER);b.text(90.0,108.0,"添加账号",10.0,W::Semibold,theme::WHITE,H::Center);if r.clicked(){self.settings_tab=11;self.open_settings();}return;
             }
+            let qpal = crate::theme::IslandSurfacePalette::dark();
             let c_shifted = c.shifted(0.0, 14.0);
             let c = &c_shifted;
             let card_x = 38.0_f32;
@@ -1165,7 +1168,7 @@ impl App {
                 card_w,
                 card_h,
                 14.0,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 12),
+                qpal.card_bg,
             );
             c.stroke(
                 card_x,
@@ -1174,17 +1177,17 @@ impl App {
                 card_h,
                 14.0,
                 1.0,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+                qpal.card_border,
             );
             c.glow(cx, card_y + 44.0, 72.0, Color32::from_rgba_unmultiplied(52, 211, 153, 24));
-            c.text(cx, card_y + 38.0, "还没有添加 AI 账号", 13.5, W::Bold, theme::WHITE, H::Center);
+            c.text(cx, card_y + 38.0, "还没有添加 AI 账号", 13.5, W::Bold, qpal.text_primary, H::Center);
             c.text(
                 cx,
                 card_y + 58.0,
                 "连接 AI 账号，实时查看剩余额度与重置时间",
                 10.2,
                 W::Regular,
-                theme::GRAY,
+                qpal.text_secondary,
                 H::Center,
             );
             let (r, b) = crate::paint::capsule(
@@ -1328,18 +1331,20 @@ impl App {
         if sources.is_empty() { return; }
         let per=6usize;let start=current/per*per;let mut picked: Option<Source>=None;
         if sources.len()>per{for (x,offset,label)in [(20.0,-1isize,"‹"),(390.0,1,"›")]{if c.hit(x-7.0,30.0,18.0,19.0,("quota-tool-next",offset)).clicked(){let next=(current as isize+offset).rem_euclid(sources.len() as isize) as usize;picked=Some(sources[next]);}c.text(x+2.0,44.0,label,13.0,W::Regular,theme::GRAY,H::Center);}}
+        let qpal = crate::theme::IslandSurfacePalette::dark();
         for (column, &source) in sources.iter().enumerate().skip(start).take(per){
             let col_idx = column - start;
             let x = 42.0 + col_idx as f32 * 61.0;
             let on = column == current;
             let (tab_y, tab_h, text_y) = if cfg!(test) { (30.0, 21.0, 45.0) } else { (27.5, 18.5, 40.5) };
-            let idle_pill = if cfg!(test) { Color32::BLACK } else { Color32::from_white_alpha(14) };
+            let idle_pill = if cfg!(test) { Color32::BLACK } else { qpal.pill_bg };
+            let hover_pill = if cfg!(test) { theme::BTN_HOVER } else { qpal.pill_hover };
             match source {
                 Source::Tool(ti) => {
                     let (provider, members) = &tools[ti];
                     let color=accent_colors(&self.quota.config,&self.quota.config.accounts[members[0]])[0];
-                    let active_pill = if cfg!(test) { Color32::from_rgb(color.r()/5,color.g()/5,color.b()/5) } else { Color32::from_white_alpha(28) };
-                    let (r,b)=crate::paint::capsule(c,x,tab_y,57.0,tab_h,&format!("quota-tool-{column}"),if on{active_pill}else{idle_pill},theme::BTN_HOVER);
+                    let active_pill = if cfg!(test) { Color32::from_rgb(color.r()/5,color.g()/5,color.b()/5) } else { qpal.pill_hover };
+                    let (r,b)=crate::paint::capsule(c,x,tab_y,57.0,tab_h,&format!("quota-tool-{column}"),if on{active_pill}else{idle_pill},hover_pill);
                     if on && !cfg!(test) {
                         b.stroke(x, tab_y, 57.0, tab_h, tab_h * 0.5, 1.0, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 165));
                     }
@@ -1356,7 +1361,7 @@ impl App {
                             account_logo(&b, *provider, tab_icon, x + 10.5, tab_y + tab_h * 0.5, 11.5);
                         }
                         let text = b.fit(provider.name(), 8.2, if on { W::Bold } else { W::Regular }, 37.0);
-                        b.text(x + 35.5, text_y, &text, 8.2, if on { W::Bold } else { W::Regular }, if on { theme::WHITE } else { theme::GRAY }, H::Center);
+                        b.text(x + 35.5, text_y, &text, 8.2, if on { W::Bold } else { W::Regular }, if on { qpal.text_primary } else { qpal.text_secondary }, H::Center);
                     } else {
                         let text=b.fit(provider.name(),8.5,W::Regular,51.0);
                         b.text(x+28.5,text_y,&text,8.5,W::Regular,if on{accent_colors(&self.quota.config,&self.quota.config.accounts[members[0]])[1]}else{theme::GRAY},H::Center);
@@ -1367,13 +1372,13 @@ impl App {
                 Source::Plugin(pi) => {
                     let (id, name, _) = plugin_sources[pi];
                     let colors = plugin_quota_colors();
-                    let active_pill = if cfg!(test) { Color32::from_rgb(colors[0].r()/5,colors[0].g()/5,colors[0].b()/5) } else { Color32::from_white_alpha(28) };
-                    let (r, b) = crate::paint::capsule(c, x, tab_y, 57.0, tab_h, &format!("quota-plugin-{id}"), if on { active_pill } else { idle_pill }, theme::BTN_HOVER);
+                    let active_pill = if cfg!(test) { Color32::from_rgb(colors[0].r()/5,colors[0].g()/5,colors[0].b()/5) } else { qpal.pill_hover };
+                    let (r, b) = crate::paint::capsule(c, x, tab_y, 57.0, tab_h, &format!("quota-plugin-{id}"), if on { active_pill } else { idle_pill }, hover_pill);
                     if on && !cfg!(test) {
                         b.stroke(x, tab_y, 57.0, tab_h, tab_h * 0.5, 1.0, Color32::from_rgba_unmultiplied(colors[0].r(), colors[0].g(), colors[0].b(), 165));
                     }
                     let text = b.fit(name, if cfg!(test) { 8.5 } else { 8.2 }, if on && !cfg!(test) { W::Bold } else { W::Regular }, 50.0);
-                    b.text(x + 28.5, text_y, &text, if cfg!(test) { 8.5 } else { 8.2 }, if on && !cfg!(test) { W::Bold } else { W::Regular }, if on { if cfg!(test) { colors[1] } else { theme::WHITE } } else { theme::GRAY }, H::Center);
+                    b.text(x + 28.5, text_y, &text, if cfg!(test) { 8.5 } else { 8.2 }, if on && !cfg!(test) { W::Bold } else { W::Regular }, if on { if cfg!(test) { colors[1] } else { qpal.text_primary } } else if cfg!(test) { theme::GRAY } else { qpal.text_secondary }, H::Center);
                     if r.on_hover_text(crate::locale::tx(&format!("{name} · 插件"))).clicked() {
                         picked = Some(Source::Plugin(pi));
                     }
@@ -1395,8 +1400,8 @@ impl App {
             c.stroke(anim_sx, 27.5, 57.0, 18.5, 9.25, 1.15, Color32::from_rgba_unmultiplied(cur_acc.r(), cur_acc.g(), cur_acc.b(), 210));
         }
         if !cfg!(test) {
-            c.fill(40.0, 50.0, 339.0, 108.0, 11.5, Color32::from_white_alpha(9));
-            c.stroke(40.0, 50.0, 339.0, 108.0, 11.5, 0.8, Color32::from_white_alpha(18));
+            c.fill(40.0, 50.0, 339.0, 108.0, 11.5, qpal.card_bg);
+            c.stroke(40.0, 50.0, 339.0, 108.0, 11.5, 0.8, qpal.card_border);
         }
         if let Some(choice) = picked {
             match choice {
@@ -1802,7 +1807,7 @@ impl App {
                 st_skin.bg_card
             };
             let border_stroke = egui::Stroke::new(
-                if is_selected { 1.4 } else { 1.0 },
+                if is_selected { 1.4 } else { 1.0_f32 },
                 if is_selected {
                     brand_col.gamma_multiply(0.72)
                 } else {
@@ -2788,6 +2793,7 @@ impl App {
     }
 }
 /// 设置页账号折叠行上的一句额度摘要。
+#[allow(dead_code)]
 fn quota_summary(s:&crate::quota::Snapshot)->String{
     if s.antigravity.is_some(){
         return s.antigravity_windows().first().map(|w|w.summary()).unwrap_or_else(||antigravity_status(s).into());

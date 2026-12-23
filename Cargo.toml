@@ -1,6 +1,6 @@
 [package]
 name = "auralsle"
-version = "5.3.0"
+version = "5.5.1"
 edition = "2021"
 license = "MIT"
 description = "灵屿 AuraIsle：Windows 屏幕边缘的桌面伙伴与智能信息岛"
@@ -152,6 +152,9 @@ windows = { version = "0.58", features = [
   "System_Power",
   "Gaming_Input", "Win32_UI_Input_XboxController",
   "Win32_Security_Credentials",
+  "Globalization",
+  "Graphics_Imaging",
+  "Media_Ocr",
 ] }
 windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_Devices_Display", "Win32_Security", "Win32_System_EventLog", "Win32_System_ProcessStatus"] }
 # v0.5.5 邮件：IMAP 走系统 TLS，凭据进 Windows 凭据管理器。

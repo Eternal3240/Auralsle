@@ -162,6 +162,7 @@ pub struct NoticePipeServer {
     stop_flag: Arc<AtomicBool>,
     #[cfg(windows)]
     stop_event: usize,
+    #[allow(dead_code)]
     waiters: Arc<AtomicUsize>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
@@ -346,6 +347,7 @@ fn listener_loop(
     idx: usize,
     stop_flag: Arc<AtomicBool>,
     stop_event_raw: usize,
+    #[allow(dead_code)]
     waiters: Arc<AtomicUsize>,
     handler: PipeHandler,
 ) {
@@ -466,6 +468,7 @@ fn handle_connected_instance(
     pipe: windows::Win32::Foundation::HANDLE,
     stop_flag: Arc<AtomicBool>,
     stop_event_raw: usize,
+    #[allow(dead_code)]
     waiters: Arc<AtomicUsize>,
     handler: PipeHandler,
 ) -> bool {
@@ -540,6 +543,7 @@ fn serve_waiter(
     pipe_raw: usize,
     stop_flag: Arc<AtomicBool>,
     stop_event_raw: usize,
+    #[allow(dead_code)]
     waiters: Arc<AtomicUsize>,
     wait: WaitHandle,
 ) {

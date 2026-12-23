@@ -1722,6 +1722,7 @@ mod avoidance_tests {
 
     #[test]
     fn explorer_avoidance_ignores_the_desktop_even_with_an_open_folder() {
+        let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use windows::Win32::Foundation::{LPARAM,LRESULT,WPARAM};
         unsafe extern "system" fn proc(h:HWND,m:u32,w:WPARAM,l:LPARAM)->LRESULT {DefWindowProcW(h,m,w,l)}
         unsafe {
@@ -1761,6 +1762,7 @@ mod avoidance_tests {
 
     #[test]
     fn registered_3ds_max_uses_visible_same_process_windows_for_avoidance() {
+        let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let create = |x, y, width, height| {
                 CreateWindowExW(
@@ -1810,6 +1812,7 @@ mod avoidance_tests {
 
     #[test]
     fn registered_app_keeps_avoidance_when_its_plugin_panel_takes_focus() {
+        let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let create = |x, y, width, height, owner, ex| {
                 CreateWindowExW(
@@ -1901,6 +1904,7 @@ mod avoidance_tests {
 
     #[test]
     fn browser_popup_follows_its_owner_when_browser_avoidance_is_enabled() {
+        let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let create = |x, y, width, height, owner| {
                 CreateWindowExW(

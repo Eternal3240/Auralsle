@@ -322,20 +322,43 @@ impl BodyShape {
     pub const Bedrock: Self = Self(118);
     /// Azure AI 天蓝折纸（源自 lobehub/lobe-icons）。
     pub const AzureAi: Self = Self(119);
+    /// 原创 AI 桌宠：像素小电视（retro CRT monitor + 兔耳天线）。
+    pub const PixelCrt: Self = Self(120);
+    /// 原创 AI 桌宠：赛博柴犬（shiba ears + 发光项圈）。
+    pub const CyberShiba: Self = Self(121);
+    /// 原创 AI 桌宠：电波黑猫（antenna + 胡须）。
+    pub const RadioCat: Self = Self(122);
+    /// 原创 AI 桌宠：全息水母（luminous bell + 4 tentacles）。
+    pub const HoloJelly: Self = Self(123);
+    /// 原创 AI 桌宠：浮游书灵（gilded grimoire + 书页羽翼）。
+    pub const FloatingGrimoire: Self = Self(124);
+    /// 原创 AI 桌宠：滚轮仓鼠（rotating wheel + 腮囊）。
+    pub const WheelHamster: Self = Self(125);
 
-    pub const COUNT: usize = 120; // 10 基础 + 1 初代 islo + 61 Aora 核心 + 48 AI Agent 专属 = 120
-    pub const ALL: [Self; 120] = {
-        let mut arr = [Self(0); 120];
+    pub const COUNT: usize = 126; // 10 基础 + 1 初代 islo + 61 Aora 核心 + 48 AI Agent 专属 + 6 原创桌宠 = 126
+    pub const ALL: [Self; 126] = {
+        let mut arr = [Self(0); 126];
         let mut i = 0;
-        while i < 120 {
+        while i < 126 {
             arr[i] = Self(i);
             i += 1;
         }
         arr
     };
 
+    /// 是否属于 AI 搭档可选专属形态（含 48 款 AI 品牌与 6 款原创桌宠）。
     pub fn is_ai_agent(self) -> bool {
         self.0 >= 72
+    }
+
+    /// 是否属于 48 款 AI 品牌专属造型（严格锁定官方原色，不跟随用户调色盘）。
+    pub fn is_ai_brand(self) -> bool {
+        (72..120).contains(&self.0)
+    }
+
+    /// 是否属于 6 款原创 AI 桌宠造型（支持用户自定义 6 组调色盘）。
+    pub fn is_original_ai_pet(self) -> bool {
+        self.0 >= 120
     }
 
     pub fn data(self) -> Option<&'static AoraShapeData> {
@@ -399,6 +422,12 @@ impl BodyShape {
             117 => "n8n 节点",
             118 => "AWS Bedrock",
             119 => "Azure AI",
+            120 => "像素小电视",
+            121 => "赛博柴犬",
+            122 => "电波黑猫",
+            123 => "全息水母",
+            124 => "浮游书灵",
+            125 => "滚轮仓鼠",
             _ => self.data().map(|d| d.label_zh).unwrap_or("未知"),
         }
     }
@@ -454,6 +483,12 @@ impl BodyShape {
             117 => "n8n",
             118 => "bedrock",
             119 => "azure_ai",
+            120 => "pixel_crt",
+            121 => "cyber_shiba",
+            122 => "radio_cat",
+            123 => "holo_jelly",
+            124 => "floating_grimoire",
+            125 => "wheel_hamster",
             _ => self.data().map(|d| d.id).unwrap_or("mochi"),
         }
     }
@@ -1554,7 +1589,13 @@ pub fn shape_points(shape: BodyShape) -> Vec<(f32, f32)> {
             | BodyShape::Dify
             | BodyShape::N8n
             | BodyShape::Bedrock
-            | BodyShape::AzureAi => (cos * 0.92, sin * 0.92),
+            | BodyShape::AzureAi
+            | BodyShape::PixelCrt
+            | BodyShape::CyberShiba
+            | BodyShape::RadioCat
+            | BodyShape::HoloJelly
+            | BodyShape::FloatingGrimoire
+            | BodyShape::WheelHamster => (cos * 0.92, sin * 0.92),
             // 2. 麻薯 (mochi)：顶部饱满圆润、底部平缓宽软的糯米团
             BodyShape::Mochi => ray_rounded_poly(
                 cos, sin,
@@ -2285,8 +2326,7 @@ pub fn aora_idx_to_islo_face(idx: usize, state_name: &str) -> super::islo_face::
 /// Claude Code 标志性陶土珊瑚橙（#D97757）。
 pub const CLAWD_TERRACOTTA: Color32 = Color32::from_rgb(217, 119, 87);
 
-/// Claude 小螃蟹（Clawd）动作与表情状态，融合 GitHub 社区项目：
-/// `clawd-on-desk`、`crab-buddy`、`clawdagotchi`、`clawd-mochi`、`clawd-emotes-skill`、`claude-usage-widget`。
+/// AI 仔与原创新桌宠动作表情状态（17 种高辨识度状态）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClawdMood {
     /// 待机：轻缓呼吸 + 周期眨眼 + 方块像素眼（clawdagotchi / clawd-mochi）
@@ -2311,9 +2351,41 @@ pub enum ClawdMood {
     Dizzy,
     /// 专注/喝咖啡：半睁专注眼 + 钳子端小咖啡杯与热气（clawd-emotes-skill）
     Coffee,
+    /// 灵光一闪：亮晶晶星星眼 + 跃起亮灯泡光环
+    Eureka,
+    /// 大功告成：欢呼彩纸飘洒 + 欢快双臂高举
+    Celebrate,
+    /// 心流专注：沉稳发光护目微光 + 稳定呼吸节奏
+    Focus,
+    /// 害羞扭捏：弯弯 `u u` 害羞眼 + 软萌粉腮红 + 轻晃
+    Shy,
+    /// 慵懒哈欠：困倦半闭眼 + 圆形小呵欠嘴 + 深呼伸展
+    Yawn,
+    /// 疑惑歪头：大小不对称疑问眼 + 歪头轻晃 + `?` 浮标
+    Confused,
 }
 
 impl ClawdMood {
+    pub const ALL: [Self; 17] = [
+        Self::Idle,
+        Self::Thinking,
+        Self::Working,
+        Self::Juggling,
+        Self::Happy,
+        Self::Petted,
+        Self::Dance,
+        Self::Alert,
+        Self::Sleeping,
+        Self::Dizzy,
+        Self::Coffee,
+        Self::Eureka,
+        Self::Celebrate,
+        Self::Focus,
+        Self::Shy,
+        Self::Yawn,
+        Self::Confused,
+    ];
+
     pub fn label_zh(self) -> &'static str {
         match self {
             Self::Idle => "待机横走",
@@ -2327,32 +2399,44 @@ impl ClawdMood {
             Self::Sleeping => "蜷缩打盹",
             Self::Dizzy => "晕眩报错",
             Self::Coffee => "咖啡专注",
+            Self::Eureka => "灵光一闪",
+            Self::Celebrate => "大功告成",
+            Self::Focus => "心流专注",
+            Self::Shy => "害羞扭捏",
+            Self::Yawn => "慵懒哈欠",
+            Self::Confused => "疑惑歪头",
         }
     }
 }
 
-/// 将 44 种岛仔状态索引及宠物状态名映射为 Claude 小螃蟹的专属动作与表情。
+/// 将 44 种岛仔状态索引及宠物状态名映射为 Claude 小螃蟹 / AI 搭档专属 17 种动作与表情。
 pub fn aora_idx_to_clawd_mood(idx: usize, state_name: &str) -> ClawdMood {
     if state_name == "Music" {
         return ClawdMood::Dance;
     }
     if state_name == "Focused" {
-        return ClawdMood::Coffee;
+        return ClawdMood::Focus;
     }
     if matches!(state_name, "Sleeping" | "Dozing") {
         return ClawdMood::Sleeping;
     }
     match STATES[idx.min(STATES.len() - 1)].id {
         "idle" | "waking" | "wake" => ClawdMood::Idle,
-        "sleeping" | "sleepy" | "bored" | "off" => ClawdMood::Sleeping,
+        "sleepy" | "bored" => ClawdMood::Yawn,
+        "sleeping" | "off" => ClawdMood::Sleeping,
         "thinking" | "planning" | "reasoning" | "reflecting" | "searching" | "reading" | "browsing" | "inspecting" => ClawdMood::Thinking,
+        "focused" => ClawdMood::Focus,
+        "curious" | "eureka" | "inspired" => ClawdMood::Eureka,
         "coding" | "writing" | "running" | "executing" | "building" => ClawdMood::Working,
         "loading" | "syncing" | "uploading" | "downloading" | "installing" => ClawdMood::Juggling,
         "listening" => ClawdMood::Dance,
-        "happy" | "relieved" | "excited" | "celebrating" | "proud" | "laughing" | "playful" | "satisfied" => ClawdMood::Happy,
-        "loving" | "grateful" | "shy" => ClawdMood::Petted,
+        "celebrating" | "proud" => ClawdMood::Celebrate,
+        "happy" | "relieved" | "excited" | "laughing" | "playful" | "satisfied" => ClawdMood::Happy,
+        "shy" => ClawdMood::Shy,
+        "loving" | "grateful" => ClawdMood::Petted,
         "surprised" | "shocked" | "warning" | "worried" | "anxious" => ClawdMood::Alert,
-        "error" | "angry" | "frustrated" | "confused" | "puzzled" | "sad" | "lonely" => ClawdMood::Dizzy,
+        "confused" | "puzzled" => ClawdMood::Confused,
+        "error" | "angry" | "frustrated" | "sad" | "lonely" => ClawdMood::Dizzy,
         _ => ClawdMood::Idle,
     }
 }
@@ -2419,6 +2503,31 @@ pub fn draw_clawd_crab(
         ClawdMood::Alert => {
             let pulse = (anim_t * 10.0).sin().abs();
             (0.98, 1.04, -pulse * 0.55 * u, 0.0)
+        }
+        ClawdMood::Eureka => {
+            let hop = (anim_t * 8.5).sin().abs();
+            (0.96, 1.06, -hop * 0.85 * u, 0.0)
+        }
+        ClawdMood::Celebrate => {
+            let beat = (anim_t * 7.2).sin();
+            let hop = (anim_t * 12.0).sin().abs();
+            (1.03, 0.99, -hop * 1.25 * u, beat * 0.55 * u)
+        }
+        ClawdMood::Focus => {
+            let st = (anim_t * 1.8).sin();
+            (1.0, 1.0 + st * 0.015, st * 0.14 * u, 0.0)
+        }
+        ClawdMood::Shy => {
+            let shy_sway = (anim_t * 3.4).sin();
+            (1.06, 0.94, 0.28 * u, shy_sway * 0.45 * u)
+        }
+        ClawdMood::Yawn => {
+            let st = (anim_t * 1.7).sin() * 0.5 + 0.5;
+            (0.95 + st * 0.08, 1.06 - st * 0.05, -st * 0.22 * u, 0.0)
+        }
+        ClawdMood::Confused => {
+            let tilt = (anim_t * 2.8).sin();
+            (1.0, 1.0, tilt.abs() * 0.15 * u, tilt * 0.42 * u)
         }
         _ => {
             let b = (anim_t * 2.4).sin();
@@ -2491,14 +2600,17 @@ pub fn draw_clawd_crab(
             let t1 = (anim_t * 7.8).sin();
             (-0.95 * u + t1 * 0.85 * u, -0.95 * u - t1 * 0.85 * u)
         }
-        ClawdMood::Happy | ClawdMood::Juggling | ClawdMood::Alert => {
+        ClawdMood::Happy | ClawdMood::Juggling | ClawdMood::Alert | ClawdMood::Celebrate => {
             let t1 = (anim_t * 8.5).sin() * 0.35 * u;
             (-1.25 * u + t1, -1.25 * u - t1)
         }
+        ClawdMood::Eureka => (0.10 * u, -1.35 * u),
         ClawdMood::Thinking => (0.15 * u, -0.95 * u),
         ClawdMood::Sleeping => (0.55 * u, 0.55 * u),
-        ClawdMood::Petted => (-0.55 * u, -0.55 * u),
-        ClawdMood::Coffee => (0.20 * u, -0.45 * u),
+        ClawdMood::Yawn => (-0.75 * u, -0.75 * u),
+        ClawdMood::Petted | ClawdMood::Shy => (-0.55 * u, -0.55 * u),
+        ClawdMood::Coffee | ClawdMood::Focus => (0.20 * u, -0.45 * u),
+        ClawdMood::Confused => (-0.85 * u, 0.35 * u),
         _ => {
             let w = (anim_t * 3.0).sin() * 0.25 * u;
             (w, -w)
@@ -2582,14 +2694,63 @@ pub fn draw_clawd_crab(
                 c.fill(ex - ew * 0.25, eye_y - eh * 0.30, 0.45 * u, 0.45 * u, 0.0, Color32::WHITE);
             }
         }
-        ClawdMood::Coffee => {
-            // 专注半睁像素眼
+        ClawdMood::Coffee | ClawdMood::Focus => {
+            // 专注半睁像素眼（Focus 增加青蓝护目高光线）
             let ew = 1.45 * u;
             let eh = 1.15 * u;
             for side in [-1.0_f32, 1.0] {
                 let ex = bx + side * eye_dx + scan_x;
                 c.fill(ex - ew * 0.5, eye_y - eh * 0.35, ew, eh, r_px, eye_col);
+                if mood == ClawdMood::Focus {
+                    c.fill(ex - ew * 0.35, eye_y - eh * 0.15, ew * 0.70, 0.32 * u, 0.0, Color32::from_rgb(103, 232, 249));
+                }
             }
+        }
+        ClawdMood::Eureka => {
+            // 灵光一闪亮晶晶大眼 + 白色星星高光
+            let ew = 1.62 * u;
+            let eh = 2.05 * u;
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx + scan_x;
+                c.fill(ex - ew * 0.5, eye_y - eh * 0.5, ew, eh, r_px, eye_col);
+                c.fill(ex - 0.35 * u, eye_y - 0.55 * u, 0.7 * u, 0.7 * u, 0.0, Color32::from_rgb(253, 224, 71));
+            }
+        }
+        ClawdMood::Celebrate => {
+            // 欢呼弯弧笑眼 + 双颊星彩腮红
+            let sw = (0.72 * u).max(1.3);
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx + scan_x;
+                c.seg((ex - 0.85 * u, eye_y + 0.25 * u), (ex, eye_y - 0.55 * u), sw, eye_col);
+                c.seg((ex, eye_y - 0.55 * u), (ex + 0.85 * u, eye_y + 0.25 * u), sw, eye_col);
+                c.fill(ex - 0.65 * u, eye_y + 1.0 * u, 1.3 * u, 0.65 * u, r_px, Color32::from_rgba_unmultiplied(255, 118, 148, 195));
+            }
+        }
+        ClawdMood::Shy => {
+            // `u u` 害羞下垂弯眼 + 加深腮红
+            let sw = (0.68 * u).max(1.2);
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx + scan_x * 0.4;
+                c.seg((ex - 0.8 * u, eye_y - 0.25 * u), (ex, eye_y + 0.48 * u), sw, eye_col);
+                c.seg((ex, eye_y + 0.48 * u), (ex + 0.8 * u, eye_y - 0.25 * u), sw, eye_col);
+                c.fill(ex - 0.72 * u, eye_y + 0.95 * u, 1.45 * u, 0.72 * u, r_px, Color32::from_rgba_unmultiplied(251, 113, 133, 210));
+            }
+        }
+        ClawdMood::Yawn => {
+            // 困倦半闭眼 + 圆形小呵欠嘴
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx;
+                c.fill(ex - 0.82 * u, eye_y + 0.08 * u, 1.64 * u, 0.52 * u, r_px, eye_col);
+            }
+            c.circle(bx, eye_y + 1.55 * u, 0.65 * u, eye_col);
+        }
+        ClawdMood::Confused => {
+            // 大小不对称疑惑眼
+            let lx = bx - eye_dx + scan_x;
+            let rx = bx + eye_dx + scan_x;
+            c.fill(lx - 0.82 * u, eye_y - 0.95 * u, 1.64 * u, 1.9 * u, r_px, eye_col);
+            c.fill(lx - 0.3 * u, eye_y - 0.45 * u, 0.45 * u, 0.45 * u, 0.0, Color32::WHITE);
+            c.fill(rx - 0.85 * u, eye_y - 0.25 * u, 1.7 * u, 0.65 * u, r_px, eye_col);
         }
         _ => {
             // 经典 Claude 方块像素眼（带自然眨眼）
@@ -2677,6 +2838,42 @@ pub fn draw_clawd_crab(
                 let zb = ((anim_t * 1.5).sin() + 1.0) * 0.55 * u;
                 c.text(bx + 3.6 * u, body_y0 - 0.8 * u - zb, "z", (2.6 * u).clamp(6.0, 12.0), W::Bold, Color32::from_rgba_unmultiplied(196, 181, 253, 210), H::Left);
             }
+            ClawdMood::Eureka => {
+                let pulse = (anim_t * 6.5).sin() * 0.5 + 0.5;
+                let lx = if compact_pill { bx + 4.3 * u } else { bx };
+                let ly = if compact_pill { by - 2.2 * u } else { body_y0 - 2.0 * u };
+                c.circle(lx, ly, (1.15 + pulse * 0.3) * u, Color32::from_rgba_unmultiplied(253, 224, 71, 220));
+                c.text(lx, ly - 0.2 * u, "✦", (2.6 * u).clamp(6.5, 12.0), W::Bold, Color32::from_rgb(254, 240, 138), H::Center);
+            }
+            ClawdMood::Celebrate => {
+                let cols = [
+                    Color32::from_rgb(253, 224, 71),
+                    Color32::from_rgb(96, 165, 250),
+                    Color32::from_rgb(244, 114, 182),
+                ];
+                for (k, col) in cols.into_iter().enumerate() {
+                    let ph = (anim_t * 2.5 + k as f32 * 0.33).fract();
+                    let a = ((1.0 - ph) * 230.0) as u8;
+                    let [r, g, b, _] = col.to_srgba_unmultiplied();
+                    let px = bx + (k as f32 - 1.0) * 3.0 * u + (anim_t * 5.0 + k as f32).sin() * 0.6 * u;
+                    let py = if compact_pill { by - 2.1 * u - ph * 0.9 * u } else { body_y0 - 0.8 * u - ph * 2.4 * u };
+                    c.fill(px - 0.42 * u, py - 0.42 * u, 0.84 * u, 0.84 * u, r_px, Color32::from_rgba_unmultiplied(r, g, b, a));
+                }
+            }
+            ClawdMood::Confused => {
+                let sway = (anim_t * 3.0).sin() * 0.35 * u;
+                let qx = if compact_pill { bx + 4.4 * u } else { bx + 2.8 * u + sway };
+                let qy = if compact_pill { by - 2.1 * u } else { body_y0 - 1.6 * u };
+                c.text(qx, qy, "?", (2.8 * u).clamp(7.0, 13.0), W::Bold, Color32::from_rgb(253, 224, 71), H::Center);
+            }
+            ClawdMood::Yawn => {
+                let dy = ((anim_t * 1.6).sin() + 1.0) * 0.4 * u;
+                c.circle(bx - 3.6 * u, body_y0 - 0.6 * u - dy, 0.62 * u, Color32::from_rgba_unmultiplied(186, 230, 253, 185));
+            }
+            ClawdMood::Shy => {
+                let sp = (anim_t * 2.8).sin() * 0.5 + 0.5;
+                c.text(bx + 3.8 * u, by - 1.5 * u, "✿", (2.4 * u).clamp(6.0, 11.0), W::Bold, Color32::from_rgba_unmultiplied(251, 113, 133, (120.0 + sp * 110.0) as u8), H::Center);
+            }
             _ => {}
         }
     }
@@ -2705,9 +2902,9 @@ pub fn resolve_gemini_body_color(color: Color32, color_idx: usize, custom_fill_e
     }
 }
 
-/// 共用的 11 态萌系五官与情景特效渲染器（供 GPT 云宝与 Gemini 星灵共享，与岛仔 44 态表情无缝合并）。
+/// 共用的 17 态萌系五官与情景特效渲染器（供 AI 品牌搭档与 6 款原创桌宠共享，与岛仔 44 态表情无缝合并）。
 #[allow(clippy::too_many_arguments)]
-fn draw_ai_spirit_face_and_fx(
+pub(crate) fn draw_ai_spirit_face_and_fx(
     c: &Card,
     bx: f32,
     by: f32,
@@ -2770,11 +2967,54 @@ fn draw_ai_spirit_face_and_fx(
                 c.circle(ex - 0.28 * u, eye_y - 0.28 * u, 0.30 * u, Color32::WHITE);
             }
         }
-        ClawdMood::Coffee => {
+        ClawdMood::Coffee | ClawdMood::Focus => {
             for side in [-1.0_f32, 1.0] {
                 let ex = bx + side * eye_dx + scan_x;
                 c.fill(ex - 0.72 * u, eye_y - 0.32 * u, 1.44 * u, 0.95 * u, 0.35 * u, eye_col);
+                if mood == ClawdMood::Focus {
+                    c.fill(ex - 0.52 * u, eye_y - 0.14 * u, 1.04 * u, 0.30 * u, 0.1 * u, Color32::from_rgb(103, 232, 249));
+                }
             }
+        }
+        ClawdMood::Eureka => {
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx + scan_x;
+                c.circle(ex, eye_y, 0.96 * u, eye_col);
+                c.circle(ex - 0.18 * u, eye_y - 0.25 * u, 0.36 * u, Color32::from_rgb(253, 224, 71));
+            }
+            c.circle(bx, eye_y + 1.35 * u, 0.45 * u, eye_col);
+        }
+        ClawdMood::Celebrate => {
+            let sw = (0.68 * u).max(1.25);
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx + scan_x;
+                c.seg((ex - 0.78 * u, eye_y + 0.22 * u), (ex, eye_y - 0.52 * u), sw, eye_col);
+                c.seg((ex, eye_y - 0.52 * u), (ex + 0.78 * u, eye_y + 0.22 * u), sw, eye_col);
+                c.fill(ex - 0.6 * u, eye_y + 0.95 * u, 1.2 * u, 0.62 * u, 0.3 * u, Color32::from_rgba_unmultiplied(255, 128, 162, 190));
+            }
+        }
+        ClawdMood::Shy => {
+            let sw = (0.64 * u).max(1.2);
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx + scan_x * 0.4;
+                c.seg((ex - 0.75 * u, eye_y - 0.2 * u), (ex, eye_y + 0.45 * u), sw, eye_col);
+                c.seg((ex, eye_y + 0.45 * u), (ex + 0.75 * u, eye_y - 0.2 * u), sw, eye_col);
+                c.fill(ex - 0.68 * u, eye_y + 0.9 * u, 1.36 * u, 0.66 * u, 0.32 * u, Color32::from_rgba_unmultiplied(251, 113, 133, 205));
+            }
+        }
+        ClawdMood::Yawn => {
+            for side in [-1.0_f32, 1.0] {
+                let ex = bx + side * eye_dx;
+                c.fill(ex - 0.78 * u, eye_y + 0.08 * u, 1.56 * u, 0.48 * u, 0.22 * u, eye_col);
+            }
+            c.circle(bx, eye_y + 1.35 * u, 0.58 * u, eye_col);
+        }
+        ClawdMood::Confused => {
+            let lx = bx - eye_dx + scan_x;
+            let rx = bx + eye_dx + scan_x;
+            c.circle(lx, eye_y - 0.1 * u, 0.92 * u, eye_col);
+            c.circle(lx - 0.25 * u, eye_y - 0.32 * u, 0.28 * u, Color32::WHITE);
+            c.fill(rx - 0.8 * u, eye_y - 0.15 * u, 1.6 * u, 0.56 * u, 0.24 * u, eye_col);
         }
         _ => {
             let ew = 1.25 * u;
@@ -2863,6 +3103,41 @@ fn draw_ai_spirit_face_and_fx(
                 let zb = ((anim_t * 1.5).sin() + 1.0) * 0.42 * u;
                 let zy = if compact_pill { by - 2.3 * u - zb * 0.5 } else { top_y - 0.4 * u - zb };
                 c.text(bx + 3.8 * u, zy, "z", (2.4 * u).clamp(6.0, 11.5), W::Bold, Color32::from_rgba_unmultiplied(196, 181, 253, 215), H::Left);
+            }
+            ClawdMood::Eureka => {
+                let pulse = (anim_t * 6.5).sin() * 0.5 + 0.5;
+                let lx = if compact_pill { bx + 4.2 * u } else { bx };
+                let ly = if compact_pill { by - 2.2 * u } else { top_y - 1.6 * u };
+                c.circle(lx, ly, (1.05 + pulse * 0.28) * u, Color32::from_rgba_unmultiplied(253, 224, 71, 220));
+                c.text(lx, ly - 0.15 * u, "✦", (2.4 * u).clamp(6.0, 11.5), W::Bold, Color32::from_rgb(254, 240, 138), H::Center);
+            }
+            ClawdMood::Celebrate => {
+                let cols = [
+                    Color32::from_rgb(253, 224, 71),
+                    Color32::from_rgb(96, 165, 250),
+                    Color32::from_rgb(244, 114, 182),
+                ];
+                for (k, col) in cols.into_iter().enumerate() {
+                    let ph = (anim_t * 2.5 + k as f32 * 0.33).fract();
+                    let a = ((1.0 - ph) * 230.0) as u8;
+                    let [r, g, b, _] = col.to_srgba_unmultiplied();
+                    let px = if compact_pill { bx + 4.0 * u + (k as f32 - 1.0) * 0.9 * u } else { bx + (k as f32 - 1.0) * 2.8 * u };
+                    let py = if compact_pill { by - 2.0 * u - ph * 0.9 * u } else { top_y - 0.6 * u - ph * 2.1 * u };
+                    c.circle(px, py, 0.42 * u, Color32::from_rgba_unmultiplied(r, g, b, a));
+                }
+            }
+            ClawdMood::Confused => {
+                let qx = if compact_pill { bx + 4.3 * u } else { bx + 2.6 * u };
+                let qy = if compact_pill { by - 2.2 * u } else { top_y - 1.2 * u };
+                c.text(qx, qy, "?", (2.6 * u).clamp(6.5, 12.0), W::Bold, Color32::from_rgb(253, 224, 71), H::Center);
+            }
+            ClawdMood::Yawn => {
+                let dy = ((anim_t * 1.6).sin() + 1.0) * 0.38 * u;
+                c.circle(bx - 3.5 * u, top_y - 0.4 * u - dy, 0.56 * u, Color32::from_rgba_unmultiplied(186, 230, 253, 185));
+            }
+            ClawdMood::Shy => {
+                let sp = (anim_t * 2.8).sin() * 0.5 + 0.5;
+                c.text(bx + 3.6 * u, by - 1.4 * u, "✿", (2.3 * u).clamp(6.0, 10.5), W::Bold, Color32::from_rgba_unmultiplied(251, 113, 133, (120.0 + sp * 110.0) as u8), H::Center);
             }
             _ => {}
         }
@@ -3210,6 +3485,12 @@ pub fn resolve_ai_agent_color(shape: BodyShape, _color: Color32, _color_idx: usi
         BodyShape::N8n => N8N_CORAL,
         BodyShape::Bedrock => BEDROCK_AMBER,
         BodyShape::AzureAi => AZURE_SKY,
+        BodyShape::PixelCrt => Color32::from_rgb(56, 68, 98),
+        BodyShape::CyberShiba => Color32::from_rgb(226, 134, 58),
+        BodyShape::RadioCat => Color32::from_rgb(36, 32, 48),
+        BodyShape::HoloJelly => Color32::from_rgb(56, 189, 248),
+        BodyShape::FloatingGrimoire => Color32::from_rgb(109, 72, 168),
+        BodyShape::WheelHamster => Color32::from_rgb(217, 155, 92),
         _ => _color,
     }
 }
@@ -3353,6 +3634,9 @@ pub enum AiWorkActionKind {
     Searching,
     Terminal,
     Thinking,
+    Review,
+    BuildDeploy,
+    DataApi,
     Alert,
     Error,
 }
@@ -3363,13 +3647,19 @@ impl AiWorkActionKind {
         if k.is_empty() {
             return Self::Auto;
         }
-        if k.contains("edit") || k.contains("write") || k.contains("patch") || k.contains("create") || k.contains("notebook") {
+        if k.contains("review") || k.contains("diff") || k.contains("audit") || k.contains("lint") || k.contains("pr") {
+            Self::Review
+        } else if k.contains("deploy") || k.contains("build") || k.contains("cargo") || k.contains("compile") || k.contains("docker") || k.contains("publish") {
+            Self::BuildDeploy
+        } else if k.contains("sql") || k.contains("db") || k.contains("api") || k.contains("http") || k.contains("graphql") || k.contains("json") || k.contains("data") {
+            Self::DataApi
+        } else if k.contains("edit") || k.contains("write") || k.contains("patch") || k.contains("create") || k.contains("notebook") {
             Self::Typing
         } else if k.contains("read") || k.contains("view") || k.contains("cat") || k.contains("open") || k.contains("list") {
             Self::Reading
         } else if k.contains("grep") || k.contains("glob") || k.contains("search") || k.contains("find") || k.contains("web") || k.contains("fetch") || k.contains("browse") {
             Self::Searching
-        } else if k.contains("bash") || k.contains("shell") || k.contains("exec") || k.contains("run") || k.contains("cmd") || k.contains("term") || k.contains("build") || k.contains("test") {
+        } else if k.contains("bash") || k.contains("shell") || k.contains("exec") || k.contains("run") || k.contains("cmd") || k.contains("term") || k.contains("test") {
             Self::Terminal
         } else if k.contains("think") || k.contains("plan") || k.contains("reason") || k.contains("todo") || k.contains("agent") {
             Self::Thinking
@@ -3387,6 +3677,9 @@ impl AiWorkActionKind {
             Self::Searching => "正在检索代码与资料",
             Self::Terminal => "正在执行终端命令",
             Self::Thinking => "正在深度思考与规划",
+            Self::Review => "正在代码审查与比对",
+            Self::BuildDeploy => "正在编译与构建部署",
+            Self::DataApi => "正在检索数据与接口",
             Self::Alert => "等待你的审批或回复",
             Self::Error => "执行遇到异常",
         }
@@ -3593,11 +3886,17 @@ pub fn ai_agent_preview_meta(shape: BodyShape) -> (Color32, &'static str, &'stat
         BodyShape::N8n => (Color32::from_rgba_unmultiplied(244, 114, 182, 50), "珊瑚流节点", "Lobe Icons n8n 节点"),
         BodyShape::Bedrock => (Color32::from_rgba_unmultiplied(245, 158, 11, 50), "琥珀云晶", "Lobe Icons AWS Bedrock"),
         BodyShape::AzureAi => (Color32::from_rgba_unmultiplied(56, 189, 248, 50), "微软晴空蓝", "Lobe Icons Azure AI"),
-        _ => (Color32::from_rgba_unmultiplied(120, 175, 255, 40), "默认配色", "11 种专属动作表情"),
+        BodyShape::PixelCrt => (Color32::from_rgba_unmultiplied(56, 189, 248, 52), "复古荧光青", "原创桌宠 · 像素小电视（支持改色）"),
+        BodyShape::CyberShiba => (Color32::from_rgba_unmultiplied(245, 158, 11, 52), "赤柴暖金", "原创桌宠 · 赛博柴犬（支持改色）"),
+        BodyShape::RadioCat => (Color32::from_rgba_unmultiplied(167, 139, 250, 52), "幻紫电波黑", "原创桌宠 · 电波黑猫（支持改色）"),
+        BodyShape::HoloJelly => (Color32::from_rgba_unmultiplied(34, 211, 238, 52), "全息水母蓝", "原创桌宠 · 全息水母（支持改色）"),
+        BodyShape::FloatingGrimoire => (Color32::from_rgba_unmultiplied(168, 85, 247, 52), "鎏金奥术紫", "原创桌宠 · 浮游书灵（支持改色）"),
+        BodyShape::WheelHamster => (Color32::from_rgba_unmultiplied(251, 191, 36, 52), "焦糖仓鼠橙", "原创桌宠 · 滚轮仓鼠（支持改色）"),
+        _ => (Color32::from_rgba_unmultiplied(120, 175, 255, 40), "默认配色", "17 种专属动作表情"),
     }
 }
 
-/// 统一分发绘制全部 10 款 AI Agent 岛仔。
+/// 统一分发绘制全部 AI Agent 品牌与原创桌宠岛仔（48 款品牌锁原色 + 6 款原创支持调色）。
 #[allow(clippy::too_many_arguments)]
 pub fn draw_ai_agent_mascot(
     c: &Card,
@@ -3612,7 +3911,11 @@ pub fn draw_ai_agent_mascot(
     outline_override: Option<Color32>,
     scuttling: bool,
 ) {
-    let orig_col = resolve_ai_agent_color(shape, body_color, 0, false);
+    let orig_col = if shape.is_original_ai_pet() {
+        body_color
+    } else {
+        resolve_ai_agent_color(shape, body_color, 0, false)
+    };
     let _ = outline_override;
     let fixed_clawd_icon = super::config::get().clawd_icon_fixed;
     let chosen_clawd_icon = if fixed_clawd_icon > 0 {
@@ -3678,6 +3981,14 @@ pub fn draw_ai_agent_mascot(
         | BodyShape::N8n
         | BodyShape::Bedrock
         | BodyShape::AzureAi => draw_lobe_icon_mascot(c, cx, cy, body_r, shape, mood, anim_t, gaze, orig_col),
+        BodyShape::PixelCrt
+        | BodyShape::CyberShiba
+        | BodyShape::RadioCat
+        | BodyShape::HoloJelly
+        | BodyShape::FloatingGrimoire
+        | BodyShape::WheelHamster => {
+            super::ai_buddy_extras::draw_original_ai_pet(c, cx, cy, body_r, shape, mood, anim_t, gaze, orig_col, outline_override)
+        }
         _ => {}
     }
 }
@@ -3690,12 +4001,17 @@ pub fn draw_ai_agent_mascot(
 /// - `Idle` / `Petted` / `Happy` / `Dance`：不画任何工作道具，保持清爽。
 /// 返回各 AI 仔形象的头部锚点 `(hat_brim_dy, hat_rx, hat_h, eye_dy)`（相对角色中心 `by`，按 `body_r` 比例缩放），
 /// 确保所有 AI 形象戴安全帽/阅读眼镜时都贴合头顶轮廓且不遮挡眼睛。
-fn ai_shape_head_anchor(shape: BodyShape, body_r: f32) -> (f32, f32, f32, f32) {
+pub(crate) fn ai_shape_head_anchor(shape: BodyShape, body_r: f32) -> (f32, f32, f32, f32) {
     let (brim, rx, hh, eye) = match shape {
         BodyShape::DeepSeek => (-0.26, 0.56, 0.34, 0.14),
         BodyShape::OhMyPi | BodyShape::Mistral | BodyShape::Ollama | BodyShape::RooCode => {
             (-0.32, 0.56, 0.35, 0.12)
         }
+        BodyShape::PixelCrt | BodyShape::FloatingGrimoire | BodyShape::WheelHamster => {
+            (-0.48, 0.62, 0.36, 0.04)
+        }
+        BodyShape::CyberShiba | BodyShape::RadioCat => (-0.50, 0.60, 0.36, 0.04),
+        BodyShape::HoloJelly => (-0.54, 0.60, 0.34, -0.04),
         BodyShape::Doubao
         | BodyShape::Qwen
         | BodyShape::Hermes
@@ -3772,13 +4088,15 @@ pub fn draw_ai_work_action(
         ClawdMood::Juggling | ClawdMood::Thinking => AiWorkActionKind::Thinking,
         ClawdMood::Working => match action {
             AiWorkActionKind::Idle | AiWorkActionKind::Auto => {
-                // 连续工作中每 6 秒自然轮换 5 种生动工位动作（敲代码 / 翻文档 / 放大镜查错 / 敲终端 / 灵感思考），告别单调
-                match ((anim_t / 6.0) as i32).rem_euclid(5) {
+                // 连续工作中每 6 秒自然轮换 7 种生动工位动作（敲代码 / 翻文档 / 放大镜查错 / 敲终端 / 思考 / 审查 Diff / 构建部署）
+                match ((anim_t / 6.0) as i32).rem_euclid(7) {
                     0 => AiWorkActionKind::Auto,
                     1 => AiWorkActionKind::Reading,
                     2 => AiWorkActionKind::Searching,
                     3 => AiWorkActionKind::Terminal,
-                    _ => AiWorkActionKind::Thinking,
+                    4 => AiWorkActionKind::Thinking,
+                    5 => AiWorkActionKind::Review,
+                    _ => AiWorkActionKind::BuildDeploy,
                 }
             }
             other => other,
@@ -3953,18 +4271,44 @@ pub fn draw_ai_work_action(
             c.circle(cx + spin.cos() * 5.5 * sc, hy + spin.sin() * 1.4 * sc, 1.65 * sc, Color32::from_rgb(253, 224, 71));
             c.circle(cx - spin.cos() * 5.5 * sc, hy - spin.sin() * 1.4 * sc, 1.35 * sc, Color32::from_rgb(248, 113, 113));
         }
+        AiWorkActionKind::Review => {
+            // 右下侧悬浮 Diff 审查小卡片（+/- 代码条 + 脉动审阅勾）
+            let rx = cx + body_r * 0.58;
+            let ry = cy + body_r * 0.25;
+            let rw = 8.4 * sc;
+            let rh = 6.2 * sc;
+            c.fill(rx, ry, rw, rh, 1.3 * sc, Color32::from_rgba_unmultiplied(15, 23, 38, 238));
+            c.stroke(rx, ry, rw, rh, 1.3 * sc, 0.75 * sc, Color32::from_rgb(96, 165, 250));
+            c.fill(rx + 1.1 * sc, ry + 1.4 * sc, rw - 2.6 * sc, 1.0 * sc, 0.4 * sc, Color32::from_rgb(52, 211, 153));
+            c.fill(rx + 1.1 * sc, ry + 3.0 * sc, rw - 3.6 * sc, 1.0 * sc, 0.4 * sc, Color32::from_rgb(248, 113, 113));
+            c.fill(rx + 1.1 * sc, ry + 4.6 * sc, rw - 2.2 * sc, 0.8 * sc, 0.4 * sc, Color32::from_rgb(52, 211, 153));
+        }
+        AiWorkActionKind::BuildDeploy => {
+            // 右上角旋转工程进度圈 + 右下迷你构建块
+            let bx = cx + body_r * 0.76;
+            let by = cy - body_r * 0.65;
+            let rr = 2.8 * sc;
+            draw_ring(bx, by, rr, 0.85 * sc, Color32::from_rgba_unmultiplied(250, 204, 21, 95));
+            let spin = anim_t * 4.8;
+            c.circle(bx + spin.cos() * rr, by + spin.sin() * rr, 1.15 * sc, Color32::from_rgb(250, 204, 21));
+            c.circle(bx + (spin + std::f32::consts::PI).cos() * rr, by + (spin + std::f32::consts::PI).sin() * rr, 0.9 * sc, Color32::from_rgb(52, 211, 153));
+        }
+        AiWorkActionKind::DataApi => {
+            // 侧置数据流数据包胶囊
+            let dx = cx + body_r * 0.56;
+            let dy = cy + body_r * 0.30;
+            let dw = 7.8 * sc;
+            let dh = 5.4 * sc;
+            c.fill(dx, dy, dw, dh, 1.2 * sc, Color32::from_rgba_unmultiplied(15, 23, 38, 235));
+            c.stroke(dx, dy, dw, dh, 1.2 * sc, 0.75 * sc, Color32::from_rgb(45, 212, 191));
+            let dot_p = ((anim_t * 4.0) as usize) % 3;
+            for k in 0..3 {
+                let col = if k == dot_p { Color32::from_rgb(45, 212, 191) } else { Color32::from_white_alpha(80) };
+                c.circle(dx + 1.8 * sc + k as f32 * 2.1 * sc, dy + dh * 0.5, 0.85 * sc, col);
+            }
+        }
         AiWorkActionKind::Idle => {
-            // claude-notch 待命休息彩蛋：右下侧端着一杯冒热气的迷你咖啡
-            let mx = cx + body_r * 0.70;
-            let my = cy + body_r * 0.34;
-            let mw = 4.8 * sc;
-            let mh = 5.2 * sc;
-            c.fill(mx, my, mw, mh, 1.1 * sc, Color32::from_rgb(248, 250, 252));
-            c.fill(mx + 0.7 * sc, my + 0.7 * sc, mw - 1.4 * sc, 1.5 * sc, 0.5 * sc, Color32::from_rgb(120, 53, 15));
-            draw_ring(mx + mw + 0.6 * sc, my + mh * 0.5, 1.25 * sc, 0.75 * sc, Color32::from_rgb(226, 232, 240));
-            let st = (anim_t * 1.8) % 1.0;
-            let sa = ((st * std::f32::consts::PI).sin() * 165.0) as u8;
-            c.circle(mx + mw * 0.5 + (anim_t * 3.5).sin() * 0.7 * sc, my - 1.2 * sc - st * 4.2 * sc, 1.0 * sc, Color32::from_rgba_unmultiplied(241, 245, 249, sa));
+            // claude-notch 待命休息彩蛋：由 ai_buddy_extras 节奏微动作统一接管；此处保持轻量不抢戏
         }
     }
 }
@@ -4265,7 +4609,7 @@ pub fn draw_daozai_waiting_stool(c: &Card, cx: f32, cy: f32, body_r: f32, anim_t
     );
     // 头顶慢悠悠冒泡的等待三点（...）
     for i in 0..3 {
-        let phase = ((anim_t * 2.2 - i as f32 * 0.28).sin() * 0.5 + 0.5);
+        let phase = (anim_t * 2.2 - i as f32 * 0.28).sin() * 0.5 + 0.5;
         let da = (95.0 + phase * 140.0) as u8;
         c.circle(
             cx + (-3.4 + i as f32 * 3.4) * sc,
@@ -4590,37 +4934,38 @@ pub fn draw_daozai_night_lamp(c: &Card, cx: f32, cy: f32, body_r: f32, toward_ri
     c.circle(lx, head_y + 1.4 * sc, 1.3 * sc, Color32::from_rgb(255, 253, 235));
 }
 
-/// 系统静音联动：右上角浮出直观的「小喇叭 + 红色 ×」静音圆徽（不再画易误解的两侧灰黑耳罩）。
+/// 系统静音联动：右上角浮出直观的「小喇叭 + 红色 ×」静音圆徽，自动置于帽子与面部轮廓外侧不遮挡眼睛。
 pub fn draw_buddy_muted_ears(c: &Card, cx: f32, cy: f32, body_r: f32, anim_t: f32) {
-    let sc = (body_r / 13.0).clamp(0.75, 1.3);
+    let sc = (body_r / 13.0).clamp(0.72, 1.25);
     let bob = (anim_t * 2.6).sin() * 0.65 * sc;
-    let bx = cx + body_r * 0.88;
-    let by = cy - body_r * 0.78 + bob;
-    let badge_r = 5.4 * sc;
+    let bx = cx + body_r * 1.14;
+    let by = cy - body_r * 0.94 + bob;
+    let badge_r = 4.35 * sc;
     // 深色微透圆底 + 珊瑚红细环
-    c.circle(bx, by, badge_r, Color32::from_rgba_unmultiplied(24, 32, 48, 232));
+    c.circle(bx, by, badge_r, Color32::from_rgba_unmultiplied(24, 32, 48, 236));
     c.painter.circle_stroke(
         c.pos(bx, by),
         badge_r * c.s,
-        egui::Stroke::new((0.95 * sc * c.s).max(0.55), Color32::from_rgba_unmultiplied(248, 113, 113, 195)),
+        egui::Stroke::new((0.9 * sc * c.s).max(0.55), Color32::from_rgba_unmultiplied(248, 113, 113, 200)),
     );
     // 左侧白色小喇叭（音箱底座 + 梯形号角）
     let spk_col = Color32::from_rgb(241, 245, 249);
-    c.fill(bx - 3.3 * sc, by - 1.2 * sc, 1.5 * sc, 2.4 * sc, 0.45 * sc, spk_col);
+    let k = sc * 0.80;
+    c.fill(bx - 3.3 * k, by - 1.2 * k, 1.5 * k, 2.4 * k, 0.45 * k, spk_col);
     let horn = vec![
-        c.pos(bx - 2.0 * sc, by - 1.2 * sc),
-        c.pos(bx - 0.1 * sc, by - 2.6 * sc),
-        c.pos(bx - 0.1 * sc, by + 2.6 * sc),
-        c.pos(bx - 2.0 * sc, by + 1.2 * sc),
+        c.pos(bx - 2.0 * k, by - 1.2 * k),
+        c.pos(bx - 0.1 * k, by - 2.6 * k),
+        c.pos(bx - 0.1 * k, by + 2.6 * k),
+        c.pos(bx - 2.0 * k, by + 1.2 * k),
     ];
     c.painter.add(egui::Shape::convex_polygon(horn, spk_col, egui::Stroke::NONE));
     // 右侧醒目珊瑚红 × 静音叉号
     let x_col = Color32::from_rgb(248, 113, 113);
-    let x_stroke = egui::Stroke::new((1.15 * sc * c.s).max(0.65), x_col);
-    let x0 = bx + 1.0 * sc;
-    let x1 = bx + 3.2 * sc;
-    c.painter.line_segment([c.pos(x0, by - 1.25 * sc), c.pos(x1, by + 1.25 * sc)], x_stroke);
-    c.painter.line_segment([c.pos(x1, by - 1.25 * sc), c.pos(x0, by + 1.25 * sc)], x_stroke);
+    let x_stroke = egui::Stroke::new((1.1 * k * c.s).max(0.60), x_col);
+    let x0 = bx + 1.0 * k;
+    let x1 = bx + 3.2 * k;
+    c.painter.line_segment([c.pos(x0, by - 1.25 * k), c.pos(x1, by + 1.25 * k)], x_stroke);
+    c.painter.line_segment([c.pos(x1, by - 1.25 * k), c.pos(x0, by + 1.25 * k)], x_stroke);
 }
 
 /// 高音量播放联动（>=85% 音量）：双仔头顶冒出迷你脉冲声波环。
@@ -4719,7 +5064,7 @@ pub fn draw_daozai_holiday_charm(c: &Card, cx: f32, cy: f32, body_r: f32, toward
     }
 }
 
-fn agent_motion(mood: ClawdMood, anim_t: f32, u: f32) -> (f32, f32, f32, f32) {
+pub(crate) fn agent_motion(mood: ClawdMood, anim_t: f32, u: f32) -> (f32, f32, f32, f32) {
     match mood {
         ClawdMood::Petted => {
             let p = (anim_t * 6.5).sin();
@@ -4739,6 +5084,31 @@ fn agent_motion(mood: ClawdMood, anim_t: f32, u: f32) -> (f32, f32, f32, f32) {
             (1.05 + br * 0.03, 0.87 - br * 0.03, 0.82 * u, 0.0)
         }
         ClawdMood::Dizzy => (1.0, 1.0, 0.0, (anim_t * 12.0).sin() * 0.55 * u),
+        ClawdMood::Eureka => {
+            let hop = (anim_t * 8.5).sin().abs();
+            (0.96, 1.06, -hop * 0.85 * u, 0.0)
+        }
+        ClawdMood::Celebrate => {
+            let beat = (anim_t * 7.2).sin();
+            let hop = (anim_t * 12.0).sin().abs();
+            (1.03, 0.99, -hop * 1.2 * u, beat * 0.55 * u)
+        }
+        ClawdMood::Focus => {
+            let st = (anim_t * 1.8).sin();
+            (1.0, 1.0 + st * 0.015, st * 0.14 * u, 0.0)
+        }
+        ClawdMood::Shy => {
+            let sway = (anim_t * 3.4).sin();
+            (1.05, 0.94, 0.25 * u, sway * 0.45 * u)
+        }
+        ClawdMood::Yawn => {
+            let st = (anim_t * 1.7).sin() * 0.5 + 0.5;
+            (0.96 + st * 0.07, 1.05 - st * 0.05, -st * 0.20 * u, 0.0)
+        }
+        ClawdMood::Confused => {
+            let tilt = (anim_t * 2.8).sin();
+            (1.0, 1.0, tilt.abs() * 0.14 * u, tilt * 0.40 * u)
+        }
         _ => {
             let b = (anim_t * 2.4).sin();
             (1.0, 1.0 + b * 0.02, b * 0.32 * u, 0.0)
@@ -4805,8 +5175,8 @@ fn draw_deepseek_whale(
     let fin_y = by + 1.25 * u + (anim_t * 4.5).sin() * 0.25 * u;
     c.circle(bx - 4.15 * u * sx, fin_y, 1.1 * u, fin_col);
 
-    // 开心/起舞/工作时头顶喷小水柱
-    if !cfg!(test) && matches!(mood, ClawdMood::Happy | ClawdMood::Dance | ClawdMood::Working) {
+    // 开心/起舞/工作/灵光/庆祝时头顶喷小水柱
+    if !cfg!(test) && matches!(mood, ClawdMood::Happy | ClawdMood::Dance | ClawdMood::Working | ClawdMood::Eureka | ClawdMood::Celebrate) {
         let sp = (anim_t * 4.2).fract();
         let wc = Color32::from_rgba_unmultiplied(147, 215, 255, ((1.0 - sp * 0.6) * 230.0) as u8);
         c.seg((bx, by - ry), (bx, by - ry - (0.75 + sp * 0.65) * u), (0.55 * u).max(1.1), wc);
@@ -5362,11 +5732,16 @@ fn draw_ollama_llama(
     let bx = cx + sway_x;
     let by = cy + hop_y + 0.45 * u;
     let rim = outline_override.unwrap_or(Color32::from_rgb(38, 42, 52));
-    // 两只竖长椭圆羊驼耳
-    c.fill(bx - 2.85 * u * sx, by - 4.65 * u * sy, 1.45 * u * sx, 2.8 * u * sy, 0.72 * u, body_color);
-    c.stroke(bx - 2.85 * u * sx, by - 4.65 * u * sy, 1.45 * u * sx, 2.8 * u * sy, 0.72 * u, (0.45 * u).max(0.9), rim);
-    c.fill(bx + 1.4 * u * sx, by - 4.65 * u * sy, 1.45 * u * sx, 2.8 * u * sy, 0.72 * u, body_color);
-    c.stroke(bx + 1.4 * u * sx, by - 4.65 * u * sy, 1.45 * u * sx, 2.8 * u * sy, 0.72 * u, (0.45 * u).max(0.9), rim);
+    // 两只竖长椭圆羊驼耳（欢快/困惑时灵动微摆）
+    let ear_wob = if !cfg!(test) && matches!(mood, ClawdMood::Happy | ClawdMood::Dance | ClawdMood::Eureka | ClawdMood::Celebrate | ClawdMood::Confused) {
+        (anim_t * 6.5).sin() * 0.25 * u
+    } else {
+        0.0
+    };
+    c.fill(bx - 2.85 * u * sx + ear_wob, by - 4.65 * u * sy, 1.45 * u * sx, 2.8 * u * sy, 0.72 * u, body_color);
+    c.stroke(bx - 2.85 * u * sx + ear_wob, by - 4.65 * u * sy, 1.45 * u * sx, 2.8 * u * sy, 0.72 * u, (0.45 * u).max(0.9), rim);
+    c.fill(bx + 1.4 * u * sx - ear_wob, by - 4.65 * u * sy, 1.45 * u * sx, 2.8 * u * sy, 0.72 * u, body_color);
+    c.stroke(bx + 1.4 * u * sx - ear_wob, by - 4.65 * u * sy, 1.45 * u * sx, 2.8 * u * sy, 0.72 * u, (0.45 * u).max(0.9), rim);
     // 圆润羊驼脸
     let bw = 7.6 * u * sx;
     let bh = 6.6 * u * sy;
@@ -5963,7 +6338,7 @@ pub fn decorate(c: &Card, cx: f32, state_name: &str, age: f32, y: f32, gaze: [f3
         } else {
             aora_idx_to_clawd_mood(idx, state_name)
         };
-        let agent_col = resolve_ai_agent_color(shape, color, cfg.aora_color as usize, cfg.aora_custom_fill_enabled);
+        let agent_col = super::ai_buddy_extras::resolve_ai_buddy_color_for_cfg(shape, cfg.ai_buddy_color_idx);
         let agent_r = (12.0 * scale).min(13.6);
         let scuttling = ai_linked_idx.is_some() || is_music || state_name == "Curious";
         draw_ai_agent_mascot(c, body_cx, body_cy, agent_r, shape, mood, anim_t, gaze, agent_col, outline_override, scuttling);
@@ -5972,6 +6347,16 @@ pub fn decorate(c: &Card, cx: f32, state_name: &str, age: f32, y: f32, gaze: [f3
             draw_shape_adapted_prop_xform(c, body_cx + adx, body_cy + ady, agent_r, shape, crate::pet_interact::PetProp::Headphones, anim_t, asx, asy);
         } else if night_cozy {
             draw_night_blanket(body_cx + adx, body_cy + ady, agent_r);
+        }
+        let eff_acc = super::ai_buddy_extras::resolve_effective_accessory(
+            cfg.ai_buddy_accessory,
+            is_music,
+            AiWorkActionKind::Idle,
+            mood,
+            night_cozy,
+        );
+        if eff_acc > 0 && !(is_music && eff_acc == 2) {
+            super::ai_buddy_extras::draw_ai_buddy_accessory(c, body_cx, body_cy, agent_r, shape, mood, anim_t, eff_acc);
         }
         return true;
     }
@@ -6167,10 +6552,10 @@ struct ShapePropAnchors {
 fn shape_prop_anchors(shape: BodyShape) -> ShapePropAnchors {
     match shape {
         BodyShape::Islo => return ShapePropAnchors {
-            left_x: -0.90, right_x: 0.90,
+            left_x: -0.94, right_x: 0.94,
             ear_left_x: -0.88, ear_right_x: 0.88, ear_y: -0.02,
-            top_y: -0.78, crown_y: -0.80, bottom_y: 0.78,
-            neck_y: 0.30, head_w: 0.68, face_y: 0.0, tall_top: false,
+            top_y: -0.84, crown_y: -0.86, bottom_y: 0.82,
+            neck_y: 0.34, head_w: 0.74, face_y: -0.02, tall_top: false,
         },
         BodyShape::Clawd => return ShapePropAnchors {
             left_x: -0.84, right_x: 0.84,
@@ -6248,7 +6633,8 @@ fn shape_prop_anchors(shape: BodyShape) -> ShapePropAnchors {
         | BodyShape::Antigravity | BodyShape::KimiKeyboard | BodyShape::Zhipu | BodyShape::MiniMax | BodyShape::MetaLlama | BodyShape::HuggingFace
         | BodyShape::OpenAi | BodyShape::Anthropic | BodyShape::VercelV0 | BodyShape::BoltNew | BodyShape::Lovable | BodyShape::Replit
         | BodyShape::Devin | BodyShape::Augment | BodyShape::ZedAi | BodyShape::ContinueDev | BodyShape::Goose | BodyShape::Coze
-        | BodyShape::Dify | BodyShape::N8n | BodyShape::Bedrock | BodyShape::AzureAi => return ShapePropAnchors {
+        | BodyShape::Dify | BodyShape::N8n | BodyShape::Bedrock | BodyShape::AzureAi
+        | BodyShape::PixelCrt | BodyShape::CyberShiba | BodyShape::RadioCat | BodyShape::HoloJelly | BodyShape::FloatingGrimoire | BodyShape::WheelHamster => return ShapePropAnchors {
             left_x: -0.74, right_x: 0.74,
             ear_left_x: -0.68, ear_right_x: 0.68, ear_y: 0.0,
             top_y: -0.64, crown_y: -0.68, bottom_y: 0.66,
@@ -7130,9 +7516,19 @@ pub fn draw_daozai_showcase_ex(
         } else {
             ClawdMood::Idle
         };
-        let col = resolve_ai_agent_color(shape, color, cfg.aora_color as usize, cfg.aora_custom_fill_enabled);
+        let col = super::ai_buddy_extras::resolve_ai_buddy_color_for_cfg(shape, cfg.ai_buddy_color_idx);
         draw_ai_agent_mascot(c, cx, base_cy, body_r, shape, mood, anim_t, [0.0, 0.0], col, outline_override, true);
         let (adx, ady, asx, asy) = ai_agent_live_transform(shape, mood, anim_t, body_r, true);
+        let eff_acc = super::ai_buddy_extras::resolve_effective_accessory(
+            cfg.ai_buddy_accessory,
+            prop == crate::pet_interact::PetProp::Headphones,
+            AiWorkActionKind::Idle,
+            mood,
+            forced_sleep,
+        );
+        if eff_acc > 0 && !(prop == crate::pet_interact::PetProp::Headphones && eff_acc == 2) {
+            super::ai_buddy_extras::draw_ai_buddy_accessory(c, cx, base_cy, body_r, shape, mood, anim_t, eff_acc);
+        }
         (cx + adx, base_cy + ady, body_r, asx, asy)
     } else {
         let (norm_k, norm_dy) = shape_visual_norm(shape);
@@ -7280,7 +7676,7 @@ pub fn draw_daozai_outside_with_limbs_ex(
                 OutsideLink::IdleWave => ClawdMood::Idle,
             }
         };
-        let col = resolve_ai_agent_color(shape, color, cfg.aora_color as usize, cfg.aora_custom_fill_enabled);
+        let col = super::ai_buddy_extras::resolve_ai_buddy_color_for_cfg(shape, cfg.ai_buddy_color_idx);
         let scuttling = walking || matches!(link, OutsideLink::MusicDance | OutsideLink::TechPulse);
         draw_ai_agent_mascot(c, cx, cy, body_r, shape, mood, anim_t, gaze, col, outline_override, scuttling);
         let (adx, ady, asx, asy) = ai_agent_live_transform(shape, mood, anim_t, body_r, scuttling);
@@ -7308,17 +7704,28 @@ pub fn draw_daozai_outside_with_limbs_ex(
     let (norm_k, norm_dy) = if shape == BodyShape::Islo { (1.0, 0.0) } else { shape_visual_norm(shape) };
     let draw_r = body_r * norm_k;
     let draw_cy = cy + norm_dy * body_r;
+    let has_custom_islo_col = shape == BodyShape::Islo && (cfg.aora_custom_fill_enabled || cfg.aora_color > 1);
 
-    let limb_fill = if shape == BodyShape::Islo {
-        if cfg.aora_custom_fill_enabled || cfg.aora_color > 1 { color } else { Color32::from_rgb(235, 240, 250) }
+    let (limb_fill, limb_stroke, limb_tip_col) = if shape == BodyShape::Islo {
+        let base_body = if has_custom_islo_col {
+            crate::paint::mix(color, Color32::from_rgb(20, 23, 30), 0.70)
+        } else {
+            Color32::from_rgb(38, 43, 54)
+        };
+        let stroke = outline_override.unwrap_or(Color32::from_rgba_unmultiplied(255, 255, 255, 42));
+        let tip = Color32::from_rgb(232, 238, 248);
+        (base_body, stroke, tip)
     } else if style == ArtStyle::Outline {
-        outline_override.unwrap_or(color)
+        let f = outline_override.unwrap_or(color);
+        let s = outline_override.unwrap_or_else(|| crate::paint::mix(f, Color32::BLACK, 0.32));
+        (f, s, f)
     } else {
-        crate::paint::mix(color, Color32::WHITE, 0.14)
+        let f = crate::paint::mix(color, Color32::WHITE, 0.14);
+        let s = outline_override.unwrap_or_else(|| crate::paint::mix(f, Color32::BLACK, 0.32));
+        (f, s, f)
     };
-    let limb_stroke = outline_override.unwrap_or_else(|| crate::paint::mix(limb_fill, Color32::BLACK, 0.32));
 
-    // 先画底部小脚（走动时呈现欢快迈步节奏）
+    // 先画底部小脚（初代 islo 采用圆头软萌小短脚，告别生硬平头白棍）
     if limb_t > 0.02 {
         let lt = limb_t.clamp(0.0, 1.0);
         let kick_speed = if walking {
@@ -7339,9 +7746,10 @@ pub fn draw_daozai_outside_with_limbs_ex(
                 _ => if hovered { 1.8 * scale } else { 0.85 * scale },
             }
         };
-        let leg_len = (5.0 * scale) * lt;
-        let leg_w = (3.3 * scale).max(2.3);
-        let foot_y0 = draw_cy + (a.bottom_y - 0.08) * draw_r;
+        let is_islo = shape == BodyShape::Islo;
+        let leg_len = (if is_islo { 3.5 } else { 5.0 } * scale) * lt;
+        let leg_w = (if is_islo { 3.5 } else { 3.3 } * scale).max(2.3);
+        let foot_y0 = draw_cy + (if is_islo { 0.72 } else { a.bottom_y - 0.08 }) * draw_r;
         let spread = ((a.right_x - a.left_x) * 0.24 * draw_r).clamp(draw_r * 0.30, draw_r * 0.52);
         for (idx, side) in [-1.0_f32, 1.0].into_iter().enumerate() {
             let phase = anim_t * kick_speed + idx as f32 * std::f32::consts::PI;
@@ -7350,14 +7758,48 @@ pub fn draw_daozai_outside_with_limbs_ex(
             let lx = cx + side * spread;
             let p0 = (lx, foot_y0);
             let p1 = (lx + dx + side * 0.6 * scale, foot_y0 + leg_len + dy);
+            c.circle(p0.0, p0.1, (leg_w + 0.9) * 0.5, limb_stroke);
+            c.circle(p1.0, p1.1, (leg_w + 0.9) * 0.5, limb_stroke);
             c.seg(p0, p1, leg_w + 0.9, limb_stroke);
+            c.circle(p0.0, p0.1, leg_w * 0.5, limb_fill);
             c.seg(p0, p1, leg_w, limb_fill);
-            c.circle(p1.0, p1.1, leg_w * 0.54, limb_fill);
+            c.circle(p1.0, p1.1, leg_w * if is_islo { 0.60 } else { 0.54 }, limb_tip_col);
         }
     }
 
     let gaze = [facing_dir * 2.2, gaze_y];
     if shape == BodyShape::Islo {
+        // 圆润曜石胶囊身躯（与灵屿主岛质感同源，衬托纯白初代经典五官，帽子与身体自然贴合）
+        let bw = draw_r * 2.04;
+        let bh = draw_r * 1.76;
+        let br = draw_r * 0.74;
+        let bx = cx - bw * 0.5;
+        let by = draw_cy - bh * 0.5;
+        let body_fill = if has_custom_islo_col {
+            crate::paint::mix(color, Color32::from_rgb(20, 23, 30), 0.70)
+        } else {
+            Color32::from_rgb(24, 27, 34)
+        };
+        let rim_col = outline_override.unwrap_or(Color32::from_rgba_unmultiplied(255, 255, 255, 38));
+        c.fill(bx, by, bw, bh, br, body_fill);
+        c.fill(
+            cx - bw * 0.28,
+            by + bh * 0.09,
+            bw * 0.56,
+            bh * 0.18,
+            bh * 0.09,
+            Color32::from_white_alpha(18),
+        );
+        c.fill(
+            bx + bw * 0.10,
+            by + bh * 0.76,
+            bw * 0.80,
+            bh * 0.16,
+            bh * 0.08,
+            Color32::from_black_alpha(52),
+        );
+        c.stroke(bx, by, bw, bh, br, 1.15, rim_col);
+
         let islo_face = if forced_sleep {
             super::islo_face::Face::Sleeping
         } else if hovered {
@@ -7377,8 +7819,7 @@ pub fn draw_daozai_outside_with_limbs_ex(
                 _ => super::islo_face::Face::Happy,
             }
         };
-        let islo_ink = if cfg.aora_custom_fill_enabled || cfg.aora_color > 1 { color } else { Color32::WHITE };
-        super::islo_face::draw_custom(c, cx, draw_cy, scale, islo_face, anim_t, gaze, islo_ink);
+        super::islo_face::draw_custom(c, cx, draw_cy - 0.5 * scale, scale * 0.90, islo_face, anim_t, gaze, Color32::WHITE);
     } else {
         draw_shape_dual(c, cx, draw_cy, draw_r, shape, color, outline_override, style);
         let ink = resolve_mascot_ink(color, outline_override, style, &cfg);
@@ -7413,9 +7854,10 @@ pub fn draw_daozai_outside_with_limbs_ex(
     // 再画左右小手
     if limb_t > 0.02 {
         let lt = limb_t.clamp(0.0, 1.0);
-        let arm_y = draw_cy + (a.ear_y + 0.24) * draw_r;
-        let arm_w = (3.0 * scale).max(2.1);
-        let arm_len = (5.8 * scale) * lt;
+        let is_islo = shape == BodyShape::Islo;
+        let arm_y = draw_cy + (if is_islo { 0.16 } else { a.ear_y + 0.24 }) * draw_r;
+        let arm_w = (if is_islo { 3.1 } else { 3.0 } * scale).max(2.1);
+        let arm_len = (if is_islo { 4.3 } else { 5.8 } * scale) * lt;
         let wave = (anim_t * if hovered { 9.5 } else if walking { 8.5 } else { 5.2 }).sin();
         let (l_ang, r_ang): (f32, f32) = if hovered {
             (-0.55 + wave * 0.45, -0.55 - wave * 0.45)
@@ -7438,9 +7880,12 @@ pub fn draw_daozai_outside_with_limbs_ex(
             let sy_a = arm_y;
             let ex = sx_a + side * arm_len * ang.cos();
             let ey = sy_a + arm_len * ang.sin();
+            c.circle(sx_a, sy_a, (arm_w + 0.85) * 0.5, limb_stroke);
+            c.circle(ex, ey, (arm_w + 0.85) * 0.5, limb_stroke);
             c.seg((sx_a, sy_a), (ex, ey), arm_w + 0.85, limb_stroke);
+            c.circle(sx_a, sy_a, arm_w * 0.5, limb_fill);
             c.seg((sx_a, sy_a), (ex, ey), arm_w, limb_fill);
-            c.circle(ex, ey, arm_w * 0.52, limb_fill);
+            c.circle(ex, ey, arm_w * if is_islo { 0.58 } else { 0.52 }, limb_tip_col);
             if lt > 0.7 && !walking {
                 if link == OutsideLink::HealthNudge && side < 0.0 {
                     c.circle(ex - 1.2 * scale, ey - 2.2 * scale, 2.1 * scale, Color32::from_rgb(56, 189, 248));
@@ -7579,7 +8024,8 @@ mod tests {
 
     #[test]
     fn every_body_shape_is_a_finite_star_polygon() {
-        assert_eq!(BodyShape::ALL.len(), 120);
+        assert_eq!(BodyShape::ALL.len(), 126);
+        assert_eq!(ClawdMood::ALL.len(), 17);
         for shape in BodyShape::ALL {
             let pts = shape_points(shape);
             assert!(pts.len() >= 12, "形状 {shape:?} 轮廓点数过少");

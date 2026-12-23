@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! 测试版设置内的独立预览，复用原生表情、道具和拖动弹簧。
 use super::{pointer_gaze, Card, Pet, PetState, MUSIC_PERIOD};
 use eframe::egui::{self, Color32, Rect, Sense, Vec2};

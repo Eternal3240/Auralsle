@@ -3,7 +3,7 @@
 use crate::quota_brim::catalog::BrimSource;
 use crate::quota_brim::metrics::{MetricParser, ProviderResult, clip};
 use crate::quota_brim::vault::{EntrySecrets, format_now_iso};
-use rquickjs::{CatchResultExt, Context, Function, Promise, Runtime, Value};
+use rquickjs::{CatchResultExt, Context, Function, Runtime, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

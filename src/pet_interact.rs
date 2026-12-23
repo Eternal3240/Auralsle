@@ -15,6 +15,8 @@ pub enum BubbleAction {
     None,
     DrinkWater,
     StandUp,
+    TranslateClipboard,
+    ExplainClipboard,
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +111,9 @@ pub struct PetInteractState {
     // #M11 独立 AI 仔平滑坐标与停靠侧（与日常岛仔彻底解耦，绝不瞬移或强行贴身）
     pub ai_buddy_pos: Option<[f32; 2]>,
     pub ai_buddy_side_right: Option<bool>,
+    pub ai_buddy_preferred_right: Option<bool>,
+    pub ai_buddy_side_switched_at: f64,
+    pub ai_buddy_peer_pos: [Option<[f32; 2]>; 4],
     pub ai_buddy_was_working: bool,
     pub ai_buddy_celebrate_until: f64,
     pub ai_buddy_cheer_until: f64,
@@ -180,15 +185,24 @@ pub struct PetInteractState {
     pub high_thermal_active: bool,
     pub high_thermal_level: u8,
     pub thermal_visit_t: f32,
-    /// 剪贴板时间/链接/报错智能胶囊：0=无，1=链接，2=时间待办，3=报错堆栈
+    /// 剪贴板时间/链接/报错/长英文智能胶囊：0=无，1=链接，2=时间待办，3=报错堆栈，4=长英文快捷翻译，5=报错代码解释
     pub clip_smart_kind: u8,
     pub clip_smart_text: String,
     pub clip_smart_until: f64,
+    /// Claude × Ollama 剪贴板智能主动协同冷却时间与待触发原文 + 连续编码专注计时
+    pub last_clip_assist_t: f64,
+    pub pending_clip_assist_text: String,
+    pub focus_coding_secs: f32,
     /// 多显示器跨屏巡逻与鼠标引力：-1.0=左侧副屏，0.0=当前屏，1.0=右侧副屏
     pub cross_screen_dir: f32,
     pub cross_screen_target_id: Option<String>,
     pub cross_screen_stay_secs: f32,
     pub mouse_gravity_x: f32,
+    /// AI 仔右键「表情秀 / 夸夸 / 投喂」临时表情演绎状态
+    pub ai_buddy_emote_show_until: f64,
+    pub ai_buddy_emote_show_idx: u8,
+    pub ai_buddy_praise_streak: u8,
+    pub ai_buddy_snack_until: f64,
 }
 
 impl PetInteractState {
@@ -254,6 +268,7 @@ impl PetInteractState {
             out_affinity = cfg.mascot_affinity;
             out_today = cfg.mascot_today_interactions;
         });
+        crate::onboarding::notify_mascot_interaction();
         (out_affinity, out_today)
     }
 
@@ -667,4 +682,333 @@ impl IdleAction {
             _ => Self::Wave,
         }
     }
+}
+
+/// 独立 AI 仔停靠侧仲裁：带 1.8 秒防抖冷却与用户右键手动「换侧」锁定，
+/// 杜绝因岛仔微小晃动或短暂障碍导致 AI 仔左右反复切换闪现。
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_ai_buddy_side(
+    prev_side: Option<bool>,
+    preferred_right: Option<bool>,
+    daozai_committed_right: Option<bool>,
+    daozai_settled_on_committed: bool,
+    care_visiting: bool,
+    prev_fits: bool,
+    alt_fits: bool,
+    right_fits: bool,
+    left_fits: bool,
+    committed_pair_space_ok: bool,
+    right_space: f32,
+    left_space: f32,
+    now_t: f64,
+    last_switch_t: f64,
+) -> (bool, bool) {
+    let desired_right = if let Some(pref) = preferred_right {
+        let pref_fits = if pref { right_fits } else { left_fits };
+        let other_fits = if pref { left_fits } else { right_fits };
+        if pref_fits || !other_fits {
+            pref
+        } else {
+            !pref
+        }
+    } else if let Some(prev) = prev_side {
+        if !prev_fits && alt_fits {
+            !prev
+        } else if prev_fits
+            && !care_visiting
+            && daozai_settled_on_committed
+            && committed_pair_space_ok
+            && (now_t - last_switch_t) >= 1.8
+        {
+            if let Some(dr) = daozai_committed_right {
+                if dr != prev {
+                    dr
+                } else {
+                    prev
+                }
+            } else {
+                prev
+            }
+        } else {
+            prev
+        }
+    } else if let Some(dr) = daozai_committed_right {
+        let dr_fits = if dr { right_fits } else { left_fits };
+        let other_fits = if dr { left_fits } else { right_fits };
+        if dr_fits {
+            dr
+        } else if other_fits {
+            !dr
+        } else {
+            right_space >= left_space
+        }
+    } else if right_fits != left_fits {
+        right_fits
+    } else {
+        right_space >= left_space
+    };
+    let switched = prev_side.is_some_and(|p| p != desired_right);
+    (desired_right, switched)
+}
+
+/// 独立 AI 仔连续平滑步进（彻底消除跨面板瞬移，并在自动模式下锁定与岛仔同一水平基线）。
+pub fn step_ai_buddy_anchor(
+    prev: Option<[f32; 2]>,
+    target_x: f32,
+    target_y: f32,
+    panel_left: f32,
+    panel_right: f32,
+    auto_pos: bool,
+    dt: f32,
+    lock_y: bool,
+) -> ([f32; 2], bool) {
+    let dt = dt.clamp(0.001, 0.05);
+    let Some([px, py]) = prev else {
+        return ([target_x, target_y], false);
+    };
+    let panel_cx = (panel_left + panel_right) * 0.5;
+    let crossing_panel = auto_pos && (px - panel_cx) * (target_x - panel_cx) < 0.0;
+    let stuck_in_panel = auto_pos && !crossing_panel && px > panel_left - 22.0 && px < panel_right + 22.0;
+    let (next_x, walking_across) = if crossing_panel {
+        let walk_step = (165.0 * dt).max(2.0);
+        (px + (target_x - px).clamp(-walk_step, walk_step), true)
+    } else if stuck_in_panel {
+        let push_step = (360.0 * dt).max(3.5);
+        (px + (target_x - px).clamp(-push_step, push_step), false)
+    } else {
+        let smooth_k = 1.0 - (-7.5 * dt).exp();
+        let max_step = (220.0 * dt).max(2.5);
+        let delta = ((target_x - px) * smooth_k).clamp(-max_step, max_step);
+        (px + delta, false)
+    };
+    let next_y = if lock_y {
+        if (target_y - py).abs() <= 1.5 {
+            target_y
+        } else {
+            let yk = 1.0 - (-16.0 * dt).exp();
+            py + (target_y - py) * yk
+        }
+    } else {
+        let smooth_k = 1.0 - (-7.5 * dt).exp();
+        py + (target_y - py) * smooth_k
+    };
+    ([next_x, next_y], walking_across)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ai_buddy_side_does_not_flip_on_center_oscillation_or_within_cooldown() {
+        // 岛仔未明显停靠在另一侧（center oscillation -> None）时，AI 仔保持原侧不翻转
+        let (side, switched) = resolve_ai_buddy_side(
+            Some(true),
+            None,
+            None,
+            false,
+            false,
+            true,
+            true,
+            true,
+            true,
+            true,
+            200.0,
+            200.0,
+            10.0,
+            5.0,
+        );
+        assert!(side);
+        assert!(!switched);
+
+        // 冷却期 (< 1.8s) 内即使岛仔已在另一侧，也暂不切换
+        let (side, switched) = resolve_ai_buddy_side(
+            Some(true),
+            None,
+            Some(false),
+            true,
+            false,
+            true,
+            true,
+            true,
+            true,
+            true,
+            200.0,
+            200.0,
+            10.0,
+            9.0,
+        );
+        assert!(side);
+        assert!(!switched);
+
+        // 冷却期过后且另一侧稳定、空间充足时，才切换过来
+        let (side, switched) = resolve_ai_buddy_side(
+            Some(true),
+            None,
+            Some(false),
+            true,
+            false,
+            true,
+            true,
+            true,
+            true,
+            true,
+            200.0,
+            200.0,
+            11.0,
+            9.0,
+        );
+        assert!(!side);
+        assert!(switched);
+    }
+
+    #[test]
+    fn ai_buddy_preferred_side_sticks_until_cleared() {
+        let (side, switched) = resolve_ai_buddy_side(
+            Some(true),
+            Some(false),
+            Some(true),
+            true,
+            false,
+            true,
+            true,
+            true,
+            true,
+            true,
+            300.0,
+            200.0,
+            20.0,
+            19.8,
+        );
+        assert!(!side);
+        assert!(switched);
+
+        // 下一帧即使岛仔在右侧，preferred_right=Some(false) 仍保持在左侧
+        let (side2, switched2) = resolve_ai_buddy_side(
+            Some(false),
+            Some(false),
+            Some(true),
+            true,
+            false,
+            true,
+            true,
+            true,
+            true,
+            true,
+            300.0,
+            200.0,
+            22.0,
+            20.0,
+        );
+        assert!(!side2);
+        assert!(!switched2);
+    }
+
+    #[test]
+    fn ai_buddy_step_never_teleports_across_panel_and_locks_horizontal_line() {
+        let mut pos = Some([720.0_f32, 34.0]);
+        for _ in 0..30 {
+            let prev_x = pos.unwrap()[0];
+            let (next, walking) = step_ai_buddy_anchor(pos, 220.0, 34.0, 360.0, 580.0, true, 1.0 / 60.0, true);
+            assert!(walking);
+            assert!((next[0] - prev_x).abs() <= 5.0, "跨面板移动不得瞬移: {prev_x} -> {}", next[0]);
+            assert!((next[1] - 34.0).abs() < 0.001, "应始终锁定在同一水平线上: {}", next[1]);
+            pos = Some(next);
+        }
+        // 已落在左半区但靠近面板内侧时，平滑滑出而不直接瞬移
+        let (pushed, walking2) = step_ai_buddy_anchor(Some([355.0, 34.0]), 280.0, 34.0, 360.0, 580.0, true, 1.0 / 60.0, true);
+        assert!(!walking2);
+        assert!(pushed[0] < 355.0 && (355.0 - pushed[0]) <= 7.0);
+        assert!((pushed[1] - 34.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn clipboard_assist_classifies_english_and_error_stacks_safely() {
+        assert_eq!(classify_clipboard_assist(""), None);
+        assert_eq!(classify_clipboard_assist("https://github.com/Eternal3240/Auralsle"), None);
+        assert_eq!(classify_clipboard_assist("short english"), None);
+        assert_eq!(
+            classify_clipboard_assist("这是一段较长的中文技术描述，里面虽然夹杂了 API 和 Rust 词汇但主体显然是中文而不是英文文章。"),
+            None
+        );
+        assert_eq!(
+            classify_clipboard_assist(
+                "Modern desktop assistants should surface contextual help quietly without interrupting active user workflows or stealing focus."
+            ),
+            Some(ClipboardAssistKind::LongEnglish)
+        );
+        assert_eq!(
+            classify_clipboard_assist(
+                "error[E0308]: mismatched types\n  --> src/main.rs:42:5\npanicked at src/lib.rs:10:9"
+            ),
+            Some(ClipboardAssistKind::ErrorStack)
+        );
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipboardAssistKind {
+    LongEnglish,
+    ErrorStack,
+}
+
+/// 识别剪贴板内容是否属于「可一键翻译的长段英文」或「可一键代码解释的报错堆栈」。
+pub fn classify_clipboard_assist(text: &str) -> Option<ClipboardAssistKind> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 4000 {
+        return None;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if trimmed.lines().count() == 1
+        && (low.starts_with("http://") || low.starts_with("https://"))
+        && !trimmed.contains(' ')
+    {
+        return None;
+    }
+
+    let is_error = low.contains("error[")
+        || low.contains("traceback")
+        || low.contains("exception:")
+        || low.contains("panicked at")
+        || low.contains("stack trace")
+        || low.contains("failed to compile")
+        || low.contains("syntaxerror")
+        || low.contains("typeerror")
+        || low.contains("referenceerror")
+        || low.contains("nullpointerexception")
+        || low.contains("segmentation fault")
+        || low.contains("undefined reference");
+    if is_error {
+        return Some(ClipboardAssistKind::ErrorStack);
+    }
+
+    let char_count = trimmed.chars().count();
+    if char_count < 80 {
+        return None;
+    }
+    let mut non_ws = 0usize;
+    let mut latin = 0usize;
+    let mut han = 0usize;
+    for ch in trimmed.chars() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        non_ws += 1;
+        if ch.is_ascii_alphabetic() {
+            latin += 1;
+        } else if ('\u{4E00}'..='\u{9FFF}').contains(&ch) {
+            han += 1;
+        }
+    }
+    if non_ws == 0 || han >= 8 {
+        return None;
+    }
+    let words = trimmed
+        .split_whitespace()
+        .filter(|w| w.chars().any(|c| c.is_ascii_alphabetic()))
+        .count();
+    if words >= 10 && (latin as f32 / non_ws as f32) >= 0.55 {
+        return Some(ClipboardAssistKind::LongEnglish);
+    }
+    None
 }

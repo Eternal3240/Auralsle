@@ -16,7 +16,7 @@ pub(crate) fn provider_option(ui:&mut egui::Ui,provider:Provider,selected:bool,w
     let base=color(ctx,Color32::from_rgb(37,37,41),Color32::WHITE);
     let fill=if selected{crate::paint::mix(base,accent,0.10)}else if response.hovered(){color(ctx,Color32::from_rgb(45,45,50),Color32::from_rgb(246,248,252))}else{base};
     let border=if selected||response.has_focus(){accent}else{color(ctx,Color32::from_rgb(65,65,71),Color32::from_rgb(221,226,234))};
-    painter.rect(rect,9.0,fill,egui::Stroke::new(if selected{1.3}else{1.0},border),egui::StrokeKind::Inside);
+    painter.rect(rect,9.0,fill,egui::Stroke::new(if selected{1.3}else{1.0_f32},border),egui::StrokeKind::Inside);
     let overseas=provider==Provider::OpenMeteo;
     let title=if overseas{"Open-Meteo"}else{"和风天气"};
     let ink=if overseas{accent}else{color(ctx,Color32::from_rgb(111,209,177),Color32::from_rgb(29,139,105))};
@@ -359,6 +359,66 @@ impl App {
         if let Some(location)=selected {self.weather_source.choose_city(location);ui.memory_mut(|m|m.close_popup());}
     }
 
+    pub(crate) fn qweather_city_inner(&mut self, ui: &mut egui::Ui) {
+        let active = self.weather_source.displayed == Provider::Qweather;
+        let configured = self.weather_source.configured();
+        let accent = color(ui.ctx(), Color32::from_rgb(96, 164, 255), Color32::from_rgb(34, 108, 220));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(crate::locale::tx("已保存城市")).strong());
+            ui.label(RichText::new(format!("{} / 5", self.weather_source.config.saved.len())).color(ui.visuals().weak_text_color()));
+        });
+        let saved = self.weather_source.config.saved.clone();
+        let (mut chosen, mut removed) = (None, None);
+        for location in saved {
+            let cached = if active { self.weather.snapshot.as_ref().filter(|s| s.position.as_ref() == Some(&location.position)) } else { None };
+            let (pick, remove) = crate::weather_ui::city_row(ui, self.weather_source.picked.as_ref() == Some(&location), true, &location.position.label, &location.position.region, cached, accent);
+            if pick { chosen = Some(location.clone()); }
+            if remove { removed = Some(location); }
+        }
+        if let Some(location) = removed { self.qweather_remove_city(&location); }
+        else if let Some(location) = chosen {
+            self.weather_source.picked = Some(location.clone());
+            self.weather_source.query.clear();
+            self.weather_source.reset_search();
+            if active && self.weather_source.tested.is_none() { self.qweather_select_location(location); }
+        }
+        if self.weather_source.config.saved.is_empty() {
+            settings_status(ui, "还没有保存城市，搜索后点「添加城市」，最多保存 5 个。", false);
+        }
+        crate::extras::twinkle_card_break(ui);
+        if !configured { settings_status(ui, "请先在下方「高级设置与数据源」填写 Host / Key 并测试连接。", false); }
+        let full = self.weather_source.config.saved.len() >= crate::weather::MAX_CITIES;
+        ui.add_enabled_ui(configured, |ui| { self.qweather_city_picker(ui); });
+        ui.add_space(5.0);
+        let choice = self.weather_source.city_choice.clone();
+        let exists = choice.as_ref().is_some_and(|l| self.weather_source.config.saved.contains(l));
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(configured && choice.is_some() && !exists && !full, egui::Button::new(crate::locale::tx("添加城市"))).clicked() { self.qweather_add_city(); }
+            if exists { settings_status(ui, "这个城市已保存", false); }
+            else if full { settings_status(ui, "已保存 5 个城市，移除一个后可继续添加。", false); }
+        });
+        let target = self.weather_source.city_choice.as_ref().or(self.weather_source.picked.as_ref());
+        let ready = configured && target.is_some_and(|l| !full || self.weather_source.config.saved.contains(l));
+        if let Some(location) = target { settings_status(ui, &format!("已选择：{} · {}", location.position.label, location.position.region), false); }
+        ui.add_space(5.0);
+        if ui.add_enabled(ready, egui::Button::new(crate::locale::tx(if active && self.weather_source.tested.is_none() { "应用城市" } else { "保存并启用" }))).clicked() {
+            if active && self.weather_source.tested.is_none() {
+                if let Some(location) = self.weather_source.city_choice.as_ref().or(self.weather_source.picked.as_ref()).cloned() {
+                    match self.weather_source.remember_city(location.clone()) {
+                        Ok(_) => {
+                            self.qweather_select_location(location);
+                            self.weather_source.query.clear();
+                            self.weather_source.reset_search();
+                        }
+                        Err(error) => self.weather_source.message = Some((error, true)),
+                    }
+                }
+            } else {
+                self.apply_weather_source();
+            }
+        }
+    }
+
     pub(crate) fn qweather_city_settings(&mut self,ui:&mut egui::Ui){
         let active=self.weather_source.displayed==Provider::Qweather;
         let configured=self.weather_source.configured();
@@ -477,7 +537,9 @@ impl State {
         self.tested=Some(Client::new(&self.host,"fake-test-key",Arc::new(AtomicBool::new(true))).unwrap());
         self.picked=Some(Location{position:crate::weather::Position{lat:30.42,lon:119.99,label:"余杭".into(),region:"浙江省 · 杭州市".into()},timezone:"Asia/Shanghai".into()});
     }
+    #[allow(dead_code)]
     pub(crate) fn mock_choose_city(&mut self,location:Location){self.choose_city(location);}
+    #[allow(dead_code)]
     pub(crate) fn mock_search_results(&mut self,locations:Vec<Location>){
         let(tx,rx)=std::sync::mpsc::channel();self.search=Some(rx);self.search_input=(self.query.trim().into(),self.province.trim().into());self.search_sent=true;
         tx.send(Ok(qweather::Search{locations,credits:vec![]})).unwrap();self.poll(true);

@@ -136,6 +136,7 @@ fn short_loopback_refresh_tracks_visibility_without_skipping_retry_backoff() -> 
             stream.is_some()
         });
         let mut stream = stream.unwrap();
+        stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         for line in BufReader::new(&mut stream).lines() {
             if line?.is_empty() { break; }
@@ -574,6 +575,7 @@ fn stopping_only_the_status_page_cancels_an_in_flight_read_and_persists() -> Res
             Err(_) => false,
         });
         let mut stream = connection.unwrap();
+        stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         let mut reader = BufReader::new(&mut stream);
         let mut line = String::new();

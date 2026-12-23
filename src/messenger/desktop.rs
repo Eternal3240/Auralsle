@@ -426,6 +426,7 @@ mod tests{
     }
     #[test]
     fn synthetic_native_windows_keep_original_handles_and_reject_ambiguity(){unsafe{
+        let _env_guard=crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
         let _guard=WINDOW_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
         wait_no_client_windows(&[Messenger::WeCom,Messenger::Feishu,Messenger::DingTalk,Messenger::Qq]);
         unsafe extern "system" fn proc(h:HWND,m:u32,w:WPARAM,l:LPARAM)->LRESULT{DefWindowProcW(h,m,w,l)}

@@ -22,7 +22,7 @@ use crate::quota_brim::providers::auth::sign_out;
 use crate::quota_brim::script::EXAMPLE_CHINESE;
 use crate::quota_brim::service::BrimQuotaState;
 use crate::quota_brim::usage::{LocalUsageSummary, TrendBucket};
-use crate::quota_brim::vault::{BrimEntry, EntrySecrets};
+use crate::quota_brim::vault::BrimEntry;
 use crate::quota_ui::bar_tooltip;
 use crate::theme::{self, W};
 use eframe::egui::{self, Color32};
@@ -495,15 +495,16 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         (area_x, left_w, div_x + divider_w, right_w)
     };
 
-    // 绘制左右两个圆角分区底板
+    let pal = crate::theme::IslandSurfacePalette::dark();
+    // 绘制左右两个 sRGB 校准圆角分区底板
     for (px, pw) in [(quota_x, quota_w), (status_x, status_w)] {
-        c.fill(px, area_y, pw, area_h, 10.0, Color32::from_white_alpha(8));
-        c.stroke(px, area_y, pw, area_h, 10.0, 0.8, Color32::from_white_alpha(18));
+        c.fill(px, area_y, pw, area_h, 10.0, pal.card_bg);
+        c.stroke(px, area_y, pw, area_h, 10.0, 0.8, pal.card_border);
     }
 
     // ── AI 额度分区 ──────────────────────────────────────────────────────────
     let qh_y = area_y + 3.0;
-    c.text(quota_x + 8.0, qh_y + 13.0, "AI 额度", 9.6, W::Bold, theme::WHITE, H::Left);
+    c.text(quota_x + 8.0, qh_y + 13.0, "AI 额度", 9.6, W::Bold, pal.text_primary, H::Left);
 
     let (r_swap, b_swap) = crate::paint::capsule(
         c,
@@ -512,10 +513,10 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         16.0,
         16.0,
         "brim-ai-swap",
-        Color32::from_white_alpha(12),
-        theme::BTN_HOVER,
+        pal.pill_bg,
+        pal.pill_hover,
     );
-    b_swap.text(quota_x + quota_w - 48.0, qh_y + 11.2, "⇄", 8.6, W::Bold, theme::GRAY, H::Center);
+    b_swap.text(quota_x + quota_w - 48.0, qh_y + 11.2, "⇄", 8.6, W::Bold, pal.text_secondary, H::Center);
     if r_swap.on_hover_text(crate::locale::tx("切换额度与工作状态左右分区")).clicked() {
         let next_side = !cfg.ai_quota_on_right;
         crate::auralsle_ai_status::config::update(|k| k.ai_quota_on_right = next_side);
@@ -974,6 +975,7 @@ fn draw_page_scheme1(app: &mut App, c: &Card) {
         .collect();
 
     // Top controls (refresh & settings)
+    let pal = crate::theme::IslandSurfacePalette::dark();
     let ref_lbl = if app.quota.brim.busy.is_empty() { "↻ 刷新" } else { "更新中" };
     let cfg_w = (c.text_w("⚙ 设置", 8.2, W::Semibold) + 14.0).clamp(46.0, 74.0);
     let ref_w = (c.text_w(ref_lbl, 8.2, W::Semibold) + 14.0).clamp(44.0, 78.0);
@@ -986,8 +988,8 @@ fn draw_page_scheme1(app: &mut App, c: &Card) {
         ref_w,
         18.0,
         "brim-page-refresh",
-        Color32::from_white_alpha(14),
-        theme::BTN_HOVER,
+        pal.pill_bg,
+        pal.pill_hover,
     );
     b_ref.text(
         ref_x + ref_w * 0.5,
@@ -995,7 +997,7 @@ fn draw_page_scheme1(app: &mut App, c: &Card) {
         &b_ref.fit(ref_lbl, 8.2, W::Semibold, ref_w - 8.0),
         8.2,
         W::Semibold,
-        theme::WHITE,
+        pal.text_primary,
         H::Center,
     );
     if r_ref.on_hover_text(crate::locale::tx("刷新所有已连接 AI 账号额度")).clicked() {
@@ -1009,8 +1011,8 @@ fn draw_page_scheme1(app: &mut App, c: &Card) {
         cfg_w,
         18.0,
         "brim-page-settings",
-        Color32::from_white_alpha(14),
-        theme::BTN_HOVER,
+        pal.pill_bg,
+        pal.pill_hover,
     );
     b_add.text(
         cfg_x + cfg_w * 0.5,
@@ -1018,7 +1020,7 @@ fn draw_page_scheme1(app: &mut App, c: &Card) {
         &b_add.fit("⚙ 设置", 8.2, W::Semibold, cfg_w - 8.0),
         8.2,
         W::Semibold,
-        theme::WHITE,
+        pal.text_primary,
         H::Center,
     );
     if r_add.on_hover_text(crate::locale::tx("添加或管理 AI 额度来源 (Tab 11)")).clicked() {
@@ -1033,8 +1035,8 @@ fn draw_page_scheme1(app: &mut App, c: &Card) {
         let card_w = 343.0_f32;
         let card_h = 150.0_f32;
         let cx = card_x + card_w * 0.5;
-        c_s.fill(card_x, card_y, card_w, card_h, 14.0, Color32::from_white_alpha(12));
-        c_s.stroke(card_x, card_y, card_w, card_h, 14.0, 1.0, Color32::from_white_alpha(24));
+        c_s.fill(card_x, card_y, card_w, card_h, 14.0, pal.card_bg);
+        c_s.stroke(card_x, card_y, card_w, card_h, 14.0, 1.0, pal.card_border);
         c_s.text(cx, card_y + 42.0, "还没有添加 AI 额度来源", 13.5, W::Bold, theme::WHITE, H::Center);
         c_s.text(cx, card_y + 62.0, "支持 40 个本机与云端 AI 配额源", 10.2, W::Regular, theme::GRAY, H::Center);
         let add_src_w = (c_s.text_w("＋ 添加额度源", 10.2, W::Bold) + 28.0).clamp(116.0, 220.0);
@@ -2177,13 +2179,13 @@ pub fn draw_settings(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(28.0);
         }
         let header_title_col = crate::settings_theme::color(ui.ctx(), Color32::WHITE, Color32::BLACK);
-        let btn_fg = crate::settings_theme::color(ui.ctx(), Color32::from_gray(232), Color32::from_gray(36));
-        let btn_bg = crate::settings_theme::color(
+        let _btn_fg = crate::settings_theme::color(ui.ctx(), Color32::from_gray(232), Color32::from_gray(36));
+        let _btn_bg = crate::settings_theme::color(
             ui.ctx(),
             Color32::from_rgb(46, 48, 54),
             Color32::from_rgb(238, 240, 245),
         );
-        let btn_stroke = egui::Stroke::new(1.0_f32,
+        let _btn_stroke = egui::Stroke::new(1.0_f32,
             crate::settings_theme::color(
                 ui.ctx(),
                 Color32::from_white_alpha(22),

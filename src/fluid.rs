@@ -68,6 +68,7 @@ impl Default for Fluid {
 }
 
 impl Fluid {
+    #[allow(dead_code)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -659,7 +660,7 @@ mod tests {
         let host_left = 100.0_f32;
         let host_top = 0.0_f32;
         let host_w = 400.0_f32;
-        let host_h = 36.0_f32;
+        let _host_h = 36.0_f32;
         let adj_left = 508.0_f32;
         let far_left = 20.0_f32;
 

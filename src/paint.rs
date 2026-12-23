@@ -578,7 +578,7 @@ impl<'a> Card<'a> {
                     .map(|(ex, rw, _)| ex.clamp(0.0, *rw))
                     .unwrap_or(total_galley_w * hi);
                 let gx_local = ((pos.x - self.origin.x) / self.s) + (glow_x_galley / self.s).min(text_w);
-                let gy_local = ((pos.y + base_galley.size().y * 0.5 - self.origin.y) / self.s);
+                let gy_local = (pos.y + base_galley.size().y * 0.5 - self.origin.y) / self.s;
                 self.glow(gx_local, gy_local, size * 0.85, alpha(glow_col, 0.14 * glow_env));
 
                 let outer_galley = build_feathered(&|t, ea| alpha(glow_col, 0.12 * t * ea));

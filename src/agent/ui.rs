@@ -10,16 +10,16 @@ use crate::agent::harnesses::{
 };
 use crate::agent::protocol::{
     agent_ask_parts, agent_done_parts, agent_start_parts, clip_chars, NoticeAnswer, KEY_ALLOW,
-    KEY_ALWAYS_ALLOW, KEY_DENY, KEY_TERMINAL,
+    KEY_DENY, KEY_TERMINAL,
 };
 use crate::agent::sessions::{
-    format_elapsed, AgentLabel, AgentSession, AgentStack, AgentState, AgentTurnEnd,
+    AgentLabel, AgentSession, AgentStack, AgentState, AgentTurnEnd,
 };
 use crate::agent::styles::{AgentMoment, AgentShow, AgentStyle, DEFAULT_STYLE_ID, MAX_STYLE_NAME};
 use crate::app::{Cmd, PW};
 use crate::notice_general::{swatch_display_color, NoticeEffect, SWATCH_COLORS};
 use crate::notice_sound::{self, BUILTIN_SOUNDS, SoundKind};
-use crate::paint::{self, Card, H};
+use crate::paint::{Card, H};
 use crate::theme::{self, size, W};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, StrokeKind, Vec2};
 use std::collections::{BTreeSet, HashMap};
@@ -51,6 +51,7 @@ struct UiState {
     connect_tab_script: bool,
     connect_tool_name: String,
     connect_script_state: String,
+    #[allow(dead_code)]
     connect_copied_until: f64,
     connect_path_msg: Option<(String, bool)>,
 }
@@ -735,6 +736,7 @@ pub fn draw_page(c: &Card, _cmds: &mut Vec<Cmd>) {
     };
 
     // 顶部会话汇总条与横向会话切换胶囊（两侧留出 42px 安全边距，避让 `<` / `>` 翻页箭头热区）
+    let agent_pal = crate::theme::IslandSurfacePalette::dark();
     const SAFE_X: f32 = 42.0;
     let mut sx = SAFE_X;
     let y_ribbon = 10.0_f32;
@@ -750,11 +752,11 @@ pub fn draw_page(c: &Card, _cmds: &mut Vec<Cmd>) {
             .hit(sx, y_ribbon, pill_w, ribbon_h, ("agent-sess-tab", s.key()))
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let bg = if is_sel {
-            Color32::from_white_alpha(38)
+            agent_pal.card_bg_alt
         } else if hit.hovered() {
-            Color32::from_white_alpha(22)
+            agent_pal.pill_hover
         } else {
-            Color32::from_white_alpha(12)
+            agent_pal.pill_bg
         };
         c.fill(sx, y_ribbon, pill_w, ribbon_h, 13.0, bg);
         if is_sel {
@@ -973,6 +975,7 @@ fn draw_session_focus(c: &Card, sess: &AgentSession, y0: f32) {
     );
 
     // 顶部右侧功能按钮：轮次历史 + 删除
+    let agent_pal = crate::theme::IslandSurfacePalette::dark();
     let del_hit = c
         .hit(del_x, hy + 4.0, 26.0, 22.0, ("agent-del", sess.key()))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -986,10 +989,10 @@ fn draw_session_focus(c: &Card, sess: &AgentSession, y0: f32) {
         if del_hit.hovered() {
             Color32::from_rgba_unmultiplied(239, 68, 68, 70)
         } else {
-            Color32::from_white_alpha(18)
+            agent_pal.pill_bg
         },
     );
-    c.centered_text(del_x + 13.0, hy + 15.0, "✕", 10.5, W::Semibold, theme::GRAY, H::Center);
+    c.centered_text(del_x + 13.0, hy + 15.0, "✕", 10.5, W::Semibold, agent_pal.text_secondary, H::Center);
     if del_hit.clicked() {
         center().forget_session(&sess.harness, &sess.id);
         return;
@@ -1008,9 +1011,9 @@ fn draw_session_focus(c: &Card, sess: &AgentSession, y0: f32) {
         if turns_open {
             Color32::from_rgba_unmultiplied(56, 189, 248, 75)
         } else if turns_hit.hovered() {
-            Color32::from_white_alpha(30)
+            agent_pal.pill_hover
         } else {
-            Color32::from_white_alpha(18)
+            agent_pal.pill_bg
         },
     );
     c.centered_text(

@@ -71,7 +71,7 @@ mod package_data;
 mod storage_backup;
 #[path = "local_ui.rs"]
 mod ui;
-pub(crate) use ui::{plugin_setting_switch_row, plugin_tag, sidebar_plugin_tag, SettingsNavigation};
+pub(crate) use ui::{plugin_setting_switch_row, plugin_tag, SettingsNavigation};
 use super::{fail, Result};
 use crate::plugin_status::{PluginStatus, StatusHealth, StatusLayout};
 use crate::plugin_canvas::Canvas;
@@ -2020,6 +2020,7 @@ impl LocalPlugins {
     }
 
     #[cfg(windows)]
+    #[allow(dead_code)]
     pub(crate) fn wireless_store(&self) -> crate::bt::compat::Store {
         self.wireless.clone()
     }
@@ -2102,6 +2103,7 @@ impl LocalPlugins {
     }
 
     #[cfg(windows)]
+    #[allow(dead_code)]
     pub(crate) fn christmas_effects(&self) -> (bool, bool) {
         let Some(record) = self.records.get(CHRISTMAS_PLUGIN).filter(|record| {
             record.enabled
@@ -2124,6 +2126,7 @@ impl LocalPlugins {
     }
 
     #[cfg(windows)]
+    #[allow(dead_code)]
     pub(crate) fn christmas_switches(&self) -> (bool, bool) {
         self.records
             .get(CHRISTMAS_PLUGIN)
@@ -2131,6 +2134,7 @@ impl LocalPlugins {
     }
 
     #[cfg(windows)]
+    #[allow(dead_code)]
     pub(crate) fn set_christmas_switches(&mut self, desktop: bool, island: bool) -> Result<()> {
         let mut values = self.installed(CHRISTMAS_PLUGIN)?.values;
         values.insert("desktop-snow".into(), desktop.to_string());
@@ -3383,7 +3387,8 @@ impl LocalPlugins {
         self.active_skin().map(|skin| (skin.base, skin.opaque_paper))
     }
 
-    pub fn sync_quota_shares(&mut self, state: &crate::quota_ui::State, active: bool) {
+    #[allow(dead_code)]
+    pub(crate) fn sync_quota_shares(&mut self, state: &crate::quota_ui::State, active: bool) {
         self.quota_shares_updated = None;
         self.update_quota_shares(state, active);
     }

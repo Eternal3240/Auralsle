@@ -6,9 +6,12 @@ use std::{
 
 pub(super) const PROBE_ROUNDS: usize = 3;
 pub(super) const MISSES_BEFORE_RECHECK: usize = 20;
+#[allow(dead_code)]
 pub(super) const HARM_TO_STOP: usize = 2;
+#[allow(dead_code)]
 pub(super) const AGAIN_LIMIT: usize = 8;
 pub(super) const AWAY_THRESHOLD: Duration = Duration::from_secs(20);
+#[allow(dead_code)]
 pub(super) const AGAIN_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 const RETRY_WAITS: [Duration; 2] = [Duration::from_secs(5 * 60), Duration::from_secs(30 * 60)];
 
@@ -171,6 +174,7 @@ impl ReadBook {
         }
     }
 
+    #[allow(dead_code)]
     pub(super) fn again(&mut self, now: Instant, woke: bool) {
         for run in self.runs.values_mut() {
             if run.rounds < PROBE_ROUNDS {
@@ -194,6 +198,7 @@ impl ReadBook {
         }
     }
 
+    #[allow(dead_code)]
     pub(super) fn harmed(&mut self, device_hw: &str, way: &str) -> bool {
         let entry = self.entries.entry(device_hw.to_owned()).or_default();
         entry.bad.insert(way.to_owned());

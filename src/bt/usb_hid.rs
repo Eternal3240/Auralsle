@@ -24,6 +24,7 @@ const IOCTL_HID_SET_FEATURE: u32 = 0x000b_0191;
 const IOCTL_HID_GET_FEATURE: u32 = 0x000b_0192;
 pub(super) const IOCTL_HID_GET_INPUT_REPORT: u32 = 0x000b_01a2;
 
+#[allow(dead_code)]
 pub(super) struct Collection {
     pub(super) usage_page: u16,
     pub(super) usage: u16,
@@ -45,6 +46,7 @@ impl Drop for Preparsed {
     }
 }
 
+#[allow(dead_code)]
 pub(super) fn collections(instance: &str) -> Vec<Collection> {
     let mut collections = Vec::new();
     visit_hid_nodes(instance, |node, id, interface| {
@@ -65,12 +67,14 @@ pub(super) fn collections(instance: &str) -> Vec<Collection> {
     collections
 }
 
+#[allow(dead_code)]
 pub(super) fn receiver_kind(instance: &str) -> Option<DeviceKind> {
     let mut usages = Vec::new();
     visit_hid_nodes(instance, |node, _, _| usages.extend(hardware_usages(node)));
     unambiguous_kind(usages)
 }
 
+#[allow(dead_code)]
 fn unambiguous_kind(usages: impl IntoIterator<Item = (u16, u16)>) -> Option<DeviceKind> {
     let mut found = None;
     for usage in usages {
@@ -90,6 +94,7 @@ fn unambiguous_kind(usages: impl IntoIterator<Item = (u16, u16)>) -> Option<Devi
     found
 }
 
+#[allow(dead_code)]
 fn visit_hid_nodes(instance: &str, mut visit: impl FnMut(u32, PCWSTR, Option<u8>)) {
     let instance = instance.strip_prefix("usb:").unwrap_or(instance);
     let instance = instance.to_ascii_uppercase();
@@ -151,6 +156,7 @@ fn visit_hid_nodes(instance: &str, mut visit: impl FnMut(u32, PCWSTR, Option<u8>
     }
 }
 
+#[allow(dead_code)]
 fn present_paths(instance: PCWSTR) -> Option<Vec<u16>> {
     for _ in 0..3 {
         let mut size = 0;
@@ -182,6 +188,7 @@ fn present_paths(instance: PCWSTR) -> Option<Vec<u16>> {
     None
 }
 
+#[allow(dead_code)]
 fn collection_for(path: &[u16], interface: Option<u8>) -> Option<Collection> {
     // 零访问权限仅取报告描述长度。发送请求前由适配器选定集合并打开读写句柄。
     let metadata = open_path(path, 0)?;
@@ -216,6 +223,7 @@ fn collection_for(path: &[u16], interface: Option<u8>) -> Option<Collection> {
     })
 }
 
+#[allow(dead_code)]
 fn supported_usage(page: u16, usage: u16, interface: Option<u8>) -> bool {
     // Cloud III S 的实测输入报告位于接口 3 的这一个集合；英菲克 IN10 的电量广播位于接口 2。两者均只允许读取。
     page >= 0xff00
@@ -223,6 +231,7 @@ fn supported_usage(page: u16, usage: u16, interface: Option<u8>) -> bool {
         || (page, usage, interface) == (0x000a, 0x0000, Some(2))
 }
 
+#[allow(dead_code)]
 fn hardware_usages(node: u32) -> Vec<(u16, u16)> {
     let mut kind = DEVPROPTYPE::default();
     let mut ids = [0u16; 512];
@@ -283,7 +292,9 @@ pub(super) struct Handle {
     feature_len: usize,
 }
 
+#[allow(dead_code)]
 impl Collection {
+    #[allow(dead_code)]
     pub(super) fn supports_report(&self, id: u8, output: bool) -> bool {
         if output {
             self.has_report(HidP_Output, id, self.output_len)
@@ -292,6 +303,7 @@ impl Collection {
         }
     }
 
+    #[allow(dead_code)]
     pub(super) fn supports_feature(&self, id: u8) -> bool {
         self.has_report(HidP_Feature, id, self.feature_len)
     }
@@ -314,6 +326,7 @@ impl Collection {
         self.open_with_access(access)
     }
 
+    #[allow(dead_code)]
     pub(super) fn open_read_only(&self) -> Option<Handle> {
         self.open_with_access(GENERIC_READ.0)
     }
@@ -493,6 +506,7 @@ impl HidBatteryField {
     }
 }
 
+#[allow(dead_code)]
 pub(super) struct HidInfo {
     pub path: String,
     pub vendor: u16,
@@ -515,6 +529,7 @@ pub(super) struct HidInfo {
 }
 
 impl HidInfo {
+    #[allow(dead_code)]
     pub(super) fn supports_report(&self, id: u8, output: bool) -> bool {
         if output {
             self.has_report(HidP_Output, id, self.output_len)
@@ -523,6 +538,7 @@ impl HidInfo {
         }
     }
 
+    #[allow(dead_code)]
     pub(super) fn supports_feature(&self, id: u8) -> bool {
         self.has_report(HidP_Feature, id, self.feature_len)
     }
@@ -536,6 +552,7 @@ impl HidInfo {
         status == HIDP_STATUS_SUCCESS
     }
 
+    #[allow(dead_code)]
     pub(super) fn open_read_only(&self) -> Option<Handle> {
         let path_w: Vec<u16> = self.path.encode_utf16().chain([0]).collect();
         let file = open_path(&path_w, GENERIC_READ.0)?;
@@ -847,6 +864,7 @@ pub(super) fn query_hid_info(path: &str, scan_battery_fields: bool) -> Option<Hi
         (HidP_Output, caps.NumberOutputButtonCaps, caps.NumberOutputValueCaps, false, false),
         (HidP_Feature, caps.NumberFeatureButtonCaps, caps.NumberFeatureValueCaps, true, true),
     ] {
+        #[allow(non_upper_case_globals)]
         let id_set = match rtype {
             HidP_Input => &mut input_ids,
             HidP_Output => &mut output_ids,

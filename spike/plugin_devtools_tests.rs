@@ -200,6 +200,7 @@ fn installed_data_changes_refresh_the_plugin_and_keep_its_state() -> Result<()> 
 
 #[test]
 fn changing_https_scope_on_reload_revokes_the_existing_credential() -> Result<()> {
+    let _lock = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fixture = Fixture::new()?;
     let id = format!("test.https-{}", fixture.0.file_name().unwrap().to_string_lossy());
     let origin = fixture.0.join("plugin.json");

@@ -59,6 +59,7 @@ pub struct Row {
 }
 
 impl Row {
+    #[allow(dead_code)]
     fn key(&self) -> (String, u32, u32) {
         (self.name.clone(), self.weekday, self.from)
     }

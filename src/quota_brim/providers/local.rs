@@ -14,7 +14,7 @@ use crate::crypto_win::{
     decrypt_aes_256_gcm, decrypt_aes_cbc_pkcs7, decrypt_chromium_utf8, read_generic_credential,
 };
 use crate::quota_brim::catalog::BrimSource;
-use crate::quota_brim::metrics::{MetricKind, ProviderResult, UsageMetric, now_epoch_secs, parse_datetime_secs};
+use crate::quota_brim::metrics::{ProviderResult, UsageMetric, now_epoch_secs, parse_datetime_secs};
 use crate::quota_brim::providers::cloud::parse_kimi_platform_balance;
 use crate::quota_brim::providers::{
     FetchOutcome, http_agent, num_f64, parse_json_loose, send_json_get,

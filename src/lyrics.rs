@@ -507,6 +507,7 @@ pub(crate) fn native_fingerprint(source:&str)->Option<(std::time::SystemTime,u64
     None
 }
 
+#[allow(dead_code)]
 pub(crate) fn read_native(source:&str,track:&str,artist:&str,duration:f64)->Option<Lyrics> {
     read_native_detail(source,track,artist,duration).ok()
 }
@@ -920,7 +921,7 @@ fn write_cache(path:&std::path::Path,lyrics:&Lyrics) {
             let mut body = String::new();
             for (wi, w) in line.words.iter().enumerate() {
                 let wms = (f64::from(w.start.max(0.0)) * 1000.0).round() as u64;
-                let end_s = (w.start.max(0.0) + w.duration.max(0.05));
+                let end_s = w.start.max(0.0) + w.duration.max(0.05);
                 let ems = (f64::from(end_s) * 1000.0).round() as u64;
                 body.push_str(&format!("<{}>{}", fmt_tag_ms(wms), w.text));
                 let need_end = line.words.get(wi + 1).is_none_or(|nxt| nxt.start > end_s + 0.04);

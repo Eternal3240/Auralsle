@@ -198,21 +198,25 @@ impl ClawdIconKind {
             | Self::Git | Self::Commit | Self::Merge | Self::Pr | Self::Diff
             | Self::Build | Self::Install | Self::Lint | Self::Review | Self::Http
             | Self::Docker | Self::Ssh | Self::Database | Self::Api | Self::Logs
-            | Self::CiCd | Self::Config | Self::EnvVars | Self::Agent | Self::Focus
+            | Self::CiCd | Self::Config | Self::EnvVars | Self::Agent
             | Self::Run | Self::Workout | Self::Cook => ClawdMood::Working,
 
+            Self::Focus | Self::Meditate => ClawdMood::Focus,
             Self::Glob | Self::Grep | Self::WebFetch | Self::WebSearch | Self::Explore
-            | Self::Plan | Self::Think | Self::Wait | Self::Confused | Self::Book
-            | Self::Meditate => ClawdMood::Thinking,
+            | Self::Plan | Self::Think | Self::Book => ClawdMood::Thinking,
 
+            Self::Confused | Self::Wait => ClawdMood::Confused,
             Self::Deploy | Self::Test | Self::Game | Self::Travel | Self::Photo => ClawdMood::Juggling,
             Self::Ask => ClawdMood::Alert,
             Self::Error | Self::Debug | Self::Sad => ClawdMood::Dizzy,
-            Self::Success | Self::Answer | Self::Eureka | Self::Happy | Self::Wave | Self::Birthday => ClawdMood::Happy,
+            Self::Eureka => ClawdMood::Eureka,
+            Self::Success | Self::Answer | Self::Birthday => ClawdMood::Celebrate,
+            Self::Happy | Self::Wave => ClawdMood::Happy,
             Self::Love | Self::Pet => ClawdMood::Petted,
             Self::Music | Self::Dance => ClawdMood::Dance,
-            Self::Sleep | Self::Rest => ClawdMood::Sleeping,
-            Self::Coffee | Self::Drink | Self::Eat | Self::Rain => ClawdMood::Coffee,
+            Self::Sleep => ClawdMood::Sleeping,
+            Self::Rest | Self::Rain => ClawdMood::Yawn,
+            Self::Coffee | Self::Drink | Self::Eat => ClawdMood::Coffee,
         }
     }
 

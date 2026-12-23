@@ -1,6 +1,6 @@
 //! 双仔互动动作图鉴：实时 30fps 矢量动画舞台、27 项多行统一风格网格、分类静默开关与「桌面试演 5 秒」。
 use crate::auralsle_ai_status::aora_face::{self, BodyShape, ClawdMood};
-use crate::extras::{settings_hint, settings_segmented};
+use crate::extras::settings_segmented;
 use crate::paint::{Card, H};
 use crate::pet_interact::{PetProp, WeatherOutfit};
 use crate::theme::W;
@@ -175,7 +175,7 @@ pub(crate) fn draw_action_overlay_effect(
                 let pulse = ((tf * 4.5).sin() * 0.5 + 0.5) * 200.0 + 40.0;
                 card.painter.line_segment(
                     [card.pos(pet_x + body_r, pet_y + 2.0), card.pos(ai_x - body_r, ai_y + 2.0)],
-                    egui::Stroke::new(1.8, Color32::from_rgba_unmultiplied(74, 222, 128, pulse as u8)),
+                    egui::Stroke::new(1.8_f32, Color32::from_rgba_unmultiplied(74, 222, 128, pulse as u8)),
                 );
             }
         }
@@ -196,7 +196,7 @@ pub(crate) fn draw_action_overlay_effect(
                 card.circle(nx, ny, 2.3, col);
                 card.painter.line_segment(
                     [card.pos(nx + 2.0, ny), card.pos(nx + 2.0, ny - 6.5)],
-                    egui::Stroke::new(1.3, col),
+                    egui::Stroke::new(1.3_f32, col),
                 );
             }
         }
@@ -238,7 +238,7 @@ pub(crate) fn draw_action_overlay_effect(
             card.painter.add(egui::Shape::convex_polygon(
                 plane,
                 Color32::from_rgb(224, 242, 254),
-                egui::Stroke::new(1.0, Color32::from_rgb(56, 189, 248)),
+                egui::Stroke::new(1.0_f32, Color32::from_rgb(56, 189, 248)),
             ));
         }
         15 => {
@@ -376,13 +376,8 @@ pub(crate) fn draw_pet_interaction_svg_gallery(ui: &mut egui::Ui) {
         InteractionSvgItem { id: 26, cat: 3, title: "敲字点头打哈欠", desc: "高频打字时岛仔随节奏点头伴奏，连续 15 秒无操作则打个小哈欠", icon: egui::include_image!("../../assets/pet/interactions/typing_rhythm.svg") },
     ];
 
-    settings_hint(
-        ui,
-        crate::tr!(
-            "双仔互动动作图鉴（点击任意动作查看实时矢量动画，支持桌面试演与按分类静默）",
-            "Buddy interaction animated gallery"
-        ),
-    );
+    let mut g_hdr_unused = false;
+    let _ = &mut g_hdr_unused;
 
     // 分类静默开关 + 全屏自动静默避让（紧凑统一胶囊条）
     let mut mcfg = crate::auralsle_ai_status::config::get();
@@ -393,7 +388,7 @@ pub(crate) fn draw_pet_interaction_svg_gallery(ui: &mut egui::Ui) {
         mcfg.mascot_fullscreen_quiet,
     );
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         let chips: [(&str, &mut bool); 4] = [
             ("硬件互动", &mut mcfg.mascot_interact_hw_enabled),
             ("双仔联动", &mut mcfg.mascot_interact_dual_enabled),
@@ -405,7 +400,7 @@ pub(crate) fn draw_pet_interaction_svg_gallery(ui: &mut egui::Ui) {
             let dot = if on { "●" } else { "○" };
             let btn = egui::Button::new(
                 egui::RichText::new(format!("{dot} {}", crate::locale::tx(lbl)))
-                    .size(10.5)
+                    .size(11.5)
                     .color(if on {
                         if dark { Color32::WHITE } else { Color32::from_rgb(24, 28, 36) }
                     } else {
@@ -414,10 +409,11 @@ pub(crate) fn draw_pet_interaction_svg_gallery(ui: &mut egui::Ui) {
             )
             .fill(card_idle)
             .stroke(egui::Stroke::new(
-                1.0,
+                1.0_f32,
                 if on { accent.gamma_multiply(0.75) } else { stage_border },
             ))
-            .corner_radius(egui::CornerRadius::same(6));
+            .corner_radius(egui::CornerRadius::same(12))
+            .min_size(egui::vec2(0.0, 26.0));
             if ui.add(btn).clicked() {
                 *flag = !*flag;
             }
@@ -475,7 +471,7 @@ pub(crate) fn draw_pet_interaction_svg_gallery(ui: &mut egui::Ui) {
     let anim_w = (avail_w * 0.34).clamp(128.0, 180.0);
     egui::Frame::new()
         .fill(stage_bg)
-        .stroke(egui::Stroke::new(1.0, stage_border))
+        .stroke(egui::Stroke::new(1.0_f32, stage_border))
         .corner_radius(egui::CornerRadius::same(8))
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
@@ -492,7 +488,7 @@ pub(crate) fn draw_pet_interaction_svg_gallery(ui: &mut egui::Ui) {
                 let (sep_r, _) = ui.allocate_exact_size(egui::vec2(1.0, 60.0), egui::Sense::hover());
                 ui.painter().line_segment(
                     [sep_r.center_top(), sep_r.center_bottom()],
-                    egui::Stroke::new(1.0, stage_border),
+                    egui::Stroke::new(1.0_f32, stage_border),
                 );
                 ui.add_space(6.0);
                 ui.vertical(|ui| {
@@ -506,7 +502,7 @@ pub(crate) fn draw_pet_interaction_svg_gallery(ui: &mut egui::Ui) {
                         );
                         ui.label(
                             egui::RichText::new(format!("· {}", crate::locale::tx(cat_label)))
-                                .size(10.5)
+                                .size(11.5)
                                 .color(accent),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -522,7 +518,7 @@ pub(crate) fn draw_pet_interaction_svg_gallery(ui: &mut egui::Ui) {
                             };
                             let btn = egui::Button::new(
                                 egui::RichText::new(btn_txt)
-                                    .size(10.5)
+                                    .size(11.5)
                                     .color(Color32::WHITE),
                             )
                             .fill(if is_this_demo {
@@ -530,7 +526,8 @@ pub(crate) fn draw_pet_interaction_svg_gallery(ui: &mut egui::Ui) {
                             } else {
                                 accent
                             })
-                            .corner_radius(egui::CornerRadius::same(6));
+                            .corner_radius(egui::CornerRadius::same(6))
+                            .min_size(egui::vec2(0.0, 26.0));
                             if ui.add(btn).clicked() {
                                 trigger_desktop_demo(active_item.id);
                             }
@@ -540,7 +537,7 @@ pub(crate) fn draw_pet_interaction_svg_gallery(ui: &mut egui::Ui) {
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(crate::locale::tx(active_item.desc))
-                                .size(11.0)
+                                .size(11.5)
                                 .color(sub_text),
                         )
                         .wrap(),
@@ -633,7 +630,7 @@ pub(crate) fn draw_pet_interaction_svg_gallery(ui: &mut egui::Ui) {
             };
             let btn = egui::Button::new(
                 egui::RichText::new(toggle_txt)
-                    .size(11.0)
+                    .size(12.0)
                     .color(if grid_expanded { sub_text } else { text_idle }),
             )
             .fill(card_idle)

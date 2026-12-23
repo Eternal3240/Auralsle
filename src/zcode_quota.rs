@@ -226,6 +226,7 @@ mod tests{
     }
     #[cfg(windows)]
     #[test]fn system_credentials_are_read_without_changing_other_accounts_or_the_store(){
+        let _lock = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir=std::env::temp_dir().join(format!("auralsle-zcode-v2-{}-{}",std::process::id(),chrono::Utc::now().timestamp_nanos_opt().unwrap()));
         std::fs::create_dir(&dir).unwrap();let path=dir.join("credentials.json");
         let identity:String=digest::digest(&digest::SHA256,path.to_str().unwrap().as_bytes()).as_ref().iter().map(|b|format!("{b:02x}")).collect();

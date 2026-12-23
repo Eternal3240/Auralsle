@@ -64,6 +64,7 @@ impl App{
             && self.mail.manage.data.get(&(email,self.mail_physical_folder(folder)))
                 .is_some_and(|s|s.validity==*validity && s.entries.iter().any(|(uid,_)|*uid==item.uid))
     }
+    #[allow(dead_code)]
     pub(crate) fn close_mail_module(&mut self){
         self.mail.reading=None;
         self.mail.reader_focus=false;
@@ -224,7 +225,8 @@ impl App{
     use super::*;
     fn account()->Account{Account{email:"test@example.com".into(),provider:crate::mail::Provider::Qq,custom:None,enabled:true,use_windows_proxy:false}}
     #[test]fn failed_server_operation_keeps_the_message_and_reports_error(){
-        let ctx=eframe::egui::Context::default();let mut app=App::new(&ctx,Default::default());let a=account();app.mail.accounts=vec![a.clone()];
+        let _guard=crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        let ctx=eframe::egui::Context::default();let mut app=App::new(&ctx,Default::default());app.settings=crate::model::Settings::default();let a=account();app.mail.accounts=vec![a.clone()];
         app.mail_manage_request(None,Folder::Inbox,Action::Load);
         assert!(app.mail.manage.pending.contains("test@example.com"));
         let request=match app.pending.pop().unwrap(){Cmd::MailManage(r)=>r,_=>panic!()};
@@ -232,7 +234,8 @@ impl App{
         assert!(app.mail.manage.pending.is_empty());assert!(app.mail.manage.message.contains("服务器拒绝"));
     }
     #[test]fn local_trash_keeps_its_own_limit_when_inbox_also_has_recent_mail(){
-        let ctx=eframe::egui::Context::default();let mut app=App::new(&ctx,Default::default());let a=account();app.mail.accounts=vec![a.clone()];app.settings.mail_sync_operations=false;app.mail.recent.clear();
+        let _guard=crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        let ctx=eframe::egui::Context::default();let mut app=App::new(&ctx,Default::default());app.settings=crate::model::Settings::default();let a=account();app.mail.accounts=vec![a.clone()];app.settings.mail_sync_operations=false;app.mail.recent.clear();
         for uid in 1..=60{app.mail.manage.local.insert(format!("{}:7:{uid}",identity(&a)),LocalFlags{seen:Some(false),removed:true});}
         let items=(1..=80).map(|uid|Item{html:String::new().into(),account:a.email.clone(),from:String::new(),subject:String::new(),time:String::new(),code:None,received_unix:None,summary:"".into(),links:vec![],meeting:None,uid}).collect();
         app.mail_managed(Completed{request:Request{account:a,folder:Folder::Inbox,validity:None,known:vec![],extra:(1..=60).map(|uid|(7,uid)).collect(),action:Action::Load},result:Ok(Snapshot{validity:7,entries:(1..=80).map(|uid|(uid,false)).collect(),items})});

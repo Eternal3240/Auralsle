@@ -536,6 +536,7 @@ fn saved_path() -> std::path::PathBuf {
 }
 
 /// 上次退出时的亮度（`slot 亮度值` 每行一条），用于启动时恢复。
+#[allow(dead_code)]
 fn load_saved() -> Vec<(usize, u32)> {
     let text = std::fs::read_to_string(saved_path()).unwrap_or_default();
     text.lines()

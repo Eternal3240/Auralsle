@@ -2,7 +2,7 @@
 
 use crate::crypto_win::SecretVault;
 use crate::quota_brim::catalog::{BUILTIN_SOURCES, BrimSource};
-use crate::quota_brim::metrics::{QuotaRingStyle, now_epoch_secs};
+use crate::quota_brim::metrics::QuotaRingStyle;
 use serde::{Deserialize, Serialize};
 use ring::digest;
 use std::collections::{BTreeMap, HashSet};

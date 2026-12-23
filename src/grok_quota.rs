@@ -277,6 +277,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn independent_login_round_trips_through_windows_credentials_and_can_be_removed(){
+        let _lock = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         struct Cleanup(keyring::Entry);
         impl Drop for Cleanup{fn drop(&mut self){let _=self.0.delete_credential();}}
         let subject=format!("synthetic-auralsle-{}-{}",std::process::id(),chrono::Utc::now().timestamp_nanos_opt().unwrap());

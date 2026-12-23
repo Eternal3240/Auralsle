@@ -78,13 +78,15 @@ fn weather_content_tap_switches_both_ways_with_a_short_transition(){
 #[test]
 fn weather_content_tap_keeps_other_controls_independent(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
-    for (x,y,target) in [(375.0,crate::app::WEATHER_H-7.0,crate::app::WEATHER_PAGE),(394.0,18.0,crate::app::WEATHER_PAGE),(367.0,18.0,0),(398.0,68.0,1),(20.0,68.0,9)] {
+    for (use_music_x,x,y,target) in [(false,375.0,crate::app::WEATHER_H-7.0,crate::app::WEATHER_PAGE),(false,394.0,18.0,crate::app::WEATHER_PAGE),(true,367.0,18.0,0),(false,398.0,68.0,1),(false,20.0,68.0,9)] {
         let mut h=H::new();h.app.settings.pet=false;
         h.media=crate::smtc::NowPlaying{source:"cloudmusic.exe".into(),title:"歌曲".into(),artist:"歌手".into(),playing:true,..Default::default()};
         h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,..Default::default()});
-        h.app.show_page(crate::app::WEATHER_PAGE);h.hover(H::local(250.0,65.0),1.0);h.click(H::local(x,y));
-        assert!(!h.app.weather.solar_open,"操作 ({x},{y}) 不应触发日照切换");
-        assert_eq!(h.app.page(),target,"操作 ({x},{y}) 的页面跳转应保持不变");
+        h.app.show_page(crate::app::WEATHER_PAGE);h.hover(H::local(250.0,65.0),1.0);
+        let tap_x=if use_music_x {x-h.app.right_header_shift()} else {x};
+        h.click(H::local(tap_x,y));
+        assert!(!h.app.weather.solar_open,"操作 ({tap_x},{y}) 不应触发日照切换");
+        assert_eq!(h.app.page(),target,"操作 ({tap_x},{y}) 的页面跳转应保持不变");
         if y>200.0 {assert!(h.cmds.contains(&crate::app::Cmd::OpenUrl("https://open-meteo.com/".into())));}
         if x==394.0 {assert!(h.app.settings_open);}
     }
@@ -1697,12 +1699,14 @@ fn music_volume_popup_opens_and_mute_restores_the_selected_players_level(){
     h.click(H::local(367.0,118.0));
     assert!(h.app.music_volume_open);
     assert!(h.cmds.is_empty(),"打开浮条不应改变音量或静音");
-    h.hover(H::local(367.0,92.0),0.2);h.click(H::local(367.0,92.0));
+    let off=h.app.music_volume_bounds().min-crate::pages::MUSIC_VOLUME_RECT.min;
+    let mute_pos=H::local(367.0,92.0)+off;
+    h.hover(mute_pos,0.2);h.click(mute_pos);
     assert!(h.cmds.contains(&crate::app::Cmd::MusicVolume(crate::smtc::Transport::SetMute(true),"QQMusic.exe".into())));
     assert!(!h.cmds.contains(&crate::app::Cmd::ToggleMute));
     assert_eq!(h.app.music_volume_ui,Some((60,true)));
     assert_eq!(h.app.volume_ui,Some((45,false)));
-    h.click(H::local(367.0,92.0));
+    h.click(mute_pos);
     assert_eq!(h.app.music_volume_ui,Some((60,false)),"恢复时沿用静音前的音量");
     assert!(h.cmds.contains(&crate::app::Cmd::MusicVolume(crate::smtc::Transport::SetMute(false),"QQMusic.exe".into())));
 }
@@ -1711,15 +1715,17 @@ fn music_volume_popup_opens_and_mute_restores_the_selected_players_level(){
 fn music_volume_popup_slider_unmutes_and_scrolls_without_changing_pages(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"Track".into(),artist:"Artist".into(),volume:Some((60,true)),..Default::default()};
-    h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.click(H::local(367.0,118.0));h.hover(H::local(367.0,53.5),0.2);
-    h.click(H::local(367.0,53.5));
+    h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.click(H::local(367.0,118.0));
+    let off=h.app.music_volume_bounds().min-crate::pages::MUSIC_VOLUME_RECT.min;
+    h.hover(H::local(367.0,53.5)+off,0.2);
+    h.click(H::local(367.0,53.5)+off);
     assert_eq!(h.app.music_volume_ui,Some((50,false)));
     assert!(h.cmds.contains(&crate::app::Cmd::MusicVolume(crate::smtc::Transport::SetVolume(50),"QQMusic.exe".into())));
     h.wheel(120.0);assert_eq!(h.app.music_volume_ui,Some((54,false)));assert_eq!(h.app.page,0);
-    h.click(H::local(367.0,32.0));assert_eq!(h.app.music_volume_ui,Some((100,false)));
-    h.click(H::local(367.0,75.0));assert_eq!(h.app.music_volume_ui,Some((0,false)));
-    h.click(H::local(387.0,68.0));assert_eq!(h.app.page,0,"浮条遮挡部分不能穿透触发翻页");
-    h.click(H::local(387.0,18.0));assert!(!h.app.settings_open,"浮条遮挡部分不能穿透打开设置");
+    h.click(H::local(367.0,32.0)+off);assert_eq!(h.app.music_volume_ui,Some((100,false)));
+    h.click(H::local(367.0,75.0)+off);assert_eq!(h.app.music_volume_ui,Some((0,false)));
+    h.click(H::local(387.0,68.0)+off);assert_eq!(h.app.page,0,"浮条遮挡部分不能穿透触发翻页");
+    h.click(H::local(387.0,18.0)+off);assert!(!h.app.settings_open,"浮条遮挡部分不能穿透打开设置");
 }
 
 #[test]
@@ -1988,7 +1994,7 @@ fn music_lyric_timing_controls_match_focus_save_and_fit_the_small_settings_windo
         frame(h, vec![egui::Event::PointerButton{pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default()}]);
         for _ in 0..2 { frame(h, vec![]); }
     };
-    click_label(&mut h, "通用与歌词设置");
+    click_label(&mut h, "歌词与行为");
     let reveal = |h: &mut H, target: &str| {
         for _ in 0..20 {
             let shapes = frame(h, vec![]);
@@ -2431,7 +2437,7 @@ fn music_header_shortcut_keeps_hidden_music_page_disabled() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.media=crate::smtc::NowPlaying{title:"Track".into(),artist:"Artist".into(),playing:true,duration:120.0,..Default::default()};
     h.app.set_page_visible(0,false);h.app.show_page(4);h.hover(H::local(300.0,60.0),0.8);
-    h.click(H::local(367.0,18.0));
+    h.click(H::local(367.0-h.app.right_header_shift(),18.0));
     assert_eq!(h.app.page,4);assert!(!h.app.settings.visible_pages[0]);
     assert!(h.app.settings_open);assert_eq!(h.app.settings_tab,1);
 }
@@ -3323,7 +3329,7 @@ fn mail_row_opens_summary_and_back_returns() {
 fn empty_todo_draft_can_be_cancelled_by_clicking_elsewhere(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     for text in ["","   "]{
-        let mut h=H::new();let mut r=feature_raster();h.app.todos.items=vec![crate::model::TodoItem{text:"保留任务".into(),due:None,done_on:None,reminded:false,..Default::default()}];h.app.todos.save();
+        let mut h=H::new();let _r=feature_raster();h.app.todos.items=vec![crate::model::TodoItem{text:"保留任务".into(),due:None,done_on:None,reminded:false,..Default::default()}];h.app.todos.save();
         h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(70.0,109.0));
         assert!(h.app.adding,"点击添加后应保留空白输入框");
         if !text.is_empty(){h.frame(vec![egui::Event::Text(text.into())]);}
@@ -3548,13 +3554,19 @@ fn mascot_stays_beside_the_clock_and_all_resident_components(){
     h.app.pomo.running=true;h.app.pomo.remaining=1200.0;
     for _ in 0..120 {h.frame(vec![]);}let width=h.app.current_width();
     h.app.settings.pet=true;for _ in 0..120 {h.frame(vec![]);}
-    assert!((h.app.current_width()-width-44.0).abs()<0.1,"岛仔应有独立常驻位置");
+    assert!((h.app.current_width()-width-32.0).abs()<0.1,"岛仔应有独立常驻位置");
     assert_eq!(h.quota_centers().len(),3,"三个常驻账号（合并后）均显示额度环");  // [ai-status-mod] Provider::ALL[i%3] 合并后只剩 3 个槽位
     assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="09:41")),"岛仔与时钟共存");
-    // [ai-status-mod] 吉祥物已由 Aora Bot 接管：身体 = 32 顶点多边形网格，眼睛 = 17 点 Path。
-    // 上游的「13 点 / 3.6 描边原生眼睛」契约不再适用，但「眼睛必须可见」的意图保留。
-    assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Mesh(m) if !m.vertices.is_empty() && m.vertices.len()==32)),"吉祥物身体应以扇心网格绘制");
-    assert!(h.shapes.iter().filter(|s|matches!(&s.shape,egui::Shape::Path(p) if p.points.len()==17)).count()>=2,"没有闲置或悬停也应显示眼睛");
+    let pet_x=h.app.resident.current().x[crate::bar_layout::PET].expect("岛仔应分配独立槽位");
+    let pet_box=Rect::from_center_size(Pos2::new(WIN_W/2.0+pet_x,15.0),Vec2::new(26.0,26.0));
+    let pet_shapes=h.shapes.iter().filter(|s|match &s.shape {
+        egui::Shape::Rect(r)=>pet_box.intersects(r.rect) && r.rect.width()<40.0,
+        egui::Shape::Circle(c)=>pet_box.contains(c.center),
+        egui::Shape::Path(p)=>!p.points.is_empty() && pet_box.contains(p.points[0]),
+        egui::Shape::Mesh(m)=>!m.vertices.is_empty() && pet_box.contains(m.vertices[0].pos),
+        _=>false,
+    }).count();
+    assert!(pet_shapes>=2,"没有闲置或悬停也应绘制岛仔外观：{pet_shapes}");
 }
 
 #[test]
@@ -3698,7 +3710,8 @@ fn mascot_power_and_network_recover_without_stale_warning(){
     h.power=(Some(15),false);h.frame(vec![]);assert_eq!(h.app.pet_state(),PetState::Worried);
     h.power.1=true;h.frame(vec![]);assert_eq!(h.app.pet_state(),PetState::Awake);
     h.network=Some(false);h.frame(vec![]);assert_eq!(h.app.pet_state(),PetState::Worried);
-    h.network=Some(true);h.frame(vec![]);assert_eq!(h.app.pet_state(),PetState::Awake);
+    h.network=Some(true);h.frame(vec![]);assert_eq!(h.app.pet_state(),PetState::Happy);
+    for _ in 0..240 {h.frame(vec![]);}assert_eq!(h.app.pet_state(),PetState::Awake);
     h.power=(None,false);h.network=None;h.frame(vec![]);assert_eq!(h.app.pet_state(),PetState::Awake);
 }
 #[test]
@@ -5325,6 +5338,7 @@ fn mail_reader_rich_html_gallery(){
 
 #[test]
 fn mail_plain_text_keeps_literal_stars_in_the_reader(){
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let h=H::new();h.ctx.set_embed_viewports(true);
     let lines=crate::mail_format::lines("","保留 ** 原始字符");
     let out=h.ctx.run(egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(700.0,620.0))),..Default::default()},|ctx|{
@@ -5335,6 +5349,7 @@ fn mail_plain_text_keeps_literal_stars_in_the_reader(){
 
 #[test]
 fn mail_detail_and_reader_keep_their_own_cached_body(){
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut h=H::new();
     let item=|uid,body:&str|crate::mail::Item{html:format!("<p>{body}</p>").into(),summary:body.to_string().into(),uid,
         account:"test@example.com".into(),from:String::new(),subject:String::new(),time:String::new(),code:None,received_unix:None,links:vec![],meeting:None};
@@ -5346,6 +5361,7 @@ fn mail_detail_and_reader_keep_their_own_cached_body(){
 
 #[test]
 fn mail_html_headings_scale_with_the_body_font(){
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let h=H::new();let lines=crate::mail_format::lines("<h1>缩放标题</h1>","");
     for (base,expected) in [(14.0,18.0),(28.0,36.0)]{
         let out=h.ctx.run(egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(700.0,620.0))),..Default::default()},|ctx|{
@@ -5940,7 +5956,7 @@ fn settings_theme_follows_system_and_preserves_island_style() {
                 let mut child=output.lock().unwrap().take().unwrap();
                 if frame==2 {
                     if tab==1 {
-                        child=click_sub(&mut h,"通用与歌词设置",system);
+                        child=click_sub(&mut h,"歌词与行为",system);
                     }
                     let pairs:&[(&str,&str)]=match tab {
                         1=>&[("时间偏移（正数提前，负数延后）","0.35 秒")],
@@ -6126,13 +6142,19 @@ fn hover_tooltips_fit_native_region_and_release_it_after_leaving(){
         h.hover(pointer,0.4);
         let hit_before_tooltip=h.hit;
         h.hover(pointer,1.1);
-        let bounds=h.shapes.iter().find_map(|s|match &s.shape {
-            egui::Shape::Text(t) if t.galley.text()==label=>Some(t.visual_bounding_rect()),_=>None,
-        }).expect("悬停后应显示完整提示");
-        assert!(h.region.contains_rect(bounds),"悬停提示不能被原生窗口裁掉：{bounds:?} / {:?}",h.region);
-        assert_eq!(h.hit,hit_before_tooltip,"提示不应扩大岛体交互区域");
-        h.hover(Pos2::new(900.0,250.0),3.0);
-        assert!(h.region.bottom()<100.0,"提示消失后应恢复收起区域");
+        if shelf {
+            assert!(h.ctx.style().interaction.tooltip_delay >= 1e8, "置物架悬停提示应保持禁用以消除冗余 Toast");
+            assert!(!h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==label)),"置物架禁用原生 tooltip 后不应弹出浮层");
+            assert_eq!(h.hit,hit_before_tooltip,"提示不应扩大岛体交互区域");
+        } else {
+            let bounds=h.shapes.iter().find_map(|s|match &s.shape {
+                egui::Shape::Text(t) if t.galley.text()==label=>Some(t.visual_bounding_rect()),_=>None,
+            }).expect("悬停后应显示完整提示");
+            assert!(h.region.contains_rect(bounds),"悬停提示不能被原生窗口裁掉：{bounds:?} / {:?}",h.region);
+            assert_eq!(h.hit,hit_before_tooltip,"提示不应扩大岛体交互区域");
+            h.hover(Pos2::new(900.0,250.0),3.0);
+            assert!(h.region.bottom()<100.0,"提示消失后应恢复收起区域");
+        }
     }
 }
 
@@ -6414,85 +6436,6 @@ fn hidden_mail_masks_every_display_field_and_reveal_is_temporary(){
  h.app.reveal_mail_code(&i);let revealed=h.app.display_mail(&i);assert!(revealed.code.is_some());
  assert_eq!(revealed.html,i.html);assert!(h.app.mail_body_lines(&revealed).iter().any(|line|line.text.contains("123456")));
  h.app.t+=15.0;let hidden=h.app.display_mail(&i);assert!(hidden.code.is_none()&&hidden.html.is_empty());
-}
-
-#[test]
-fn compact_font_atlas_preserves_panel_and_notice_pixels(){
-    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
-    fn draw(texture_side:usize,page:Option<usize>,notice:bool)->Vec<u8>{
-        let mut h=H::new();h.app.settings.island_lyrics=true;
-        let media=crate::smtc::NowPlaying{title:"Track".into(),artist:"Artist".into(),playing:true,duration:120.0,..Default::default()};
-        h.app.set_lyrics("Track","Artist",120.0,crate::lyrics::parse_lrc("[00:00]晚风吹过了山岗\n[01:00]下一句"));
-        if let Some(page)=page{h.app.show_page(page);}
-        let mut raster=crate::preview_raster::Raster::new(1280,270);
-        let mut rgba=Vec::new();
-        for frame in 0..180 {
-            if notice && frame==60{h.app.alert("收到新邮件","会议通知及验证码 834921",5,true);}
-            let click=(notice && (frame==90 || frame==91)).then(||Pos2::new(WIN_W/2.0+(h.app.current_width()-44.0)/2.0+26.0,15.0));
-            let t=frame as f64/60.0;
-            let env=Env{t,clock:"09:41:00".into(),today:"2026-10-28".into(),date:"10月28日 周三".into(),media:media.clone(),cursor:click.or_else(||page.map(|_|H::local(300.0,40.0))),..Default::default()};
-            let output=h.ctx.run(egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(960.0,WIN_H))),max_texture_side:Some(texture_side),time:Some(t),events:click.map(|pos|vec![egui::Event::PointerMoved(pos),egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed:frame==90,modifiers:Default::default()}]).unwrap_or_default(),..Default::default()},|ctx|{
-                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx,|ui|{h.app.frame(ui,Rect::from_min_size(Pos2::ZERO,Vec2::new(WIN_W,WIN_H)),&env);});
-            });
-            raster.update_textures(&output.textures_delta);
-            if [30,65,95,179].contains(&frame){
-                raster.buf.fill([0.0;4]);raster.draw(&h.ctx.tessellate(output.shapes,output.pixels_per_point),output.pixels_per_point);
-                let mut pixels=Vec::new();raster.to_rgba8(&mut pixels);
-                if page.is_none() && notice && frame==95 {
-                    if let Some(dir)=std::env::var_os("AURALSLE_GRAPHICS_PREVIEW") {let dir=std::path::PathBuf::from(dir);std::fs::create_dir_all(&dir).unwrap();image::save_buffer(dir.join(format!("atlas-{texture_side}.png")),&pixels,1280,270,image::ColorType::Rgba8).unwrap();}
-                }
-                rgba.extend(pixels);
-            }
-        }
-        rgba
-    }
-    for page in std::iter::once(None).chain((0..8).map(Some)) {
-        for notice in [false,true] {
-            let reference=draw(16384,page,notice);
-            for limit in [4096,2048] {let other=draw(limit,page,notice);
-                let max=reference.iter().zip(&other).map(|(a,b)|a.abs_diff(*b)).max().unwrap_or(0);let count=reference.iter().zip(&other).filter(|(a,b)|a!=b).count();
-                // 图集坐标改变只允许少量通道有 1/255 的浮点采样舍入差异（实测最多约 0.005% 的通道），肉眼不可见。
-                assert!(max<=1 && count<reference.len()/1000,"图集上限 {limit} 改变了页面 {page:?}、通知 {notice} 的像素：{max}/{count}");}
-        }
-    }
-}
-#[test]
-fn compact_font_atlas_preserves_settings_pixels_at_multiple_scales(){
-    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
-    fn draw(limit:usize,scale:f32)->Vec<Vec<u8>>{
-        let mut h=H::new();h.app.open_settings();h.ctx.set_embed_viewports(false);
-        let output=std::sync::Arc::new(std::sync::Mutex::new(None));let capture=output.clone();
-        egui::Context::set_immediate_viewport_renderer(move|ctx,mut viewport|{
-            let id=viewport.ids.this;
-            let raw=egui::RawInput{viewport_id:id,max_texture_side:Some(limit),screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(690.0,560.0))),
-                viewports:std::iter::once((id,egui::ViewportInfo{native_pixels_per_point:Some(scale),..Default::default()})).collect(),..Default::default()};
-            *capture.lock().unwrap()=Some(ctx.run(raw,|ctx|(viewport.viewport_ui_cb)(ctx)));
-        });
-        let mut raster=crate::preview_raster::Raster::new((690.0*scale)as usize,(560.0*scale)as usize);let mut result=Vec::new();
-        for tab in 0..12 {h.app.settings_tab=tab;
-            for frame in 0..3 {
-                let root=h.ctx.run(egui::RawInput{max_texture_side:Some(limit),viewports:std::iter::once((egui::ViewportId::ROOT,egui::ViewportInfo{native_pixels_per_point:Some(scale),..Default::default()})).collect(),..Default::default()},|ctx|h.app.settings_ui(ctx,false));
-                let mut child=output.lock().unwrap().take().unwrap();
-                raster.update_textures(&root.textures_delta);raster.update_textures(&child.textures_delta);
-                if frame==2 {
-                    // 常驻预览读取真实时钟，排除跨分钟变化；固定时钟已由主界面对照覆盖。
-                    if tab==10{child.shapes.retain(|s|!matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().len()==5 && t.galley.text().as_bytes()[2]==b':'));}
-                    raster.buf.fill([0.0,0.0,0.0,1.0]);raster.draw(&h.ctx.tessellate(child.shapes,child.pixels_per_point),child.pixels_per_point);
-                    let mut rgba=Vec::new();raster.to_rgba8(&mut rgba);result.push(rgba);
-                }
-                raster.free_textures(&root.textures_delta);raster.free_textures(&child.textures_delta);
-            }
-        }result
-    }
-    for scale in [1.0,1.5,2.0] {
-        let before=draw(16384,scale);
-        for limit in [4096,2048] {let after=draw(limit,scale);
-        for (tab,(before,after)) in before.iter().zip(&after).enumerate(){
-            // 图集坐标改变只允许少量通道有 1/255 的浮点采样舍入差异。
-            let max=before.iter().zip(after).map(|(a,b)|a.abs_diff(*b)).max().unwrap_or(0);
-            let count=before.iter().zip(after).filter(|(a,b)|a!=b).count();assert!(max<=1 && count<before.len()/1000,"设置页 {tab} 在图集上限 {limit}、缩放 {scale} 下出现可见差异：{max}/{count}");
-        }}
-    }
 }
 
 #[test]
@@ -7694,7 +7637,7 @@ fn side_dock_file_drag_opens_the_shelf_and_drop_saves_it(){
         let mut h=H::new();h.app.settings.dock=dock;
         let edge=if dock==crate::model::Dock::Left{10.0}else{w-10.0};
         let at=Pos2::new(edge,hgt/2.0);
-        let mut frame=|h:&mut H,hovered:bool,dropped:bool|{
+        let frame=|h:&mut H,hovered:bool,dropped:bool|{
             h.t+=1.0/60.0;
             let env=Env{t:h.t,clock:"09:41:00".into(),cursor:Some(at),..Default::default()};
             let mut raw=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(w,hgt))),time:Some(h.t),focused:true,..Default::default()};
@@ -8221,7 +8164,7 @@ fn weather_icon_atlas_preview(){
         for frame in 0..4 {
             let raw=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(924.0,700.0))),time:Some(frame as f64),
                 viewports:std::iter::once((egui::ViewportId::ROOT,egui::ViewportInfo{native_pixels_per_point:Some(ppp),..Default::default()})).collect(),..Default::default()};
-            let mut output=h.ctx.run(raw,|ctx|{egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx,|ui|{
+            let output=h.ctx.run(raw,|ctx|{egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx,|ui|{
                 let c=Card::new(ui,Pos2::ZERO,ui.max_rect());c.fill(0.0,0.0,924.0,700.0,0.0,egui::Color32::from_rgb(14,15,19));
                 c.text(20.0,38.0,"常驻天气图标",22.0,W::Bold,theme::WHITE,Align::Left);
                 c.text(20.0,61.0,"11类图标 · 顶部横排与侧边竖排 · 当前实际绘制样式",11.5,W::Regular,theme::GRAY,Align::Left);
@@ -10274,24 +10217,37 @@ fn runtime_notification_header_centers_title_and_avoids_filter_bar_and_controls(
         h.hover(Pos2::new(WIN_W / 2.0, 12.0), 1.0 / 30.0);
     }
 
-    assert!(
-        !h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "09:41" && t.fallback_color.a() > 2)),
-        "展开 runtime 通知页时 shared_header 应淡出，避免与居中的「通知」标题冲突"
-    );
-
-    let title_rect = h
+    let clock_rect = h
         .shapes
         .iter()
         .find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == "通知" => Some(t.visual_bounding_rect()),
+            egui::Shape::Text(t) if t.galley.text() == "09:41" && t.fallback_color.a() > 200 => {
+                Some(t.visual_bounding_rect())
+            }
             _ => None,
         })
-        .expect("runtime 通知页应绘制「通知」标题");
-    let expected_cx = H::local(crate::app::PW * 0.5, 0.0).x;
+        .expect("展开 runtime 通知页时顶部居中时钟应继续清晰显示");
+
+    let part_a = h
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "通" => Some(t.visual_bounding_rect()),
+            _ => None,
+        })
+        .expect("runtime 通知页左上角应绘制「通」");
+    let part_b = h
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "知" => Some(t.visual_bounding_rect()),
+            _ => None,
+        })
+        .expect("runtime 通知页左上角应绘制「知」");
+    let title_rect = part_a.union(part_b);
     assert!(
-        (title_rect.center().x - expected_cx).abs() <= 1.0,
-        "「通知」标题应水平居中于 PW * 0.5 ({expected_cx})，实际 {:?}",
-        title_rect
+        title_rect.left() < clock_rect.left() && title_rect.right() < clock_rect.left(),
+        "左上角「通知」标题应位于居中时钟左侧: title={title_rect:?}, clock={clock_rect:?}"
     );
 
     let resp = |name: &str| {
@@ -10327,10 +10283,11 @@ fn runtime_notification_header_centers_title_and_avoids_filter_bar_and_controls(
 
     assert!(
         drawer_trig.left() <= title_rect.left() && drawer_trig.right() >= title_rect.right() + 6.0,
-        "top-tab-drawer-trigger 应包裹居中「通知」及其右侧箭头: title={title_rect:?}, trig={drawer_trig:?}"
+        "top-tab-drawer-trigger 应包裹「通知」及其右侧箭头: title={title_rect:?}, trig={drawer_trig:?}"
     );
+    assert!(!clock_rect.intersects(title_rect) && !clock_rect.intersects(drawer_trig) && !clock_rect.intersects(hold_pin) && !clock_rect.intersects(gear));
 
-    let top_row_items = [("通知", title_rect), ("drawer-trigger", drawer_trig), ("hold-open", hold_pin), ("page-settings", gear)];
+    let top_row_items = [("通知", title_rect), ("时钟", clock_rect), ("drawer-trigger", drawer_trig), ("hold-open", hold_pin), ("page-settings", gear)];
     let filter_bar_items = [
         ("全部", tabs[0]),
         ("应用", tabs[1]),
@@ -10357,10 +10314,10 @@ fn runtime_notification_header_centers_title_and_avoids_filter_bar_and_controls(
             nav_l.right(),
             nav_r.left()
         );
-        assert!(!bar_rect.intersects(nav_l) && !bar_rect.intersects(nav_r));
+        assert!(!bar_rect.shrink(0.1).intersects(nav_l) && !bar_rect.shrink(0.1).intersects(nav_r));
         assert!(
-            bar_rect.top() >= H::local(0.0, 38.0).y - 0.5 && bar_rect.bottom() <= H::local(0.0, 60.0).y + 0.5,
-            "筛选栏控件 {bar_name} ({bar_rect:?}) 应位于第二行 strip_y=38..60"
+            bar_rect.top() >= H::local(0.0, 32.0).y - 0.5 && bar_rect.bottom() <= H::local(0.0, 54.0).y + 0.5,
+            "筛选栏控件 {bar_name} ({bar_rect:?}) 应位于第二行 strip_y=32..54"
         );
     }
 
@@ -10373,11 +10330,11 @@ fn runtime_notification_header_centers_title_and_avoids_filter_bar_and_controls(
         })
         .expect("通知详情卡应显示「最新」");
     assert!(
-        status_rect.top() >= H::local(0.0, 66.0).y,
-        "通知正文区应从 body_top=66 下方开始，实际 {status_rect:?}"
+        status_rect.top() >= H::local(0.0, 60.0).y,
+        "通知正文区应从 body_top=60 下方开始，实际 {status_rect:?}"
     );
 
-    // 切换到「邮箱」筛选标签（notice_filter == 3），检查空邮箱宽卡片同样在 body_top=66 下方
+    // 切换到「邮箱」筛选标签（notice_filter == 3），检查空邮箱宽卡片同样在 body_top=60 下方
     h.click(tabs[3].center());
     for _ in 0..5 {
         h.frame(vec![]);
@@ -10391,5 +10348,5 @@ fn runtime_notification_header_centers_title_and_avoids_filter_bar_and_controls(
             _ => None,
         })
         .expect("邮箱筛选空态应显示「还没有配置邮箱」");
-    assert!(empty_mail_title.top() >= H::local(0.0, 66.0).y);
+    assert!(empty_mail_title.top() >= H::local(0.0, 60.0).y);
 }

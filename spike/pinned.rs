@@ -1,4 +1,6 @@
-use super::{fail, fs, valid_id, LocalPlugins, Path, Result, Surface};
+use super::{fail, valid_id, LocalPlugins, Path, Result, Surface};
+#[cfg(test)]
+use super::fs;
 use crate::{
     plugin_canvas::Canvas,
     plugin_canvas_ui::{self, CanvasTheme},
@@ -791,6 +793,7 @@ impl LocalPlugins {
         true
     }
 
+    #[allow(dead_code)]
     pub(crate) fn pinned_preview(&self, id: &str, ui: &eframe::egui::Ui) -> Option<PinnedDisplay> {
         let (mut display, _) = self.pinned.output.get(id)?.display_slide(chrono::Utc::now(), 0);
         display.plugin = id.into();
@@ -800,6 +803,7 @@ impl LocalPlugins {
         Some(display)
     }
 
+    #[allow(dead_code)]
     pub(crate) fn pinned_items(&self) -> impl Iterator<Item = (&str, &str)> {
         self.pinned.order.iter().filter_map(|id| self.pinned_name(id).map(|name| (id.as_str(), name)))
     }

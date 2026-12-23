@@ -1554,8 +1554,11 @@ mod tests {
     }
     impl Drop for TrayFixture{fn drop(&mut self){unsafe{let _=PostMessageW(self.window,WM_CLOSE,WPARAM(0),LPARAM(0));}if let Some(thread)=self.thread.take(){thread.join().unwrap();}}}
 
+    static OVERFLOW_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn hidden_icons_hands_off_the_unique_visible_panel_without_toggling_it_again(){unsafe{
+        let _guard = OVERFLOW_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use std::sync::atomic::Ordering;
         use windows::Win32::{System::Com::*,UI::Accessibility::*};
         let _=CoInitializeEx(None,COINIT_MULTITHREADED);
@@ -1573,6 +1576,7 @@ mod tests {
 
     #[test]
     fn hidden_icons_rejects_missing_ambiguous_and_stale_targets(){unsafe{
+        let _guard = OVERFLOW_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use std::sync::atomic::Ordering;
         use windows::Win32::{System::Com::*,UI::Accessibility::*};
         let _=CoInitializeEx(None,COINIT_MULTITHREADED);
@@ -1593,6 +1597,7 @@ mod tests {
 
     #[test]
     fn hidden_icons_does_not_choose_between_two_visible_panels(){unsafe{
+        let _guard = OVERFLOW_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use std::sync::atomic::Ordering;
         use windows::Win32::{System::Com::*,UI::Accessibility::*};
         let _=CoInitializeEx(None,COINIT_MULTITHREADED);

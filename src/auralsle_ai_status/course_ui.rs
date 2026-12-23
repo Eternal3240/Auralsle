@@ -262,9 +262,9 @@ pub fn draw_settings(ui: &mut egui::Ui) {
 
     // ── 顶部：拾光课程表 (ShiGuangSchedule) 状态摘要与四分栏导航 ──
     let tab_id = egui::Id::new("shiguang_course_subtab");
-    let mut subtab: usize = ui.data(|d| d.get_temp::<usize>(tab_id)).unwrap_or(0).min(3);
+    let subtab: usize = ui.data(|d| d.get_temp::<usize>(tab_id)).unwrap_or(0).min(3);
     let pin_id = egui::Id::new("shiguang_course_pin_island");
-    let mut pin_on_screen: bool = ui.data(|d| d.get_temp::<bool>(pin_id)).unwrap_or(true);
+    let pin_on_screen: bool = ui.data(|d| d.get_temp::<bool>(pin_id)).unwrap_or(true);
 
 
 
@@ -1205,7 +1205,7 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
         p.line_segment(
             [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
             Stroke::new(
-                if is_section_break { 1.2 } else { 0.6 },
+                if is_section_break { 1.2 } else { 0.6_f32 },
                 if is_section_break { line_break } else { line_weak },
             ),
         );
@@ -1282,11 +1282,6 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
                 Stroke::new(0.8_f32, card_border),
                 egui::StrokeKind::Inside,
             );
-            p.rect_filled(
-                Rect::from_min_size(block.min, Vec2::new(3.2, block.height())),
-                corner_r.min(2.5),
-                if active { base_col } else { text_sec },
-            );
 
             let raw_title = if row.name.trim().is_empty() {
                 "(未命名)".to_owned()
@@ -1295,7 +1290,7 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
             } else {
                 format!("[非本周]{}", row.name.trim())
             };
-            let title = ellipsis(&raw_title, block.width() - 9.0, 10.0);
+            let title = ellipsis(&raw_title, block.width() - 12.0, 10.0);
             let block_title_col = if active {
                 if dark { Color32::WHITE } else { Color32::from_rgb(24, 30, 42) }
             } else {
@@ -1316,7 +1311,7 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
                 text_sec
             };
             p.text(
-                Pos2::new(block.left() + 6.5, block.top() + 4.0),
+                Pos2::new(block.left() + 6.0, block.top() + 4.0),
                 Align2::LEFT_TOP,
                 title,
                 FontId::proportional(10.0),
@@ -1324,18 +1319,18 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
             );
             if !row.room.trim().is_empty() && block.height() > 24.0 {
                 p.text(
-                    Pos2::new(block.left() + 6.5, block.top() + 18.0),
+                    Pos2::new(block.left() + 6.0, block.top() + 18.0),
                     Align2::LEFT_TOP,
-                    ellipsis(&format!("@{}", row.room.trim()), block.width() - 9.0, 8.6),
+                    ellipsis(&format!("@{}", row.room.trim()), block.width() - 12.0, 8.6),
                     FontId::proportional(8.6),
                     block_room_col,
                 );
             }
             if !row.teacher.trim().is_empty() && block.height() > 38.0 {
                 p.text(
-                    Pos2::new(block.left() + 6.5, block.top() + 31.0),
+                    Pos2::new(block.left() + 6.0, block.top() + 31.0),
                     Align2::LEFT_TOP,
-                    ellipsis(row.teacher.trim(), block.width() - 9.0, 8.2),
+                    ellipsis(row.teacher.trim(), block.width() - 12.0, 8.2),
                     FontId::proportional(8.2),
                     block_teacher_col,
                 );

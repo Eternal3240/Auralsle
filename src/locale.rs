@@ -209,6 +209,7 @@ fn contains_cjk(text: &str) -> bool {
 }
 
 fn load_pack(embedded: &str, key: &str) -> HashMap<String, String> {
+#[cfg_attr(test, allow(unused_mut))]
     let mut map: HashMap<String, String> = serde_json::from_str(embedded).unwrap_or_default();
     #[cfg(not(test))]
     {
@@ -1901,7 +1902,7 @@ fn translate_dynamic_pattern(text: &str, lang: Language) -> Option<String> {
             });
         }
     }
-    if let Some(p) = text.strip_prefix("课堂进度 ") {
+    if let Some(p) = text.strip_prefix("课堂进度 ").filter(|p| !p.contains(" · ")) {
         return Some(match lang {
             Language::TraditionalChinese => format!("課堂進度 {p}"),
             Language::English => format!("Progress {p}"),
@@ -2460,6 +2461,7 @@ mod tests {
 
     #[test]
     fn all_embedded_locale_packs_load_and_translate() {
+        let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         for lang in Language::ALL {
             assert!(!pack(lang).is_empty(), "语言包 {:?} 不应为空", lang);
         }
@@ -2487,6 +2489,7 @@ mod tests {
 
     #[test]
     fn five_language_island_regression_suite() {
+        let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let base_keys: std::collections::HashSet<&String> = pack(Language::Chinese).keys().collect();
         for lang in [
             Language::TraditionalChinese,

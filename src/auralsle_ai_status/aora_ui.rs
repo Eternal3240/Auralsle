@@ -14,8 +14,20 @@ use super::islo_face::{self, Face as IsloFace};
 use crate::paint::Card;
 use eframe::egui;
 
-/// 绘制「吉祥物」设置页完整内容（全面跟随设置窗口大小动态缩放，窄窗口不裁切右侧元素，统一使用标准卡片容器）。
+/// 保留的经典 7 款基础轮廓（初代 islo + 麻薯 + 圆形 + 果冻 + 胶囊 + 云朵 + 煤球）
+pub const CURATED_CLASSIC_SHAPES: [usize; 7] = [10, 1, 0, 2, 7, 12, 70];
+/// 保留的 5 款灵动元素造型（星星 + 月牙 + 爱心 + 幽灵 + 四叶草）
+pub const CURATED_ELEMENT_SHAPES: [usize; 5] = [35, 41, 36, 39, 16];
+
+/// 绘制「吉祥物」设置页完整内容（外观造型 + AI 联动卡片；外部可分拆调用子函数）。
 pub fn draw_mascot_settings(ui: &mut egui::Ui) {
+    draw_mascot_appearance_tab(ui);
+    ui.add_space(6.0);
+    draw_mascot_ai_link_card(ui);
+}
+
+/// 绘制吉祥物「外观造型」子页（造型模式切换 + 主控台 + 缩放 + 精选造型 + 折叠配色与表情矩阵）。
+pub fn draw_mascot_appearance_tab(ui: &mut egui::Ui) {
     let enabled = ui.is_enabled();
     if !enabled {
         ui.multiply_opacity(0.38);
@@ -75,6 +87,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
     };
     let mut custom_ink_a = if cfg.aora_custom_ink_alpha == 0 { 255 } else { cfg.aora_custom_ink_alpha };
     let mut changed = false;
+    let mut reset_clawd_fixed = false;
 
     // 60fps 平滑预览重绘（仅在设置窗激活/指针悬停或 AI 演示开启时请求，避免后台空转）
     let now = std::time::SystemTime::now()
@@ -149,10 +162,6 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         selected_cat_idx = ci;
                         if let Some(first) = STATES.iter().position(|s| s.cat == *cat) {
                             preview_state = first;
-                            if fixed > 0 && shape_idx != 10 {
-                                fixed = first as i64 + 1;
-                                changed = true;
-                            }
                         }
                     }
                     let fill = if selected {
@@ -179,11 +188,12 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 );
                 if reset_resp.clicked() {
                     style_idx = 0;
-                    shape_idx = 1; // 麻薯
-                    color_idx = 0; // 奶油
+                    shape_idx = 72; // 默认 Claude 像素螃蟹
+                    color_idx = 0;
                     face_idx = 0;  // 萌脸
                     scale = 100;
                     fixed = 0;
+                    reset_clawd_fixed = true;
                     custom_fill_on = false;
                     custom_outline_on = false;
                     custom_ink_on = false;
@@ -220,10 +230,6 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         selected_cat_idx = ci;
                         if let Some(first) = STATES.iter().position(|s| s.cat == *cat) {
                             preview_state = first;
-                            if fixed > 0 && shape_idx != 10 {
-                                fixed = first as i64 + 1;
-                                changed = true;
-                            }
                         }
                     }
                     let fill = if selected {
@@ -252,11 +258,12 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     );
                     if reset_resp.clicked() {
                         style_idx = 0;
-                        shape_idx = 1;
+                        shape_idx = 72;
                         color_idx = 0;
                         face_idx = 0;
                         scale = 100;
                         fixed = 0;
+                        reset_clawd_fixed = true;
                         custom_fill_on = false;
                         custom_outline_on = false;
                         custom_ink_on = false;
@@ -529,7 +536,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                     draw_r,
                     5.0,
                     egui::Stroke::new(
-                        if selected { 2.0 } else { 1.0 },
+                        if selected { 2.0 } else { 1.0_f32 },
                         if selected {
                             egui::Color32::from_rgb(10, 132, 255)
                         } else {
@@ -614,10 +621,158 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             }
         };
 
-        // 2) 主控台自适应布局：宽窗口（>= 460px）三栏顶底像素级锁死平齐；小窗口（< 460px）双层布局
+        // 2) 造型模式分段切换（AI 专属固定形象 vs Aora 自由定制），无效选项在 AI 模式下自动收起不干扰
+        let last_aora_id = egui::Id::new("aora_last_custom_shape_v1");
+        let last_ai_id = egui::Id::new("aora_last_ai_shape_v1");
+        let mut last_aora = ui.ctx().data(|d| d.get_temp::<usize>(last_aora_id)).unwrap_or(10).min(71);
+        let mut last_ai = ui.ctx().data(|d| d.get_temp::<usize>(last_ai_id)).unwrap_or(72).clamp(72, BodyShape::ALL.len() - 1);
+        if shape_idx < 72 && last_aora != shape_idx {
+            last_aora = shape_idx;
+            ui.ctx().data_mut(|d| d.insert_temp(last_aora_id, last_aora));
+        } else if shape_idx >= 72 && last_ai != shape_idx {
+            last_ai = shape_idx;
+            ui.ctx().data_mut(|d| d.insert_temp(last_ai_id, last_ai));
+        }
+        let is_ai_mode = shape_idx >= 72;
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+            ui.label(egui::RichText::new(crate::locale::tx("造型模式")).size(10.8).strong().color(sub_text));
+            for (ai_tab, lbl) in [
+                (true, "AI 专属（固定形象）"),
+                (false, "自由定制（Aora 岛仔）"),
+            ] {
+                let on = is_ai_mode == ai_tab;
+                let btn = egui::Button::new(
+                    egui::RichText::new(crate::locale::tx(lbl))
+                        .size(10.5)
+                        .color(if on { egui::Color32::WHITE } else { text_idle }),
+                )
+                .fill(if on { egui::Color32::from_rgb(10, 132, 255) } else { card_idle })
+                .corner_radius(egui::CornerRadius::same(6))
+                .min_size(egui::vec2(0.0, 24.0));
+                if ui.add_enabled(enabled, btn).clicked() && !on {
+                    shape_idx = if ai_tab { last_ai } else { last_aora };
+                    changed = true;
+                }
+            }
+            if is_ai_mode {
+                ui.label(
+                    egui::RichText::new(crate::locale::tx("已隐藏仅对自由定制生效的 21 种画风与 16 种五官选项"))
+                        .size(9.8)
+                        .color(sub_text),
+                );
+            }
+        });
+        ui.add_space(6.0);
+
+        // 2.1) 主控台：AI 专属模式展示大图舞台 + 品牌说明卡；自由定制模式保留完整三栏/双层画风五官控制台
         let style_cols = 3usize;
         let style_rows = (ArtStyle::ALL.len() + style_cols - 1) / style_cols;
-        if avail_w >= 460.0 {
+        if is_ai_mode {
+            let body_h = 188.0_f32;
+            let stage_w = if avail_w >= 460.0 {
+                (avail_w * 0.44).clamp(180.0, 280.0)
+            } else {
+                avail_w
+            };
+            let stage_look = StageLook {
+                color_idx,
+                style_idx,
+                shape_idx,
+                face_idx,
+                custom_fill_on,
+                custom_fill_rgb,
+            };
+            let mut draw_ai_info_card = |ui: &mut egui::Ui, info_w: f32, info_h: f32| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(info_w, info_h), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 12.0, card_idle);
+                let inner = rect.shrink2(egui::vec2(14.0, 12.0));
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(inner)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                    |ui| {
+                        let cur_shape = BodyShape::ALL[shape_idx];
+                        let (sig_col, sig_name, sub_tag) = aora_face::ai_agent_preview_meta(cur_shape);
+                        ui.horizontal(|ui| {
+                            let (dot_r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                            ui.painter().circle_filled(dot_r.center(), 5.5, sig_col);
+                            ui.label(
+                                egui::RichText::new(crate::locale::tx(cur_shape.label_zh()))
+                                    .size(14.0)
+                                    .strong()
+                                    .color(if dark { egui::Color32::WHITE } else { text_idle }),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("· {}", crate::locale::tx(sub_tag)))
+                                    .size(10.5)
+                                    .color(sub_text),
+                            );
+                        });
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(crate::locale::tx(&format!(
+                                "固定品牌风格 · 配色：{sig_name}。保留独立像素/矢量轮廓并实时演绎 44 种动态表情。"
+                            )))
+                            .size(10.6)
+                            .color(sub_text),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(crate::locale::tx("推荐协同预设"))
+                                .size(10.4)
+                                .strong()
+                                .color(text_idle),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                            for (p_idx, p_lbl) in [
+                                (72usize, "Claude 像素螃蟹 (默认)"),
+                                (95usize, "Ollama 小羊驼"),
+                                (10usize, "初代 islo"),
+                            ] {
+                                let on = shape_idx == p_idx;
+                                let b = egui::Button::new(
+                                    egui::RichText::new(crate::locale::tx(p_lbl))
+                                        .size(10.2)
+                                        .color(if on { egui::Color32::WHITE } else { text_idle }),
+                                )
+                                .fill(if on { egui::Color32::from_rgb(10, 132, 255) } else { card_hover })
+                                .corner_radius(egui::CornerRadius::same(6))
+                                .min_size(egui::vec2(0.0, 24.0));
+                                if ui.add_enabled(enabled, b).clicked() && !on {
+                                    shape_idx = p_idx;
+                                    changed = true;
+                                }
+                            }
+                        });
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(crate::locale::tx(
+                                "协同说明：当主形象为 Claude 螃蟹且「AI 伙伴」开启常驻伴随时，桌面会自动派出 Ollama 小羊驼并肩协作。",
+                            ))
+                            .size(10.0)
+                            .color(sub_text),
+                        );
+                    },
+                );
+            };
+            if avail_w >= 460.0 {
+                let col_gap = 10.0_f32;
+                let info_w = (avail_w - stage_w - col_gap).max(160.0);
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = col_gap;
+                    draw_stage_box(ui, stage_w, body_h, stage_look);
+                    draw_ai_info_card(ui, info_w, body_h);
+                });
+            } else {
+                draw_stage_box(ui, stage_w, 172.0, stage_look);
+                ui.add_space(6.0);
+                draw_ai_info_card(ui, avail_w, 154.0);
+            }
+        } else if avail_w >= 460.0 {
             let col_gap = 8.0_f32;
             let left_w = (avail_w * 0.25).clamp(124.0, 176.0);
             let right_w = (avail_w * 0.42).clamp(160.0, 340.0);
@@ -837,12 +992,30 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             );
         }
 
-        ui.add_space(8.0);
-        crate::extras::twinkle_card_break(ui);
-        ui.add_space(4.0);
+        if !is_ai_mode {
+            ui.add_space(8.0);
+            crate::extras::twinkle_card_break(ui);
+            ui.add_space(4.0);
 
-        // 3) 吉祥物三区独立配色定制（窄窗双层子卡片 / 宽窗三列清晰不截断，小窗口文字永不消失）
-        let any_custom = custom_fill_on || custom_outline_on || custom_ink_on;
+            // 3) 吉祥物三区独立配色定制（默认折叠，按需展开）
+            let any_custom_hdr = custom_fill_on || custom_outline_on || custom_ink_on;
+            let color_collapse_title = if any_custom_hdr {
+                "高级：三区独立配色定制（填充 / 轮廓 / 五官 · 已启用）"
+            } else {
+                "高级：三区独立配色定制（填充 / 轮廓 / 五官）"
+            };
+            egui::CollapsingHeader::new(
+                egui::RichText::new(crate::locale::tx(color_collapse_title))
+                    .size(11.6)
+                    .strong(),
+            )
+            .id_salt("aora_custom_rgba_collapse")
+            .default_open(false)
+            .show(ui, |ui| {
+                let avail_w = crate::extras::layout_avail_w(ui).max(200.0);
+                ui.set_width(avail_w);
+                ui.set_max_width(avail_w);
+                let any_custom = custom_fill_on || custom_outline_on || custom_ink_on;
         let reset_custom_colors = |custom_fill_on: &mut bool,
                                    custom_outline_on: &mut bool,
                                    custom_ink_on: &mut bool,
@@ -1083,7 +1256,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 row_rect,
                 7.0,
                 bg,
-                egui::Stroke::new(if selected { 1.25 } else { 1.0 }, stroke_col),
+                egui::Stroke::new(if selected { 1.25 } else { 1.0_f32 }, stroke_col),
                 egui::StrokeKind::Inside,
             );
             if selected {
@@ -1582,7 +1755,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                         6.0,
                         if alpha_hovered || alpha_focused { ctrl_bg_hover } else { ctrl_bg_base },
                         egui::Stroke::new(
-                            if alpha_focused { 1.2 } else { 1.0 },
+                            if alpha_focused { 1.2 } else { 1.0_f32 },
                             if alpha_focused { accent } else if alpha_hovered { ctrl_stroke_hover } else { ctrl_stroke_idle },
                         ),
                         egui::StrokeKind::Inside,
@@ -1669,7 +1842,9 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 _ => draw_shared_palette(ui, 2, "五官表情", &mut custom_ink_on, &mut custom_ink_rgb, &mut custom_ink_a, right_w, 152.0, &mut changed),
             }
         }
-        ui.ctx().data_mut(|d| d.insert_temp(active_ch_id, active_ch));
+                ui.ctx().data_mut(|d| d.insert_temp(active_ch_id, active_ch));
+            });
+        }
     });
 
     ui.add_space(6.0);
@@ -1710,87 +1885,101 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
         crate::extras::twinkle_card_break(ui);
         ui.add_space(2.0);
 
-        // 2) 全部 72 款 Aora Bot 官方身体形态与分类筛选网格（保留 0..=10 原序号兼容旧配置，新增 11..=71 全量形态）
-        let shape_cat_id = egui::Id::new("aora_shape_family_filter");
-        let mut shape_cat = ui.data(|d| d.get_temp::<usize>(shape_cat_id)).unwrap_or(0).min(7);
+        // 2) 身体形态选择器（自由定制仅保留精选 12 款；AI 专属保留完整 48 款并将 Claude & Ollama 置顶）
+        let is_ai_mode = shape_idx >= 72;
         let cur_shape_obj = BodyShape::ALL[shape_idx];
-        ui.label(
-            egui::RichText::new(crate::locale::tx(&format!(
-                "身体形态（{} 款 · 当前：{}）",
-                BodyShape::ALL.len(),
-                crate::locale::tx(cur_shape_obj.label_zh())
-            )))
-            .size(11.0)
-            .strong()
-            .color(if dark { egui::Color32::from_gray(220) } else { egui::Color32::from_rgb(51, 51, 51) }),
-        );
-        ui.add_space(3.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
-            let all_label = format!("全部 {}", BodyShape::ALL.len());
-            let ai_label = format!("AI 专属 {}", BodyShape::ALL.len().saturating_sub(72));
-            for (ci, clabel) in [
-                (0usize, all_label.as_str()),
-                (7, ai_label.as_str()),
-                (1, "基础"),
-                (2, "花叶/田园"),
-                (3, "水果/美食"),
-                (4, "造型/物件"),
-                (5, "动物/海洋"),
-                (6, "人物/煤球"),
-            ] {
-                let on = shape_cat == ci;
-                let bg_c = if on {
-                    egui::Color32::from_rgb(10, 132, 255)
-                } else {
-                    card_idle
-                };
-                let fg_c = if on { egui::Color32::WHITE } else { text_idle };
-                if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new(crate::locale::tx(&clabel)).size(9.8).color(fg_c))
-                            .fill(bg_c)
-                            .corner_radius(egui::CornerRadius::same(5))
-                            .min_size(egui::vec2(0.0, 20.0)),
-                    )
-                    .clicked()
-                {
-                    shape_cat = ci;
-                }
-            }
-        });
-        ui.data_mut(|d| d.insert_temp(shape_cat_id, shape_cat));
-        ui.add_space(3.0);
+        let shape_cat_id = egui::Id::new("aora_curated_filter_v1");
+        let mut shape_cat = ui.data(|d| d.get_temp::<usize>(shape_cat_id)).unwrap_or(0).min(2);
 
-        let is_featured = |i: usize| i == 10 || i >= 72;
-        let filtered_shapes: Vec<usize> = match shape_cat {
-            0 => {
-                let mut v = Vec::with_capacity(BodyShape::ALL.len());
-                v.push(10); // 初代 islo + 全部 26 款 AI Agent 岛仔置顶展示
-                v.extend(72..BodyShape::ALL.len());
-                for idx in 0..BodyShape::ALL.len() {
-                    if !is_featured(idx) {
-                        v.push(idx);
+        let filtered_shapes: Vec<usize> = if is_ai_mode {
+            ui.label(
+                egui::RichText::new(crate::locale::tx(&format!(
+                    "AI 专属形象（{} 款 · 当前：{}）",
+                    BodyShape::ALL.len().saturating_sub(72),
+                    crate::locale::tx(cur_shape_obj.label_zh())
+                )))
+                .size(11.0)
+                .strong()
+                .color(if dark { egui::Color32::from_gray(220) } else { egui::Color32::from_rgb(51, 51, 51) }),
+            );
+            ui.add_space(3.0);
+            let mut v = vec![72usize, 95usize];
+            for idx in 72..BodyShape::ALL.len() {
+                if idx != 72 && idx != 95 {
+                    v.push(idx);
+                }
+            }
+            v
+        } else {
+            let legacy_custom_extra = (!CURATED_CLASSIC_SHAPES.contains(&shape_idx)
+                && !CURATED_ELEMENT_SHAPES.contains(&shape_idx))
+            .then_some(shape_idx);
+            let total_curated = CURATED_CLASSIC_SHAPES.len()
+                + CURATED_ELEMENT_SHAPES.len()
+                + usize::from(legacy_custom_extra.is_some());
+            ui.label(
+                egui::RichText::new(crate::locale::tx(&format!(
+                    "精选身体形态（{} 款 · 当前：{}）",
+                    total_curated,
+                    crate::locale::tx(cur_shape_obj.label_zh())
+                )))
+                .size(11.0)
+                .strong()
+                .color(if dark { egui::Color32::from_gray(220) } else { egui::Color32::from_rgb(51, 51, 51) }),
+            );
+            ui.add_space(3.0);
+            let all_label = format!("全部 {total_curated}");
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
+                for (ci, clabel) in [
+                    (0usize, all_label.as_str()),
+                    (1, "经典 7 款"),
+                    (2, "灵动元素 5 款"),
+                ] {
+                    let on = shape_cat == ci;
+                    let bg_c = if on {
+                        egui::Color32::from_rgb(10, 132, 255)
+                    } else {
+                        card_idle
+                    };
+                    let fg_c = if on { egui::Color32::WHITE } else { text_idle };
+                    if ui
+                        .add_enabled(
+                            enabled,
+                            egui::Button::new(egui::RichText::new(crate::locale::tx(clabel)).size(9.8).color(fg_c))
+                                .fill(bg_c)
+                                .corner_radius(egui::CornerRadius::same(5))
+                                .min_size(egui::vec2(0.0, 20.0)),
+                        )
+                        .clicked()
+                    {
+                        shape_cat = ci;
                     }
                 }
-                v
-            }
-            7 => (72..BodyShape::ALL.len()).collect(),
-            1 => {
-                let mut v = vec![10];
-                v.extend(72..BodyShape::ALL.len());
-                for idx in 0..BodyShape::ALL.len() {
-                    if !is_featured(idx) && matches!(BodyShape::ALL[idx].family_idx(), 0..=2) {
-                        v.push(idx);
+            });
+            ui.data_mut(|d| d.insert_temp(shape_cat_id, shape_cat));
+            ui.add_space(3.0);
+
+            match shape_cat {
+                1 => {
+                    let mut v = Vec::with_capacity(8);
+                    if let Some(ex) = legacy_custom_extra {
+                        v.push(ex);
                     }
+                    v.extend_from_slice(&CURATED_CLASSIC_SHAPES);
+                    v
                 }
-                v
+                2 => CURATED_ELEMENT_SHAPES.to_vec(),
+                _ => {
+                    let mut v = Vec::with_capacity(13);
+                    if let Some(ex) = legacy_custom_extra {
+                        v.push(ex);
+                    }
+                    v.extend_from_slice(&CURATED_CLASSIC_SHAPES);
+                    v.extend_from_slice(&CURATED_ELEMENT_SHAPES);
+                    v
+                }
             }
-            2 => (0..BodyShape::ALL.len()).filter(|&i| !is_featured(i) && matches!(BodyShape::ALL[i].family_idx(), 3 | 4)).collect(),
-            3 => (0..BodyShape::ALL.len()).filter(|&i| !is_featured(i) && matches!(BodyShape::ALL[i].family_idx(), 5 | 6)).collect(),
-            4 => (0..BodyShape::ALL.len()).filter(|&i| !is_featured(i) && matches!(BodyShape::ALL[i].family_idx(), 7 | 8)).collect(),
-            5 => (0..BodyShape::ALL.len()).filter(|&i| !is_featured(i) && matches!(BodyShape::ALL[i].family_idx(), 9 | 10)).collect(),
-            _ => (0..BodyShape::ALL.len()).filter(|&i| !is_featured(i) && matches!(BodyShape::ALL[i].family_idx(), 11 | 12)).collect(),
         };
         let shape_cols: usize = if avail_w >= 620.0 {
             9
@@ -1899,7 +2088,7 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
                 islo_face::draw_custom(&icon_card, mid_x, mid_y, 0.74, IsloFace::Happy, 0.0, [0.0, 0.0], islo_ink);
             } else if shape.is_ai_agent() {
                 let body_r = (shape_card_h * 0.23).clamp(9.5, 13.5);
-                let col = aora_face::resolve_ai_agent_color(shape, cur_color, 0, false);
+                let col = super::ai_buddy_extras::resolve_ai_buddy_color_for_cfg(shape, cfg.ai_buddy_color_idx);
                 aora_face::draw_ai_agent_mascot(&icon_card, mid_x, mid_y, body_r, shape, aora_face::ClawdMood::Idle, 0.0, [0.0, 0.0], col, None, false);
             } else {
                 let cur_fill = if custom_fill_on {
@@ -2025,309 +2214,66 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
 
         ui.add_space(6.0);
         crate::extras::twinkle_card_break(ui);
-        ui.add_space(2.0);
-
-        // 2.5) wangzhaode/clawdicons 全量 65 态动作与表情徽章选择器（Tools 10 / Dev 21 / States 12 / Life 22）
-        {
-            let ci_cat_id = egui::Id::new("clawd_icons_cat_filter");
-            let mut ci_cat = ui.data(|d| d.get_temp::<usize>(ci_cat_id)).unwrap_or(0).min(4);
-            let mut cur_ci = cfg.clawd_icon_fixed.min(65);
-            let cur_ci_name = if cur_ci == 0 {
-                "自动跟随 AI 状态"
-            } else {
-                super::clawd_icons::ClawdIconKind::from_u8(cur_ci - 1)
-                    .map(|k| k.label_zh())
-                    .unwrap_or("自动")
-            };
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
-                ui.label(
-                    egui::RichText::new(crate::locale::tx(&format!(
-                        "ClawdIcons 动作与徽章（65 态 · 当前：{}）",
-                        cur_ci_name
-                    )))
-                    .size(11.0)
-                    .strong()
-                    .color(if dark { egui::Color32::from_gray(220) } else { egui::Color32::from_rgb(51, 51, 51) }),
-                );
-                for (tab_i, tab_lbl) in [
-                    (0usize, "全部 65"),
-                    (1, "工具 10"),
-                    (2, "开发 21"),
-                    (3, "状态 12"),
-                    (4, "生活 22"),
-                ] {
-                    let on = ci_cat == tab_i;
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new(crate::locale::tx(tab_lbl))
-                                    .size(9.8)
-                                    .color(if on { egui::Color32::WHITE } else { text_idle }),
-                            )
-                            .fill(if on { egui::Color32::from_rgb(10, 132, 255) } else { card_idle })
-                            .corner_radius(egui::CornerRadius::same(5))
-                            .min_size(egui::vec2(0.0, 20.0)),
-                        )
-                        .clicked()
-                    {
-                        ci_cat = tab_i;
-                    }
-                }
-            });
-            ui.data_mut(|d| d.insert_temp(ci_cat_id, ci_cat));
-            ui.add_space(3.0);
-
-            let ci_items: Vec<Option<super::clawd_icons::ClawdIconKind>> = {
-                let mut list = vec![None]; // 0 = 自动
-                for kind in super::clawd_icons::ClawdIconKind::ALL {
-                    if ci_cat == 0 || kind.category() + 1 == ci_cat {
-                        list.push(Some(kind));
-                    }
-                }
-                list
-            };
-            egui::ScrollArea::vertical()
-                .id_salt("clawd_icons_65_scroll")
-                .max_height(116.0)
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-                        for item in &ci_items {
-                            let val: u8 = item.map(|k| k as u8 + 1).unwrap_or(0);
-                            let selected = cur_ci == val;
-                            let lbl = item.map(|k| k.label_zh()).unwrap_or("自动");
-                            let btn = ui.add(
-                                egui::Button::new(
-                                    egui::RichText::new(crate::locale::tx(lbl))
-                                        .size(9.5)
-                                        .color(if selected { egui::Color32::WHITE } else { text_idle }),
-                                )
-                                .fill(if selected { egui::Color32::from_rgb(10, 132, 255) } else { card_idle })
-                                .corner_radius(egui::CornerRadius::same(5))
-                                .min_size(egui::vec2(54.0, 22.0)),
-                            );
-                            if btn.clicked() {
-                                cur_ci = val;
-                                config::update(|c| {
-                                    c.clawd_icon_fixed = val;
-                                });
-                            }
-                        }
-                    });
-                });
-            ui.add_space(4.0);
-            crate::extras::twinkle_card_break(ui);
-        }
-
-        // 3) 当前表情动作响应式矩阵（静息 6 状态 + 自动 = 7 项时一行 7 列均分，彻底告别图二 6+1 孤立换行）
-        let expr_gap = 4.5_f32;
-        if shape_idx == 10 {
-            let expr_cols: usize = if avail_w >= 480.0 { 7 } else { 5 };
-            let expr_w = ((avail_w - (expr_cols as f32 - 1.0) * expr_gap) / expr_cols as f32).clamp(38.0, 74.0);
-            let expr_h = (expr_w * 0.86).clamp(42.0, 52.0);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new(crate::locale::tx("初代经典形象（共 20 种表情）· 点选固定岛上表情，或选「自动」随岛内状态智能切换"))
-                    .size(10.5)
-                    .color(sub_text),
-            );
-            ui.add_space(2.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(expr_gap, expr_gap);
-                let auto_selected = fixed <= 0;
-                let (rect, resp) = ui.allocate_exact_size(
-                    egui::vec2(expr_w, expr_h),
-                    if enabled { egui::Sense::click() } else { egui::Sense::hover() },
-                );
-                if resp.clicked() {
-                    fixed = 0;
-                    changed = true;
-                }
-                let fill = if auto_selected {
-                    egui::Color32::from_rgb(10, 132, 255)
-                } else if resp.hovered() {
-                    card_hover
-                } else {
-                    card_idle
-                };
-                ui.painter().rect_filled(rect, 7.5, fill);
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    crate::locale::tx("自动"),
-                    egui::FontId::proportional(10.2),
-                    if auto_selected { egui::Color32::WHITE } else { text_idle },
-                );
-
-                for (fi, f) in IsloFace::ALL.iter().enumerate() {
-                    let is_fixed = fixed == (fi as i64 + 1);
-                    let (rect, resp) = ui.allocate_exact_size(
-                        egui::vec2(expr_w, expr_h),
-                        if enabled { egui::Sense::click() } else { egui::Sense::hover() },
-                    );
-                    if resp.clicked() {
-                        fixed = fi as i64 + 1;
-                        changed = true;
-                    }
-                    let fill = if is_fixed {
-                        egui::Color32::from_rgb(10, 132, 255)
-                    } else if resp.hovered() {
-                        card_hover
-                    } else {
-                        card_idle
-                    };
-                    ui.painter().rect_filled(rect, 7.5, fill);
-                    let mini_card = Card::new(ui, rect.min, rect);
-                    islo_face::draw_mini(&mini_card, expr_w * 0.5, expr_h * 0.38, 0.74, *f, now);
-                    ui.painter().text(
-                        egui::pos2(rect.center().x, rect.bottom() - 8.0),
-                        egui::Align2::CENTER_CENTER,
-                        crate::locale::tx(f.label()),
-                        egui::FontId::proportional(8.8),
-                        if is_fixed { egui::Color32::WHITE } else { text_idle },
-                    );
-                }
-            });
-        } else {
-            let cat_states: Vec<usize> = STATES
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| s.cat == selected_cat)
-                .map(|(i, _)| i)
-                .collect();
-            let total_items = cat_states.len() + 1;
-            let expr_cols: usize = if total_items == 7 && avail_w >= 300.0 {
-                7
-            } else if total_items == 4 && avail_w >= 200.0 {
-                4
-            } else {
-                ((avail_w + expr_gap) / 52.0).floor().clamp(4.0, 10.0) as usize
-            };
-            let expr_w = ((avail_w - (expr_cols as f32 - 1.0) * expr_gap) / expr_cols as f32).clamp(38.0, 74.0);
-            let expr_h = (expr_w * 0.86).clamp(42.0, 52.0);
-
-            ui.label(
-                egui::RichText::new(crate::locale::tx(&format!(
-                    "{}（{} 项）· 点击固定表情，或选「自动」随状态切换",
-                    selected_cat.label_zh(),
-                    cat_states.len()
-                )))
-                .size(10.5)
+                egui::RichText::new(crate::locale::tx(
+                    "所有形态均默认自动随电脑与 AI 状态实时演绎全套动态表情，无需手动锁定。",
+                ))
+                .size(10.8)
                 .color(sub_text),
             );
-            ui.add_space(2.0);
-
-            let mut all_slots: Vec<Option<usize>> = Vec::with_capacity(total_items);
-            all_slots.push(None);
-            for &si in &cat_states {
-                all_slots.push(Some(si));
-            }
-
-            ui.spacing_mut().item_spacing.y = expr_gap;
-            for row_slots in all_slots.chunks(expr_cols) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = expr_gap;
-                    for slot in row_slots {
-                        match slot {
-                            None => {
-                                let auto_selected = fixed <= 0;
-                                let (rect, resp) = ui.allocate_exact_size(
-                                    egui::vec2(expr_w, expr_h),
-                                    if enabled { egui::Sense::click() } else { egui::Sense::hover() },
-                                );
-                                if resp.clicked() {
-                                    fixed = 0;
-                                    changed = true;
-                                }
-                                let fill = if auto_selected {
-                                    egui::Color32::from_rgb(10, 132, 255)
-                                } else if resp.hovered() {
-                                    card_hover
-                                } else {
-                                    card_idle
-                                };
-                                ui.painter().rect_filled(rect, 7.5, fill);
-                                ui.painter().text(
-                                    rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    crate::locale::tx("自动"),
-                                    egui::FontId::proportional(10.2),
-                                    if auto_selected { egui::Color32::WHITE } else { text_idle },
-                                );
-                            }
-                            Some(si) => {
-                                let si = *si;
-                                let st = &STATES[si];
-                                let is_fixed = fixed == (si as i64 + 1);
-                                let is_preview = preview_state == si;
-                                let (rect, resp) = ui.allocate_exact_size(
-                                    egui::vec2(expr_w, expr_h),
-                                    if enabled { egui::Sense::click() } else { egui::Sense::hover() },
-                                );
-                                if resp.clicked() {
-                                    fixed = si as i64 + 1;
-                                    preview_state = si;
-                                    ui.data_mut(|d| d.insert_temp(prev_id, preview_state));
-                                    changed = true;
-                                }
-                                let fill = if is_fixed {
-                                    egui::Color32::from_rgb(10, 132, 255)
-                                } else if resp.hovered() {
-                                    card_hover
-                                } else {
-                                    card_idle
-                                };
-                                ui.painter().rect_filled(rect, 7.5, fill);
-                                let _ = is_preview;
-                                // 仅在实际固定选中（is_fixed）时高亮蓝底，悬停时仅微弱描边；「自动」模式下不再给「待机」套蓝框。
-                                if !is_fixed && resp.hovered() {
-                                    let hov_stroke = if dark {
-                                        egui::Color32::from_white_alpha(36)
-                                    } else {
-                                        egui::Color32::from_black_alpha(32)
-                                    };
-                                    ui.painter().rect_stroke(
-                                        rect,
-                                        7.5,
-                                        egui::Stroke::new(1.0_f32, hov_stroke),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                }
-                                let mini_card = Card::new(ui, rect.min, rect);
-                                let expr_ink = if is_fixed || dark {
-                                    egui::Color32::from_gray(242)
-                                } else {
-                                    egui::Color32::from_rgb(51, 51, 51)
-                                };
-                                aora_face::draw_face_styled(
-                                    &mini_card,
-                                    expr_w * 0.5,
-                                    expr_h * 0.38,
-                                    (expr_h / 58.0).clamp(0.68, 0.92),
-                                    si,
-                                    expr_ink,
-                                    FaceStyle::ALL[face_idx],
-                                    now,
-                                );
-                                ui.painter().text(
-                                    egui::pos2(rect.center().x, rect.bottom() - 8.0),
-                                    egui::Align2::CENTER_CENTER,
-                                    crate::locale::tx(st.label_zh),
-                                    egui::FontId::proportional(8.8),
-                                    if is_fixed { egui::Color32::WHITE } else { text_idle },
-                                );
-                            }
-                        }
-                    }
-                });
-            }
-        }
+        });
     });
 
-    // ════════════════════════════════════════════════════════════════════════
-    // 卡片 3：AI 工作状态 × 吉祥物 19 个「处理中」表情包联动设置（统一包裹在 settings_card 中）
-    // ════════════════════════════════════════════════════════════════════════
-    ui.add_space(6.0);
+    // ── 保存外观设置 ──
+    if changed {
+        config::update(|c| {
+            c.aora_style = style_idx as u8;
+            c.aora_shape = shape_idx as u8;
+            c.aora_color = color_idx as u8;
+            c.aora_face_style = face_idx as u8;
+            c.aora_scale = scale;
+            c.islo_fixed = fixed;
+            if reset_clawd_fixed {
+                c.clawd_icon_fixed = 0;
+            }
+            c.aora_custom_fill_enabled = custom_fill_on;
+            c.aora_custom_fill_rgb = custom_fill_rgb;
+            c.face_fill_alpha = custom_fill_a;
+            c.aora_custom_outline_enabled = custom_outline_on;
+            c.aora_custom_outline_rgb = custom_outline_rgb;
+            c.face_stroke_alpha = custom_outline_a;
+            c.aora_custom_ink_enabled = custom_ink_on;
+            c.aora_custom_ink_rgb = custom_ink_rgb;
+            c.aora_custom_ink_alpha = custom_ink_a;
+        });
+    }
+}
+
+/// 卡片 3：AI 工作状态 × 吉祥物表情联动设置（用于「AI 伙伴」子页）。
+pub fn draw_mascot_ai_link_card(ui: &mut egui::Ui) {
+    let enabled = ui.is_enabled();
+    if !enabled {
+        ui.multiply_opacity(0.38);
+    }
+    let dark = ui.visuals().dark_mode;
+    let card_hover = if dark {
+        egui::Color32::from_rgb(0x3f, 0x3f, 0x46)
+    } else {
+        egui::Color32::from_rgb(0xdd, 0xe2, 0xeb)
+    };
+    let text_idle = if dark {
+        egui::Color32::from_gray(210)
+    } else {
+        egui::Color32::from_rgb(51, 51, 51)
+    };
+    let sub_text = if dark {
+        egui::Color32::from_gray(145)
+    } else {
+        egui::Color32::from_gray(100)
+    };
+    let cfg = config::get();
     let mut ai_link = cfg.ai_mascot_link;
     let mut ai_auto_shape = cfg.aora_auto_agent_shape;
     let mut ai_mode = cfg.ai_mascot_mode;
@@ -2429,25 +2375,455 @@ pub fn draw_mascot_settings(ui: &mut egui::Ui) {
             c.ai_mascot_interval = ai_intv;
         });
     }
+}
 
-    // ── 保存 ──
-    if changed {
-        config::update(|c| {
-            c.aora_style = style_idx as u8;
-            c.aora_shape = shape_idx as u8;
-            c.aora_color = color_idx as u8;
-            c.aora_face_style = face_idx as u8;
-            c.aora_scale = scale;
-            c.islo_fixed = fixed;
-            c.aora_custom_fill_enabled = custom_fill_on;
-            c.aora_custom_fill_rgb = custom_fill_rgb;
-            c.face_fill_alpha = custom_fill_a;
-            c.aora_custom_outline_enabled = custom_outline_on;
-            c.aora_custom_outline_rgb = custom_outline_rgb;
-            c.face_stroke_alpha = custom_outline_a;
-            c.aora_custom_ink_enabled = custom_ink_on;
-            c.aora_custom_ink_rgb = custom_ink_rgb;
-            c.aora_custom_ink_alpha = custom_ink_a;
+/// 卡片 4：AI 仔可视化样式工坊（实时预览舞台、6 款原创桌宠与 48 款品牌网格、原创 6 色调色盘、独立配饰槽、3 档待机节奏）。
+pub fn draw_ai_buddy_studio_panel(
+    ui: &mut egui::Ui,
+    cfg: &mut config::Config,
+    idle_buddy_enabled: bool,
+) -> bool {
+    let enabled = ui.is_enabled();
+    let dark = ui.visuals().dark_mode;
+    let weak_col = ui.visuals().weak_text_color();
+    let card_idle = if dark {
+        egui::Color32::from_rgb(0x2a, 0x2a, 0x30)
+    } else {
+        egui::Color32::from_rgb(0xf2, 0xf4, 0xf8)
+    };
+    let card_hover = if dark {
+        egui::Color32::from_rgb(0x3a, 0x3a, 0x42)
+    } else {
+        egui::Color32::from_rgb(0xe3, 0xe7, 0xf0)
+    };
+    let card_stroke = if dark {
+        egui::Color32::from_rgb(0x3c, 0x3c, 0x44)
+    } else {
+        egui::Color32::from_rgb(0xd8, 0xdc, 0xe6)
+    };
+    let text_idle = if dark {
+        egui::Color32::from_gray(230)
+    } else {
+        egui::Color32::from_rgb(36, 40, 48)
+    };
+    let accent = if cfg!(test) {
+        egui::Color32::from_rgb(10, 132, 255)
+    } else {
+        super::plugins::active_accent_color()
+    };
+    let mut changed = false;
+
+    let shape_raw = cfg.mascot_idle_ai_buddy_shape as usize;
+    let is_auto = !(72..BodyShape::COUNT).contains(&shape_raw);
+    let preview_shape = if !is_auto {
+        BodyShape(shape_raw)
+    } else {
+        BodyShape::Ollama
+    };
+    let preview_mood_id = egui::Id::new("ai_buddy_studio_mood_idx");
+    let mut preview_mood_idx =
+        ui.ctx().data(|d| d.get_temp::<usize>(preview_mood_id).unwrap_or(0)) % aora_face::ClawdMood::ALL.len();
+    let anim_t = if cfg!(test) {
+        0.0
+    } else {
+        ui.input(|i| i.time as f32)
+    };
+    if !cfg!(test) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
+    }
+
+    let avail_w = crate::extras::layout_avail_w(ui).max(200.0);
+    ui.vertical(|ui| {
+        ui.set_width(avail_w);
+        ui.set_max_width(avail_w);
+
+        // 1) 实时预览舞台（扁平化直接融入主卡片）
+        ui.horizontal(|ui| {
+            let stage_sz = egui::vec2(76.0, 76.0);
+            let (stage_rect, stage_resp) = ui.allocate_exact_size(
+                stage_sz,
+                if enabled { egui::Sense::click() } else { egui::Sense::hover() },
+            );
+            if stage_resp.clicked() {
+                preview_mood_idx = (preview_mood_idx + 1) % aora_face::ClawdMood::ALL.len();
+                ui.ctx().data_mut(|d| d.insert_temp(preview_mood_id, preview_mood_idx));
+            }
+            let active_mood = aora_face::ClawdMood::ALL[preview_mood_idx];
+            let stage_bg = if dark {
+                egui::Color32::from_rgba_unmultiplied(18, 24, 38, 175)
+            } else {
+                egui::Color32::from_rgba_unmultiplied(24, 32, 48, 18)
+            };
+            ui.painter().rect(
+                stage_rect,
+                10.0,
+                stage_bg,
+                egui::Stroke::new(1.0_f32, card_stroke),
+                egui::StrokeKind::Inside,
+            );
+            let (glow_col, _, subtitle) = aora_face::ai_agent_preview_meta(preview_shape);
+            ui.painter().circle_filled(stage_rect.center(), 24.0, glow_col);
+            let stage_card = Card::new(ui, stage_rect.min, stage_rect);
+            let pet_col = super::ai_buddy_extras::resolve_ai_buddy_color_for_cfg(
+                preview_shape,
+                cfg.ai_buddy_color_idx,
+            );
+            aora_face::draw_ai_agent_mascot(
+                &stage_card,
+                38.0,
+                40.0,
+                20.0,
+                preview_shape,
+                active_mood,
+                anim_t,
+                [0.0, 0.0],
+                pet_col,
+                None,
+                matches!(active_mood, aora_face::ClawdMood::Working | aora_face::ClawdMood::Dance),
+            );
+            let eff_acc = super::ai_buddy_extras::resolve_effective_accessory(
+                cfg.ai_buddy_accessory,
+                matches!(active_mood, aora_face::ClawdMood::Dance),
+                aora_face::AiWorkActionKind::Idle,
+                active_mood,
+                false,
+            );
+            super::ai_buddy_extras::draw_ai_buddy_accessory(
+                &stage_card,
+                38.0,
+                40.0,
+                20.0,
+                preview_shape,
+                active_mood,
+                anim_t,
+                eff_acc,
+            );
+
+            ui.add_space(10.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 5.0;
+                ui.horizontal_wrapped(|ui| {
+                    let title = if is_auto {
+                        crate::locale::tx("自动协同（默认 Claude × Ollama）")
+                    } else {
+                        crate::locale::tx(preview_shape.label_zh()).to_owned()
+                    };
+                    ui.label(egui::RichText::new(title).size(13.5).strong().color(text_idle));
+                    let (tag_txt, tag_bg, tag_fg) = if !is_auto && preview_shape.is_original_ai_pet() {
+                        (
+                            crate::locale::tx("原创可改色"),
+                            egui::Color32::from_rgba_unmultiplied(16, 185, 129, 44),
+                            if dark { egui::Color32::from_rgb(52, 211, 153) } else { egui::Color32::from_rgb(5, 150, 105) },
+                        )
+                    } else {
+                        (
+                            crate::locale::tx("AI 品牌原色"),
+                            egui::Color32::from_rgba_unmultiplied(56, 189, 248, 36),
+                            if dark { egui::Color32::from_rgb(125, 211, 252) } else { egui::Color32::from_rgb(2, 132, 199) },
+                        )
+                    };
+                    egui::Frame::new()
+                        .fill(tag_bg)
+                        .corner_radius(6.0)
+                        .inner_margin(egui::Margin::symmetric(7, 2))
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new(tag_txt).size(11.0).color(tag_fg));
+                        });
+                });
+                ui.label(egui::RichText::new(crate::locale::tx(subtitle)).size(11.5).color(weak_col));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+                    if ui
+                        .add_enabled_ui(enabled, |ui| crate::extras::twinkle_button(ui, "试看表情 (17种)", true))
+                        .inner
+                        .clicked()
+                    {
+                        let next = (preview_mood_idx + 1) % aora_face::ClawdMood::ALL.len();
+                        ui.ctx().data_mut(|d| d.insert_temp(preview_mood_id, next));
+                    }
+                    let cur_idx = ui.ctx().data(|d| d.get_temp::<usize>(preview_mood_id).unwrap_or(0)) % aora_face::ClawdMood::ALL.len();
+                    let show_mood = aora_face::ClawdMood::ALL[cur_idx];
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} · {}/{}",
+                            crate::locale::tx(show_mood.label_zh()),
+                            cur_idx + 1,
+                            aora_face::ClawdMood::ALL.len()
+                        ))
+                        .size(11.5)
+                        .color(weak_col),
+                    );
+                });
+            });
         });
+
+        if idle_buddy_enabled {
+            crate::extras::twinkle_card_break(ui);
+
+            // 2) 分类筛选 + 实时预览缩略图网格
+            let cat_id = egui::Id::new("ai_buddy_studio_cat");
+            let mut cat = ui.ctx().data(|d| d.get_temp::<usize>(cat_id).unwrap_or(0)).min(2);
+            if crate::extras::settings_segmented(
+                ui,
+                &mut cat,
+                &[
+                    (0usize, "热门搭档"),
+                    (1, "原创萌宠 (6)"),
+                    (2, "全部 AI 品牌 (48)"),
+                ],
+                108.0,
+            ) {
+                ui.ctx().data_mut(|d| d.insert_temp(cat_id, cat));
+            }
+            ui.add_space(6.0);
+
+            let items: Vec<u16> = match cat {
+                1 => (120..BodyShape::COUNT).map(|i| i as u16).collect(),
+                2 => {
+                    let mut v = vec![95u16, 72u16];
+                    for idx in 72..120 {
+                        if idx != 95 && idx != 72 {
+                            v.push(idx as u16);
+                        }
+                    }
+                    v
+                }
+                _ => {
+                    let mut v = vec![0u16, 95, 72, 73, 74, 75, 77, 76, 79, 80];
+                    for idx in 120..BodyShape::COUNT {
+                        v.push(idx as u16);
+                    }
+                    v
+                }
+            };
+            let gap = 6.0_f32;
+            let cols = ((avail_w + gap) / 72.0).floor().clamp(4.0, 8.0) as usize;
+            let card_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).clamp(48.0, 92.0);
+            let card_h = 56.0_f32;
+            ui.spacing_mut().item_spacing.y = gap;
+            for row in items.chunks(cols) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for &item in row {
+                        let selected = if item == 0 {
+                            is_auto
+                        } else {
+                            cfg.mascot_idle_ai_buddy_shape as usize == item as usize
+                        };
+                        let (rect, resp) = ui.allocate_exact_size(
+                            egui::vec2(card_w, card_h),
+                            if enabled { egui::Sense::click() } else { egui::Sense::hover() },
+                        );
+                        if resp.clicked() {
+                            cfg.mascot_idle_ai_buddy_shape = item as u8;
+                            changed = true;
+                        }
+                        let fill = if selected {
+                            accent
+                        } else if resp.hovered() {
+                            card_hover
+                        } else {
+                            card_idle
+                        };
+                        ui.painter().rect(
+                            rect,
+                            8.0,
+                            fill,
+                            if selected {
+                                egui::Stroke::NONE
+                            } else {
+                                egui::Stroke::new(1.0_f32, card_stroke)
+                            },
+                            egui::StrokeKind::Inside,
+                        );
+                        let icon_card = Card::new(ui, rect.min, rect);
+                        let mid_x = card_w * 0.5;
+                        let mid_y = card_h * 0.37;
+                        if item == 0 {
+                            let c1 = super::ai_buddy_extras::resolve_ai_buddy_color_for_cfg(BodyShape::Clawd, 0);
+                            let c2 = super::ai_buddy_extras::resolve_ai_buddy_color_for_cfg(BodyShape::Ollama, 0);
+                            aora_face::draw_ai_agent_mascot(&icon_card, mid_x - 8.5, mid_y, 7.8, BodyShape::Clawd, aora_face::ClawdMood::Idle, 0.0, [0.0, 0.0], c1, None, false);
+                            aora_face::draw_ai_agent_mascot(&icon_card, mid_x + 8.5, mid_y, 7.8, BodyShape::Ollama, aora_face::ClawdMood::Idle, 0.0, [0.0, 0.0], c2, None, false);
+                            ui.painter().text(
+                                egui::pos2(rect.center().x, rect.bottom() - 9.0),
+                                egui::Align2::CENTER_CENTER,
+                                crate::locale::tx("自动协同"),
+                                egui::FontId::proportional(10.0),
+                                if selected { egui::Color32::WHITE } else { text_idle },
+                            );
+                        } else {
+                            let s = BodyShape(item as usize);
+                            let body_r = (card_h * 0.23).clamp(9.5, 13.0);
+                            let col = super::ai_buddy_extras::resolve_ai_buddy_color_for_cfg(s, cfg.ai_buddy_color_idx);
+                            aora_face::draw_ai_agent_mascot(&icon_card, mid_x, mid_y, body_r, s, aora_face::ClawdMood::Idle, 0.0, [0.0, 0.0], col, None, false);
+                            ui.painter().text(
+                                egui::pos2(rect.center().x, rect.bottom() - 9.0),
+                                egui::Align2::CENTER_CENTER,
+                                crate::locale::tx(s.label_zh()),
+                                egui::FontId::proportional(10.0),
+                                if selected { egui::Color32::WHITE } else { text_idle },
+                            );
+                        }
+                    }
+                });
+            }
+
+            crate::extras::twinkle_card_break(ui);
+
+            // 3) 原创桌宠 6 组专属调色盘（48 款 AI 品牌造型严格锁定官方原色）
+            ui.label(egui::RichText::new(crate::locale::tx("原创桌宠配色")).size(13.0).strong().color(text_idle));
+            ui.add_space(4.0);
+            if !is_auto && preview_shape.is_original_ai_pet() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    let def_on = cfg.ai_buddy_color_idx == 0;
+                    if ui
+                        .add_enabled(
+                            enabled,
+                            egui::Button::new(
+                                egui::RichText::new(crate::locale::tx("默认原色"))
+                                    .size(11.5)
+                                    .color(if def_on { egui::Color32::WHITE } else { text_idle }),
+                            )
+                            .fill(if def_on { accent } else { card_idle })
+                            .stroke(if def_on { egui::Stroke::NONE } else { egui::Stroke::new(1.0_f32, card_stroke) })
+                            .corner_radius(13.0)
+                            .min_size(egui::vec2(0.0, 26.0)),
+                        )
+                        .clicked()
+                    {
+                        cfg.ai_buddy_color_idx = 0;
+                        changed = true;
+                    }
+                    for (idx, (sw_col, sw_name)) in super::ai_buddy_extras::AI_ORIGINAL_PET_PALETTE.iter().enumerate() {
+                        let code = (idx + 1) as u8;
+                        let on = cfg.ai_buddy_color_idx == code;
+                        let label_txt = crate::locale::tx(sw_name);
+                        let tw = ui.fonts(|f| f.layout_no_wrap(label_txt.clone(), egui::FontId::proportional(11.5), text_idle).size().x);
+                        let (rect, resp) = ui.allocate_exact_size(
+                            egui::vec2((tw + 30.0).max(74.0), 26.0),
+                            if enabled { egui::Sense::click() } else { egui::Sense::hover() },
+                        );
+                        if resp.clicked() {
+                            cfg.ai_buddy_color_idx = code;
+                            changed = true;
+                        }
+                        let bg = if on {
+                            accent
+                        } else if resp.hovered() {
+                            card_hover
+                        } else {
+                            card_idle
+                        };
+                        ui.painter().rect(
+                            rect,
+                            13.0,
+                            bg,
+                            if on { egui::Stroke::NONE } else { egui::Stroke::new(1.0_f32, card_stroke) },
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().circle_filled(egui::pos2(rect.left() + 12.0, rect.center().y), 5.0, *sw_col);
+                        ui.painter().text(
+                            egui::pos2(rect.left() + 21.0, rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            label_txt,
+                            egui::FontId::proportional(11.5),
+                            if on { egui::Color32::WHITE } else { text_idle },
+                        );
+                    }
+                });
+            } else {
+                ui.label(
+                    egui::RichText::new(crate::locale::tx("AI 品牌形象保留官方原色；切换至「原创萌宠 (6)」可解锁 6 组专属配色"))
+                        .size(11.5)
+                        .color(weak_col),
+                );
+            }
+
+            crate::extras::twinkle_card_break(ui);
+
+            // 4) 3 档待机生活微动作节奏
+            crate::extras::settings_control_row_right(ui, "待机生活微动作", |ui| {
+                if crate::extras::settings_segmented(
+                    ui,
+                    &mut cfg.ai_buddy_idle_cadence,
+                    &[
+                        (0u8, "极简安静"),
+                        (1, "舒缓 22s"),
+                        (2, "灵动 14s"),
+                    ],
+                    84.0,
+                ) {
+                    changed = true;
+                }
+            });
+            ui.label(
+                egui::RichText::new(crate::locale::tx("AI 工作时立即切回工位道具，低电量节电自动静默"))
+                    .size(11.5)
+                    .color(weak_col),
+            );
+        }
+
+        crate::extras::twinkle_card_break(ui);
+
+        // 5) 独立轻量配饰槽（无论常驻或仅 AI 工作出场均可用）
+        ui.label(egui::RichText::new(crate::locale::tx("轻量配饰槽")).size(13.0).strong().color(text_idle));
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            for (idx, lbl) in super::ai_buddy_extras::AI_ACCESSORY_LABELS.iter().enumerate() {
+                let code = idx as u8;
+                let on = cfg.ai_buddy_accessory == code;
+                if ui
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new(
+                            egui::RichText::new(crate::locale::tx(lbl))
+                                .size(11.5)
+                                .color(if on { egui::Color32::WHITE } else { text_idle }),
+                        )
+                        .fill(if on { accent } else { card_idle })
+                        .stroke(if on { egui::Stroke::NONE } else { egui::Stroke::new(1.0_f32, card_stroke) })
+                        .corner_radius(13.0)
+                        .min_size(egui::vec2(0.0, 26.0)),
+                    )
+                    .clicked()
+                {
+                    cfg.ai_buddy_accessory = code;
+                    changed = true;
+                }
+            }
+        });
+    });
+    changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn curated_aora_shapes_keep_exact_classic_7_and_element_5() {
+        assert_eq!(CURATED_CLASSIC_SHAPES.len(), 7);
+        assert_eq!(CURATED_ELEMENT_SHAPES.len(), 5);
+        for &idx in CURATED_CLASSIC_SHAPES.iter().chain(CURATED_ELEMENT_SHAPES.iter()) {
+            assert!(idx < 72, "curated Aora index {idx} must be < 72");
+        }
+        let classic_labels: Vec<&str> = CURATED_CLASSIC_SHAPES
+            .iter()
+            .map(|&i| BodyShape::ALL[i].label_zh())
+            .collect();
+        assert_eq!(
+            classic_labels,
+            vec!["初代 islo", "麻薯", "圆形", "果冻", "胶囊", "云朵", "煤球"]
+        );
+        let elem_labels: Vec<&str> = CURATED_ELEMENT_SHAPES
+            .iter()
+            .map(|&i| BodyShape::ALL[i].label_zh())
+            .collect();
+        assert_eq!(
+            elem_labels,
+            vec!["星星", "月牙", "爱心", "幽灵", "四叶草"]
+        );
     }
 }

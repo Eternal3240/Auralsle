@@ -2371,7 +2371,7 @@ mod tests {
 
     #[test]
     fn all_sixteen_harnesses_present() {
-        assert_eq!(all_harnesses().len(), 16);
+        assert_eq!(all_harnesses().len(), 17);
     }
 }
 

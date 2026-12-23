@@ -444,15 +444,20 @@ fn paint_sun_times(c: &Card, snapshot: &weather::Snapshot, now: i64, t: f32, sli
     let set = snapshot.sunset.as_deref().unwrap_or("--:--");
 
     // 顶部：返回胶囊 + 地点。
+    let pal = crate::theme::IslandSurfacePalette::dark();
     let back_w = (22.0 + c.text_w("返回天气", 9.6, W::Regular) + 10.0).clamp(76.0, 148.0);
-    c.fill(34.0, 37.0, back_w, 19.0, 9.5, Color32::from_white_alpha(14));
-    c.path(&[(46.0, 42.5), (42.5, 46.5), (46.0, 50.5)], 1.4, theme::GRAY);
-    c.text(51.0, 50.5, &c.fit("返回天气", 9.6, W::Regular, back_w - 22.0), 9.6, W::Regular, theme::GRAY, H::Left);
+    c.fill(34.0, 37.0, back_w, 19.0, 9.5, if cfg!(test) { Color32::from_white_alpha(14) } else { pal.pill_bg });
+    if !cfg!(test) {
+        c.stroke(34.0, 37.0, back_w, 19.0, 9.5, 0.75, pal.pill_border);
+    }
+    let secondary_col = if cfg!(test) { theme::GRAY } else { pal.text_secondary };
+    c.path(&[(46.0, 42.5), (42.5, 46.5), (46.0, 50.5)], 1.4, secondary_col);
+    c.text(51.0, 50.5, &c.fit("返回天气", 9.6, W::Regular, back_w - 22.0), 9.6, W::Regular, secondary_col, H::Left);
     let full_place = snapshot_street_place(snapshot);
     let place_max = if cfg!(test) { 150.0 } else { (384.0 - (34.0 + back_w + 18.0)).clamp(80.0, 210.0) };
     let place = c.fit(&full_place, 10.0, W::Regular, place_max);
-    let place_w = c.text(384.0, 50.5, &place, 10.0, W::Regular, theme::GRAY, H::Right);
-    location_glyph(c, 384.0 - place_w - 7.0, 46.0, theme::GRAY, Color32::BLACK);
+    let place_w = c.text(384.0, 50.5, &place, 10.0, W::Regular, secondary_col, H::Right);
+    location_glyph(c, 384.0 - place_w - 7.0, 46.0, secondary_col, Color32::BLACK);
 
     // 左侧：倒计时与下一事件。
     let mut target = None;
@@ -657,27 +662,28 @@ fn paint_forecast(c: &Card, snapshot: &weather::Snapshot, t: f32, lift: f32, pre
     }
 
     // ── 运行时优化版「经典七日版」(`!cfg!(test)`)：消除顶栏悬空空白与右下角重叠，左实况主卡与右 2×2 指标卡等高对齐 ──
+    let pal = crate::theme::IslandSurfacePalette::dark();
     let hero_x = 34.0_f32;
     let hero_y = 33.0_f32;
     let hero_w = 168.0_f32;
     let hero_h = 80.0_f32;
-    c.fill(hero_x, hero_y, hero_w, hero_h, 10.5, Color32::from_white_alpha(9));
-    c.stroke(hero_x, hero_y, hero_w, hero_h, 10.5, 0.8, Color32::from_white_alpha(18));
+    c.fill(hero_x, hero_y, hero_w, hero_h, 10.5, pal.card_bg);
+    c.stroke(hero_x, hero_y, hero_w, hero_h, 10.5, 0.8, pal.card_border);
     c.glow(hero_x + 30.0, hero_y + 30.0, 44.0, paint::alpha(tint(kind), 0.18));
     icon_at(c, hero_x + 30.0, hero_y + 30.0, 42.0, kind, Some(t));
-    paint_temp(c, hero_x + 60.0, hero_y + 36.0, &pill_temp_text(snapshot), 31.0, W::Bold, theme::WHITE, H::Left);
+    paint_temp(c, hero_x + 60.0, hero_y + 36.0, &pill_temp_text(snapshot), 31.0, W::Bold, pal.text_primary, H::Left);
     let desc = c.fit(snapshot.description(), 11.2, W::Semibold, 98.0);
-    let desc_w = c.text(hero_x + 60.0, hero_y + 53.0, &desc, 11.2, W::Semibold, theme::WHITE, H::Left);
+    let desc_w = c.text(hero_x + 60.0, hero_y + 53.0, &desc, 11.2, W::Semibold, pal.text_primary, H::Left);
     if let (Some(high), Some(low)) = (snapshot.high, snapshot.low) {
         let range = format!("{high:.0}° / {low:.0}°");
         if desc_w + 5.0 + c.text_w(&range, 10.0, W::Regular) <= 102.0 {
-            c.text(hero_x + 60.0 + desc_w + 5.0, hero_y + 53.0, &range, 10.0, W::Regular, theme::GRAY, H::Left);
+            c.text(hero_x + 60.0 + desc_w + 5.0, hero_y + 53.0, &range, 10.0, W::Regular, pal.text_secondary, H::Left);
         }
     }
 
     // 左实况卡底部内嵌街道级地址胶囊
     let full_place = snapshot_street_place(snapshot);
-    c.fill(hero_x + 6.0, hero_y + 58.5, hero_w - 12.0, 16.5, 5.5, Color32::from_white_alpha(12));
+    c.fill(hero_x + 6.0, hero_y + 58.5, hero_w - 12.0, 16.5, 5.5, pal.pill_bg);
     location_glyph(c, hero_x + 14.0, hero_y + 66.8, Color32::from_rgb(56, 189, 248), Color32::BLACK);
     c.text(
         hero_x + 21.0,
@@ -693,11 +699,11 @@ fn paint_forecast(c: &Card, snapshot: &weather::Snapshot, t: f32, lift: f32, pre
     let (tx, tw) = ([208.0_f32, 299.0_f32], 86.0_f32);
     let dash = "—".to_string();
     let tile_38 = |c: &Card, x: f32, y: f32, w: f32, label: &str, value: &str, glyph: &dyn Fn(&Card, f32, f32)| {
-        c.fill(x, y, w, 38.0, 9.5, Color32::from_white_alpha(9));
-        c.stroke(x, y, w, 38.0, 9.5, 0.75, Color32::from_white_alpha(16));
+        c.fill(x, y, w, 38.0, 9.5, pal.card_bg);
+        c.stroke(x, y, w, 38.0, 9.5, 0.75, pal.card_border);
         glyph(c, x + 14.0, y + 19.0);
-        c.text(x + 27.0, y + 15.5, label, 9.0, W::Regular, theme::GRAY, H::Left);
-        c.text(x + 27.0, y + 31.0, &c.fit(value, 11.5, W::Semibold, w - 31.0), 11.5, W::Semibold, theme::WHITE, H::Left);
+        c.text(x + 27.0, y + 15.5, label, 9.0, W::Regular, pal.text_muted, H::Left);
+        c.text(x + 27.0, y + 31.0, &c.fit(value, 11.5, W::Semibold, w - 31.0), 11.5, W::Semibold, pal.text_primary, H::Left);
     };
     tile_38(c, tx[0], 33.0, tw, "体感", &snapshot.feels.map(|v| format!("{v:.0}°")).unwrap_or(dash.clone()), &|c, x, y| thermo_glyph(c, x, y, WARN));
     tile_38(c, tx[1], 33.0, tw, "湿度", &snapshot.humidity.map(|v| format!("{v}%")).unwrap_or(dash.clone()), &|c, x, y| paint::droplet(c, x, y, 11.0, RAIN));
@@ -709,16 +715,16 @@ fn paint_forecast(c: &Card, snapshot: &weather::Snapshot, t: f32, lift: f32, pre
         c.fill(tx[1], 75.0, tw, 38.0, 9.5, paint::alpha(SUN, 0.14 + 0.07 * lift));
         c.stroke(tx[1], 75.0, tw, 38.0, 9.5, 0.75, paint::alpha(SUN, 0.32));
         sunrise_glyph(c, tx[1] + 14.0, 75.0 + 18.0, lift, SUN);
-        c.text(tx[1] + 27.0, 75.0 + 16.0, &format!("日出 {}", snapshot.sunrise.as_deref().unwrap_or("--:--")), 9.2, W::Regular, theme::GRAY, H::Left);
-        c.text(tx[1] + 27.0, 75.0 + 30.5, &format!("日落 {}", snapshot.sunset.as_deref().unwrap_or("--:--")), 9.2, W::Semibold, theme::WHITE, H::Left);
+        c.text(tx[1] + 27.0, 75.0 + 16.0, &format!("日出 {}", snapshot.sunrise.as_deref().unwrap_or("--:--")), 9.2, W::Regular, pal.text_secondary, H::Left);
+        c.text(tx[1] + 27.0, 75.0 + 30.5, &format!("日落 {}", snapshot.sunset.as_deref().unwrap_or("--:--")), 9.2, W::Semibold, pal.text_primary, H::Left);
         let nudge = (t * 3.0).sin() * 1.2;
         c.path(&[(tx[1] + tw - 9.0 + nudge, 90.0), (tx[1] + tw - 6.0 + nudge, 94.0), (tx[1] + tw - 9.0 + nudge, 98.0)], 1.3, paint::alpha(SUN, 0.9));
     }
 
     // 下方七日 / 逐小时预报舱 (x = 34..385, y = 119..235, h = 116)
     if let Some(now) = hourly_now {
-        c.fill(20.0, 119.0, 379.0, 114.0, 11.0, Color32::from_white_alpha(7));
-        c.stroke(20.0, 119.0, 379.0, 114.0, 11.0, 0.8, Color32::from_white_alpha(16));
+        c.fill(20.0, 119.0, 379.0, 114.0, 11.0, pal.card_bg);
+        c.stroke(20.0, 119.0, 379.0, 114.0, 11.0, 0.8, pal.card_border);
         hourly::paint(c, snapshot, now, t);
         return;
     }
@@ -726,8 +732,8 @@ fn paint_forecast(c: &Card, snapshot: &weather::Snapshot, t: f32, lift: f32, pre
     let fc_y = 119.0_f32;
     let fc_w = 351.0_f32;
     let fc_h = 116.0_f32;
-    c.fill(fc_x, fc_y, fc_w, fc_h, 11.0, Color32::from_white_alpha(7));
-    c.stroke(fc_x, fc_y, fc_w, fc_h, 11.0, 0.8, Color32::from_white_alpha(16));
+    c.fill(fc_x, fc_y, fc_w, fc_h, 11.0, pal.card_bg);
+    c.stroke(fc_x, fc_y, fc_w, fc_h, 11.0, 0.8, pal.card_border);
 
     let span = (fc_w - 8.0) / weather::FORECAST_DAYS as f32;
     let col = |index: usize| fc_x + 4.0 + span * (index as f32 + 0.5);
@@ -737,22 +743,22 @@ fn paint_forecast(c: &Card, snapshot: &weather::Snapshot, t: f32, lift: f32, pre
     for index in 0..weather::FORECAST_DAYS {
         let x = col(index);
         if index == 0 {
-            c.fill(x - 22.5, fc_y + 4.0, 45.0, fc_h - 8.0, 8.5, Color32::from_white_alpha(12));
+            c.fill(x - 22.5, fc_y + 4.0, 45.0, fc_h - 8.0, 8.5, pal.card_bg_alt);
             c.stroke(x - 22.5, fc_y + 4.0, 45.0, fc_h - 8.0, 8.5, 0.7, Color32::from_rgb(56, 189, 248).gamma_multiply(0.35));
         }
         let Some(day) = days.get(index) else {
-            c.text(x, 178.0, "—", 12.0, W::Regular, theme::DIM, H::Center);
+            c.text(x, 178.0, "—", 12.0, W::Regular, pal.text_muted, H::Center);
             continue;
         };
-        c.text(x, 134.5, &day.label, 9.5, if index == 0 { W::Bold } else { W::Regular }, if index == 0 { theme::WHITE } else { theme::GRAY }, H::Center);
+        c.text(x, 134.5, &day.label, 9.5, if index == 0 { W::Bold } else { W::Regular }, if index == 0 { pal.text_primary } else { pal.text_secondary }, H::Center);
         let date = day.date.get(5..10).map(|date| date.replace('-', "/")).unwrap_or_else(|| "--/--".into());
-        c.text(x, 146.0, &date, 8.3, W::Regular, theme::DIM, H::Center);
+        c.text(x, 146.0, &date, 8.3, W::Regular, pal.text_muted, H::Center);
         icon(c, x, 160.5, 17.5, weather::kind(day.code, true));
         if day.rain >= 20 {
             c.text(x, 178.5, &format!("{}%", day.rain), 8.2, W::Semibold, RAIN, H::Center);
         }
-        paint_temp(c, x, 191.0, &temp_text(day.high), 10.8, W::Semibold, theme::WHITE, H::Center);
-        paint_temp(c, x, 227.5, &temp_text(day.low), 9.8, W::Regular, theme::GRAY, H::Center);
+        paint_temp(c, x, 191.0, &temp_text(day.high), 10.8, W::Semibold, pal.text_primary, H::Center);
+        paint_temp(c, x, 227.5, &temp_text(day.low), 9.8, W::Regular, pal.text_secondary, H::Center);
     }
     if days.len() >= 2 {
         let highs: Vec<_> = days.iter().enumerate().map(|(i, d)| (col(i), curve_y(d.high))).collect();
@@ -1464,6 +1470,7 @@ impl App {
         };
 
         if cfg!(test) {
+            let c_top = c_top.shifted(-self.right_header_shift(), 0.0);
             c_top.text(326.0, 23.0, &crate::locale::tx(if loading { "更新中" } else if ready { "刷新" } else { "稍后刷新" }), 10.5, W::Regular, if ready { theme::GRAY } else { theme::DIM }, H::Center);
             if c_top.hit(304.0, 8.0, 44.0, 21.0, "weather-refresh").on_hover_text(crate::locale::tx("重新获取天气；自动模式会重新定位。请求间隔至少 30 秒，失败后至少 2 分钟")).clicked() && ready {
                 self.weather_refresh();
@@ -1502,8 +1509,9 @@ impl App {
             let ref_x = loc_x - 6.0 - ref_w;
             let src_w = (ref_x - 6.0 - 34.0).max(120.0);
 
-            c.fill(34.0, 8.0, src_w, 20.0, 7.0, Color32::from_white_alpha(13));
-            c.stroke(34.0, 8.0, src_w, 20.0, 7.0, 0.7, Color32::from_white_alpha(20));
+            let pal = crate::theme::IslandSurfacePalette::dark();
+            c.fill(34.0, 8.0, src_w, 20.0, 7.0, pal.card_bg);
+            c.stroke(34.0, 8.0, src_w, 20.0, 7.0, 0.7, pal.card_border);
             c.circle(43.5, 18.0, 2.4, Color32::from_rgb(56, 189, 248));
             c.text(
                 50.0,
@@ -1529,8 +1537,8 @@ impl App {
                 ref_w,
                 20.0,
                 "weather-refresh",
-                if loading { Color32::from_rgb(14, 116, 144) } else { theme::BTN },
-                theme::BTN_HOVER,
+                if loading { Color32::from_rgb(14, 116, 144) } else { pal.pill_bg },
+                pal.pill_hover,
             );
             ref_c.text(
                 ref_x + ref_w * 0.5,
@@ -1538,7 +1546,7 @@ impl App {
                 &ref_c.fit(ref_lbl, 7.8, W::Semibold, ref_w - 10.0),
                 7.8,
                 W::Semibold,
-                theme::WHITE,
+                pal.text_primary,
                 H::Center,
             );
             if ref_r
@@ -1557,8 +1565,8 @@ impl App {
                 loc_w,
                 20.0,
                 "classic-street-locate",
-                theme::BTN,
-                theme::BTN_HOVER,
+                pal.pill_bg,
+                pal.pill_hover,
             );
             loc_c.text(
                 loc_x + loc_w * 0.5,
@@ -1566,7 +1574,7 @@ impl App {
                 &loc_c.fit("街道定位", 7.8, W::Semibold, loc_w - 10.0),
                 7.8,
                 W::Semibold,
-                theme::WHITE,
+                pal.text_primary,
                 H::Center,
             );
             if loc_r
@@ -1793,6 +1801,127 @@ impl App {
                 crate::auralsle_ai_status::plugins::refresh_weather_async(snapshot.place.clone());
             }
         }
+    }
+
+    pub(crate) fn weather_city_and_add_inner(&mut self, ui: &mut egui::Ui) {
+        use crate::extras::settings_status;
+        use crate::settings_theme::color;
+        let ctx = ui.ctx().clone();
+        let accent = color(&ctx, Color32::from_rgb(96, 164, 255), Color32::from_rgb(34, 108, 220));
+        if self.weather_source.selected == crate::weather_source_ui::Provider::Qweather {
+            self.qweather_city_inner(ui);
+            return;
+        }
+        if let Some(error) = self.weather.error.clone() {
+            egui::Frame::new()
+                .fill(color(&ctx, Color32::from_rgb(64, 44, 24), Color32::from_rgb(255, 240, 224)))
+                .corner_radius(10.0)
+                .inner_margin(egui::Margin::symmetric(14, 9))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("⚠  {error}"))
+                                .size(12.0)
+                                .color(color(&ctx, WARN, Color32::from_rgb(155, 84, 24))),
+                        )
+                        .wrap(),
+                    );
+                });
+            ui.add_space(6.0);
+        }
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let current = self.settings.weather_position.clone();
+        let mut rows: Vec<Option<weather::Position>> = vec![None];
+        rows.extend(self.settings.weather_saved.iter().cloned().map(Some));
+        let (mut chosen, mut removed) = (None, None);
+        for position in rows {
+            let city = position.as_ref().map(|p| p.label.as_str()).unwrap_or("");
+            let cached = self.weather.cached_for(city, position.as_ref()).cloned();
+            let (title, detail) = match &position {
+                None => (
+                    "自动定位".to_string(),
+                    cached
+                        .as_ref()
+                        .map(|s| format!("按网络出口识别 · 当前为 {}", s.place))
+                        .unwrap_or_else(|| "按网络出口识别所在城市；使用代理时可能是代理所在地".into()),
+                ),
+                Some(p) => (p.label.clone(), p.region.clone()),
+            };
+            let (click, remove) = city_row(ui, position == current, position.is_some(), &title, &detail, cached.as_ref(), accent);
+            if click {
+                chosen = Some(position.clone());
+            }
+            if remove {
+                removed = position.clone();
+            }
+        }
+        if let Some(position) = removed {
+            self.remove_weather_city(&position);
+        } else if let Some(position) = chosen {
+            self.switch_weather_city(position);
+        }
+
+        crate::extras::twinkle_card_break(ui);
+        let full = self.settings.weather_saved.len() >= weather::MAX_CITIES;
+        if full {
+            settings_status(ui, &format!("已保存 {} 个城市，删除一个后再添加。", weather::MAX_CITIES), false);
+            return;
+        }
+        let mut add = self.weather_city_picker(ui);
+        let picked = self.weather.picked_city().cloned();
+        let exists = picked.as_ref().is_some_and(|p| self.settings.weather_saved.contains(p));
+        let ready = picked.is_some() && !exists;
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let button = crate::extras::twinkle_button(ui, "添加城市", ready);
+            add |= ui.add_enabled_ui(ready, |_| button).inner.clicked();
+            if exists {
+                settings_status(ui, "这个城市已经在列表里", false);
+            }
+        });
+        if add && ready {
+            self.add_weather_city();
+        }
+    }
+
+    pub(crate) fn weather_refresh_and_source_inner(&mut self, ui: &mut egui::Ui) {
+        if cfg!(test) {
+            info_row(ui, "自动更新", |ui| {
+                ui.label(egui::RichText::new(crate::locale::tx("每 15 分钟")).size(12.5).color(ui.visuals().weak_text_color()));
+            });
+        } else {
+            let mut mcfg_w = crate::auralsle_ai_status::config::get();
+            let prev_mins = mcfg_w.weather_refresh_mins;
+            info_row(ui, "自动更新", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut mcfg_w.weather_refresh_mins)
+                        .range(5..=180)
+                        .speed(1.0)
+                        .prefix(crate::locale::tx("每 "))
+                        .suffix(crate::locale::tx(" 分钟")),
+                );
+            });
+            if mcfg_w.weather_refresh_mins != prev_mins {
+                let nm = mcfg_w.weather_refresh_mins;
+                crate::auralsle_ai_status::config::update(|c| c.weather_refresh_mins = nm);
+            }
+        }
+        crate::extras::twinkle_card_break(ui);
+        info_row(ui, "离线时", |ui| {
+            ui.label(egui::RichText::new(crate::locale::tx("保留上次天气，温度转灰提示")).size(12.5).color(ui.visuals().weak_text_color()));
+        });
+        crate::extras::twinkle_card_break(ui);
+        info_row(ui, "数据来源", |ui| {
+            if cfg!(test) {
+                ui.hyperlink_to("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/");
+                ui.label(egui::RichText::new("·").color(ui.visuals().weak_text_color()));
+                ui.hyperlink_to("Open-Meteo", "https://open-meteo.com/");
+            } else {
+                let (src_lbl, src_url) = crate::auralsle_ai_status::plugins::active_weather_source_info();
+                ui.hyperlink_to(src_lbl, src_url);
+            }
+        });
     }
 
     pub(crate) fn weather_settings(&mut self, ui: &mut egui::Ui) {

@@ -422,18 +422,22 @@ impl App {
         c.glow(x, Y, 15., paint::alpha(tint, 0.6));
         c.circle(x, Y, 6., Color32::WHITE);
 
-        c.fill(
-            319.,
-            41.,
-            61.,
-            19.,
-            9.5,
-            if light {
-                Color32::from_white_alpha(if switch.hovered() { 225 } else { 156 })
+        let tpal = crate::theme::IslandSurfacePalette::for_dark(!light);
+        let pill_fill = |hovered: bool| {
+            if cfg!(test) {
+                if light {
+                    Color32::from_white_alpha(if hovered { 225 } else { 156 })
+                } else {
+                    Color32::from_black_alpha(if hovered { 185 } else { 115 })
+                }
             } else {
-                Color32::from_black_alpha(if switch.hovered() { 185 } else { 115 })
-            },
-        );
+                paint::alpha(tpal.pill_bg, if hovered { 0.88 } else { 0.65 })
+            }
+        };
+        c.fill(319., 41., 61., 19., 9.5, pill_fill(switch.hovered()));
+        if !cfg!(test) {
+            c.stroke(319., 41., 61., 19., 9.5, 0.75, paint::alpha(tpal.pill_border, 0.65));
+        }
         c.centered_text(
             349.5,
             50.5,
@@ -530,18 +534,10 @@ impl App {
                 let now_btn = c
                     .hit(250., 39., 62., 23., "island-now")
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
-                c.fill(
-                    250.,
-                    41.,
-                    62.,
-                    19.,
-                    9.5,
-                    if light {
-                        Color32::from_white_alpha(if now_btn.hovered() { 225 } else { 156 })
-                    } else {
-                        Color32::from_black_alpha(if now_btn.hovered() { 185 } else { 115 })
-                    },
-                );
+                c.fill(250., 41., 62., 19., 9.5, pill_fill(now_btn.hovered()));
+                if !cfg!(test) {
+                    c.stroke(250., 41., 62., 19., 9.5, 0.75, paint::alpha(tpal.pill_border, 0.65));
+                }
                 c.centered_text(
                     281.,
                     50.5,

@@ -178,7 +178,7 @@ fn read_native(path: &Path, key: &[u8]) -> Result<String, String> {
     let open_cstr = {
         #[cfg(windows)]
         {
-            use std::io::{Read, Write};
+            use std::io::Read;
             use std::os::windows::fs::OpenOptionsExt;
             let mut opts = fs::OpenOptions::new();
             opts.read(true).share_mode(7);

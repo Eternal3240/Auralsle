@@ -3,6 +3,7 @@
 use std::sync::{Arc, RwLock};
 
 #[derive(Clone, Debug, serde::Deserialize)]
+#[allow(dead_code)]
 pub(crate) struct ReceiverEntry {
     pub(crate) vid: String,
     pub(crate) pid: String,

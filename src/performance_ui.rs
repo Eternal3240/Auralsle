@@ -22,12 +22,12 @@ const GPU: Color32 = Color32::from_rgb(171, 156, 245);
 const RAM: Color32 = Color32::from_rgb(233, 189, 117);
 const NET: Color32 = Color32::from_rgb(110, 178, 250);
 const DISK: Color32 = Color32::from_rgb(240, 146, 170);
-const INK: Color32 = Color32::from_rgb(236, 240, 244);
-const MUTED: Color32 = Color32::from_rgb(150, 158, 168);
-const FAINT: Color32 = Color32::from_rgb(98, 104, 114);
-const GRID: Color32 = Color32::from_rgb(44, 48, 55);
-const SURFACE: Color32 = Color32::from_rgb(24, 26, 30);
-const RAISED: Color32 = Color32::from_rgb(36, 39, 45);
+const INK: Color32 = crate::theme::IslandSurfacePalette::dark().text_primary;
+const MUTED: Color32 = crate::theme::IslandSurfacePalette::dark().text_secondary;
+const FAINT: Color32 = crate::theme::IslandSurfacePalette::dark().text_muted;
+const GRID: Color32 = crate::theme::IslandSurfacePalette::dark().divider;
+const SURFACE: Color32 = crate::theme::IslandSurfacePalette::dark().card_bg;
+const RAISED: Color32 = crate::theme::IslandSurfacePalette::dark().card_hover;
 const HOT: Color32 = Color32::from_rgb(255, 128, 102);
 const KERNEL: Color32 = Color32::from_rgb(246, 138, 108);
 const COLORS: [Color32; 3] = [CPU_COLOR, GPU, RAM];
@@ -151,12 +151,12 @@ fn overview_card(view: View) -> [f32; 4] {
     }
 }
 /// 测试用：总览卡片中心、详情页签中心、返回按钮中心。
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn overview_card_center(view: View) -> (f32, f32) {
     let [x, y, w, h] = overview_card(view);
     (x + w / 2., y + h / 2.)
 }
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn view_tab_center(i: usize) -> (f32, f32) {
     (LEFT + i as f32 * (tab_w() + TAB_GAP) + tab_w() / 2., TAB_Y + TAB_H / 2.)
 }
@@ -2016,7 +2016,7 @@ impl App {
             } else {
                 theme_color(pctx, Color32::from_rgb(52, 54, 60), Color32::from_rgb(214, 218, 224))
             };
-            painter.rect_stroke(rect, radius, egui::Stroke::new(if on { 1.3 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+            painter.rect_stroke(rect, radius, egui::Stroke::new(if on { 1.3 } else { 1.0_f32 }, edge), egui::StrokeKind::Inside);
 
             let value_ink = if on {
                 Color32::WHITE
@@ -2524,7 +2524,7 @@ mod tests {
         app.settings.performance_bar = BarStyle::Network;
         app.network_online = true;
         assert!(app.performance_on_bar());
-        assert_eq!(app.performance_bar_width(), 66.);
+        assert_eq!(app.performance_bar_width(), 54.);
         assert_eq!(app.performance_side_height(), 34.);
         app.network_online = false;
         assert!(app.performance_on_bar());

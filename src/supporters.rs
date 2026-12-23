@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! 关于页感谢墙的后台刷新与离线快照。
 
 use eframe::egui;

@@ -1526,7 +1526,7 @@ mod tests {
 
     #[test]
     fn quota_ring_computes_nested_three_and_single_and_remaining() {
-        let mut m_account = UsageMetric::balance("account", "账户余额", 20.0, None, "USD");
+        let m_account = UsageMetric::balance("account", "账户余额", 20.0, None, "USD");
         let mut m_5h = UsageMetric::percent("5h", "5 小时", 30.0);
         m_5h.window = Some(300);
         let mut m_week = UsageMetric::percent("7d", "每周", 65.0);

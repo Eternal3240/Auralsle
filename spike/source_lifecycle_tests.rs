@@ -14,11 +14,15 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new() -> Result<Self> {
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos();
-        let root =
-            std::env::temp_dir().join(format!("daozai-read-{}-{unique}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "daozai-read-{}-{unique}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         fs::create_dir(&root)?;
         Ok(Self(root))
     }
@@ -142,6 +146,7 @@ fn disabling_an_in_flight_local_request_discards_it_and_preserves_other_cards() 
             Err(_) => false,
         });
         let mut stream = connection.unwrap();
+        stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         let mut request = String::new();
         let mut reader = BufReader::new(&mut stream);
@@ -316,6 +321,7 @@ fn adjustable_https_refresh_is_validated_persisted_and_kept_out_of_script_settin
 
 #[test]
 fn https_credential_is_external_and_revoke_stops_reads() -> Result<()> {
+    let _lock = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fixture = Fixture::new()?;
     let id = format!("example.https-{}", fixture.0.file_name().unwrap().to_string_lossy());
     let path = fixture.plugin(&id, json!({"source.read":"https"}), SOURCE_CARD)?;
@@ -361,6 +367,7 @@ fn https_credential_is_external_and_revoke_stops_reads() -> Result<()> {
 
 #[test]
 fn named_source_credentials_are_independent_and_revoked_together() -> Result<()> {
+    let _lock = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fixture = Fixture::new()?;
     let id = format!("example.https-{}", fixture.0.file_name().unwrap().to_string_lossy());
     let path = fixture.plugin(&id, json!({"source.read":"https"}), "function refresh() { return {card:'测试'}; }")?;

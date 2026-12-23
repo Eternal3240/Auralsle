@@ -95,6 +95,7 @@ impl PawnIoInitError {
 
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub(crate) struct PawnIoStatus {
     pub(crate) cpu_vendor: CpuVendor,
     pub(crate) driver_installed: bool,
@@ -297,7 +298,7 @@ fn find_file_in_dirs(dirs: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
 pub(crate) fn detect_cpu_vendor() -> CpuVendor {
     #[cfg(target_arch = "x86_64")]
     {
-        let leaf0 = unsafe { std::arch::x86_64::__cpuid(0) };
+        let leaf0 = std::arch::x86_64::__cpuid(0);
         let mut vendor = [0u8; 12];
         vendor[0..4].copy_from_slice(&leaf0.ebx.to_le_bytes());
         vendor[4..8].copy_from_slice(&leaf0.edx.to_le_bytes());
@@ -306,7 +307,7 @@ pub(crate) fn detect_cpu_vendor() -> CpuVendor {
             return CpuVendor::Intel;
         }
         if &vendor == b"AuthenticAMD" {
-            let leaf1 = unsafe { std::arch::x86_64::__cpuid(1) };
+            let leaf1 = std::arch::x86_64::__cpuid(1);
             let base_family = (leaf1.eax >> 8) & 0xF;
             let ext_family = (leaf1.eax >> 20) & 0xFF;
             let family = if base_family == 0xF {

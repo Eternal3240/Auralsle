@@ -1,12 +1,15 @@
 //! 移植自 fly-island (`src-tauri/src/translation/provider.rs`)：
-//! 9 个预设翻译服务（MyMemory / Google 翻译免密钥 + 7 个 OpenAI 兼容大模型服务）。
+//! 9 个+翻译服务（MyMemory / Google 翻译免密钥 + Ollama 本地模型 + 7 个 OpenAI 兼容大模型服务）。
 
+use std::time::Duration;
 use url::Url;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ProviderKind {
     /// OpenAI 兼容 `/chat/completions` 接口（需要 API 密钥与模型名）。
     Chat,
+    /// Ollama 本地大模型服务（免密钥，默认 `http://127.0.0.1:11434/v1`）。
+    Ollama,
     /// Google 翻译免密钥公共接口。
     Google,
     /// MyMemory 免密钥接口（每日免费额度）。
@@ -35,6 +38,13 @@ pub const PROVIDERS: &[Provider] = &[
         kind: ProviderKind::Google,
         base_url: None,
         default_model: None,
+    },
+    Provider {
+        id: "ollama",
+        name: "Ollama 本地",
+        kind: ProviderKind::Ollama,
+        base_url: Some("http://127.0.0.1:11434/v1"),
+        default_model: Some("qwen2.5:7b"),
     },
     Provider {
         id: "deepseek",
@@ -105,6 +115,24 @@ pub fn completions_url(
     provider: &Provider,
     custom_base_url: Option<&str>,
 ) -> Result<Url, String> {
+    if provider.kind == ProviderKind::Ollama {
+        let raw = custom_base_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(provider.base_url)
+            .unwrap_or("http://127.0.0.1:11434/v1");
+        let base = validate_custom_base_url(raw)?;
+        let base = base.trim_end_matches('/');
+        let endpoint = if base.ends_with("/chat/completions") {
+            base.to_string()
+        } else if base.ends_with("/v1") {
+            format!("{base}/chat/completions")
+        } else {
+            format!("{base}/v1/chat/completions")
+        };
+        return Url::parse(&endpoint).map_err(|error| format!("接口地址无效：{error}"));
+    }
+
     let base = match provider.base_url {
         Some(base) => base.to_string(),
         None => validate_custom_base_url(custom_base_url.unwrap_or_default())?,
@@ -116,6 +144,58 @@ pub fn completions_url(
         format!("{base}/chat/completions")
     };
     Url::parse(&endpoint).map_err(|error| format!("接口地址无效：{error}"))
+}
+
+pub fn ollama_tags_url(base_url: Option<&str>) -> Result<Url, String> {
+    let raw = base_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("http://127.0.0.1:11434");
+    let validated = validate_custom_base_url(raw)?;
+    let mut base = validated.trim_end_matches('/');
+    base = base.strip_suffix("/chat/completions").unwrap_or(base);
+    base = base.strip_suffix("/v1").unwrap_or(base);
+    let url = format!("{base}/api/tags");
+    Url::parse(&url).map_err(|error| format!("Ollama 地址无效：{error}"))
+}
+
+/// 请求本机/局域网 Ollama `/api/tags` 获取已安装模型列表。
+pub fn fetch_ollama_models(base_url: Option<&str>) -> Result<Vec<String>, String> {
+    let url = ollama_tags_url(base_url)?;
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(3))
+        .timeout_read(Duration::from_secs(5))
+        .build();
+    let resp = agent.get(url.as_str()).call().map_err(|err| match err {
+        ureq::Error::Status(code, _) => format!("Ollama 返回 HTTP {code}，请确认服务地址是否正确。"),
+        ureq::Error::Transport(_) => "未检测到运行中的 Ollama 服务（请确认已启动 ollama serve）。".to_string(),
+    })?;
+    let raw = resp
+        .into_string()
+        .map_err(|e| format!("读取 Ollama 模型列表失败：{e}"))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("解析 Ollama 模型列表失败：{e}"))?;
+    let mut models = Vec::new();
+    if let Some(arr) = value.get("models").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(name) = item
+                .get("name")
+                .or_else(|| item.get("model"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if !models.iter().any(|m: &String| m == name) {
+                    models.push(name.to_string());
+                }
+            }
+        }
+    }
+    if models.is_empty() {
+        Err("Ollama 已连接，但尚未拉取任何模型（可运行 ollama pull qwen2.5:7b）。".to_string())
+    } else {
+        Ok(models)
+    }
 }
 
 fn validate_custom_base_url(raw: &str) -> Result<String, String> {
@@ -184,4 +264,38 @@ pub fn parse_completion(
         return Err(format!("{name} 未返回译文。"));
     }
     Ok(output.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ollama_provider_and_urls_resolve_cleanly() {
+        let prov = find_provider(Some("ollama")).expect("ollama provider");
+        assert_eq!(prov.kind, ProviderKind::Ollama);
+        assert_eq!(
+            completions_url(prov, None).unwrap().as_str(),
+            "http://127.0.0.1:11434/v1/chat/completions"
+        );
+        assert_eq!(
+            completions_url(prov, Some("http://localhost:11434/")).unwrap().as_str(),
+            "http://localhost:11434/v1/chat/completions"
+        );
+        assert_eq!(
+            completions_url(prov, Some("http://127.0.0.1:11434/v1")).unwrap().as_str(),
+            "http://127.0.0.1:11434/v1/chat/completions"
+        );
+        assert_eq!(
+            completions_url(prov, Some("http://127.0.0.1:11434/v1/chat/completions"))
+                .unwrap()
+                .as_str(),
+            "http://127.0.0.1:11434/v1/chat/completions"
+        );
+        assert_eq!(
+            ollama_tags_url(Some("http://127.0.0.1:11434/v1")).unwrap().as_str(),
+            "http://127.0.0.1:11434/api/tags"
+        );
+        assert_eq!(resolve_model(prov, None).unwrap(), "qwen2.5:7b");
+    }
 }

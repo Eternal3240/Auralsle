@@ -36,6 +36,60 @@ pub const YELLOW: Color32 = Color32::from_rgb(255, 196, 61);
 /// 无线设备电量 10–19%：介于黄色“一般”和红色“即将耗尽”之间。
 pub const ORANGE: Color32 = Color32::from_rgb(255, 138, 61);
 
+/// 统一 sRGB 校准的岛内卡片与控件调色板（避免 wgpu `Bgra8UnormSrgb` 下低白透明度泛白变灰）。
+#[derive(Clone, Copy, Debug)]
+pub struct IslandSurfacePalette {
+    pub card_bg: Color32,
+    pub card_bg_alt: Color32,
+    pub card_hover: Color32,
+    pub card_border: Color32,
+    pub pill_bg: Color32,
+    pub pill_hover: Color32,
+    pub pill_border: Color32,
+    pub divider: Color32,
+    pub text_primary: Color32,
+    pub text_secondary: Color32,
+    pub text_muted: Color32,
+}
+
+impl IslandSurfacePalette {
+    pub const fn dark() -> Self {
+        Self {
+            card_bg: Color32::from_rgb(33, 36, 44),
+            card_bg_alt: Color32::from_rgb(38, 42, 51),
+            card_hover: Color32::from_rgb(48, 52, 64),
+            card_border: Color32::from_rgb(54, 58, 69),
+            pill_bg: Color32::from_rgb(33, 36, 44),
+            pill_hover: Color32::from_rgb(48, 52, 64),
+            pill_border: Color32::from_rgb(54, 58, 69),
+            divider: Color32::from_rgb(52, 56, 67),
+            text_primary: Color32::from_rgb(245, 247, 252),
+            text_secondary: Color32::from_rgb(206, 212, 224),
+            text_muted: Color32::from_rgb(138, 145, 160),
+        }
+    }
+
+    pub const fn light() -> Self {
+        Self {
+            card_bg: Color32::from_rgb(244, 246, 251),
+            card_bg_alt: Color32::from_rgb(252, 253, 255),
+            card_hover: Color32::from_rgb(233, 237, 245),
+            card_border: Color32::from_rgb(218, 222, 232),
+            pill_bg: Color32::from_rgb(238, 241, 248),
+            pill_hover: Color32::from_rgb(225, 230, 240),
+            pill_border: Color32::from_rgb(212, 217, 228),
+            divider: Color32::from_rgb(224, 228, 236),
+            text_primary: Color32::from_rgb(22, 26, 34),
+            text_secondary: Color32::from_rgb(66, 73, 86),
+            text_muted: Color32::from_rgb(112, 120, 136),
+        }
+    }
+
+    pub const fn for_dark(dark: bool) -> Self {
+        if dark { Self::dark() } else { Self::light() }
+    }
+}
+
 pub fn alpha_blue(a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(BLUE.r(), BLUE.g(), BLUE.b(), (255.0 * a) as u8)
 }

@@ -302,7 +302,7 @@ impl<'a> Interaction<'a> {
             .desired_rows(1)
             .char_limit(field.max)
             .interactive(c.live && self.editable);
-        if let Some(anchor) = anchor {
+        if let Some(_anchor) = anchor {
             input = input.frame(false).margin(egui::Margin::symmetric((6.0 * c.s).round() as i8, 0));
         }
         let response = if field.multiline {

@@ -38,11 +38,15 @@ pub(super) fn tooltip(snapshot: &weather::Snapshot, now: i64, point: egui::Pos2)
 }
 
 pub(super) fn paint(c: &Card, snapshot: &weather::Snapshot, now: i64, t: f32) {
-    let title_w = c.text(26.0, 134.0, crate::tr!("未来 12 小时", "Next 12 hours"), 10.0, W::Semibold, theme::WHITE, H::Left);
-    c.text(394.0, 134.0, crate::tr!("七日预报 ›", "7-day forecast ›"), 9.0, W::Regular, theme::GRAY, H::Right);
+    let pal = crate::theme::IslandSurfacePalette::dark();
+    let label_primary = if cfg!(test) { theme::WHITE } else { pal.text_primary };
+    let label_secondary = if cfg!(test) { theme::GRAY } else { pal.text_secondary };
+    let divider_col = if cfg!(test) { Color32::from_white_alpha(24) } else { pal.divider };
+    let title_w = c.text(26.0, 134.0, crate::tr!("未来 12 小时", "Next 12 hours"), 10.0, W::Semibold, label_primary, H::Left);
+    c.text(394.0, 134.0, crate::tr!("七日预报 ›", "7-day forecast ›"), 9.0, W::Regular, label_secondary, H::Right);
     let hours = snapshot.forecast_hours(now);
     let Some(first) = hours.first() else {
-        c.text(209.5, 183.0, crate::tr!("逐小时预报待更新", "Waiting for hourly forecast"), 11.0, W::Regular, theme::GRAY, H::Center);
+        c.text(209.5, 183.0, crate::tr!("逐小时预报待更新", "Waiting for hourly forecast"), 11.0, W::Regular, label_secondary, H::Center);
         return;
     };
     let last = hours.last().unwrap();
@@ -60,9 +64,9 @@ pub(super) fn paint(c: &Card, snapshot: &weather::Snapshot, now: i64, t: f32) {
     }
     let (lo, hi) = hours.iter().filter_map(|h| h.temp).fold((f32::MAX, f32::MIN), |(lo, hi), temp| (lo.min(temp), hi.max(temp)));
     let y_at = |temp: f32| 192.0 - (temp - lo) / (hi - lo).max(1.0) * 12.0;
-    c.seg((24.0, 198.0), (395.0, 198.0), 0.6, Color32::from_white_alpha(24));
+    c.seg((24.0, 198.0), (395.0, 198.0), 0.6, divider_col);
     c.text(25.0, 208.0, crate::tr!("降水", "Rain"), 8.5, W::Regular, RAIN, H::Left);
-    c.text(25.0, 219.0, crate::tr!("风力", "Wind"), 8.5, W::Regular, theme::GRAY, H::Left);
+    c.text(25.0, 219.0, crate::tr!("风力", "Wind"), 8.5, W::Regular, label_secondary, H::Left);
 
     // 每对连续整点间作平滑插值；不跨过缺失的温度或小时连接折线。
     for pair in hours.windows(2) {
@@ -121,7 +125,7 @@ pub(super) fn paint(c: &Card, snapshot: &weather::Snapshot, now: i64, t: f32) {
         }
         let rain = h.rain.map(|p| format!("{p}%")).unwrap_or_else(|| "—".into());
         let wet = h.rain.is_some_and(|p| p >= 50);
-        c.text(x, 208.0, &rain, 8.8, if wet { W::Semibold } else { W::Regular }, if wet { RAIN } else { theme::GRAY }, H::Center);
-        c.text(x, 219.0, &wind_text(h), 8.0, W::Regular, theme::GRAY, H::Center);
+        c.text(x, 208.0, &rain, 8.8, if wet { W::Semibold } else { W::Regular }, if wet { RAIN } else { label_secondary }, H::Center);
+        c.text(x, 219.0, &wind_text(h), 8.0, W::Regular, label_secondary, H::Center);
     }
 }

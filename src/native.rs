@@ -20,7 +20,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreatePolygonRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, HRGN, RGN_OR, WINDING};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, IsWindowEnabled, ReleaseCapture, SetFocus, VK_CONTROL, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SHIFT, VK_XBUTTON1, VK_XBUTTON2};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, ReleaseCapture, SetFocus, VK_CONTROL, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SHIFT, VK_XBUTTON1, VK_XBUTTON2};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -450,6 +450,7 @@ fn glass_key(shapes: &[crate::app::GlassShape], ppp: f32) -> Vec<i32> {
 }
 
 /// 将主岛、悬浮球、课程卡与设备药丸拆分为互不粘连的多块矩形区域，消除胶囊下方及跨块空白区域的点击遮挡。
+#[allow(dead_code)]
 fn multi_rect_key(
     r: (i32, i32, i32, i32),
     h: (i32, i32, i32, i32),
@@ -496,6 +497,7 @@ fn multi_rect_key(
     key
 }
 
+#[allow(dead_code)]
 unsafe fn multi_rect_region(key: &[i32]) -> Option<HRGN> {
     if key.first() != Some(&-3) {
         return None;

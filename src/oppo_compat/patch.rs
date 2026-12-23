@@ -489,6 +489,7 @@ pub(crate) fn quote_win_arg(arg: &str) -> String {
 /// 通过官方 `ShellExecuteExW` (`"runas"`) 触发 UAC 提权并运行灵屿自举单次适配/恢复子命令，等待其结束并返回结果。
 /// 外层 `Err` 表示用户取消或未能拉起提权进程（尚未结束 O+Connect）；外层 `Ok` 表示提权子进程已执行结束。
 #[cfg(windows)]
+#[allow(dead_code)]
 pub(crate) fn run_elevated_worker(
     mode_flag: &str,
     exe_path: &Path,
@@ -816,6 +817,7 @@ pub fn apply_adapt(exe_path: &Path, asar_path: &Path) -> Result<DetectReport, Ad
         Err((true, msg)) => {
             #[cfg(all(windows, not(test)))]
             {
+                let _ = msg;
                 match run_elevated_worker("--oppo-compat-adapt", exe_path, asar_path, &record_path) {
                     Err(uac_err) => return Err(make_err(uac_err)),
                     Ok(worker_res) => {

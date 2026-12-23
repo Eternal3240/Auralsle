@@ -45,6 +45,7 @@ impl MediaQueryError {
         Self { stage, operation: None, kind, hresult: None }
     }
 
+    #[allow(dead_code)]
     pub(super) fn windows(stage: &'static str, error: windows::core::Error) -> Self {
         Self { hresult: Some(error.code().0 as u32), ..Self::new(stage, "WindowsError") }
     }

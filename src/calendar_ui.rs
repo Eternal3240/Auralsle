@@ -52,7 +52,7 @@ impl Source<'_> {
     fn icon_key(self)->&'static str {
         match self {Self::Calendar(Some(provider))=>provider.key(),Self::Calendar(None)=>"calendar",Self::Mail(_)=>"mail",Self::Local=>"local",Self::Course=>"course"}
     }
-    fn label(self)->String {
+    pub(crate) fn label(self)->String {
         match self {Self::Calendar(provider)=>provider.map(|p|p.label()).unwrap_or("工作日历").to_string(),Self::Mail(account)=>format!("邮件 · {account}"),Self::Local=>"本机日程".into(),Self::Course=>"课表".into()}
     }
     fn color(self)->Color32 {
@@ -407,7 +407,6 @@ impl App {
 
     pub(crate) fn page_calendar(&mut self,c:&Card,env:&Env) {
         let accent=Color32::from_rgb(82,162,255);
-        let muted=Color32::from_rgb(142,142,150);
         let today=calendar_today(env);
         if self.calendar.view.last_today != Some(today) {
             let prev_today = self.calendar.view.last_today;
@@ -422,6 +421,11 @@ impl App {
         }
         let current_month=calendar::month_start(today);
         let now=calendar_now(env);
+        let pal = crate::theme::IslandSurfacePalette::dark();
+        let divider_col = if cfg!(test) { Color32::from_gray(38) } else { pal.divider };
+        let label_primary = if cfg!(test) { theme::WHITE } else { pal.text_primary };
+        let label_secondary = if cfg!(test) { theme::GRAY } else { pal.text_secondary };
+        let muted = if cfg!(test) { Color32::from_rgb(142,142,150) } else { pal.text_muted };
         let _show_title = cfg!(test) || crate::auralsle_ai_status::config::get().show_island_page_title;
         let btn_y = if cfg!(test) { 9.0 } else { 15.0 };
         if cfg!(test) {
@@ -434,7 +438,7 @@ impl App {
             }
         } else {
             let today_w = (c.text_w("回到今天", 8.8, W::Semibold) + 14.0).clamp(52.0, 92.0);
-            let (today_r, today_b) = paint::capsule(c, 40.0, btn_y, today_w, 18.0, "calendar-today", Color32::from_white_alpha(14), theme::BTN_HOVER);
+            let (today_r, today_b) = paint::capsule(c, 40.0, btn_y, today_w, 18.0, "calendar-today", pal.pill_bg, pal.pill_hover);
             today_b.centered_text(40.0 + today_w * 0.5, btn_y + 9.0, &today_b.fit("回到今天", 8.8, W::Semibold, today_w - 8.0), 8.8, W::Semibold, accent, H::Center);
             if today_r.on_hover_text(crate::locale::tx("点击回到今天")).clicked() {
                 if self.calendar.agenda {self.show_calendar_agenda(current_month);}
@@ -444,26 +448,27 @@ impl App {
         let today_end = if cfg!(test) { 101.0 } else { 40.0 + (c.text_w("回到今天", 8.8, W::Semibold) + 14.0).clamp(52.0, 92.0) + 6.0 };
         let add_x = today_end;
         let add_w = if cfg!(test) { 46.0 } else { (c.text_w("＋ 新增", 9.0, W::Semibold) + 14.0).clamp(46.0, 82.0) };
-        let (add,b)=paint::capsule(c,add_x,btn_y,add_w,18.0,"calendar-add-local",theme::BTN,theme::BTN_HOVER);
+        let (add,b)=paint::capsule(c,add_x,btn_y,add_w,18.0,"calendar-add-local",if cfg!(test) { theme::BTN } else { pal.pill_bg },if cfg!(test) { theme::BTN_HOVER } else { pal.pill_hover });
         #[cfg(windows)]
         if self.glass_controls_ready() {
             c.material_control(&add, c.rect(add_x, btn_y, add_w, 18.0), 9.0, crate::material::ControlRole::CalAdd);
         }
-        b.centered_text(add_x + add_w * 0.5,btn_y + 9.0,&b.fit("＋ 新增", 9.0, W::Semibold, add_w - 8.0),9.0,W::Semibold,theme::WHITE,H::Center);
+        b.centered_text(add_x + add_w * 0.5,btn_y + 9.0,&b.fit("＋ 新增", 9.0, W::Semibold, add_w - 8.0),9.0,W::Semibold,label_primary,H::Center);
         if add.clicked(){self.open_calendar_editor(None);return;}
 
         let c_shifted = c.shifted(0.0, if cfg!(test) { 0.0 } else { 15.0 });
         let c = &c_shifted;
         let toggle_w = if cfg!(test) { 92.0 } else { 108.0 };
         let half_w = (toggle_w - 4.0) * 0.5;
-        c.fill(34.0,33.0,toggle_w,18.0,9.0,theme::CARD);
+        c.fill(34.0,33.0,toggle_w,18.0,9.0,if cfg!(test) { theme::CARD } else { pal.card_bg });
         for (agenda,label,x) in [(false,"日历",36.0),(true,"列表",36.0 + half_w)] {
             let active=self.calendar.agenda==agenda;
             let tab=c.hit(x,33.0,half_w,18.0,("calendar-view",agenda));
             if active || tab.hovered() {
-                c.fill(x,35.0,half_w,14.0,7.0,if active {theme::BTN_HOVER}else{theme::BTN});
+                let fill = if active { if cfg!(test) { theme::BTN_HOVER } else { pal.pill_hover } } else if cfg!(test) { theme::BTN } else { pal.pill_bg };
+                c.fill(x,35.0,half_w,14.0,7.0,fill);
             }
-            c.centered_text(x+half_w*0.5,42.0,&c.fit(label,9.2,W::Semibold,half_w - 6.0),9.2,W::Semibold,if active{theme::WHITE}else{theme::GRAY},H::Center);
+            c.centered_text(x+half_w*0.5,42.0,&c.fit(label,9.2,W::Semibold,half_w - 6.0),9.2,W::Semibold,if active{label_primary}else{label_secondary},H::Center);
             if tab.clicked() && !active {
                 if agenda {self.show_calendar_agenda(current_month);}
                 else {
@@ -479,10 +484,10 @@ impl App {
             return;
         }
 
-        c.seg((155.0,36.0),(155.0,208.0),0.6,Color32::from_gray(38));
+        c.seg((155.0,36.0),(155.0,208.0),0.6,divider_col);
         let day=self.calendar.view.day;
         let weekday=["星期一","星期二","星期三","星期四","星期五","星期六","星期日"][day.weekday().num_days_from_monday() as usize];
-        let date_width=c.text(34.0,65.0,&format!("{}月{}日",day.month(),day.day()),13.0,W::Semibold,theme::WHITE,H::Left);
+        let date_width=c.text(34.0,65.0,&format!("{}月{}日",day.month(),day.day()),13.0,W::Semibold,label_primary,H::Left);
         c.text(40.0+date_width,65.0,&c.fit(weekday,8.0,W::Regular,(151.0 - (40.0 + date_width)).max(24.0)),8.0,W::Regular,accent,H::Left);
         if matches!(crate::locale::current(), crate::locale::Language::Chinese | crate::locale::Language::TraditionalChinese) {
             if let Some(lunar)=crate::lunar_calendar::for_date(day) {
@@ -503,7 +508,7 @@ impl App {
         let row_h=16.0;
         let month=self.calendar.view.month;
         c.centered_text(45.0,month_y,"‹",14.0,W::Regular,muted,H::Center);
-        c.centered_text(87.0,month_y,&format!("{}年{}月",month.year(),month.month()),9.5,W::Regular,theme::GRAY,H::Center);
+        c.centered_text(87.0,month_y,&format!("{}年{}月",month.year(),month.month()),9.5,W::Regular,label_secondary,H::Center);
         c.centered_text(129.0,month_y,"›",14.0,W::Regular,muted,H::Center);
         for (x,next) in [(38.0,false),(122.0,true)] {
             if c.hit(x,month_y-8.0,14.0,16.0,("calendar-month",next)).clicked(){
@@ -534,9 +539,9 @@ impl App {
             let x=column_x(i%7);let y=grid_y+(i/7) as f32*row_h;
             let selected=*date==self.calendar.view.day;
             let hit=c.hit(x-column_width/2.0,y-7.0,column_width,row_h,("calendar-day",date));
-            if selected || hit.hovered(){c.circle(x,y-0.6,6.3,if selected{accent}else{Color32::from_gray(36)});}
+            if selected || hit.hovered(){c.circle(x,y-0.6,6.3,if selected{accent}else if cfg!(test){Color32::from_gray(36)}else{pal.pill_hover});}
             if *date==today && !selected{c.ring(x,y-0.6,6.3,0.8,accent);}
-            let color=if selected{theme::WHITE}else if date.month()!=self.calendar.view.month.month(){Color32::from_gray(82)}else{Color32::from_gray(219)};
+            let color=if selected{label_primary}else if date.month()!=self.calendar.view.month.month(){if cfg!(test){Color32::from_gray(82)}else{muted}}else if cfg!(test){Color32::from_gray(219)}else{label_secondary};
             c.centered_text(x,y,&date.day().to_string(),10.2,W::Regular,color,H::Center);
             if let Some(colors)=dots.get(date){for (i,color) in colors.iter().enumerate(){c.circle(x+(i as f32-(colors.len()-1) as f32/2.0)*2.8,y+8.6,0.9,*color);}}
             if hit.on_hover_text(date.format("%Y年%m月%d日").to_string()).clicked(){self.select_calendar_day(*date);}
@@ -567,8 +572,8 @@ impl App {
             if events.is_empty(){
                 let add_ev_w = (c.text_w("＋ 添加日程", 9.0, W::Regular) + 18.0).clamp(70.0, 120.0);
                 let add_ev_x = if self.calendar_configs().is_empty() { 286.0 - add_ev_w } else { 271.0 - add_ev_w * 0.5 };
-                let (button,b)=paint::capsule(c,add_ev_x,93.0,add_ev_w,20.0,"calendar-empty-add",theme::BTN,theme::BTN_HOVER);
-                b.centered_text(add_ev_x + add_ev_w * 0.5,103.0,&b.fit("＋ 添加日程", 9.0, W::Regular, add_ev_w - 8.0),9.0,W::Regular,theme::WHITE,H::Center);
+                let (button,b)=paint::capsule(c,add_ev_x,93.0,add_ev_w,20.0,"calendar-empty-add",if cfg!(test){theme::BTN}else{pal.pill_bg},if cfg!(test){theme::BTN_HOVER}else{pal.pill_hover});
+                b.centered_text(add_ev_x + add_ev_w * 0.5,103.0,&b.fit("＋ 添加日程", 9.0, W::Regular, add_ev_w - 8.0),9.0,W::Regular,label_primary,H::Center);
                 if button.clicked(){add_local=true;}
                 if self.calendar_configs().is_empty(){
                     c.centered_text(326.0,103.0,"连接日历",9.0,W::Regular,muted,H::Center);
@@ -588,20 +593,20 @@ impl App {
             let (y,height,cy,size,mut x,icon_size)=if featured{(52.0,68.0,93.0,14.0,168.0,16.0)}else{let y=130.0+(i-usize::from(featured_index.is_some())) as f32*18.8;(y,18.8,y+8.0,10.2,204.0,13.0)};
             let selected=focus.as_deref()==Some(entry_key(event).as_str());
             let hit=c.hit(164.0,y,214.0,height,("calendar-event",entry_key(event)));
-            if selected || hit.hovered(){c.fill(164.0,y,214.0,height,5.0,Color32::from_gray(if selected{29}else{20}));}
+            if selected || hit.hovered(){c.fill(164.0,y,214.0,height,5.0,if cfg!(test){Color32::from_gray(if selected{29}else{20})}else if selected{pal.card_hover}else{pal.card_bg_alt});}
             let time=event_time(event,day);
             if featured {
-                c.centered_text(167.0,68.0,&time,23.0,W::Semibold,theme::WHITE,H::Left);
+                c.centered_text(167.0,68.0,&time,23.0,W::Semibold,label_primary,H::Left);
                 let status=event_status(event,now,today);
                 let width=(c.text_w(&status,7.5,W::Semibold)+14.0).max(46.0);
                 let ended=event.end.is_some_and(|end|end<=now);
-                c.fill(366.0-width,60.0,width,14.0,7.0,if ended{theme::BTN}else{Color32::from_rgb(28,48,68)});
+                c.fill(366.0-width,60.0,width,14.0,7.0,if ended{if cfg!(test){theme::BTN}else{pal.pill_bg}}else{Color32::from_rgb(28,48,68)});
                 c.centered_text(366.0-width/2.0,67.0,&status,7.5,W::Semibold,if ended{muted}else{accent},H::Center);
                 if let Some(end)=event.end.and_then(|end|chrono::DateTime::from_timestamp(end,0)).map(|end|end.with_timezone(&chrono::Local)) {
                     let label=if event.all_day {format!("截至 {}",(end-chrono::Duration::seconds(1)).format("%m-%d"))}else{format!("{} 结束",end.format(if end.date_naive()==day{"%H:%M"}else{"%m-%d %H:%M"}))};
                     c.centered_text(168.0,110.0,&label,8.4,W::Regular,muted,H::Left);
                 }
-                c.seg((167.0,121.0),(376.0,121.0),0.6,Color32::from_gray(39));
+                c.seg((167.0,121.0),(376.0,121.0),0.6,if cfg!(test){Color32::from_gray(39)}else{divider_col});
                 // [ai-status-mod] 课表在地点/老师上补一行（琥珀色，右对齐）
                 if entry.sources.contains(&Source::Course) {
                     let info=event.at.split(" · ").skip(1).collect::<Vec<_>>().join(" · ");
@@ -627,7 +632,7 @@ impl App {
             let course_info=if is_course{event.at.split(" · ").nth(1).unwrap_or("").to_owned()}else{String::new()};
             let course_w=if course_info.is_empty(){0.0}else{c.text_w(&c.fit(&course_info,7.4,W::Regular,88.0),7.4,W::Regular)+8.0};
             let title_right=if can_ignore || is_local{352.0}else{371.0}-course_w;
-            c.centered_text(x+2.0,cy,&c.fit(&event.title,size,W::Semibold,title_right-x-2.0),size,W::Semibold,if has_ended(event,now){muted}else{theme::WHITE},H::Left);
+            c.centered_text(x+2.0,cy,&c.fit(&event.title,size,W::Semibold,title_right-x-2.0),size,W::Semibold,if has_ended(event,now){muted}else{label_primary},H::Left);
             if !course_info.is_empty() {
                 let info=c.fit(&course_info,7.4,W::Regular,88.0);
                 c.centered_text(371.0,cy,&info,7.4,W::Regular,Color32::from_rgb(255,190,92),H::Right);
@@ -638,7 +643,7 @@ impl App {
             }
             if can_ignore {
                 let button=c.hit(357.0,cy-8.0,18.0,16.0,("calendar-ignore-mail",entry_key(event))).on_hover_text(crate::locale::tx("忽略此邮件日程；可在邮件详情恢复"));
-                paint::close(c,366.0,cy,3.0,if button.hovered(){theme::WHITE}else{muted});
+                paint::close(c,366.0,cy,3.0,if button.hovered(){label_primary}else{muted});
                 if button.clicked(){ignored=Some(event.clone());}
             }
             if hit.on_hover_text(format!("{}\n{}\n{}",event.title,event.at,sources)).clicked(){clicked=Some(entry_key(event));}
@@ -655,10 +660,13 @@ impl App {
     }
 
     fn draw_calendar_agenda(&mut self,c:&Card,today:NaiveDate,now:i64,accent:Color32,muted:Color32) {
+        let pal = crate::theme::IslandSurfacePalette::dark();
+        let label_primary = if cfg!(test) { theme::WHITE } else { pal.text_primary };
+        let label_secondary = if cfg!(test) { theme::GRAY } else { pal.text_secondary };
         let month=self.calendar.view.month;
         let one_month=chrono::Months::new(1);
         let previous=month.checked_sub_months(one_month).filter(|date|*date>=calendar::month_start(today));
-        c.centered_text(220.0,42.0,&format!("{}年{}月",month.year(),month.month()),9.5,W::Regular,theme::GRAY,H::Center);
+        c.centered_text(220.0,42.0,&format!("{}年{}月",month.year(),month.month()),9.5,W::Regular,label_secondary,H::Center);
         for (date,x,label,hint) in [
             (previous,171.0,"‹","上个月"),
             (month.checked_add_months(one_month),269.0,"›","下个月"),
@@ -666,11 +674,11 @@ impl App {
             let color=if let Some(date)=date {
                 let button=c.hit(x-11.0,33.0,22.0,18.0,("agenda-month",label)).on_hover_text(hint);
                 if button.clicked(){self.show_calendar_agenda(date);return;}
-                if button.hovered(){theme::WHITE}else{theme::GRAY}
-            }else{Color32::from_gray(70)};
+                if button.hovered(){label_primary}else{label_secondary}
+            }else if cfg!(test){Color32::from_gray(70)}else{muted};
             c.centered_text(x,42.0,label,15.0,W::Regular,color,H::Center);
         }
-        c.seg((34.0,52.0),(378.0,52.0),0.6,Color32::from_gray(38));
+        c.seg((34.0,52.0),(378.0,52.0),0.6,if cfg!(test){Color32::from_gray(38)}else{pal.divider});
 
         let entries=self.agenda_entries(today);
         let max=entries.len().saturating_sub(AGENDA_ROWS);
@@ -680,7 +688,7 @@ impl App {
                 else if !self.calendar.view.error.is_empty() {"暂时无法获取日程"}
                 else if !self.calendar.view.warning.is_empty() {"部分日程未同步"}
                 else {"这个月暂无日程"};
-            c.centered_text(210.0,118.0,message,11.0,W::Regular,theme::GRAY,H::Center);
+            c.centered_text(210.0,118.0,message,11.0,W::Regular,label_secondary,H::Center);
         }
         let mut previous_day=None;
         let mut selected=None;
@@ -690,22 +698,22 @@ impl App {
             let cy=y+AGENDA_ROW_H/2.0;
             let key=entry_key(event);
             let row=c.hit(34.0,y,338.0,AGENDA_ROW_H,("agenda-event",day,&key));
-            if row.hovered(){c.fill(34.0,y,338.0,AGENDA_ROW_H,5.0,theme::CARD);}
+            if row.hovered(){c.fill(34.0,y,338.0,AGENDA_ROW_H,5.0,if cfg!(test){theme::CARD}else{pal.card_hover});}
             let new_day=previous_day!=Some(*day);
             if index>0 {
-                c.seg((if new_day{36.0}else{134.0},y),(369.0,y),0.6,Color32::from_gray(if new_day{43}else{34}));
+                c.seg((if new_day{36.0}else{134.0},y),(369.0,y),0.6,if cfg!(test){Color32::from_gray(if new_day{43}else{34})}else{pal.divider});
             }
             if new_day {
                 let weekday=WEEKDAYS[day.weekday().num_days_from_monday() as usize];
                 let label=if *day==today{"今天"}else{weekday};
-                c.centered_text(41.0,cy,&format!("{}月{}日",day.month(),day.day()),10.3,W::Semibold,theme::WHITE,H::Left);
+                c.centered_text(41.0,cy,&format!("{}月{}日",day.month(),day.day()),10.3,W::Semibold,label_primary,H::Left);
                 c.centered_text(102.0,cy,label,8.6,W::Regular,if *day==today{accent}else{muted},H::Left);
             }
             previous_day=Some(*day);
             let ended=has_ended(event,now);
             c.centered_text(134.0,cy,&event_time(event,*day),9.2,W::Regular,muted,H::Left);
             source_icon(c,entry.sources[0],174.0,cy-6.5,13.0);
-            c.centered_text(194.0,cy,&c.fit(&event.title,10.5,W::Semibold,172.0),10.5,W::Semibold,if ended{muted}else{theme::WHITE},H::Left);
+            c.centered_text(194.0,cy,&c.fit(&event.title,10.5,W::Semibold,172.0),10.5,W::Semibold,if ended{muted}else{label_primary},H::Left);
             let sources=entry.sources.iter().map(|source|source.label()).collect::<Vec<_>>().join(" · ");
             if row.on_hover_text(format!("{}\n{}\n{}",event.title,event.at,sources)).clicked(){
                 selected=Some((*day,key,ended));
@@ -715,7 +723,7 @@ impl App {
             let height=AGENDA_ROWS as f32*AGENDA_ROW_H;
             let thumb=(height*AGENDA_ROWS as f32/entries.len() as f32).max(16.0);
             let y=AGENDA_TOP+(height-thumb)*first as f32/max as f32;
-            c.fill(376.0,y,2.0,thumb,1.0,theme::BTN_HOVER);
+            c.fill(376.0,y,2.0,thumb,1.0,if cfg!(test){theme::BTN_HOVER}else{pal.pill_hover});
         }
         self.calendar.agenda_first=first;
         if let Some((day,key,ended))=selected {

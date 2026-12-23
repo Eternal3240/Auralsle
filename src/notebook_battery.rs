@@ -16,6 +16,7 @@ const BATTERY_FLAG_NO_BATTERY: u8 = 128;
 const BATTERY_FLAG_UNKNOWN: u8 = u8::MAX;
 const BATTERY_LIFE_UNKNOWN: u32 = u32::MAX;
 
+#[allow(dead_code)]
 const MIN_SAMPLE_SPACING_MS: u64 = 1_000;
 const MIN_ESTIMATE_SPAN_MS: u64 = 10_000;
 const STEP_WINDOW_MAX_MS: u64 = 300_000;
@@ -1674,9 +1675,10 @@ pub fn draw_island_page(c: &Card, env: &crate::app::Env, cfg: &Config) {
     };
 
     let snap = &st.snapshot;
-    let card_bg = Color32::from_white_alpha(13);
-    let card_border = Color32::from_white_alpha(24);
-    let muted = Color32::from_gray(172);
+    let pal = crate::theme::IslandSurfacePalette::dark();
+    let card_bg = pal.card_bg;
+    let card_border = pal.card_border;
+    let muted = pal.text_muted;
     const CX_LEFT: f32 = 38.0;
     const CARD_W: f32 = 343.0;
     const CX_MID: f32 = CX_LEFT + CARD_W * 0.5;

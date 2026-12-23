@@ -268,7 +268,7 @@ impl AgentSettings {
     pub fn save(&self) {
         let p = Self::path();
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            crate::model::atomic_write(&p, json.as_bytes());
+            let _ = crate::model::atomic_write(&p, json.as_bytes());
         }
     }
 }

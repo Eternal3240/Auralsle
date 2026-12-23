@@ -480,6 +480,11 @@ pub fn copy_history(text: &str) -> bool {
     raw::set_string(text).is_ok() && raw::set_without_clear(format.get(), &[1]).is_ok()
 }
 
+#[cfg(not(windows))]
+pub fn copy_history(_text: &str) -> bool {
+    false
+}
+
 #[cfg(windows)]
 mod win {
     use super::Shared;

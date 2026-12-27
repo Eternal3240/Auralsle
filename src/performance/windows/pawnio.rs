@@ -11,7 +11,9 @@ use windows::core::{w, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{FreeLibrary, HANDLE, HMODULE};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{
-    RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegGetValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+    HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
 
 type FnVersion = unsafe extern "system" fn(*mut u32) -> i32;
@@ -84,8 +86,8 @@ impl PawnIoInitError {
                 "Missing PawnIO module (.bin) in pawnio folder"
             ),
             Self::AccessDenied => crate::tr!(
-                "打开 PawnIO 驱动需要管理员权限（可一键配置免管理员后台采集）",
-                "Administrator privileges required for PawnIO"
+                "需要管理员授权以自动配置免管理员后台采集（支持电池模式）",
+                "Administrator permission needed to configure background sensor service"
             ),
             Self::UnsupportedCpu => crate::tr!("当前处理器暂不支持 PawnIO 直读", "CPU not supported by PawnIO reader"),
             Self::OpenFailed => crate::tr!("无法初始化 PawnIO 硬件采集", "Could not initialize PawnIO reader"),
@@ -103,6 +105,8 @@ pub(crate) struct PawnIoStatus {
     pub(crate) module_found: bool,
     pub(crate) helper_active: bool,
     pub(crate) helper_task_installed: bool,
+    pub(crate) helper_task_needs_upgrade: bool,
+    pub(crate) auto_setup_triggered: bool,
     pub(crate) last_error: Option<PawnIoInitError>,
     pub(crate) modules_dir: PathBuf,
 }
@@ -122,6 +126,8 @@ fn embedded_module_bytes(vendor: CpuVendor) -> Option<&'static [u8]> {
 static LAST_PAWNIO_ERROR: std::sync::Mutex<Option<PawnIoInitError>> = std::sync::Mutex::new(None);
 static FORCE_RETRY_PAWNIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static AUTO_START_HELPER_TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SILENT_ELEVATED_REGISTER_TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static AUTO_SETUP_TRIGGERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn record_last_error(err: Option<PawnIoInitError>) {
     if let Ok(mut g) = LAST_PAWNIO_ERROR.lock() {
@@ -171,6 +177,8 @@ pub(crate) fn probe_status() -> PawnIoStatus {
         || embedded_module_bytes(cpu_vendor).is_some();
     let helper_active = read_shared_sample().is_some();
     let helper_task_installed = helper_active || is_helper_task_installed();
+    let helper_task_needs_upgrade = !helper_active && helper_task_needs_upgrade();
+    let auto_setup_triggered = AUTO_SETUP_TRIGGERED.load(std::sync::atomic::Ordering::SeqCst);
     let last_error = if helper_active {
         None
     } else {
@@ -183,6 +191,8 @@ pub(crate) fn probe_status() -> PawnIoStatus {
         module_found,
         helper_active,
         helper_task_installed,
+        helper_task_needs_upgrade,
+        auto_setup_triggered,
         last_error,
         modules_dir: crate::model::config_dir().join("pawnio"),
     }
@@ -534,6 +544,7 @@ impl PawnIoReader {
         let session = match PawnIoSession::open(self.vendor) {
             Ok(sess) => {
                 record_last_error(None);
+                maybe_silent_register_when_elevated();
                 sess
             }
             Err(err) => {
@@ -573,7 +584,9 @@ impl PawnIoReader {
                 record_last_error(None);
                 return shared;
             }
-            maybe_auto_start_helper_task();
+            if is_helper_task_installed() && !helper_task_needs_upgrade() {
+                maybe_auto_start_helper_task();
+            }
         }
         self.poll_direct(now, need_temp, need_power, need_detail)
     }
@@ -585,8 +598,18 @@ impl PawnIoReader {
                 || self
                     .last_attempt
                     .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(30));
-            if !can_retry || self.try_connect(now).is_err() {
+            if !can_retry {
                 return PawnIoReading::default();
+            }
+            match self.try_connect(now) {
+                Ok(()) => {}
+                Err(PawnIoInitError::AccessDenied) => {
+                    if !cfg!(test) && is_driver_installed() {
+                        maybe_auto_setup_helper_once();
+                    }
+                    return PawnIoReading::default();
+                }
+                Err(_) => return PawnIoReading::default(),
             }
         }
         let Some(session) = &self.session else {
@@ -754,7 +777,204 @@ fn amd_pstate_mhz_vcore(pstate_msr: u64) -> (Option<f32>, Option<f32>) {
 // ── 免管理员后台采集助手（Task Scheduler + 共享内存） ────────────────────────────
 
 const HELPER_TASK_NAME: &str = "AuraIsleSensorHelper";
+const HELPER_TASK_SCHEMA_VERSION: u32 = 2;
+const HKCU_SUBKEY: PCWSTR = w!("Software\\AuraIsle");
+const HKCU_VAL_SCHEMA: PCWSTR = w!("PawnIoHelperSchema");
+const HKCU_VAL_PATH: PCWSTR = w!("PawnIoHelperPath");
+const HKCU_VAL_AUTO_TRIED: PCWSTR = w!("PawnIoAutoSetupTried");
 const SHARED_MAPPING_VERSION: u32 = 1;
+
+fn read_hkcu_dword(value_name: PCWSTR) -> Option<u32> {
+    let mut val = 0u32;
+    let mut bytes = std::mem::size_of::<u32>() as u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            HKCU_SUBKEY,
+            value_name,
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut val as *mut u32).cast()),
+            Some(&mut bytes),
+        )
+        .is_ok()
+        .then_some(val)
+    }
+}
+
+fn read_hkcu_string(value_name: PCWSTR) -> Option<String> {
+    let mut bytes = 0u32;
+    unsafe {
+        if RegGetValueW(
+            HKEY_CURRENT_USER,
+            HKCU_SUBKEY,
+            value_name,
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut bytes),
+        )
+        .is_err()
+            || bytes < 2
+        {
+            return None;
+        }
+        let mut buf = vec![0u16; (bytes as usize + 1) / 2];
+        if RegGetValueW(
+            HKEY_CURRENT_USER,
+            HKCU_SUBKEY,
+            value_name,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+        .is_err()
+        {
+            return None;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let s = String::from_utf16_lossy(&buf[..len]).trim().trim_matches('"').to_owned();
+        (!s.is_empty()).then_some(s)
+    }
+}
+
+fn write_hkcu_string(value_name: PCWSTR, value: &str) {
+    if cfg!(test) {
+        return;
+    }
+    let wide: Vec<u16> = value.encode_utf16().chain([0]).collect();
+    let bytes: &[u8] = unsafe {
+        std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2)
+    };
+    unsafe {
+        let mut key = HKEY::default();
+        if RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            HKCU_SUBKEY,
+            0,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut key,
+            None,
+        )
+        .0 != 0
+        {
+            return;
+        }
+        let _ = RegSetValueExW(key, value_name, 0, REG_SZ, Some(bytes));
+        let _ = RegCloseKey(key);
+    }
+}
+
+fn current_exe_norm() -> Option<String> {
+    std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned())
+}
+
+fn helper_task_needs_upgrade() -> bool {
+    if !is_helper_task_installed() {
+        return true;
+    }
+    let schema = read_hkcu_dword(HKCU_VAL_SCHEMA).unwrap_or(0);
+    if schema < HELPER_TASK_SCHEMA_VERSION {
+        return true;
+    }
+    let Some(cur) = current_exe_norm() else {
+        return false;
+    };
+    match read_hkcu_string(HKCU_VAL_PATH) {
+        Some(saved) => !saved.eq_ignore_ascii_case(&cur),
+        None => true,
+    }
+}
+
+fn build_register_helper_ps_script(exe_path: &str) -> String {
+    let exe_ps = exe_path.replace('\'', "''");
+    format!(
+        r#"$ErrorActionPreference = 'Continue'
+$exe = '{exe_ps}'
+$tn = '{HELPER_TASK_NAME}'
+$ok = $false
+try {{
+    $a = New-ScheduledTaskAction -Execute $exe -Argument '--pawnio-helper'
+    $t = New-ScheduledTaskTrigger -AtLogOn
+    $p = New-ScheduledTaskPrincipal -UserId ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
+    $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+    Register-ScheduledTask -TaskName $tn -Action $a -Trigger $t -Principal $p -Settings $s -Force -ErrorAction Stop | Out-Null
+    $ok = $true
+}} catch {{
+    $tr = "`"$exe`" --pawnio-helper"
+    & schtasks.exe /Create /TN $tn /SC ONLOGON /RL HIGHEST /F /TR $tr | Out-Null
+    if ($LASTEXITCODE -eq 0) {{ $ok = $true }}
+}}
+if ($ok) {{
+    $tf = Join-Path $env:SystemRoot "System32\Tasks\$tn"
+    if (Test-Path -LiteralPath $tf) {{ & icacls.exe $tf /grant '*S-1-5-11:(RX)' /Q | Out-Null }}
+    $rk = 'HKCU:\Software\AuraIsle'
+    if (-not (Test-Path -LiteralPath $rk)) {{ New-Item -Path $rk -Force | Out-Null }}
+    New-ItemProperty -Path $rk -Name 'PawnIoHelperSchema' -PropertyType DWord -Value {HELPER_TASK_SCHEMA_VERSION} -Force | Out-Null
+    New-ItemProperty -Path $rk -Name 'PawnIoHelperPath' -PropertyType String -Value $exe -Force | Out-Null
+    try {{ Start-ScheduledTask -TaskName $tn -ErrorAction Stop }} catch {{ & schtasks.exe /Run /TN $tn | Out-Null }}
+}}"#
+    )
+}
+
+fn encoded_ps_cmd_args(script: &str) -> String {
+    use base64::Engine as _;
+    let utf16_bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&utf16_bytes);
+    format!("-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}")
+}
+
+/// 若当前进程本身已具备管理员权限且直连 PawnIO 成功，后台零弹窗自动创建/升级支持电池模式的计划任务并写入注册表状态。
+fn maybe_silent_register_when_elevated() {
+    if cfg!(test) || SILENT_ELEVATED_REGISTER_TRIED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("pawnio-helper-reg".into())
+        .spawn(|| {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            if !helper_task_needs_upgrade() {
+                return;
+            }
+            let Some(exe) = current_exe_norm() else {
+                return;
+            };
+            let script = build_register_helper_ps_script(&exe);
+            let args = encoded_ps_cmd_args(&script);
+            let _ = std::process::Command::new("powershell.exe")
+                .raw_arg(&args)
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        });
+}
+
+/// 非管理员首次遇到 `AccessDenied` 且当前程序与 schema 尚未尝试过时，自动拉起一次 UAC 注册任务。
+/// 在弹出授权前写入 `PawnIoAutoSetupTried` 注册表标记，即使用户取消也绝不重复弹窗打扰。
+fn maybe_auto_setup_helper_once() {
+    if cfg!(test) || AUTO_SETUP_TRIGGERED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let Some(exe) = current_exe_norm() else {
+        return;
+    };
+    let attempt_key = format!("{exe}|v{HELPER_TASK_SCHEMA_VERSION}");
+    if read_hkcu_string(HKCU_VAL_AUTO_TRIED).as_deref() == Some(attempt_key.as_str()) {
+        return;
+    }
+    write_hkcu_string(HKCU_VAL_AUTO_TRIED, &attempt_key);
+    let _ = std::thread::Builder::new()
+        .name("pawnio-auto-setup".into())
+        .spawn(|| {
+            let _ = install_helper_task();
+        });
+}
 
 #[repr(C)]
 struct SharedPawnIoSample {
@@ -908,22 +1128,17 @@ fn maybe_auto_start_helper_task() {
         });
 }
 
-/// 一次性弹出 UAC，注册开机自动启动的最高权限计划任务并立即拉起后台采集助手。
+/// 一次性弹出 UAC，注册开机自动启动的最高权限计划任务（支持电池模式与不限时运行）并立即拉起后台采集助手。
 /// 配置完成后，日常直接普通权限启动 AuraIsle 即可自动读取 PawnIO 传感器，无需每次以管理员身份运行。
 pub(crate) fn install_helper_task() -> Result<(), &'static str> {
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-    use base64::Engine as _;
-
-    let exe = std::env::current_exe().map_err(|_| "无法获取当前程序路径")?;
-    let exe_ps = exe.to_string_lossy().replace('\'', "''");
-    let ps_script = format!(
-        r#"$tr = '"{exe_ps}" --pawnio-helper'; & schtasks.exe /Create /TN '{HELPER_TASK_NAME}' /SC ONLOGON /RL HIGHEST /F /TR $tr; if ($LASTEXITCODE -eq 0) {{ $tf = Join-Path $env:SystemRoot 'System32\Tasks\{HELPER_TASK_NAME}'; if (Test-Path -LiteralPath $tf) {{ & icacls.exe $tf /grant '*S-1-5-11:(RX)' /Q | Out-Null }}; & schtasks.exe /Run /TN '{HELPER_TASK_NAME}' }}"#
-    );
-    let utf16_bytes: Vec<u8> = ps_script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let encoded = base64::engine::general_purpose::STANDARD.encode(&utf16_bytes);
-    let cmd_args = format!("-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}");
+    let exe = current_exe_norm().ok_or("无法获取当前程序路径")?;
+    let attempt_key = format!("{exe}|v{HELPER_TASK_SCHEMA_VERSION}");
+    write_hkcu_string(HKCU_VAL_AUTO_TRIED, &attempt_key);
+    let ps_script = build_register_helper_ps_script(&exe);
+    let cmd_args = encoded_ps_cmd_args(&ps_script);
     let args_w: Vec<u16> = cmd_args.encode_utf16().chain([0]).collect();
     let res = unsafe {
         ShellExecuteW(
@@ -1129,5 +1344,17 @@ mod tests {
         let next = (u32::MAX - 100).wrapping_add(ticks);
         let w = c.sample(t0 + Duration::from_secs(1), next as u64, unit).unwrap();
         assert!((w - 25.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn register_helper_script_allows_battery_and_unlimited_runtime() {
+        let s = build_register_helper_ps_script(r"C:\Program Files\O'Brien\AuraIsle.exe");
+        assert!(s.contains("-AllowStartIfOnBatteries"));
+        assert!(s.contains("-DontStopIfGoingOnBatteries"));
+        assert!(s.contains("-ExecutionTimeLimit ([TimeSpan]::Zero)"));
+        assert!(s.contains("AuraIsleSensorHelper"));
+        assert!(s.contains("PawnIoHelperSchema"));
+        assert!(s.contains("O''Brien"));
+        assert!(!s.contains("ExecutionPolicy Bypass"));
     }
 }

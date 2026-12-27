@@ -7,9 +7,9 @@
 
 use super::read_book::{user_away, PlanKind, ReadBook};
 use super::state::{BatteryReading, BatterySource, Device, DeviceKind};
-use super::usb_hid::{enumerate_hid_paths, parse_ids, query_hid_info, Handle, HidInfo};
+use super::usb_hid::{enumerate_hid_paths, is_bluetooth_path, parse_ids, query_hid_info, Handle, HidInfo};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -318,6 +318,137 @@ fn compx_17_frame(cmd: u8) -> [u8; 17] {
     let sum: u8 = f[..16].iter().fold(0u8, |a, &b| a.wrapping_add(b));
     f[16] = 0x55u8.wrapping_sub(sum);
     f
+}
+
+pub(super) fn g3m_report4_frame(cmd: u8, length: u8, offset: u16) -> [u8; 64] {
+    let mut b = [0u8; 64];
+    b[0] = 0x04;
+    b[3] = cmd;
+    b[4] = length;
+    let off = offset.to_le_bytes();
+    b[5] = off[0];
+    b[6] = off[1];
+    let sum: u16 = b[3..64].iter().fold(0u16, |acc, &v| acc.wrapping_add(v as u16));
+    let cs = sum.to_le_bytes();
+    b[1] = cs[0];
+    b[2] = cs[1];
+    b
+}
+
+/// 扫描尚未被品牌协议认领的 2.4GHz USB 无线接收器，兜底显示其在线状态。
+#[cfg(windows)]
+pub(super) fn detect_unclaimed_24g_receivers(
+    existing: &[Device],
+    seen_groups: &HashSet<String>,
+) -> Vec<Device> {
+    let mut claimed_hw: HashSet<String> = HashSet::new();
+    for d in existing {
+        let up = d.id.to_ascii_uppercase();
+        if let Some((_, rest)) = up.split_once(':') {
+            if rest.len() >= 9 && rest.as_bytes()[4] == b':' {
+                claimed_hw.insert(rest[..9].to_owned());
+            }
+        }
+    }
+    let is_known_wireless_vid = |vid: u16| -> bool {
+        is_supported_vid(vid) || matches!(vid, 0x046D | 0x1532 | 0x1B1C | 0x0B05 | 0x1038 | 0x03F0 | 0x0951)
+    };
+    struct Candidate {
+        vid: u16,
+        pid: u16,
+        name: String,
+        has_vendor_coll: bool,
+        usages: Vec<(u16, u16)>,
+    }
+    let mut by_hw: HashMap<String, Candidate> = HashMap::new();
+    for p in enumerate_hid_paths() {
+        let low = p.to_ascii_lowercase();
+        if is_bluetooth_path(&p)
+            || low.contains("acpi\\")
+            || low.contains("virtual")
+            || low.contains("tops010")
+            || low.contains("i2c")
+        {
+            continue;
+        }
+        let grp = low.rsplit_once("#{").map(|(l, _)| l).unwrap_or(&low);
+        if seen_groups.contains(grp) {
+            continue;
+        }
+        let (vid, pid) = parse_ids(&p);
+        if vid == 0 || pid == 0 {
+            continue;
+        }
+        let hw = format!("{vid:04X}:{pid:04X}");
+        if claimed_hw.contains(&hw) {
+            continue;
+        }
+        let Some(info) = query_hid_info(&p, false) else {
+            continue;
+        };
+        let entry = by_hw.entry(hw).or_insert_with(|| Candidate {
+            vid,
+            pid,
+            name: String::new(),
+            has_vendor_coll: false,
+            usages: Vec::new(),
+        });
+        if entry.name.is_empty() && !info.product_name.trim().is_empty() {
+            entry.name = info.product_name.trim().to_owned();
+        }
+        if info.usage_page >= 0xFF00 {
+            entry.has_vendor_coll = true;
+        }
+        entry.usages.push((info.usage_page, info.usage));
+    }
+
+    let mut out = Vec::new();
+    for (hw, cand) in by_hw {
+        let name_low = cand.name.to_ascii_lowercase();
+        let has_wireless_kw = [
+            "2.4g", "wireless", "dongle", "receiver", "lightspeed", "hyperspeed", "slipstream", "g3m", "tri-mode",
+        ]
+        .iter()
+        .any(|kw| name_low.contains(kw));
+        if !(has_wireless_kw || (is_known_wireless_vid(cand.vid) && cand.has_vendor_coll)) {
+            continue;
+        }
+        let mut kind = super::device_kind(&cand.name, false, None);
+        if kind == DeviceKind::Other {
+            if cand.usages.contains(&(0x01, 0x02)) {
+                kind = DeviceKind::Mouse;
+            } else if cand.usages.contains(&(0x01, 0x04)) || cand.usages.contains(&(0x01, 0x05)) {
+                kind = DeviceKind::Gamepad;
+            } else if cand.usages.contains(&(0x01, 0x06)) {
+                kind = DeviceKind::Keyboard;
+            } else {
+                kind = DeviceKind::Receiver24G;
+            }
+        }
+        let name = if cand.name.is_empty() {
+            format!("2.4G 无线设备 ({:04X}:{:04X})", cand.vid, cand.pid)
+        } else {
+            cand.name
+        };
+        out.push(Device {
+            id: format!("usb24g:{hw}"),
+            name,
+            battery: None,
+            kind,
+            reading: None,
+            connected: true,
+            ..Default::default()
+        });
+    }
+    out
+}
+
+#[cfg(not(windows))]
+pub(super) fn detect_unclaimed_24g_receivers(
+    _existing: &[Device],
+    _seen_groups: &HashSet<String>,
+) -> Vec<Device> {
+    Vec::new()
 }
 
 pub(super) fn parse_compx_17(r: &[u8]) -> Option<(u8, bool)> {
@@ -1498,10 +1629,10 @@ pub(super) fn read_brim_brands(
             }
         }
 
-        // 27. BrimDeck Report04Status: HECATE G3M PRO (320F:706E), AULA V9Pro+/Vision (320F:22BA/22A0/22B6..22B8), CHERRY MX 2.0S (046A:01E0/01DE)
+        // 27. BrimDeck Report04Status: HECATE G3M PRO (320F:706E 2.4G / 320F:706B 有线), AULA V9Pro+/Vision, CHERRY MX 2.0S
         if info.usage_page == 0xFF1C && info.usage == 0x0092 && info.input_len >= 64 && info.output_len >= 64 {
             let trimmed_name = info.product_name.trim();
-            let is_hecate_g3m = info.vendor == VGN_KB_VID && info.product == 0x706E;
+            let is_hecate_g3m = info.vendor == VGN_KB_VID && matches!(info.product, 0x706E | 0x706B);
             let is_aula_v9p = info.vendor == VGN_KB_VID
                 && info.product == 0x22BA
                 && trimmed_name.eq_ignore_ascii_case("AULA-V9Pro+");
@@ -1516,14 +1647,89 @@ pub(super) fn read_brim_brands(
                     || trimmed_name.eq_ignore_ascii_case("MX 2.0S WL Pro")
                     || trimmed_name.is_empty());
 
-            if is_hecate_g3m || is_aula_v9p || is_aula_vision || is_cherry_mx2 {
+            if is_hecate_g3m {
+                let is_receiver = info.product == 0x706E;
+                let frame_len = info.output_len.max(64);
+                let mut found: Option<(u8, Option<bool>)> = None;
+                let mut standby = false;
+                if let Some(mut handle) = info.open_rw_or_zero(true) {
+                    let mut should_query = true;
+                    if is_receiver {
+                        let ping = padded_frame(frame_len, &g3m_report4_frame(0xAA, 0, 0));
+                        if let Some(rep) = write_read(&mut handle, &ping, 350, |r| {
+                            r.len() >= 9 && r[0] == 0x04 && r[3] == 0xAA
+                        }) {
+                            if rep[8] == 0x00 {
+                                // 接收器健康但鼠标处于休眠/待机态：不要写入 ReadBook 失败退避
+                                standby = true;
+                                should_query = false;
+                            }
+                        }
+                    }
+                    if should_query {
+                        let bat_req = padded_frame(frame_len, &g3m_report4_frame(0x1A, 6, 0));
+                        let rep_opt = write_read(&mut handle, &bat_req, 500, |r| {
+                            r.len() >= 10 && r[0] == 0x04 && (r[3] == 0x1A || r[3] == 0xFF)
+                        });
+                        let final_rep = match rep_opt {
+                            Some(ref r) if r[3] == 0xFF => {
+                                let open_req = padded_frame(frame_len, &g3m_report4_frame(0x01, 0, 0));
+                                let _ = write_read(&mut handle, &open_req, 350, |r| {
+                                    r.len() >= 4 && r[0] == 0x04
+                                });
+                                let r2 = write_read(&mut handle, &bat_req, 500, |r| {
+                                    r.len() >= 10 && r[0] == 0x04 && (r[3] == 0x1A || r[3] == 0xFF)
+                                });
+                                let close_req = padded_frame(frame_len, &g3m_report4_frame(0x02, 0, 0));
+                                let _ = handle.write(&close_req, Instant::now() + Duration::from_millis(200));
+                                r2
+                            }
+                            other => other,
+                        };
+                        if let Some(rep) = final_rep {
+                            if rep[3] == 0x1A && rep[7] != 0xFE && rep[7] != 0xFF && rep[8] > 0 && rep[8] <= 100 {
+                                let chg = (rep.len() > 9 && rep[9] <= 1).then_some(rep[9] == 1);
+                                found = Some((rep[8], chg));
+                            } else {
+                                standby = true;
+                            }
+                        } else if is_receiver {
+                            standby = true;
+                        }
+                    }
+                }
+                if let Some((pct, chg)) = found {
+                    commit!(
+                        "report04.status",
+                        make_device("hecate-g3m", &hw, info, "G3M PRO", DeviceKind::Mouse, pct, chg, now)
+                    );
+                    continue;
+                } else if standby {
+                    groups_done.insert(grp.clone());
+                    seen_groups.insert(grp.clone());
+                    let name = if trimmed_name.is_empty() {
+                        "G3M PRO".to_owned()
+                    } else {
+                        trimmed_name.to_owned()
+                    };
+                    out.push(Device {
+                        id: format!("hecate-g3m:{hw}"),
+                        name,
+                        battery: None,
+                        kind: DeviceKind::Mouse,
+                        reading: None,
+                        connected: true,
+                        ..Default::default()
+                    });
+                    continue;
+                }
+            } else if is_aula_v9p || is_aula_vision || is_cherry_mx2 {
                 let ways = ["report04.status"];
                 let plan = book.plan(&hw, &coll_key, &ways, now, kept_present);
                 if plan.kind != PlanKind::None {
                     let frame_len = info.output_len.max(64);
-                    let req: Vec<u8> = if is_hecate_g3m || is_cherry_mx2 {
-                        // BrimDeck Report04Status.SumRequest(): 04 20 00 1A 06 ...
-                        padded_frame(frame_len, &[0x04, 0x20, 0x00, 0x1A, 0x06])
+                    let req: Vec<u8> = if is_cherry_mx2 {
+                        padded_frame(frame_len, &g3m_report4_frame(0x1A, 6, 0))
                     } else if is_aula_v9p {
                         padded_frame(frame_len, &[0x04, 0x00, 0x00, 0x1A, 0x00])
                     } else {
@@ -1536,12 +1742,7 @@ pub(super) fn read_brim_brands(
                         if let Some(rep) = write_read(&mut handle, &req, timeout, |r| {
                             r.len() >= 10 && r[0] == 0x04 && r[3] == 0x1A && r[8] > 0 && r[8] <= 100
                         }) {
-                            if is_hecate_g3m {
-                                if rep[7] != 0xFE && rep[7] != 0xFF {
-                                    let chg = (rep.len() > 9 && rep[9] <= 1).then_some(rep[9] == 1);
-                                    found = Some((rep[8], chg));
-                                }
-                            } else if is_cherry_mx2 {
+                            if is_cherry_mx2 {
                                 if rep[1] == 0x20 && rep[2] == 0x00 && rep[4] == 0x06 && rep[7] == 0 && rep[9] <= 1 {
                                     found = Some((rep[8], Some(rep[9] == 1)));
                                 }
@@ -1555,9 +1756,7 @@ pub(super) fn read_brim_brands(
                         }
                     }
                     if let Some((pct, chg)) = found {
-                        let (prefix, fb, kind) = if is_hecate_g3m {
-                            ("hecate-g3m", "HECATE G3M PRO", DeviceKind::Mouse)
-                        } else if is_cherry_mx2 {
+                        let (prefix, fb, kind) = if is_cherry_mx2 {
                             ("cherry-mx2s", "CHERRY MX 2.0S WL Pro", DeviceKind::Keyboard)
                         } else if is_aula_v9p {
                             ("aula-v9", "AULA V9Pro+", DeviceKind::Mouse)
@@ -1742,5 +1941,15 @@ mod tests {
         fg[2] = 0x01;
         fg[11] = 0x14; // charging, step 4 -> 80%
         assert_eq!(parse_flydigi_info(&fg, false), Some((80, Some(true))));
+    }
+
+    #[test]
+    fn builds_g3m_report4_checksum_frames() {
+        let ping = g3m_report4_frame(0xAA, 0, 0);
+        assert_eq!(&ping[0..6], &[0x04, 0xAA, 0x00, 0xAA, 0x00, 0x00]);
+        let bat = g3m_report4_frame(0x1A, 6, 0);
+        assert_eq!(&bat[0..6], &[0x04, 0x20, 0x00, 0x1A, 0x06, 0x00]);
+        let open = g3m_report4_frame(0x01, 0, 0);
+        assert_eq!(&open[0..6], &[0x04, 0x01, 0x00, 0x01, 0x00, 0x00]);
     }
 }

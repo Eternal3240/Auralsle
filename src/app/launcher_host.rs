@@ -58,10 +58,43 @@ impl App {
             .settings_theme
             .dark(crate::settings_theme::system_dark(ctx));
         crate::translation::draw_expanded_window(ctx, dark);
+        crate::ai_fleet::draw_fleet_board_window(ctx, dark);
+        crate::time_capsule::draw_capsule_window(ctx, dark);
+        crate::pin_image::draw_pinned_windows(ctx, dark);
+        for pin_act in crate::pin_image::drain_actions() {
+            match pin_act {
+                crate::pin_image::PinAction::Toast(msg) => self.say(msg),
+                crate::pin_image::PinAction::SendToAi { path, ocr_text } => {
+                    let prompt = match ocr_text.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                        Some(txt) => format!("请分析这张截图 ({})，OCR 内容：\n{}", path.display(), txt),
+                        None => format!("请查看并分析这张截图：{}", path.display()),
+                    };
+                    if !crate::clipboard::copy_history(&prompt) {
+                        ctx.copy_text(prompt);
+                    }
+                    crate::ai_fleet::open_fleet_board();
+                    self.say("已复制图片与说明，可粘贴至 AI 对话");
+                }
+            }
+        }
+        let amb_cfg = crate::auralsle_ai_status::config::get();
+        let saver_sleep = amb_cfg.battery_power_policy == 1 && !self.last_env_charging;
+        let border_on = amb_cfg.ambient_border_mode == 2 && !self.fullscreen_hidden && !saver_sleep;
+        let phys_mon = crate::display_layout::selected(&self.displays, &self.settings.display_id)
+            .map(|d| d.bounds);
+        let thickness = 4.0 + (amb_cfg.ambient_intensity as f32 / 100.0) * 8.0;
+        crate::ambient_rgb::draw_screen_border_overlay(
+            ctx,
+            phys_mon,
+            self.last_ambient_rgb,
+            self.last_ambient_alpha * (amb_cfg.ambient_intensity as f32 / 100.0).clamp(0.18, 1.0),
+            thickness,
+            border_on,
+        );
         for ai_act in crate::ai_workflow::draw_result_window(ctx, dark) {
             self.handle_ai_result_action(ctx, ai_act);
         }
-        let visible_pages: [bool; 18] = std::array::from_fn(|i| self.is_page_currently_visible(i));
+        let visible_pages: [bool; crate::app::BUILTIN_PAGE_COUNT] = std::array::from_fn(|i| self.is_page_currently_visible(i));
         let lctx = if crate::launcher::is_open() {
             self.build_launcher_context()
         } else {
@@ -111,12 +144,6 @@ impl App {
                     self.pet.react(PetState::Satisfied);
                     self.pet.expressions.play(crate::pet_expressions::Expression::Blush);
                     self.pet_interact.record_interaction(3);
-                    self.pet_interact.show_bubble(
-                        crate::locale::tx("咔嚓咔嚓！巧克力饼干真香，分 AI 仔一半~"),
-                        crate::pet_interact::BubbleAction::None,
-                        3.8,
-                        self.t,
-                    );
                 }
                 LauncherAction::MascotServeTea => {
                     self.pet_interact.forced_sleep = false;
@@ -125,12 +152,6 @@ impl App {
                     self.pet.react(PetState::Satisfied);
                     self.pet.expressions.play(crate::pet_expressions::Expression::Praised);
                     self.pet_interact.record_interaction(3);
-                    self.pet_interact.show_bubble(
-                        crate::locale::tx("捧一杯热茶暖呼呼的~ 也请你歇一口气"),
-                        crate::pet_interact::BubbleAction::None,
-                        4.0,
-                        self.t,
-                    );
                 }
                 LauncherAction::MascotSwapAiSide => {
                     self.pet_interact.ai_buddy_dragged_pos = None;
@@ -177,7 +198,79 @@ impl App {
                 LauncherAction::ActivateScene(scene_id) => {
                     self.activate_scene(&scene_id, false);
                 }
+                LauncherAction::RunMacro(m) => {
+                    self.execute_macro_pipeline(&m);
+                }
+                LauncherAction::OpenFleetBoard => {
+                    crate::ai_fleet::open_fleet_board();
+                }
+                LauncherAction::OpenTimeCapsule => {
+                    crate::time_capsule::open_capsule_window();
+                }
+                LauncherAction::PinLatestScreenshot => {
+                    let img_path = {
+                        let mut h = self.clipboard.lock();
+                        h.purge_expired();
+                        h.display_items().into_iter().find_map(|c| {
+                            crate::clipboard::parse_image_clip(&c.text).map(|(_, _, p)| p)
+                        })
+                    };
+                    match img_path {
+                        Some(p) => match crate::pin_image::pin_file(p) {
+                            Ok(()) => self.say("已钉在桌面，滚轮调透明 / Ctrl+滚轮缩放"),
+                            Err(e) => self.say(e),
+                        },
+                        None => self.say("剪贴板中暂无可钉起的截图"),
+                    }
+                }
+                LauncherAction::UnlockAllPins => {
+                    crate::pin_image::unlock_all_click_through();
+                    self.say("已解锁全部悬浮钉图穿透");
+                }
             }
         }
+    }
+
+    pub(crate) fn execute_macro_pipeline(&mut self, m: &crate::macro_pipeline::MacroPipeline) {
+        use crate::macro_pipeline::MacroStep;
+        for step in &m.steps {
+            match step {
+                MacroStep::ActivateScene(id) => self.activate_scene(id, false),
+                MacroStep::SetDnd(on) => {
+                    let v = *on;
+                    crate::auralsle_ai_status::config::update(|cfg| cfg.dnd_mode = v);
+                }
+                MacroStep::StartFocus { mins } => {
+                    self.pomo.phase = crate::app::Phase::Focus;
+                    self.pomo.reset_remaining((*mins).max(1) as f32 * 60.0);
+                    self.pomo.running = true;
+                }
+                MacroStep::SetBrightness { pct } => {
+                    let val = (*pct).min(100) as u16;
+                    crate::monitors::set_vcp(0, 0x10, val);
+                }
+                MacroStep::LaunchApp(app) => {
+                    let _ = crate::launcher::launch_app_path(app);
+                }
+                MacroStep::MediaPlayPause => {
+                    self.pending.push(crate::app::Cmd::Media(crate::smtc::Transport::Toggle));
+                }
+                MacroStep::ToggleMicMute => {
+                    let _ = crate::audio_privacy::toggle_mic_mute();
+                }
+                MacroStep::OpenIslandPage(p) => {
+                    self.show_page(*p);
+                    self.open = true;
+                    self.forced_open_until = self.t + 1.2;
+                }
+                MacroStep::OpenFleetBoard => crate::ai_fleet::open_fleet_board(),
+                MacroStep::OpenTimeCapsule => crate::time_capsule::open_capsule_window(),
+                MacroStep::SetAmbientMode(mode) => {
+                    let mv = (*mode).min(2);
+                    crate::auralsle_ai_status::config::update(|c| c.ambient_border_mode = mv);
+                }
+            }
+        }
+        self.say(format!("已执行宏：{}", m.name));
     }
 }

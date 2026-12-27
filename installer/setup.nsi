@@ -25,7 +25,11 @@ OutFile "${OUTPUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\${APP_ID}"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel user
+XPStyle on
+ManifestSupportedOS all
 ManifestDPIAware true
+ManifestDPIAwareness "PerMonitorV2,System"
+ShowInstDetails hide
 CRCCheck on
 SetCompressor /SOLID lzma
 VIProductVersion "${APP_VERSION}.0"
@@ -38,7 +42,10 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "灵屿 AuraIsle 贡献者"
 !define MUI_ICON "${PROJECT_DIR}\assets\auralsle.ico"
 !define MUI_UNICON "${PROJECT_DIR}\assets\auralsle.ico"
 !define MUI_ABORTWARNING
+!define MUI_CUSTOMFUNCTION_GUIINIT OnGuiInit
 Var BrandIcon
+Var InstallDialog
+Var TitleFont
 Var PathInput
 Var DesktopCheckbox
 Var AutoStartCheckbox
@@ -50,7 +57,8 @@ Page custom InstallPage InstallPageLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "灵屿 AuraIsle 已安装"
 !define MUI_FINISHPAGE_TEXT "音乐歌词、桌面提醒、AI 状态与实用工具，现在都在屏幕顶部的信息岛里。"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\AuraIsle.exe"
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchAuraIsle
 !define MUI_FINISHPAGE_RUN_TEXT "打开灵屿 AuraIsle"
 !insertmacro MUI_PAGE_FINISH
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "将卸载灵屿 AuraIsle。设置、待办和历史数据仍保存在本机用户目录中，重新安装后可继续使用。"
@@ -105,21 +113,47 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+Function OnGuiInit
+  System::Call 'user32::GetWindowLongW(p $HWNDPARENT, i -16) i .r0'
+  IntOp $0 $0 | 0x02000000
+  System::Call 'user32::SetWindowLongW(p $HWNDPARENT, i -16, i r0)'
+FunctionEnd
+
+Function LaunchAuraIsle
+  Exec '"$INSTDIR\AuraIsle.exe"'
+FunctionEnd
+
 Function InstallPage
   !insertmacro MUI_HEADER_TEXT "欢迎使用灵屿 AuraIsle" "Windows 顶部的桌面伙伴与智能信息岛"
   nsDialogs::Create 1018
-  Pop $0
+  Pop $InstallDialog
+  System::Call 'user32::GetWindowLongW(p $InstallDialog, i -16) i .r0'
+  IntOp $0 $0 | 0x02000000
+  System::Call 'user32::SetWindowLongW(p $InstallDialog, i -16, i r0)'
   InitPluginsDir
   File /oname=$PLUGINSDIR\brand.ico "${PROJECT_DIR}\assets\auralsle.ico"
   ${NSD_CreateIcon} 0 4u 42u 42u ""
   Pop $0
-  System::Call 'user32::LoadImageW(p 0, w "$PLUGINSDIR\brand.ico", i 1, i 64, i 64, i 0x10) p .r1'
+  ${NSD_AddStyle} $0 0x0200
+  System::Call 'user32::GetDpiForWindow(p $HWNDPARENT) i .r2'
+  ${If} $2 <= 0
+    StrCpy $2 96
+  ${EndIf}
+  IntOp $2 $2 * 56
+  IntOp $2 $2 / 96
+  ${If} $2 < 48
+    StrCpy $2 48
+  ${EndIf}
+  ${If} $2 > 128
+    StrCpy $2 128
+  ${EndIf}
+  System::Call 'user32::LoadImageW(p 0, w "$PLUGINSDIR\brand.ico", i 1, i r2, i r2, i 0x10) p .r1'
   StrCpy $BrandIcon $1
   SendMessage $0 0x170 $1 0
   ${NSD_CreateLabel} 56u 6u 240u 22u "灵屿 AuraIsle"
   Pop $0
-  CreateFont $1 "Microsoft YaHei UI" 18 700
-  SendMessage $0 ${WM_SETFONT} $1 0
+  CreateFont $TitleFont "Microsoft YaHei UI" 18 700
+  SendMessage $0 ${WM_SETFONT} $TitleFont 0
   ${NSD_CreateLabel} 56u 28u 240u 14u "v${APP_VERSION} · 升级保留全部设置和历史数据"
   Pop $0
   ${NSD_CreateLabel} 0 50u 300u 13u "音乐歌词 · 硬件监控 · 剪贴板 · AI 状态 · 日程与天气"
@@ -181,7 +215,23 @@ Function CloseRunningApp
     System::Call 'kernel32::SetEvent(p r0)'
     System::Call 'kernel32::CloseHandle(p r0)'
   ${EndIf}
-  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM AuraIsle.exe /IM aura.exe /IM auralsle.exe /IM daozai.exe /T'
+  ; 先向托盘窗口投递异步 WM_CLOSE，确保 AuraIsle 优雅摘除托盘图标并释放资源
+  System::Call 'user32::FindWindowW(w "AuralsleTray", p 0) p .r0'
+  ${If} $0 != 0
+    System::Call 'user32::PostMessageW(p r0, i 0x0010, p 0, p 0)'
+    StrCpy $R6 0
+    ${DoWhile} $R6 < 6
+      Sleep 100
+      System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\${APP_ID}.SingleInstance") p .r1'
+      ${If} $1 == 0
+        ${ExitDo}
+      ${EndIf}
+      System::Call 'kernel32::CloseHandle(p r1)'
+      IntOp $R6 $R6 + 1
+    ${Loop}
+  ${EndIf}
+  ; 不加 /T，避免误杀由主程序拉起的 explorer.exe 等子进程导致资源管理器未响应
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM AuraIsle.exe /IM aura.exe /IM auralsle.exe /IM daozai.exe'
   Pop $0
   Pop $1
   Sleep 350
@@ -291,23 +341,75 @@ Function InstallPageLeave
 FunctionEnd
 
 Function .onGUIEnd
-  System::Call 'user32::DestroyIcon(p $BrandIcon)'
+  ${If} $BrandIcon != 0
+    System::Call 'user32::DestroyIcon(p $BrandIcon)'
+  ${EndIf}
+  ${If} $TitleFont != 0
+    System::Call 'gdi32::DeleteObject(p $TitleFont)'
+  ${EndIf}
 FunctionEnd
 
 !macro ClosedCheck Prefix
 Function ${Prefix}CheckClosed
   ; 先免 UAC 通知高权限后台采集助手（--pawnio-helper）优雅退出并释放 AuraIsle.exe 文件锁
+  StrCpy $R7 0
   System::Call 'kernel32::OpenEventW(i 0x0002, i 0, w "Global\AuraIsle.PawnIoStop") p .r0'
   ${If} $0 != 0
     System::Call 'kernel32::SetEvent(p r0)'
     System::Call 'kernel32::CloseHandle(p r0)'
-    Sleep 250
+    StrCpy $R7 1
   ${EndIf}
   System::Call 'kernel32::OpenEventW(i 0x0002, i 0, w "Local\AuraIsle.PawnIoStop") p .r0'
   ${If} $0 != 0
     System::Call 'kernel32::SetEvent(p r0)'
     System::Call 'kernel32::CloseHandle(p r0)'
-    Sleep 250
+    StrCpy $R7 1
+  ${EndIf}
+  ${If} $R7 != 0
+    StrCpy $R6 0
+    ${DoWhile} $R6 < 8
+      Sleep 150
+      StrCpy $R5 0
+      System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\${APP_ID}.SingleInstance") p .r0'
+!if "${APP_ID}" == "AuraIsle"
+      ${If} $0 == 0
+        System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\${LEGACY_APP_ID}.SingleInstance") p .r0'
+      ${EndIf}
+!endif
+      ${If} $0 != 0
+        System::Call 'kernel32::CloseHandle(p r0)'
+        StrCpy $R5 1
+      ${EndIf}
+      ${If} $R5 == 0
+      ${AndIf} ${FileExists} "$INSTDIR\AuraIsle.exe"
+        System::Call 'kernel32::CreateFileW(w "$INSTDIR\AuraIsle.exe", i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p .r0'
+        ${If} $0 == -1
+          StrCpy $R5 1
+        ${Else}
+          System::Call 'kernel32::CloseHandle(p r0)'
+        ${EndIf}
+      ${EndIf}
+      ${If} $R5 == 0
+        ${ExitDo}
+      ${EndIf}
+      IntOp $R6 $R6 + 1
+    ${Loop}
+  ${EndIf}
+
+  ; 优先向托盘窗口投递异步 WM_CLOSE 优雅退出，避免强杀导致托盘与 Shell 卡顿
+  System::Call 'user32::FindWindowW(w "AuralsleTray", p 0) p .r0'
+  ${If} $0 != 0
+    System::Call 'user32::PostMessageW(p r0, i 0x0010, p 0, p 0)'
+    StrCpy $R6 0
+    ${DoWhile} $R6 < 6
+      Sleep 100
+      System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\${APP_ID}.SingleInstance") p .r1'
+      ${If} $1 == 0
+        ${ExitDo}
+      ${EndIf}
+      System::Call 'kernel32::CloseHandle(p r1)'
+      IntOp $R6 $R6 + 1
+    ${Loop}
   ${EndIf}
 
   StrCpy $R9 0
@@ -354,13 +456,13 @@ Function ${Prefix}CheckClosed
     SetErrorLevel 2
     Abort
     kill_app:
-    nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM AuraIsle.exe /IM aura.exe /IM auralsle.exe /IM daozai.exe /T'
+    nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM AuraIsle.exe /IM aura.exe /IM auralsle.exe /IM daozai.exe'
     Pop $1
     Pop $2
     Sleep 450
     Goto retry
     kill_elevated:
-    ExecShellWait "runas" "$SYSDIR\cmd.exe" '/C schtasks /End /TN "AuraIsleSensorHelper" & taskkill /F /IM AuraIsle.exe /IM aura.exe /IM auralsle.exe /IM daozai.exe /T' SW_HIDE
+    ExecShellWait "runas" "$SYSDIR\cmd.exe" '/C schtasks /End /TN "AuraIsleSensorHelper" & taskkill /F /IM AuraIsle.exe /IM aura.exe /IM auralsle.exe /IM daozai.exe' SW_HIDE
     Sleep 600
     Goto retry
   ${EndIf}
@@ -405,10 +507,6 @@ Section "安装"
   Delete "$SMPROGRAMS\岛仔.lnk"
   Delete "$SMPROGRAMS\岛仔设置.lnk"
   Delete "$SMPROGRAMS\收集岛仔诊断.lnk"
-  ; 通知 Windows Explorer / 任务栏立即刷新图标缓存，消除桌面与任务栏残留旧图标
-  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
-  IfFileExists "$SYSDIR\ie4uinit.exe" 0 +2
-    ExecWait '"$SYSDIR\ie4uinit.exe" -show'
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${APP_VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "灵屿 AuraIsle"
@@ -429,21 +527,47 @@ Section "安装"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $0
   DeleteRegKey HKCU "${LEGACY_UNINSTALL_KEY}"
   Delete "$INSTDIR\uninstall.ps1"
-  ; 若系统尚未安装 PawnIO 硬件驱动，则自动静默安装随包附带的 PawnIO_setup.exe
+  ; 检查 PawnIO 硬件驱动与免管理员后台采集任务（schema v2 支持电池模式与不限时运行）
   ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\PawnIO" "ImagePath"
+  ReadRegDWORD $1 HKCU "Software\AuraIsle" "PawnIoHelperSchema"
+  ReadRegStr $2 HKCU "Software\AuraIsle" "PawnIoHelperPath"
+  StrCpy $3 0
   ${If} $0 == ""
-    InitPluginsDir
-    File /oname=$PLUGINSDIR\PawnIO_setup.exe "${PROJECT_DIR}\installer\PawnIO_setup.exe"
-    ExecShellWait "runas" "$PLUGINSDIR\PawnIO_setup.exe" "-install -silent" SW_HIDE
+    StrCpy $3 1
   ${EndIf}
-  ; 若用户此前已配置免管理员 PawnIO 后台采集计划任务，升级覆盖完成后自动免 UAC 拉起，避免每次更新后重新授权
-  nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /Query /TN "AuraIsleSensorHelper"'
-  Pop $0
-  Pop $1
-  ${If} $0 == 0
-    nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /Run /TN "AuraIsleSensorHelper"'
-    Pop $0
-    Pop $1
+  StrCpy $4 0
+  ${If} $1 != 2
+  ${OrIf} $2 != "$INSTDIR\AuraIsle.exe"
+    StrCpy $4 1
+  ${Else}
+    nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /Query /TN "AuraIsleSensorHelper"'
+    Pop $5
+    Pop $6
+    ${If} $5 != 0
+      StrCpy $4 1
+    ${EndIf}
+  ${EndIf}
+  ${If} $3 == 1
+  ${OrIf} $4 == 1
+    InitPluginsDir
+    StrCpy $R4 ""
+    ${If} $3 == 1
+      File /oname=$PLUGINSDIR\PawnIO_setup.exe "${PROJECT_DIR}\installer\PawnIO_setup.exe"
+      StrCpy $R4 "Start-Process -FilePath '$PLUGINSDIR\PawnIO_setup.exe' -ArgumentList '-install','-silent' -Wait -WindowStyle Hidden;"
+    ${EndIf}
+    ExecShellWait "runas" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" "-NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$R4$$e='$INSTDIR\AuraIsle.exe';$$n='AuraIsleSensorHelper';try{Register-ScheduledTask -TaskName $$n -Action (New-ScheduledTaskAction -Execute $$e -Argument '--pawnio-helper') -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Principal (New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -MultipleInstances IgnoreNew) -Force -EA Stop|Out-Null}catch{& schtasks /Create /TN $$n /SC ONLOGON /RL HIGHEST /F /TR ([char]34+$$e+[char]34+' --pawnio-helper')|Out-Null};$$f=Join-Path $$env:SystemRoot ('System32\Tasks\'+$$n);if(Test-Path -LiteralPath $$f){& icacls $$f /grant '*S-1-5-11:(RX)' /Q|Out-Null}$\"" SW_HIDE
+    nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /Query /TN "AuraIsleSensorHelper"'
+    Pop $5
+    Pop $6
+    ${If} $5 == 0
+      WriteRegDWORD HKCU "Software\AuraIsle" "PawnIoHelperSchema" 2
+      WriteRegStr HKCU "Software\AuraIsle" "PawnIoHelperPath" "$INSTDIR\AuraIsle.exe"
+      WriteRegStr HKCU "Software\AuraIsle" "PawnIoAutoSetupTried" "$INSTDIR\AuraIsle.exe|v2"
+      Exec '"$SYSDIR\schtasks.exe" /Run /TN "AuraIsleSensorHelper"'
+    ${EndIf}
+  ${Else}
+    ; 已配置 schema v2 免管理员任务：升级覆盖完成后异步免 UAC 拉起
+    Exec '"$SYSDIR\schtasks.exe" /Run /TN "AuraIsleSensorHelper"'
   ${EndIf}
 SectionEnd
 

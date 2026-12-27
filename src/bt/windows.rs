@@ -211,6 +211,12 @@ fn start_bt_watchers(wake: &WakeSignal) -> Vec<WatcherSlot> {
             slots.push(slot);
         }
     }
+    let hid_aqs = HSTRING::from(
+        "System.Devices.InterfaceClassGuid:=\"{4D1E55B2-F16F-11CF-88CB-001111000030}\" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True",
+    );
+    if let Some(slot) = WatcherSlot::start(&hid_aqs, wake.clone()) {
+        slots.push(slot);
+    }
     slots
 }
 
@@ -756,6 +762,10 @@ pub(super) fn run(tx: SyncSender<Vec<super::Device>>, stop: Arc<AtomicBool>) {
         .ok();
 
     let periph_wake = WakeSignal::default();
+    let hook_wake = periph_wake.clone();
+    super::register_rescan_hook(Box::new(move || {
+        hook_wake.notify(true);
+    }));
     let (periph_tx, periph_rx) = mpsc::sync_channel::<Vec<super::Device>>(4);
     let periph_stop = stop.clone();
     let periph_pw = periph_wake.clone();
@@ -768,6 +778,7 @@ pub(super) fn run(tx: SyncSender<Vec<super::Device>>, stop: Arc<AtomicBool>) {
                 return;
             };
             let mut book = super::read_book::ReadBook::default();
+            let mut last_24g_cache: HashMap<String, (super::Device, Instant)> = HashMap::new();
             let mut was_away = false;
             let mut first = true;
             while !periph_stop.load(Ordering::Relaxed) {
@@ -775,7 +786,8 @@ pub(super) fn run(tx: SyncSender<Vec<super::Device>>, stop: Arc<AtomicBool>) {
                 if periph_stop.load(Ordering::Relaxed) {
                     break;
                 }
-                let forced = periph_pw.take_watcher_dirty() || first;
+                let manual_reset = super::take_rescan_force_reset();
+                let forced = periph_pw.take_watcher_dirty() || first || manual_reset;
                 first = false;
                 let away = super::read_book::user_away();
                 let resumed_from_away = was_away && !away;
@@ -783,9 +795,12 @@ pub(super) fn run(tx: SyncSender<Vec<super::Device>>, stop: Arc<AtomicBool>) {
                 if away && !forced {
                     continue;
                 }
-                let _ = resumed_from_away;
 
                 let now = Instant::now();
+                if resumed_from_away || manual_reset {
+                    book.reset_all_backoff(now);
+                }
+
                 let mut list = super::phone_link::read_phone_link(now);
                 list.extend(super::encodeck::read_encodeck(now));
                 let mut seen_groups = HashSet::new();
@@ -805,6 +820,39 @@ pub(super) fn run(tx: SyncSender<Vec<super::Device>>, stop: Arc<AtomicBool>) {
                     now,
                     &mut seen_groups,
                 ));
+                list.extend(super::brim_brands::detect_unclaimed_24g_receivers(
+                    &list,
+                    &seen_groups,
+                ));
+
+                // 保留仍插在电脑上的 2.4GHz 接收器最近一次有效电量（防止鼠标短暂休眠时掉电/变空白）
+                let present_hw: HashSet<String> = super::usb_hid::enumerate_hid_paths()
+                    .into_iter()
+                    .filter(|p| !super::usb_hid::is_bluetooth_path(p))
+                    .map(|p| {
+                        let (vid, pid) = super::usb_hid::parse_ids(&p);
+                        format!("{vid:04X}:{pid:04X}")
+                    })
+                    .collect();
+                last_24g_cache.retain(|id, (_, at)| {
+                    now.saturating_duration_since(*at) <= FRESH_FOR
+                        && {
+                            let up = id.to_ascii_uppercase();
+                            present_hw.iter().any(|hw| up.contains(hw))
+                        }
+                });
+                for dev in &mut list {
+                    if dev.battery.is_some() && dev.connected && !dev.id.starts_with("mac:") {
+                        last_24g_cache.insert(dev.id.clone(), (dev.clone(), now));
+                    } else if dev.connected && dev.battery.is_none() {
+                        if let Some((cached, at)) = last_24g_cache.get(&dev.id) {
+                            if now.saturating_duration_since(*at) <= FRESH_FOR {
+                                dev.battery = cached.battery;
+                                dev.reading = cached.reading.clone();
+                            }
+                        }
+                    }
+                }
                 let _ = periph_tx.try_send(list);
                 periph_mw.notify(false);
             }
@@ -834,6 +882,9 @@ pub(super) fn run(tx: SyncSender<Vec<super::Device>>, stop: Arc<AtomicBool>) {
 
         let pnp_due = watcher_dirty
             || last_pnp.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(5));
+        if watcher_dirty {
+            periph_wake.notify(true);
+        }
         let mut fresh_nodes = if pnp_due { pnp_nodes() } else { None };
         if let Some(found) = &fresh_nodes {
             nodes = found.clone();

@@ -708,6 +708,30 @@ impl App {
             self.leave_since = None;
             self.forced_open_until = 0.0;
         }
+        if events.home_clicked {
+            let next = self
+                .active_page_order()
+                .into_iter()
+                .find(|&p| {
+                    p != 0
+                        && self.is_page_currently_visible(p)
+                        && matches!(p, crate::app::TIME_ISLAND_PAGE | crate::app::PERFORMANCE_PAGE | crate::app::CALENDAR_PAGE)
+                })
+                .or_else(|| {
+                    self.active_page_order()
+                        .into_iter()
+                        .find(|&p| p != 0 && self.is_page_currently_visible(p))
+                });
+            if let Some(p) = next {
+                self.lyric_capsule_suppressed_for_main = true;
+                self.show_page(p);
+            } else {
+                self.lyric_capsule_suppressed_for_main = true;
+                self.open = false;
+                self.forced_open_until = 0.0;
+            }
+            self.say(crate::locale::tx("已切回主岛（点音乐图标可回到歌词岛）"));
+        }
         if let Some(bid) = events.clicked_button {
             match bid {
                 2 => {
@@ -1038,6 +1062,25 @@ impl App {
         let secs = self.pomo.remaining.max(0.0).ceil() as u32;
         c.text(264.0, 61.0, &format!("{:02}:{:02}", secs / 60, secs % 60), size::HERO + 1.0, W::Bold, if resting{theme::SOFT_GREEN}else{theme::WHITE}, H::Center);
         c.text(264.0, 79.0, self.pomo.phase.label(), size::SMALL, W::Regular, theme::GRAY, H::Center);
+        if !cfg!(test) {
+            if let Some(partner) = crate::lan_share::study_partner_presence() {
+                let p_lbl = if partner.focus_remaining_secs > 0 {
+                    format!(
+                        "{} · {:02}:{:02}",
+                        partner.from_name,
+                        partner.focus_remaining_secs / 60,
+                        partner.focus_remaining_secs % 60
+                    )
+                } else {
+                    format!("{} · {}", partner.from_name, crate::locale::tx("同频中"))
+                };
+                let pw = 114.0;
+                let px = rx - pw * 0.5;
+                c.fill(px, 112.0, pw, 17.0, 8.5, Color32::from_rgba_unmultiplied(52, 211, 153, 34));
+                c.stroke(px, 112.0, pw, 17.0, 8.5, 0.8, Color32::from_rgba_unmultiplied(52, 211, 153, 120));
+                c.centered_text(rx, 120.5, &c.fit(&p_lbl, 8.2, W::Semibold, pw - 10.0), 8.2, W::Semibold, Color32::from_rgb(110, 231, 183), H::Center);
+            }
+        }
 
         // 重置：点一下图标转一圈
         let r = c.hit(317.0, 38.0, 24.0, 24.0, "f-reset");
@@ -1483,11 +1526,73 @@ impl App {
         } else {
             let add_w = (c.text_w("＋ 添加", 8.5, W::Semibold) + 18.0).clamp(56.0, 96.0);
             let add_x = 378.0 - add_w;
+            let mut right_bound = add_x - 6.0;
+            if n > 0 && drag <= 0.002 {
+                right_bound = (316.0 - (c.text_w("清空", size::SMALL, W::Regular) + 16.0)) - 6.0;
+            }
+            if crate::lan_share::is_running() && !crate::lan_share::config().trusted_peers.is_empty() {
+                let shared_on = crate::lan_share::config().shared_shelf_enabled;
+                let sw = (c.text_w("双机同步", 8.0, W::Semibold) + 16.0).clamp(54.0, 74.0);
+                let sx = right_bound - sw;
+                let (sr, sc) = capsule(
+                    c,
+                    sx,
+                    10.0,
+                    sw,
+                    19.0,
+                    "shelf-shared-toggle",
+                    if shared_on {
+                        Color32::from_rgba_unmultiplied(16, 185, 129, 86)
+                    } else {
+                        theme::BTN
+                    },
+                    if shared_on {
+                        Color32::from_rgba_unmultiplied(16, 185, 129, 112)
+                    } else {
+                        theme::BTN_HOVER
+                    },
+                );
+                sc.text(
+                    sx + sw * 0.5,
+                    23.2,
+                    &crate::locale::tx("双机同步"),
+                    8.0,
+                    W::Semibold,
+                    if shared_on { Color32::from_rgb(167, 243, 208) } else { Color32::from_gray(215) },
+                    H::Center,
+                );
+                if sr.on_hover_text(crate::locale::tx("开启后拖入本地置物架的文件自动镜像至在线配对电脑")).clicked() {
+                    crate::lan_share::update_config(|lc| lc.shared_shelf_enabled = !lc.shared_shelf_enabled);
+                }
+                right_bound = sx - 6.0;
+            }
+            if crate::pin_image::has_click_through_pins() {
+                let uw = (c.text_w("解锁钉图", 8.0, W::Semibold) + 16.0).clamp(54.0, 74.0);
+                let ux = right_bound - uw;
+                let (ur, uc) = capsule(
+                    c,
+                    ux,
+                    10.0,
+                    uw,
+                    19.0,
+                    "shelf-unlock-pins",
+                    Color32::from_rgba_unmultiplied(245, 158, 11, 86),
+                    Color32::from_rgba_unmultiplied(245, 158, 11, 116),
+                );
+                uc.text(ux + uw * 0.5, 23.2, &crate::locale::tx("解锁钉图"), 8.0, W::Semibold, Color32::from_rgb(254, 240, 138), H::Center);
+                if ur.on_hover_text(crate::locale::tx("解除全部悬浮钉图的鼠标穿透状态")).clicked() {
+                    crate::pin_image::unlock_all_click_through();
+                    self.say(crate::locale::tx("已解锁全部悬浮钉图穿透"));
+                }
+                right_bound = ux - 6.0;
+            }
             let status_txt = format!("已收纳 {} 个文件 · 支持拖入/拖出", n);
-            let max_status_w = (add_x - 46.0).max(120.0);
-            let status_w = (c.text_w(&status_txt, 8.2, W::Semibold) + 20.0).clamp(132.0, max_status_w);
-            c.fill(38.0, 10.0, status_w, 19.0, 7.0, Color32::from_white_alpha(12));
-            c.text(48.0, 23.2, &c.fit(&status_txt, 8.2, W::Semibold, (status_w - 18.0).max(60.0)), 8.2, W::Semibold, Color32::from_gray(195), H::Left);
+            let max_status_w = (right_bound - 40.0).max(80.0);
+            let status_w = (c.text_w(&status_txt, 8.2, W::Semibold) + 20.0).min(max_status_w);
+            if status_w >= 82.0 {
+                c.fill(38.0, 10.0, status_w, 19.0, 7.0, Color32::from_white_alpha(12));
+                c.text(48.0, 23.2, &c.fit(&status_txt, 8.2, W::Semibold, (status_w - 18.0).max(40.0)), 8.2, W::Semibold, Color32::from_gray(195), H::Left);
+            }
             let (add_r, add_b) = capsule(c, add_x, 10.0, add_w, 19.0, "shelf-add", theme::BTN, theme::BTN_HOVER);
             add_b.text(add_x + add_w * 0.5, 23.2, &add_b.fit("＋ 添加", 8.5, W::Semibold, add_w - 8.0), 8.5, W::Semibold, theme::WHITE, H::Center);
             if add_r.on_hover_text(crate::locale::tx("从电脑选择文件放入置物架")).clicked() { cmds.push(Cmd::AddFiles); }
@@ -1496,7 +1601,7 @@ impl App {
         let selecting = n > 0 && drag <= 0.002 && self.shelf_tools_bar(c);
         #[cfg(not(windows))]
         let selecting = false;
-        if !selecting && n > 5 {
+        if !selecting && n > 5 && drag <= 0.002 {
             let page_y = if cfg!(test) { 193.0 } else { 218.0 };
             c.text(209.5, page_y, &format!("{}–{} / {n} · 滚轮查看更多文件", self.shelf_first + 1, (self.shelf_first + 5).min(n)), 10.5, W::Regular, theme::DIM, H::Center);
         }
@@ -1527,7 +1632,7 @@ impl App {
             }
         }
 
-        let body = c.faded(lerp(1.0, 0.14, drag));
+        let body = c.faded(lerp(1.0, if cfg!(test) { 0.14 } else { 0.03 }, drag));
         if n == 0 {
             let a = 1.0 - drag;
             if a > 0.0 {
@@ -1619,14 +1724,50 @@ impl App {
             paint::close(&remove_card,x+23.5,45.0,2.4,theme::WHITE);
             let mut delete=remove.clicked();
             if show_hint {remove.on_hover_text(crate::locale::tx("从置物架移除，保留原文件"));}
+            let mut lan_send_clicked: Option<Option<String>> = None;
+            if !cfg!(test) && h > 0.05 && crate::lan_share::is_running() {
+                let lcfg_s = crate::lan_share::config();
+                if !lcfg_s.trusted_peers.is_empty() || crate::lan_share::mobile_client_count() > 0 {
+                    let send_hit = row.hit(x - 31.0, 36.0, 17.0, 18.0, ("shelf-lan-send", p))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let send_card = row.faded(a);
+                    send_card.circle(x - 22.5, 45.0, 7.5, Color32::from_rgba_unmultiplied(16, 185, 129, 210));
+                    send_card.centered_text(x - 22.5, 44.5, "↗", 8.6, W::Bold, Color32::WHITE, H::Center);
+                    if show_hint { send_hit.clone().on_hover_text(crate::locale::tx("发送到配对设备 / 手机快传")); }
+                    if send_hit.clicked() {
+                        lan_send_clicked = Some(None);
+                    }
+                }
+            }
             r.context_menu(|ui|{
                 if ui.button(crate::locale::tx("打开")).clicked(){if p.exists(){cmds.push(Cmd::Open(p.clone()));}ui.close_menu();}
                 if ui.button(crate::locale::tx("在文件夹中显示")).clicked(){cmds.push(Cmd::Reveal(p.clone()));ui.close_menu();}
                 if ui.button(crate::locale::tx("复制完整路径")).clicked(){cmds.push(Cmd::Copy(p.display().to_string()));ui.close_menu();}
+                if !cfg!(test) && crate::lan_share::is_running() {
+                    let lcfg_m = crate::lan_share::config();
+                    if !lcfg_m.trusted_peers.is_empty() || crate::lan_share::mobile_client_count() > 0 {
+                        ui.separator();
+                        ui.menu_button(crate::locale::tx("发送到配对设备"), |ui| {
+                            if ui.button(crate::locale::tx("手机快传 / 全部设备")).clicked() {
+                                lan_send_clicked = Some(None);
+                                ui.close_menu();
+                            }
+                            for tp in &lcfg_m.trusted_peers {
+                                if ui.button(&tp.name).clicked() {
+                                    lan_send_clicked = Some(Some(tp.id.clone()));
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                    }
+                }
                 if ui.button(crate::locale::tx("从置物架移除")).clicked(){delete=true;ui.close_menu();}
                 self.shelf_menu_rect=Some(egui::Frame::menu(ui.style()).widget_rect(ui.min_rect()));
             });
-            if delete { self.shelf.remove(p); self.icons.remove(p); self.shelf_x.remove(p); self.shelf_born.remove(p); self.shelf_first=self.shelf_first.min(self.shelf.items.len().saturating_sub(5)); }
+            if let Some(target_opt) = lan_send_clicked {
+                crate::lan_share::send_paths_to_target(&[p.clone()], Some(target_opt));
+            }
+            else if delete { self.shelf.remove(p); self.icons.remove(p); self.shelf_x.remove(p); self.shelf_born.remove(p); self.shelf_first=self.shelf_first.min(self.shelf.items.len().saturating_sub(5)); }
             else if r.clicked() { if p.exists(){cmds.push(Cmd::Open(p.clone()));} else {self.say("文件已移动或删除，可从置物架移除");} }
         }
     }
@@ -1737,15 +1878,25 @@ impl App {
             } else {
                 crate::clipboard::preview(&clip.text)
             };
-            let text = c.fit(&display_raw, size::BODY, W::Regular, 206.0);
+            let text = c.fit(&display_raw, size::BODY, W::Regular, if clip.secret_kind.is_none() { 184.0 } else { 206.0 });
             c.text(64.0, y + 3.8, &text, size::BODY, W::Regular, Color32::from_gray(238), H::Left);
-            c.text(302.0, y + 3.5, &clip.at, size::TINY, W::Regular, theme::DIM, H::Right);
+            let show_lan_push = !cfg!(test) && clip.secret_kind.is_none() && crate::lan_share::is_running();
+            c.text(if show_lan_push { 284.0 } else { 302.0 }, y + 3.5, &clip.at, size::TINY, W::Regular, theme::DIM, H::Right);
             let tip: String = if clip.secret_kind.is_some() {
                 display_raw.clone()
             } else {
                 clip.text.chars().take(240).collect()
             };
             let r = r.on_hover_text(crate::locale::tx(&format!("{tip}{}\n点击复制", if clip.secret_kind.is_none() && clip.text.chars().count() > 240 { "…" } else { "" })));
+            let mut push_phone = false;
+            if show_lan_push {
+                let send_hit = c.hit(287.0, y - 9.0, 18.0, 18.0, ("clip-lan-send", widget_key))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(crate::locale::tx("推送到手机"));
+                let send_col = if send_hit.hovered() { Color32::from_rgb(52, 211, 153) } else { theme::GRAY };
+                c.centered_text(296.0, y, "↗", 10.0, W::Bold, send_col, H::Center);
+                push_phone = send_hit.clicked();
+            }
             let topped = clip.top_order.is_some();
             let top = c.hit(307.0, y - 9.0, 18.0, 18.0, ("clip-top", widget_key)).on_hover_text(if topped {
                 "取消置顶"
@@ -1761,7 +1912,19 @@ impl App {
             paint::pin(c, 338.0, y, 9.0, if clip.pinned || pin.hovered() { theme::BLUE } else { theme::GRAY });
             let delete = c.hit(350.0, y - 9.0, 17.0, 18.0, ("clip-delete", widget_key)).on_hover_text(crate::locale::tx("删除这条记录"));
             paint::close(c, 358.5, y, 2.4, theme::GRAY);
-            if delete.clicked() { action = Some((key, Action::Delete)); }
+            if push_phone {
+                if crate::clipboard::is_image_clip(key) {
+                    if let Some((_, _, path)) = crate::clipboard::parse_image_clip(key) {
+                        if let Ok(bytes) = std::fs::read(&path) {
+                            crate::lan_share::push_image_clipboard_now(&bytes);
+                            self.say("已推送到手机");
+                        }
+                    }
+                } else {
+                    crate::lan_share::push_current_clipboard_now(key);
+                }
+            }
+            else if delete.clicked() { action = Some((key, Action::Delete)); }
             else if pin.clicked() { action = Some((key, Action::Pin)); }
             else if top.clicked() { action = Some((key, Action::Top)); }
             else if r.clicked() { action = Some((key, Action::Copy)); }
@@ -1806,8 +1969,23 @@ impl App {
         }
     }
 
-    /// 拖入遮罩：流动虚线框 + 跟随光标的柔光 + 上下轻跳的托盘图标。
+    /// 拖入遮罩：有在线配对设备或已安装 OPPO 互联时启用左右弹性双舱（左置物架 / 右跨机与互联直传）。
     fn drag_overlay(&self, c: &Card) {
+        if !cfg!(test) {
+            let oppo_ready = self.oppo_module_enabled();
+            let oppo_sub = self.oppo_split_sublabel();
+            let targets = crate::app::drop_hub::collect_lan_drop_targets(oppo_ready, &oppo_sub);
+            if !targets.is_empty() {
+                crate::app::drop_hub::draw_split_drag_overlay(
+                    c,
+                    self.t,
+                    self.cursor_local,
+                    self.drag_split_ratio,
+                    &targets,
+                );
+                return;
+            }
+        }
         let (x, y, w, h) = if cfg!(test) { (38.0, 32.0, 343.0, 162.0) } else { (36.0, 34.0, 347.0, 188.0) };
         c.fill(x, y, w, h, 12.0, Color32::from_black_alpha(110));
         if let Some(p) = self.cursor_local {
@@ -5488,14 +5666,14 @@ impl App {
                         if kind == 2 {
                             // 图片卡片：左侧渲染真实缩略图纹理 + 右侧分辨率与 PNG 标签
                             if let Some(img_prev) = crate::clipboard::get_clip_image_preview(&clip.text) {
-                                let tex_id_key = egui::Id::new(("bd-clip-img-tex", orig_idx, img_prev.width, img_prev.height));
+                                let tex_id_key = egui::Id::new(("bd-clip-img-tex", clip.text.as_str()));
                                 // [修复切页死锁 Bug]：绝不在 `ctx.data_mut` 写锁闭包内部调用 `ctx.load_texture`（否则会触发 parking_lot::RwLock 同线程重入死锁！）
                                 let cached_tex = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(tex_id_key));
                                 let tex: egui::TextureHandle = if let Some(t) = cached_tex {
                                     t
                                 } else {
                                     let loaded = ui.ctx().load_texture(
-                                        format!("bd-clip-thumb-{orig_idx}"),
+                                        format!("bd-clip-thumb-{:x}", egui::Id::new(clip.text.as_str()).value()),
                                         img_prev.thumb.clone(),
                                         egui::TextureOptions::LINEAR,
                                     );

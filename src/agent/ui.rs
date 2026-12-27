@@ -319,6 +319,41 @@ pub fn banner_hover_delay(open_delay: f64, dedupe_key: Option<&str>) -> f64 {
     }
 }
 
+pub(crate) fn sanitize_banner_single_line(raw: &str) -> String {
+    let mut parts = Vec::new();
+    for line in raw.lines() {
+        let mut s = line.trim();
+        if s.is_empty() {
+            continue;
+        }
+        // Strip leading Markdown headings / list bullets / blockquotes
+        loop {
+            let trimmed = s
+                .trim_start_matches('#')
+                .trim_start_matches('>')
+                .trim_start();
+            let after_bullet = if let Some(r) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+                r.trim_start()
+            } else {
+                trimmed
+            };
+            if after_bullet.len() == s.len() {
+                break;
+            }
+            s = after_bullet;
+        }
+        let cleaned = s
+            .replace("**", "")
+            .replace("__", "")
+            .replace('`', "");
+        let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !collapsed.is_empty() {
+            parts.push(collapsed);
+        }
+    }
+    parts.join(" · ")
+}
+
 fn draw_agent_info_banner(
     nc: &Card,
     panel: Rect,
@@ -338,10 +373,12 @@ fn draw_agent_info_banner(
     let text_max = (panel.width() - 44.0 - 124.0).clamp(80.0, 170.0);
     let btn1_x = (panel.width() - 116.0).max(44.0 + text_max + 8.0);
     let btn2_x = (panel.width() - 60.0).max(btn1_x + 56.0);
+    let clean_title = sanitize_banner_single_line(title);
+    let clean_body = sanitize_banner_single_line(body);
     nc.centered_text(
         44.0,
         if show_summary { 14.0 } else { 22.0 },
-        &nc.fit(title, 11.0, W::Semibold, text_max),
+        &nc.fit(&clean_title, 11.0, W::Semibold, text_max),
         11.0,
         W::Semibold,
         theme::WHITE,
@@ -351,7 +388,7 @@ fn draw_agent_info_banner(
         nc.centered_text(
             44.0,
             30.0,
-            &nc.fit(body, 10.2, W::Regular, text_max),
+            &nc.fit(&clean_body, 10.2, W::Regular, text_max),
             10.2,
             W::Regular,
             body_col,
@@ -512,13 +549,16 @@ pub fn draw_agent_banner_if_match(
         None
     };
 
+    let clean_title = sanitize_banner_single_line(title);
+    let clean_body = sanitize_banner_single_line(body);
+
     if let Some(opts) = inline_opts {
         let btn_room = (opts.len() as f32) * 58.0;
         let text_max = (panel.width() - 48.0 - btn_room - 12.0).clamp(48.0, 160.0);
         nc.centered_text(
             44.0,
             if show_summary { 14.0 } else { 22.0 },
-            &nc.fit(title, 11.0, W::Semibold, text_max),
+            &nc.fit(&clean_title, 11.0, W::Semibold, text_max),
             11.0,
             W::Semibold,
             theme::WHITE,
@@ -528,7 +568,7 @@ pub fn draw_agent_banner_if_match(
             nc.centered_text(
                 44.0,
                 30.0,
-                &nc.fit(body, 10.2, W::Regular, text_max),
+                &nc.fit(&clean_body, 10.2, W::Regular, text_max),
                 10.2,
                 W::Regular,
                 theme::GRAY,
@@ -568,7 +608,7 @@ pub fn draw_agent_banner_if_match(
         nc.centered_text(
             44.0,
             if show_summary { 14.0 } else { 22.0 },
-            &nc.fit(title, 11.0, W::Semibold, 168.0),
+            &nc.fit(&clean_title, 11.0, W::Semibold, 168.0),
             11.0,
             W::Semibold,
             theme::WHITE,
@@ -578,7 +618,7 @@ pub fn draw_agent_banner_if_match(
             nc.centered_text(
                 44.0,
                 30.0,
-                &nc.fit(body, 10.2, W::Regular, 168.0),
+                &nc.fit(&clean_body, 10.2, W::Regular, 168.0),
                 10.2,
                 W::Regular,
                 theme::GRAY,
@@ -611,7 +651,7 @@ pub fn draw_agent_banner_if_match(
     nc.centered_text(
         44.0,
         if show_summary { 14.0 } else { 22.0 },
-        &nc.fit(title, 11.0, W::Semibold, text_max),
+        &nc.fit(&clean_title, 11.0, W::Semibold, text_max),
         11.0,
         W::Semibold,
         theme::WHITE,
@@ -621,7 +661,7 @@ pub fn draw_agent_banner_if_match(
         nc.centered_text(
             44.0,
             30.0,
-            &nc.fit(body, 10.2, W::Regular, text_max),
+            &nc.fit(&clean_body, 10.2, W::Regular, text_max),
             10.2,
             W::Regular,
             theme::GRAY,
@@ -3186,5 +3226,18 @@ fn settings_text_primary(ui: &egui::Ui) -> Color32 {
         Color32::WHITE
     } else {
         Color32::from_rgb(24, 24, 28)
+    }
+}
+
+#[cfg(test)]
+mod banner_tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_banner_single_line_strips_markdown_and_newlines() {
+        let out = sanitize_banner_single_line("## 结果：核心目标已完成\n\n已完成离线全量编译");
+        assert!(!out.contains('\n'));
+        assert!(!out.starts_with('#'));
+        assert_eq!(out, "结果：核心目标已完成 · 已完成离线全量编译");
     }
 }

@@ -473,6 +473,7 @@ fn execute_clipboard_image_task(mode: u8) -> (String, String) {
     let mut c2 = std::process::Command::new("powershell.exe");
     c2.args(["-NoProfile", "-NonInteractive", "-Command", &ocr_ps])
         .creation_flags(0x08000000);
+    let tmp_bytes = std::fs::read(&tmp_png).ok();
     let out2 = c2.output();
     let _ = std::fs::remove_file(&tmp_png);
     let Ok(out2) = out2 else {
@@ -481,6 +482,10 @@ fn execute_clipboard_image_task(mode: u8) -> (String, String) {
     let text = String::from_utf8_lossy(&out2.stdout).trim().to_owned();
     if text.is_empty() {
         return ("未识别到文字或链接内容".to_owned(), String::new());
+    }
+    // 识别成功准备写回文本剪贴板前，保留原截图至本地图片缓存避免丢失
+    if let Some(bytes) = tmp_bytes.as_deref() {
+        let _ = crate::clipboard::import_image_bytes(bytes);
     }
     if mode == 1 {
         // 优先提取 URL / 二维码常见链接片段，无链接时回退完整识别文本

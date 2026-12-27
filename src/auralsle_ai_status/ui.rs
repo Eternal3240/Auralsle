@@ -1011,7 +1011,8 @@ fn course_dnd_click(a: &auralsle_ai_status::course::Alert, cfg: &config::Config)
     }
 }
 
-/// 样式 1：灵动模板卡片（修复需求 8：垂直居中均衡排版 + 顶栏时间/教室自动左右分列 + 课程名大字舞台 + 底部进度轨与操作栏，彻底消除行距挤迫与文字撞车！）
+/// 样式 1：灵动模板卡片。
+/// 默认及 `"v2:"` 配置走新版可视自定义布局引擎；仅旧版手写文本模板回退至兼容解析器。
 fn draw_course_text(
     c: &Card,
     bx: f32,
@@ -1021,6 +1022,11 @@ fn draw_course_text(
     a: &auralsle_ai_status::course::Alert,
     cfg: &config::Config,
 ) -> egui::Rect {
+    if auralsle_ai_status::course_layout::CourseCustomLayout::should_use_custom(&cfg.course_layout) {
+        let custom = auralsle_ai_status::course_layout::CourseCustomLayout::from_setting(&cfg.course_layout);
+        let _ = draw_course_custom_card(c, bx, by, w, h, a, cfg, &custom, false, None, "course-live-custom");
+        return c.rect(bx, by, w, h);
+    }
     let l = course_looks(cfg);
     let lines = parse_layout(a, cfg, &l);
     let total_lines_h: f32 = lines.iter().map(|ln| ln.h).sum();
@@ -1228,82 +1234,6 @@ fn draw_course_classic(
 /// 不读全局 config（那要等帧末 `config::update` 写回），直接吃本帧的 `cfg` 副本，
 /// 所以改模板、拖字号、换颜色都会立刻反映在预览上。`Card::ghost()` 让模板里的
 /// 免打扰按钮只显示、不响应点击，预览不会误触发专注/免打扰。
-/// 样式 2：圆环胶囊进度卡（修复需求 8：优化圆环与右侧三层胶囊的几何逻辑，全要素严格响应字号/颜色配置，无遮挡截断！）
-fn draw_course_capsule(
-    c: &Card,
-    bx: f32,
-    by: f32,
-    w: f32,
-    h: f32,
-    a: &auralsle_ai_status::course::Alert,
-    cfg: &config::Config,
-) -> egui::Rect {
-    let l = course_looks(cfg);
-    let ls = cfg.course_letter_spacing;
-    // 上半舞台 (y = by + 12 .. by + 98)：左侧圆环仪表舱 + 右侧时间胶囊/大字课程名/地点教师徽章
-    let r_cx = bx + 40.0;
-    let r_cy = by + 54.0;
-    let r_rad = 24.5_f32;
-    c.circle(r_cx, r_cy, r_rad + 4.0, Color32::from_white_alpha(8));
-    c.ring(r_cx, r_cy, r_rad, 3.8, Color32::from_white_alpha(24));
-    let start_rad = -std::f32::consts::FRAC_PI_2;
-    let end_rad = start_rad + std::f32::consts::TAU * a.progress.clamp(0.06, 1.0);
-    c.arc(r_cx, r_cy, r_rad, start_rad, end_rad, 3.8, l.accent);
-    let pct_str = format!("{:.0}%", (a.progress * 100.0).clamp(0.0, 100.0));
-    spaced_text(c, r_cx, r_cy - 1.0, &a.start, (l.time_size * 0.82).clamp(9.5, 13.0), W::Bold, l.time, H::Center, 0.0);
-    spaced_text(c, r_cx, r_cy + 11.0, &pct_str, (l.small * 0.85).clamp(7.5, 10.5), W::Semibold, l.accent, H::Center, 0.0);
-
-    // 右侧三层结构：1) 顶部时间段与状态胶囊  2) 中部大字课程名  3) 底部教室与教师胶囊
-    let rx = bx + 76.0;
-    let rw = (w - 88.0).max(90.0);
-    let time_badge = format!("{} · {}", a.time_range, a.status);
-    c.text(
-        rx,
-        by + 25.0,
-        &c.fit(&time_badge, (l.time_size * 0.76).clamp(8.8, 12.0), W::Semibold, rw),
-        (l.time_size * 0.76).clamp(8.8, 12.0),
-        W::Semibold,
-        l.time,
-        H::Left,
-    );
-
-    let title_sz = (l.title_size * 0.82).clamp(12.0, 18.0);
-    marquee(c, rx, by + 33.0, rw, 24.0, by + 51.0, &a.title, title_sz, W::Bold, l.title, ls);
-
-    let r_course = cfg.course_corner_r.clamp(4.0, 22.0);
-    let place_txt = if a.place.is_empty() { a.info.as_str() } else { a.place.as_str() };
-    let place_sz = (l.place_size * 0.54).clamp(8.8, 12.5);
-    let pw = (c.text_w(place_txt, place_sz, W::Semibold) + 14.0).min(rw * 0.65).max(46.0);
-    let r_badge = r_course.min(9.2);
-    c.fill(rx, by + 62.0, pw, 18.5, r_badge, Color32::from_rgba_unmultiplied(l.place.r(), l.place.g(), l.place.b(), 36));
-    c.stroke(rx, by + 62.0, pw, 18.5, r_badge, 0.75, l.place.gamma_multiply(0.55));
-    let p_fit = c.fit(place_txt, place_sz, W::Semibold, pw - 10.0);
-    c.text(rx + pw * 0.5, by + 74.5, &p_fit, place_sz, W::Semibold, l.place, H::Center);
-    if !a.teacher.is_empty() {
-        let tx = rx + pw + 7.0;
-        let t_fit = c.fit(&a.teacher, (l.small * 0.92).clamp(8.2, 11.5), W::Regular, (bx + w - 12.0 - tx).max(24.0));
-        c.text(tx, by + 74.5, &t_fit, (l.small * 0.92).clamp(8.2, 11.5), W::Regular, theme::GRAY, H::Left);
-    }
-
-    // 底部通栏胶囊舱 (y = by + h - 34 .. by + h - 10)：左侧倒计时 + 右侧免打扰按钮
-    let bot_y = by + h - 31.0;
-    c.fill(bx + 12.0, bot_y, w - 24.0, 22.0, r_course.min(11.0), Color32::from_white_alpha(12));
-    c.circle(bx + 21.5, bot_y + 11.0, 2.5, l.accent);
-    let cd_fit = c.fit(&a.countdown, (l.small * 0.95).clamp(8.5, 11.5), W::Semibold, w - 108.0);
-    c.text(bx + 28.0, bot_y + 14.5, &cd_fit, (l.small * 0.95).clamp(8.5, 11.5), W::Semibold, l.accent, H::Left);
-
-    let dnd_lbl = if cfg.course_dnd_label.trim().is_empty() { "上课专注" } else { cfg.course_dnd_label.trim() };
-    let btn_w = 62.0_f32;
-    let btn_x = bx + w - 15.0 - btn_w;
-    c.fill(btn_x, bot_y + 2.0, btn_w, 18.0, r_course.min(9.0), l.accent.gamma_multiply(0.32));
-    c.stroke(btn_x, bot_y + 2.0, btn_w, 18.0, r_course.min(9.0), 0.8, l.accent.gamma_multiply(0.75));
-    c.text(btn_x + btn_w * 0.5, bot_y + 14.2, &c.fit(dnd_lbl, 8.6, W::Semibold, btn_w - 8.0), 8.6, W::Semibold, theme::WHITE, H::Center);
-    if c.hit(btn_x, bot_y + 2.0, btn_w, 18.0, "course-cap-dnd").clicked() {
-        course_dnd_click(a, cfg);
-    }
-    c.rect(bx, by, w, h)
-}
-
 /// 样式 3：双栏日程看板（顶栏时间与教室双色胶囊 + 居中大字课程看板 + 底部流光进度条与操作栏）
 fn draw_course_dashboard(
     c: &Card,
@@ -1371,34 +1301,348 @@ pub fn draw_course_by_style(
     paint_glare_hover(c, bx, by, w, h, cfg.course_corner_r.clamp(4.0, 22.0), course_looks(cfg).accent);
     match cfg.course_style {
         0 => draw_course_classic(c, bx, by, w, h, a, cfg),
-        2 => draw_course_capsule(c, bx, by, w, h, a, cfg),
-        3 => draw_course_dashboard(c, bx, by, w, h, a, cfg),
-        _ => draw_course_text(c, bx, by, w, h, a, cfg),
+        1 => draw_course_text(c, bx, by, w, h, a, cfg),
+        _ => draw_course_dashboard(c, bx, by, w, h, a, cfg),
     }
 }
 
 /// [修复需求 8：课程岛编辑预览与实际桌面课程岛 100% 一致]
 /// 固定采用实际桌面课程岛的精确几何尺寸 (`CARD_W = 232.0, CARD_H = 140.0`)、相同主题底色与圆角 (`course_corner_r`)，所见即所得！
 pub fn draw_course_preview(ui: &mut egui::Ui, cfg: &config::Config) {
-    let now = chrono::Local::now().timestamp();
-    let a = auralsle_ai_status::course::alert_detail(now)
-        .unwrap_or_else(auralsle_ai_status::course::preview_alert);
-    let looks = course_looks(cfg);
+    draw_course_preview_studio(ui, cfg, 0);
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CourseCardEvents {
+    pub pressed_element: Option<u8>,
+    pub dragged_element: Option<(u8, egui::Vec2, bool)>,
+}
+
+/// 统一生成预览用课程示例数据：`0` 实时课表，`1` 课前提醒，`2` 上课中。
+pub fn sample_course_alert(cfg: &config::Config, preview_mode: u8) -> auralsle_ai_status::course::Alert {
+    let fmt_cd = |style: u8| -> String {
+        match style {
+            1 => "00:20:00".to_owned(),
+            2 => "还有 20 分钟".to_owned(),
+            _ => "20分钟后上课".to_owned(),
+        }
+    };
+    match preview_mode {
+        1 => auralsle_ai_status::course::Alert {
+            title: "高等数学".to_owned(),
+            start: "10:00".to_owned(),
+            end: "11:40".to_owned(),
+            info: "天工楼中栋402教室 · 杨进宝".to_owned(),
+            date: "今天 · 11月10日".to_owned(),
+            status: "即将开始",
+            progress: 0.28,
+            time_range: "10:00-11:40".to_owned(),
+            place: "天工楼中栋402".to_owned(),
+            teacher: "杨进宝".to_owned(),
+            countdown: fmt_cd(cfg.course_countdown_style),
+            start_ts: 0,
+            end_ts: 0,
+        },
+        2 => auralsle_ai_status::course::Alert {
+            title: "操作系统原理".to_owned(),
+            start: "14:00".to_owned(),
+            end: "15:40".to_owned(),
+            info: "格物楼东208教室 · 陈志远".to_owned(),
+            date: "今天 · 11月10日".to_owned(),
+            status: "进行中",
+            progress: 0.64,
+            time_range: "14:00-15:40".to_owned(),
+            place: "格物楼东208".to_owned(),
+            teacher: "陈志远".to_owned(),
+            countdown: "上课中 · 剩 36 分钟".to_owned(),
+            start_ts: 0,
+            end_ts: 0,
+        },
+        _ => {
+            let now = chrono::Local::now().timestamp();
+            auralsle_ai_status::course::alert_detail(now).unwrap_or_else(|| {
+                let mut fb = auralsle_ai_status::course::preview_alert();
+                fb.countdown = fmt_cd(cfg.course_countdown_style);
+                fb
+            })
+        }
+    }
+}
+
+/// 渲染课程岛「灵动模板」可视自定义卡片（支持编辑器内实时点击选中与 4px 网格拖拽）。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_course_custom_card(
+    c: &Card,
+    bx: f32,
+    by: f32,
+    w: f32,
+    h: f32,
+    a: &auralsle_ai_status::course::Alert,
+    cfg: &config::Config,
+    layout: &auralsle_ai_status::course_layout::CourseCustomLayout,
+    interactive_editor: bool,
+    selected_element: Option<u8>,
+    id_salt: &str,
+) -> CourseCardEvents {
+    use auralsle_ai_status::course_layout::*;
+    let mut events = CourseCardEvents::default();
+    let l = course_looks(cfg);
+    let ls = cfg.course_letter_spacing;
+    let r_course = cfg.course_corner_r.clamp(4.0, 22.0);
+    let geom = layout.geometry(w, h);
+
+    if let Some(sy) = geom.sep_y {
+        let mut x = bx + 12.0;
+        let end = bx + w - 12.0;
+        while x < end {
+            c.seg((x, by + sy), ((x + 3.0).min(end), by + sy), 0.9, Color32::from_white_alpha(38));
+            x += 6.5;
+        }
+    }
+
+    let r_pill = r_course.min(8.5);
+    for (id, r) in geom.elements_of() {
+        let ex = bx + r.x;
+        let ey = by + r.y;
+        let cy = ey + r.h * 0.5;
+        match id {
+            EL_TITLE => {
+                let tsz = (l.title_size * 0.86).clamp(12.0, 18.5);
+                let tw = spaced_text_w(c, &a.title, tsz, W::Bold, ls);
+                if tw <= r.w && geom.align > 0.01 {
+                    let tx = ex + r.w * geom.align;
+                    let align_h = if geom.align >= 0.9 { H::Right } else { H::Center };
+                    spaced_text(c, tx, cy + tsz * 0.34, &a.title, tsz, W::Bold, l.title, align_h, ls);
+                } else {
+                    marquee(c, ex, ey, r.w, r.h, cy + tsz * 0.34, &a.title, tsz, W::Bold, l.title, ls);
+                }
+            }
+            EL_TIME => {
+                let fsz = (l.time_size * 0.72).clamp(8.5, 11.5);
+                let txt = c.fit(&a.time_range, fsz, W::Semibold, if layout.show_badges { r.w - 10.0 } else { r.w });
+                if layout.show_badges {
+                    c.fill(ex, ey, r.w, r.h, r_pill, Color32::from_rgba_unmultiplied(l.accent.r(), l.accent.g(), l.accent.b(), 34));
+                    c.text(ex + r.w * 0.5, cy + fsz * 0.34, &txt, fsz, W::Semibold, l.time, H::Center);
+                } else {
+                    let tx = ex + r.w * geom.align;
+                    let align_h = if geom.align >= 0.9 { H::Right } else if geom.align >= 0.4 { H::Center } else { H::Left };
+                    c.text(tx, cy + fsz * 0.34, &txt, fsz, W::Semibold, l.time, align_h);
+                }
+            }
+            EL_PLACE => {
+                let place_txt = if a.place.is_empty() { a.info.as_str() } else { a.place.as_str() };
+                if !place_txt.is_empty() {
+                    let fsz = (l.place_size * 0.56).clamp(8.5, 11.5);
+                    let txt = c.fit(place_txt, fsz, W::Semibold, if layout.show_badges { r.w - 10.0 } else { r.w });
+                    if layout.show_badges {
+                        c.fill(ex, ey, r.w, r.h, r_pill, Color32::from_rgba_unmultiplied(l.place.r(), l.place.g(), l.place.b(), 32));
+                        c.text(ex + r.w * 0.5, cy + fsz * 0.34, &txt, fsz, W::Semibold, l.place, H::Center);
+                    } else {
+                        let tx = ex + r.w * geom.align;
+                        let align_h = if geom.align >= 0.9 { H::Right } else if geom.align >= 0.4 { H::Center } else { H::Left };
+                        c.text(tx, cy + fsz * 0.34, &txt, fsz, W::Semibold, l.place, align_h);
+                    }
+                }
+            }
+            EL_META => {
+                let meta = if a.teacher.is_empty() {
+                    a.date.clone()
+                } else {
+                    format!("{} · {}", a.teacher, a.date)
+                };
+                let fsz = (l.small * 0.94).clamp(8.2, 11.5);
+                let txt = c.fit(&meta, fsz, W::Regular, r.w);
+                let tx = ex + r.w * geom.align;
+                let align_h = if geom.align >= 0.9 { H::Right } else if geom.align >= 0.4 { H::Center } else { H::Left };
+                c.text(tx, cy + fsz * 0.34, &txt, fsz, W::Regular, theme::GRAY, align_h);
+            }
+            EL_COUNTDOWN => {
+                let fsz = (l.small * 0.96).clamp(8.5, 11.5);
+                let centered_only = layout.alignment == 1 && !layout.is_element_visible(EL_DND);
+                if centered_only {
+                    let txt = c.fit(&a.countdown, fsz, W::Semibold, r.w);
+                    c.text(ex + r.w * 0.5, cy + fsz * 0.34, &txt, fsz, W::Semibold, l.accent, H::Center);
+                } else if layout.alignment == 2 {
+                    let txt = c.fit(&a.countdown, fsz, W::Semibold, (r.w - 10.0).max(20.0));
+                    c.text(ex + r.w - 10.0, cy + fsz * 0.34, &txt, fsz, W::Semibold, l.accent, H::Right);
+                    c.circle(ex + r.w - 3.5, cy, 2.3, l.accent);
+                } else {
+                    c.circle(ex + 3.5, cy, 2.3, l.accent);
+                    let txt = c.fit(&a.countdown, fsz, W::Semibold, (r.w - 10.0).max(20.0));
+                    c.text(ex + 10.0, cy + fsz * 0.34, &txt, fsz, W::Semibold, l.accent, H::Left);
+                }
+            }
+            EL_DND => {
+                let auto = match cfg.course_dnd_action {
+                    0 => "开始专注",
+                    1 if auralsle_ai_status::dnd_active(chrono::Local::now().timestamp()) => "免打扰中",
+                    1 => "上课免打扰",
+                    _ => "系统免打扰",
+                };
+                let dnd_lbl = if cfg.course_dnd_label.trim().is_empty() {
+                    auto
+                } else {
+                    cfg.course_dnd_label.trim()
+                };
+                let br = r_course.min(10.0);
+                c.fill(ex, ey, r.w, r.h, br, Color32::from_rgba_unmultiplied(l.accent.r(), l.accent.g(), l.accent.b(), 54));
+                c.stroke(ex, ey, r.w, r.h, br, 0.75, l.accent.gamma_multiply(0.55));
+                c.text(
+                    ex + r.w * 0.5,
+                    cy + 3.0,
+                    &c.fit(dnd_lbl, 8.6, W::Semibold, r.w - 8.0),
+                    8.6,
+                    W::Semibold,
+                    theme::WHITE,
+                    H::Center,
+                );
+                if !interactive_editor && c.hit(ex, ey, r.w, r.h, "course-custom-dnd").clicked() {
+                    course_dnd_click(a, cfg);
+                }
+            }
+            EL_PROGRESS => {
+                let bar_h = 4.0_f32;
+                let bar_y = cy - bar_h * 0.5;
+                c.fill(ex, bar_y, r.w, bar_h, 2.0, Color32::from_white_alpha(22));
+                c.fill(ex, bar_y, r.w * a.progress.clamp(0.04, 1.0), bar_h, 2.0, l.accent);
+            }
+            EL_STATUS => {
+                let fsz = 8.2_f32;
+                let br = r_course.min(8.0);
+                c.fill(ex, ey, r.w, r.h, br, Color32::from_white_alpha(18));
+                c.text(
+                    ex + r.w * 0.5,
+                    cy + fsz * 0.34,
+                    &c.fit(a.status, fsz, W::Semibold, r.w - 6.0),
+                    fsz,
+                    W::Semibold,
+                    l.accent,
+                    H::Center,
+                );
+            }
+            _ => {}
+        }
+
+        if interactive_editor {
+            let screen_r = c.rect(ex, ey, r.w, r.h);
+            let resp = c.ui.interact(
+                screen_r,
+                c.ui.id().with((id_salt, id)),
+                egui::Sense::click_and_drag(),
+            );
+            if resp.dragged() {
+                c.ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                events.pressed_element = Some(id);
+                events.dragged_element = Some((id, resp.drag_delta() / c.s.max(0.1), true));
+            } else if resp.drag_stopped() {
+                events.dragged_element = Some((id, egui::Vec2::ZERO, false));
+            } else if resp.hovered() {
+                c.ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            if resp.clicked() || resp.drag_started() {
+                events.pressed_element = Some(id);
+            }
+            if selected_element == Some(id) {
+                let sel_col = Color32::from_rgb(56, 168, 255);
+                c.stroke(ex - 2.0, ey - 2.0, r.w + 4.0, r.h + 4.0, 4.0, 1.25, sel_col);
+                for (hx, hy) in [
+                    (ex - 3.0, ey - 3.0),
+                    (ex + r.w, ey - 3.0),
+                    (ex - 3.0, ey + r.h),
+                    (ex + r.w, ey + r.h),
+                ] {
+                    c.fill(hx, hy, 3.0, 3.0, 1.0, sel_col);
+                }
+            }
+        }
+    }
+
+    events
+}
+
+/// 课程岛设计工坊实时预览舞台：`preview_mode` = `0` 实时课表，`1` 课前提醒示例，`2` 上课中示例。
+pub fn draw_course_preview_studio(ui: &mut egui::Ui, cfg: &config::Config, preview_mode: u8) {
+    let a = sample_course_alert(cfg, preview_mode);
     let w = 232.0_f32;
     let h = 140.0_f32;
+    let dark = ui.ctx().style().visuals.dark_mode;
     let avail_w = ui.available_width().max(w + 24.0);
-    let (stage_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, h + 24.0), egui::Sense::hover());
+    let show_main_pill = avail_w >= 400.0;
+    let pill_w = 118.0_f32;
+    let pill_h = 30.0_f32;
+    let stage_h = 174.0_f32;
+    let (stage_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, stage_h), egui::Sense::hover());
     let painter = ui.painter_at(stage_rect);
-    painter.rect_filled(stage_rect, 12.0, Color32::from_rgb(14, 16, 22));
-    painter.rect_stroke(stage_rect, 12.0, egui::Stroke::new(1.0_f32, Color32::from_white_alpha(20)), egui::StrokeKind::Inside);
-    let inner = egui::Rect::from_center_size(stage_rect.center(), egui::vec2(w, h));
-    let card = Card::new(ui, inner.min, inner).ghost();
+
+    let stage_bg = if dark {
+        Color32::from_rgb(14, 17, 23)
+    } else {
+        Color32::from_rgb(233, 238, 245)
+    };
+    let stage_border = if dark {
+        Color32::from_white_alpha(20)
+    } else {
+        Color32::from_rgba_unmultiplied(15, 23, 42, 26)
+    };
+    painter.rect_filled(stage_rect, 12.0, stage_bg);
+    painter.rect_stroke(
+        stage_rect,
+        12.0,
+        egui::Stroke::new(1.0_f32, stage_border),
+        egui::StrokeKind::Inside,
+    );
+
+    let group_w = if show_main_pill { w + OUT_GAP + pill_w } else { w };
+    let start_x = stage_rect.center().x - group_w * 0.5;
+    let start_y = stage_rect.center().y - h * 0.5;
+    let inner = egui::Rect::from_min_size(egui::pos2(start_x, start_y), egui::vec2(w, h));
     let r_corner = cfg.course_corner_r.clamp(4.0, 22.0);
+
+    // 桌面主岛停靠位置示意胶囊（右侧紧贴 OUT_GAP = 8px，顶边对齐）
+    if show_main_pill {
+        let pill_rect = egui::Rect::from_min_size(
+            egui::pos2(inner.right() + OUT_GAP, inner.top()),
+            egui::vec2(pill_w, pill_h),
+        );
+        let pill_bg = if dark {
+            Color32::from_rgba_unmultiplied(26, 29, 38, 228)
+        } else {
+            Color32::from_rgba_unmultiplied(36, 40, 50, 222)
+        };
+        painter.rect_filled(pill_rect, pill_h * 0.5, pill_bg);
+        painter.rect_stroke(
+            pill_rect,
+            pill_h * 0.5,
+            egui::Stroke::new(0.9_f32, Color32::from_white_alpha(26)),
+            egui::StrokeKind::Inside,
+        );
+        painter.circle_filled(
+            egui::pos2(pill_rect.left() + 14.0, pill_rect.center().y),
+            3.0,
+            Color32::from_rgb(52, 211, 153),
+        );
+        painter.text(
+            egui::pos2(pill_rect.left() + 24.0, pill_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            &a.start,
+            egui::FontId::proportional(10.5),
+            Color32::from_white_alpha(232),
+        );
+        painter.text(
+            egui::pos2(pill_rect.right() - 12.0, pill_rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            crate::locale::tx("主岛"),
+            egui::FontId::proportional(9.5),
+            Color32::from_white_alpha(132),
+        );
+    }
+
+    let card = Card::new(ui, inner.min, inner).ghost();
     let alpha_u8 = ((cfg.course_card_alpha.clamp(30, 100) as f32 / 100.0) * 245.0) as u8;
     let base_bg = crate::auralsle_ai_status::plugins::active_win_fill(alpha_u8)
         .unwrap_or_else(|| Color32::from_rgba_unmultiplied(26, 28, 36, alpha_u8));
     card.fill(0.0, 0.0, w, h, r_corner, base_bg);
-    card.stroke(0.0, 0.0, w, h, r_corner, 1.0, looks.accent.gamma_multiply(0.48));
+    card.stroke(0.0, 0.0, w, h, r_corner, 0.85, Color32::from_white_alpha(26));
     draw_course_by_style(&card, 0.0, 0.0, w, h, &a, cfg);
 }
 
@@ -3002,7 +3246,12 @@ pub fn draw_face_settings(ui: &mut egui::Ui) {
 
     settings_label(ui, "吉祥物表情");
     settings_card(ui, |ui| {
-        ui.checkbox(&mut cfg.islo_face, crate::locale::tx("使用 islo 表情（关闭则回到灵屿 AuraIsle 原版）"));
+        crate::extras::setting_row(
+            ui,
+            "使用 islo 表情",
+            "关闭则回到灵屿 AuraIsle 原版表情",
+            &mut cfg.islo_face,
+        );
         ui.label(
             egui::RichText::new(crate::locale::tx("自动 = 随待机 / 专注 / 开心 / 提醒等状态切换；点格子可固定一种表情，重启后保留。"))
                 .size(10.5)

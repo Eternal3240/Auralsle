@@ -32,6 +32,7 @@ impl App {
             self.settings.skin = crate::model::Skin::Fluid;
         }
         if !self.settings_open{
+            crate::opening_splash::arm_for_next_open();
             if self.window_layout().close_if_open() {
                 release_support_codes(ctx);
                 crate::resources::trim_working_set_async();
@@ -381,7 +382,7 @@ impl App {
             }
             if ctx.input(|i| i.viewport().close_requested()) {
                 crate::onboarding::on_settings_closed(ctx);
-                crate::opening_splash::dismiss(ctx);
+                crate::opening_splash::on_settings_closed(ctx);
                 self.settings_open = false;
                 self.quota_close_connection();
                 ctx.request_repaint();
@@ -400,9 +401,11 @@ impl App {
                     .data(|d| d.get_temp::<bool>(egui::Id::new("auralsle_settings_show_pending")))
                     .unwrap_or(false);
                 if !show_pending {
-                    crate::opening_splash::trigger_if_first_open(
+                    let mcfg_sp = crate::auralsle_ai_status::config::get();
+                    crate::opening_splash::trigger_on_open(
                         ctx,
-                        crate::auralsle_ai_status::config::get().opening_splash_enabled,
+                        mcfg_sp.opening_splash_enabled,
+                        mcfg_sp.opening_splash_every_open,
                     );
                 }
                 if crate::opening_splash::is_opaque_phase(ctx) {
@@ -729,16 +732,23 @@ impl App {
                         ui.data_mut(|d| d.insert_temp(last_side_tab_id, self.settings_tab));
                     }
                     let reset_side_top = (opening || focus_requested) && (0..=1).contains(&self.settings_tab);
+                    let side_scroll_max_h = (ui.available_height() - 48.0).max(120.0);
                     let mut side_scroll = egui::ScrollArea::vertical()
                         .id_salt("settings-sidebar-scroll")
+                        .max_height(side_scroll_max_h)
                         .auto_shrink([false, false]);
                     if reset_side_top {
                         side_scroll = side_scroll.vertical_scroll_offset(0.0);
                     }
                     let q_trimmed = search_q.trim().to_lowercase();
+                    let mut next_tab_after_scroll = self.settings_tab;
+                    #[cfg(feature="sdk-js")]
+                    let mut next_plugin_after_scroll = self.settings_plugin.clone();
+                    #[cfg(not(feature="sdk-js"))]
+                    let mut next_plugin_after_scroll: Option<String> = None;
                     side_scroll.show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.spacing_mut().item_spacing.y = 2.5;
                         let side_list_top = ui.cursor().top();
                         let side_target_pill = std::cell::Cell::new(None::<(f32, f32, Color32)>);
                         if !is_compact && !q_trimmed.is_empty() {
@@ -766,21 +776,28 @@ impl App {
                                 );
                             } else {
                                 if search_enter {
-                                    if let Some(&(_, _, t, sub, _)) = matches.first() {
-                                        let _prev_t = self.settings_tab;
+                                    if let Some(&(k0, _, t, sub, _)) = matches.first() {
                                         self.settings_tab = *t;
                                         #[cfg(feature="sdk-js")]
                                         { self.settings_plugin = None; }
-                                        if *t == 0 {
-                                            ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_general_subtab"), sub.unwrap_or(0)));
-                                        } else if *t == 13 {
-                                            ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_sysmon_subtab"), sub.unwrap_or(0)));
-                                        } else if *t == 20 {
-                                            ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_device_subtab"), sub.unwrap_or(0)));
+                                        match *t {
+                                            0 => ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_general_subtab"), sub.unwrap_or(0))),
+                                            1 => ui.data_mut(|d| d.insert_temp(egui::Id::new("auralsle_music_subtab"), sub.unwrap_or(0))),
+                                            13 => ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_sysmon_subtab"), sub.unwrap_or(0))),
+                                            14 => ui.data_mut(|d| d.insert_temp(egui::Id::new("shiguang_course_subtab"), sub.unwrap_or(0))),
+                                            17 => ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_mascot_subtab"), sub.unwrap_or(0))),
+                                            20 => ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_device_subtab"), sub.unwrap_or(0))),
+                                            _ => {}
                                         }
+                                        let hit_lbl = k0.split_whitespace().next().unwrap_or(k0).to_owned();
+                                        let hit_until = ctx.input(|i| i.time) + 2.6;
                                         ctx.data_mut(|d| {
                                             d.insert_temp(egui::Id::new("auraisle_search_jump_top"), true);
+                                            d.insert_temp(egui::Id::new("auralsle_search_hit_pill"), (hit_lbl, hit_until));
                                         });
+                                        next_tab_after_scroll = *t;
+                                        #[cfg(feature="sdk-js")]
+                                        { next_plugin_after_scroll = None; }
                                     }
                                 }
                                 for (keys, desc, tab_idx, sub_opt, cat_lbl) in matches {
@@ -814,20 +831,26 @@ impl App {
                                         settings_color(ctx, Color32::from_gray(156), Color32::from_gray(105)),
                                     );
                                     if resp.clicked() {
-                                        let _prev_t = self.settings_tab;
                                         self.settings_tab = *tab_idx;
                                         #[cfg(feature="sdk-js")]
                                         { self.settings_plugin = None; }
-                                        if *tab_idx == 0 {
-                                            ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_general_subtab"), sub_opt.unwrap_or(0)));
-                                        } else if *tab_idx == 13 {
-                                            ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_sysmon_subtab"), sub_opt.unwrap_or(0)));
-                                        } else if *tab_idx == 20 {
-                                            ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_device_subtab"), sub_opt.unwrap_or(0)));
+                                        match *tab_idx {
+                                            0 => ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_general_subtab"), sub_opt.unwrap_or(0))),
+                                            1 => ui.data_mut(|d| d.insert_temp(egui::Id::new("auralsle_music_subtab"), sub_opt.unwrap_or(0))),
+                                            13 => ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_sysmon_subtab"), sub_opt.unwrap_or(0))),
+                                            14 => ui.data_mut(|d| d.insert_temp(egui::Id::new("shiguang_course_subtab"), sub_opt.unwrap_or(0))),
+                                            17 => ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_mascot_subtab"), sub_opt.unwrap_or(0))),
+                                            20 => ui.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_device_subtab"), sub_opt.unwrap_or(0))),
+                                            _ => {}
                                         }
+                                        let hit_until = ctx.input(|i| i.time) + 2.6;
                                         ctx.data_mut(|d| {
                                             d.insert_temp(egui::Id::new("auraisle_search_jump_top"), true);
+                                            d.insert_temp(egui::Id::new("auralsle_search_hit_pill"), (title_disp.to_owned(), hit_until));
                                         });
+                                        next_tab_after_scroll = *tab_idx;
+                                        #[cfg(feature="sdk-js")]
+                                        { next_plugin_after_scroll = None; }
                                     }
                                 }
                             }
@@ -836,13 +859,17 @@ impl App {
                         if let Some(req_sub) = self.pending_sysmon_subtab.take() {
                             ctx.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_sysmon_subtab"), req_sub.min(1)));
                         }
+                        if let Some(req_dev) = self.pending_dev_subtab.take() {
+                            ctx.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_device_subtab"), req_dev.min(2)));
+                        }
                         if self.settings_tab == SETTINGS_TAB_BATTERY {
                             self.settings_tab = 13;
                             ctx.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_sysmon_subtab"), 1usize));
                         }
                         let mut drawn_groups = std::collections::HashSet::new();
                         let draw_builtin_group = |ui: &mut egui::Ui, name: &str, start: usize, end: usize, drawn: &mut std::collections::HashSet<usize>, cur_tab: &mut usize, cur_plugin: &mut Option<String>| -> Option<egui::Response> {
-                            if start == 15 || !drawn.insert(start) {
+                            // 通知历史 (16) 已归入「通知、邮箱与日程」子页签；功能模块 (21) 固定在侧栏底部。
+                            if start == 15 || start == 16 || start == 21 || !drawn.insert(start) {
                                 return None;
                             }
                             if !self.settings_group_visible(start, end) {
@@ -851,9 +878,9 @@ impl App {
                             if !is_compact && text_alpha > 0.05 {
                                 if let Some((sec, _)) = SETTINGS_SECTIONS.iter().find(|(_, first)| *first == name) {
                                     if !sec.is_empty() {
-                                        ui.add_space(10.0);
+                                        ui.add_space(7.0);
                                         let (h_rect, _) =
-                                            ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::hover());
+                                            ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::hover());
                                         ui.painter().text(
                                             egui::pos2(h_rect.left() + 10.0, h_rect.center().y),
                                             egui::Align2::LEFT_CENTER,
@@ -861,13 +888,20 @@ impl App {
                                             egui::FontId::proportional(11.0),
                                             settings_color(ctx, Color32::from_gray(138), Color32::from_gray(112)).gamma_multiply(text_alpha),
                                         );
-                                        ui.add_space(2.0);
+                                        ui.add_space(1.0);
                                     }
                                 }
                             }
-                            let selected = (start..=end).contains(cur_tab) && cur_plugin.is_none();
+                            let selected = if start == 6 {
+                                matches!(*cur_tab, 6..=8 | 16)
+                            } else {
+                                (start..=end).contains(cur_tab)
+                            } && cur_plugin.is_none();
+                            if selected && (start != end || start == 6) {
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("auralsle_group_last_tab", start)), *cur_tab));
+                            }
                             let item_w = if is_compact { (ui.available_width() - 10.0).max(38.0) } else { ui.available_width() };
-                            let (rect, mut response) = ui.allocate_exact_size(egui::vec2(item_w, 38.0), egui::Sense::click());
+                            let (rect, mut response) = ui.allocate_exact_size(egui::vec2(item_w, 34.0), egui::Sense::click());
                             response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                             let display_name_tr = crate::locale::translate_text(if start == 13 && !cfg!(test) { "系统性能" } else { name });
                             let display_name = display_name_tr.as_ref();
@@ -878,7 +912,14 @@ impl App {
                                 ui.scroll_to_rect(rect.expand2(egui::vec2(0.0, 18.0)), None);
                             }
                             if response.clicked() && !selected {
-                                *cur_tab = start;
+                                let remembered = if start != end || start == 6 {
+                                    ui.ctx().data(|d| d.get_temp::<usize>(egui::Id::new(("auralsle_group_last_tab", start))))
+                                } else {
+                                    None
+                                };
+                                *cur_tab = remembered
+                                    .filter(|&rt| (start == 6 && matches!(rt, 6..=8 | 16)) || (start..=end).contains(&rt))
+                                    .unwrap_or(start);
                                 *cur_plugin = None;
                             }
                             let guide_active = crate::onboarding::active_guide_tab(ctx)
@@ -1208,10 +1249,77 @@ impl App {
                             );
                             ui.painter().rect_filled(pill_r, 10.0, pill_col);
                         }
-                        self.settings_tab = next_tab;
+                        next_tab_after_scroll = next_tab;
                         #[cfg(feature="sdk-js")]
-                        { self.settings_plugin = next_plugin; }
+                        { next_plugin_after_scroll = next_plugin; }
                     });
+                    // 底部固定「功能模块」快捷入口（不随长列表滚出可视区）
+                    let mod_w = if is_compact { (ui.available_width() - 10.0).max(38.0) } else { (ui.available_width() - 12.0).max(38.0) };
+                    ui.add_space(4.0);
+                    let (div_r, _) = ui.allocate_exact_size(egui::vec2(mod_w, 1.0), egui::Sense::hover());
+                    ui.painter().rect_filled(div_r, 0.0, skin_theme.border.gamma_multiply(0.75));
+                    ui.add_space(4.0);
+                    let mod_selected = next_tab_after_scroll == 21 && next_plugin_after_scroll.is_none();
+                    let (mrect, mut mresp) = ui.allocate_exact_size(egui::vec2(mod_w, 36.0), egui::Sense::click());
+                    mresp = mresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let mod_label_tr = crate::locale::translate_text("功能模块");
+                    let mod_label = mod_label_tr.as_ref();
+                    if is_compact {
+                        mresp = mresp.on_hover_text(mod_label);
+                    }
+                    let mod_hover_fill = settings_color(ctx, Color32::from_rgb(0x43, 0x43, 0x43), Color32::from_rgb(0xe0, 0xe2, 0xe8));
+                    let mod_pill_col = if dark {
+                        crate::paint::mix(accent, Color32::from_rgb(76, 194, 255), 0.72)
+                    } else {
+                        crate::paint::mix(accent, Color32::BLACK, 0.18)
+                    };
+                    if mod_selected || mresp.hovered() {
+                        ui.painter().rect_filled(mrect, 6.0, mod_hover_fill);
+                    }
+                    if mod_selected {
+                        ui.painter().rect_filled(
+                            egui::Rect::from_center_size(egui::pos2(mrect.left() + 2.0, mrect.center().y), egui::vec2(4.0, 21.0)),
+                            10.0,
+                            mod_pill_col,
+                        );
+                    }
+                    let m_text_col = settings_color(ctx, Color32::from_rgb(240, 240, 240), Color32::from_rgb(24, 24, 26));
+                    let m_icon_cx = if is_compact { mrect.center().x } else { mrect.left() + 24.0 };
+                    let m_icon_font = crate::theme::fluent_icon_font(18.0);
+                    let m_has_fluent = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("auralsle_sidebar_fluent_ok"))).unwrap_or(false);
+                    if m_has_fluent {
+                        ui.painter().text(
+                            egui::pos2(m_icon_cx.round(), mrect.center().y.round()),
+                            egui::Align2::CENTER_CENTER,
+                            '\u{E74C}'.to_string(),
+                            m_icon_font,
+                            m_text_col,
+                        );
+                    } else {
+                        let icon_bg = egui::Rect::from_center_size(
+                            egui::pos2(m_icon_cx.round(), mrect.center().y.round()),
+                            egui::vec2(18.0, 18.0),
+                        );
+                        egui::Image::new(egui::include_image!("../../assets/settings-icons/settings-2.svg"))
+                            .tint(m_text_col)
+                            .paint_at(ui, icon_bg);
+                    }
+                    if text_alpha > 0.02 {
+                        ui.painter().text(
+                            egui::pos2(mrect.left() + 48.0, mrect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            mod_label,
+                            egui::FontId::proportional(13.5),
+                            m_text_col.gamma_multiply(text_alpha),
+                        );
+                    }
+                    if mresp.clicked() && !mod_selected {
+                        next_tab_after_scroll = 21;
+                        next_plugin_after_scroll = None;
+                    }
+                    self.settings_tab = next_tab_after_scroll;
+                    #[cfg(feature="sdk-js")]
+                    { self.settings_plugin = next_plugin_after_scroll; }
                 });
             crate::frame_watch::mark_stage("settings:sidebar");
             let probe_side_ms = probe_t0.elapsed().as_secs_f64() * 1000.0;
@@ -1320,9 +1428,9 @@ impl App {
                 let sysmon_sub_id = egui::Id::new("auraisle_sysmon_subtab");
                 let mut sysmon_sub_tab = ui.data(|d| d.get_temp::<usize>(sysmon_sub_id)).unwrap_or(0).min(1);
                 let music_sub_id = egui::Id::new("auralsle_music_subtab");
-                let mut music_sub_tab = ui.data(|d| d.get_temp::<usize>(music_sub_id)).unwrap_or(0).min(4);
+                let mut music_sub_tab = ui.data(|d| d.get_temp::<usize>(music_sub_id)).unwrap_or(0).min(2);
                 let dev_sub_id = egui::Id::new("auraisle_device_subtab");
-                let mut dev_sub_tab = ui.data(|d| d.get_temp::<usize>(dev_sub_id)).unwrap_or(0).min(1);
+                let mut dev_sub_tab = ui.data(|d| d.get_temp::<usize>(dev_sub_id)).unwrap_or(0).min(2);
                 let mascot_sub_id = egui::Id::new("auraisle_mascot_subtab");
                 let mut mascot_sub_tab = ui.data(|d| d.get_temp::<usize>(mascot_sub_id)).unwrap_or(0).min(2);
 
@@ -1333,13 +1441,40 @@ impl App {
                     #[cfg(not(feature="sdk-js"))]
                     { false }
                 };
+                let wide_studio = matches!(self.settings_tab, 1 | 13 | 14 | 17 | 22);
+                let course_sub_id_hdr = egui::Id::new("shiguang_course_subtab");
+                let mut course_sub_tab = ui.data(|d| d.get_temp::<usize>(course_sub_id_hdr)).unwrap_or(0).min(3);
+                // 自动保存徽章（检测配置修订号变化）
+                let cur_cfg_rev = crate::auralsle_ai_status::config::revision();
+                let rev_track_id = egui::Id::new("auralsle_hdr_last_cfg_rev");
+                let saved_at_id = egui::Id::new("auralsle_hdr_saved_at_t");
+                let now_hdr_t = ctx.input(|i| i.time);
+                let prev_rev = ctx.data(|d| d.get_temp::<u64>(rev_track_id));
+                if prev_rev != Some(cur_cfg_rev) {
+                    ctx.data_mut(|d| {
+                        d.insert_temp(rev_track_id, cur_cfg_rev);
+                        if prev_rev.is_some() {
+                            d.insert_temp(saved_at_id, now_hdr_t);
+                        }
+                    });
+                }
+                let saved_at = ctx.data(|d| d.get_temp::<f64>(saved_at_id)).unwrap_or(-100.0);
+                let saved_alpha = if now_hdr_t - saved_at < 1.8 {
+                    (1.0 - ((now_hdr_t - saved_at) / 1.8) as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 if !sticky_plugin_active {
                     let right_gutter_h = if vp_w < 580.0 { 24.0 } else { 26.0 };
                     let avail_hdr_w = (inner_panel_w - right_gutter_h).max(160.0);
-                    let content_hdr_w = if avail_hdr_w > 1060.0 {
-                        (1060.0 + (avail_hdr_w - 1060.0) * 0.48).min(1320.0).min(avail_hdr_w)
+                    let content_hdr_w = if wide_studio {
+                        if avail_hdr_w > 1060.0 {
+                            (1060.0 + (avail_hdr_w - 1060.0) * 0.48).min(1240.0).min(avail_hdr_w)
+                        } else {
+                            avail_hdr_w
+                        }
                     } else {
-                        avail_hdr_w
+                        avail_hdr_w.min(880.0)
                     };
                     let side_pad_h = ((avail_hdr_w - content_hdr_w) * 0.5).max(0.0);
                     let hdr_left = ui.cursor().left() + side_pad_h;
@@ -1356,7 +1491,18 @@ impl App {
                         );
                         hdr_ui.set_width(content_hdr_w);
                         hdr_ui.set_max_width(content_hdr_w);
-                        let top_title = if self.settings_tab == 20 { "设备" } else if matches!(self.settings_tab, 11 | 12) { "AI" } else { active_title };
+                        let top_title = if matches!(self.settings_tab, 6..=8 | 16) {
+                            "通知、邮箱与日程"
+                        } else if self.settings_tab == 20 {
+                            "设备"
+                        } else if matches!(self.settings_tab, 11 | 12) {
+                            "AI"
+                        } else {
+                            active_title
+                        };
+                        let hit_pill = ctx
+                            .data(|d| d.get_temp::<(String, f64)>(egui::Id::new("auralsle_search_hit_pill")))
+                            .filter(|(_, until)| now_hdr_t < *until);
                         hdr_ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new(crate::locale::tx(top_title))
@@ -1366,10 +1512,62 @@ impl App {
                             #[cfg(feature="sdk-js")]
                             if self.settings_tab == SETTINGS_TAB_PLUGINS {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.plugins.header_tabs(ui));
+                            } else {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if saved_alpha > 0.04 {
+                                        ui.label(
+                                            egui::RichText::new(crate::locale::tx("✓ 已自动保存"))
+                                                .size(11.2)
+                                                .color(Color32::from_rgb(52, 211, 153).gamma_multiply(saved_alpha)),
+                                        );
+                                        if !cfg!(test) {
+                                            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                                        }
+                                    }
+                                    if let Some((lbl, until)) = hit_pill {
+                                        let a = ((until - now_hdr_t) / 0.8).clamp(0.0, 1.0) as f32;
+                                        egui::Frame::new()
+                                            .fill(Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), (42.0 * a) as u8))
+                                            .stroke(egui::Stroke::new(0.9_f32, accent.gamma_multiply(0.75 * a)))
+                                            .corner_radius(10.0)
+                                            .inner_margin(egui::Margin::symmetric(9, 3))
+                                            .show(ui, |ui| {
+                                                ui.label(
+                                                    egui::RichText::new(format!("{}：{}", crate::locale::tx("已定位"), crate::locale::tx(&lbl)))
+                                                        .size(11.0)
+                                                        .color(settings_color(ctx, Color32::WHITE, Color32::BLACK).gamma_multiply(a)),
+                                                );
+                                            });
+                                        if !cfg!(test) {
+                                            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                                        }
+                                    }
+                                });
+                            }
+                            #[cfg(not(feature="sdk-js"))]
+                            {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if saved_alpha > 0.04 {
+                                        ui.label(
+                                            egui::RichText::new(crate::locale::tx("✓ 已自动保存"))
+                                                .size(11.2)
+                                                .color(Color32::from_rgb(52, 211, 153).gamma_multiply(saved_alpha)),
+                                        );
+                                    }
+                                });
                             }
                         });
                         let mut drew_subtabs = false;
-                        if let Some((_, start, end)) = SETTINGS_GROUPS.iter().find(|(_, start, end)| (*start..=*end).contains(&self.settings_tab)) {
+                        if matches!(self.settings_tab, 6..=8 | 16) {
+                            hdr_ui.add_space(10.0);
+                            settings_segmented(
+                                &mut hdr_ui,
+                                &mut self.settings_tab,
+                                &[(6usize, "通知"), (7usize, "邮箱"), (8usize, "日程"), (16usize, "通知历史")],
+                                80.0,
+                            );
+                            drew_subtabs = true;
+                        } else if let Some((_, start, end)) = SETTINGS_GROUPS.iter().find(|(_, start, end)| (*start..=*end).contains(&self.settings_tab)) {
                             if start != end {
                                 hdr_ui.add_space(10.0);
                                 let sub_opts: Vec<(usize, &str)> = (*start..=*end).map(|idx| (idx, titles[idx])).collect();
@@ -1406,13 +1604,11 @@ impl App {
                                     &mut hdr_ui,
                                     &mut m_tab,
                                     &[
-                                        (0usize, "布局与预览"),
+                                        (0usize, "布局与外观"),
                                         (1usize, "歌词与行为"),
-                                        (2usize, "色彩与材质"),
-                                        (3usize, "动效与控件"),
-                                        (4usize, "布局编辑器"),
+                                        (2usize, "布局编辑器"),
                                     ],
-                                    82.0,
+                                    96.0,
                                 );
                                 if m_tab != music_sub_tab {
                                     music_sub_tab = m_tab;
@@ -1446,8 +1642,9 @@ impl App {
                                     &[
                                         (0usize, "显示器与亮度"),
                                         (1usize, "无线外设与胶囊"),
+                                        (2usize, "局域网快传"),
                                     ],
-                                    120.0,
+                                    104.0,
                                 ) {
                                     dev_sub_tab = dev_sub;
                                     hdr_ui.data_mut(|d| d.insert_temp(dev_sub_id, dev_sub));
@@ -1456,8 +1653,7 @@ impl App {
                             }
                             14 => {
                                 hdr_ui.add_space(10.0);
-                                let course_sub_id = egui::Id::new("shiguang_course_subtab");
-                                let mut course_tab = hdr_ui.data(|d| d.get_temp::<usize>(course_sub_id)).unwrap_or(0).min(3);
+                                let mut course_tab = course_sub_tab;
                                 if settings_segmented(
                                     &mut hdr_ui,
                                     &mut course_tab,
@@ -1469,7 +1665,8 @@ impl App {
                                     ],
                                     100.0,
                                 ) {
-                                    hdr_ui.data_mut(|d| d.insert_temp(course_sub_id, course_tab));
+                                    course_sub_tab = course_tab;
+                                    hdr_ui.data_mut(|d| d.insert_temp(course_sub_id_hdr, course_tab));
                                 }
                                 drew_subtabs = true;
                             }
@@ -1493,7 +1690,10 @@ impl App {
                             }
                             _ => {}
                         }
-                        hdr_ui.add_space(if drew_subtabs { 10.0 } else { 12.0 });
+                        hdr_ui.add_space(if drew_subtabs { 8.0 } else { 10.0 });
+                        let (sep_r, _) = hdr_ui.allocate_exact_size(egui::vec2(content_hdr_w, 1.0), egui::Sense::hover());
+                        hdr_ui.painter().rect_filled(sep_r, 0.0, skin_theme.border.gamma_multiply(0.55));
+                        hdr_ui.add_space(6.0);
                         (hdr_ui.min_rect().bottom() - hdr_rect.top()).max(0.0)
                     };
                     ui.allocate_space(egui::vec2(avail_hdr_w, hdr_used_h));
@@ -1503,6 +1703,7 @@ impl App {
                     0 => gen_sub_tab,
                     1 => music_sub_tab,
                     13 | SETTINGS_TAB_BATTERY => sysmon_sub_tab,
+                    14 => course_sub_tab,
                     20 => dev_sub_tab,
                     17 => mascot_sub_tab,
                     _ => 0,
@@ -1535,10 +1736,14 @@ impl App {
                     // 最大化/还原跳变时通过零图层宽度动画流畅过渡，同时夹紧至 `<= avail_scroll_w` 确保缩小时不溢出。
                     let right_gutter = if vp_w < 580.0 { 24.0 } else { 26.0 };
                     let avail_scroll_w = (inner_panel_w - right_gutter).max(160.0);
-                    let target_content_w = if avail_scroll_w > 1060.0 {
-                        (1060.0 + (avail_scroll_w - 1060.0) * 0.48).min(1320.0).min(avail_scroll_w)
+                    let target_content_w = if wide_studio {
+                        if avail_scroll_w > 1060.0 {
+                            (1060.0 + (avail_scroll_w - 1060.0) * 0.48).min(1240.0).min(avail_scroll_w)
+                        } else {
+                            avail_scroll_w
+                        }
                     } else {
-                        avail_scroll_w
+                        avail_scroll_w.min(880.0)
                     };
                     let content_w = target_content_w;
                     let side_pad = ((avail_scroll_w - content_w) * 0.5).max(0.0);
@@ -1849,8 +2054,6 @@ impl App {
                             mcfg_pet.mascot_island_roam_enabled,
                             mcfg_pet.mascot_weather_interact_enabled,
                             mcfg_pet.mascot_mini_outside_enabled,
-                            mcfg_pet.mascot_bubble_enabled,
-                            mcfg_pet.mascot_bubble_style,
                             mcfg_pet.mascot_headphone_style,
                             mcfg_pet.mascot_hat_style,
                             mcfg_pet.ai_work_display_mode,
@@ -1859,6 +2062,10 @@ impl App {
                         );
                         let prev_focus_care = mcfg_pet.mascot_focus_care_enabled;
                         let prev_clip_assist = mcfg_pet.mascot_clipboard_assist_enabled;
+                        let prev_pet_sandbox = (
+                            mcfg_pet.pet_gravity_sandbox_enabled,
+                            mcfg_pet.pet_window_perch_enabled,
+                        );
                         let mood = crate::pet_interact::PetMood::from_stats(
                             mcfg_pet.mascot_today_interactions,
                             mcfg_pet.mascot_affinity,
@@ -1911,7 +2118,7 @@ impl App {
                                     ui.add_space(6.0);
                                     settings_card(ui, |ui| {
                                         egui::CollapsingHeader::new(
-                                            egui::RichText::new(crate::locale::tx("配饰穿戴与气泡外观（帽子 / 耳机 / 气泡样式）"))
+                                            egui::RichText::new(crate::locale::tx("配饰穿戴（帽子 / 耳机）"))
                                                 .size(13.0)
                                                 .strong(),
                                         )
@@ -1975,22 +2182,6 @@ impl App {
                                                     }
                                                 }
                                             });
-                                            if mcfg_pet.mascot_bubble_enabled {
-                                                twinkle_card_break(ui);
-                                                settings_control_row_right(ui, "气泡样式", |ui| {
-                                                    settings_segmented(
-                                                        ui,
-                                                        &mut mcfg_pet.mascot_bubble_style,
-                                                        &[
-                                                            (0u8, "玻璃胶囊"),
-                                                            (1u8, "漫画尖角"),
-                                                            (2u8, "云朵泡"),
-                                                            (3u8, "霓虹微光"),
-                                                        ],
-                                                        72.0,
-                                                    );
-                                                });
-                                            }
                                         });
                                     });
                                     #[cfg(feature="sdk-js")]
@@ -2026,13 +2217,6 @@ impl App {
                                                 &mut mcfg_pet.mascot_greeting_enabled,
                                             );
                                         }
-                                        twinkle_card_break(ui);
-                                        setting_row(
-                                            ui,
-                                            "岛仔文字气泡提醒",
-                                            "控制互动气泡与元素小对话是否弹出",
-                                            &mut mcfg_pet.mascot_bubble_enabled,
-                                        );
                                         twinkle_card_break(ui);
                                         setting_row(
                                             ui,
@@ -2093,6 +2277,22 @@ impl App {
                                             "播放音乐时在歌词岛旁随节拍摇摆并飘出音符",
                                             &mut mcfg_pet.mascot_music_dance_enabled,
                                         );
+                                        twinkle_card_break(ui);
+                                        setting_row(
+                                            ui,
+                                            "重力桌宠物理沙盒",
+                                            "拖出岛外松手后受重力自然下落，落地可散步与坐着荡腿",
+                                            &mut mcfg_pet.pet_gravity_sandbox_enabled,
+                                        );
+                                        if mcfg_pet.pet_gravity_sandbox_enabled {
+                                            twinkle_card_break(ui);
+                                            setting_row(
+                                                ui,
+                                                "停靠在桌面窗口标题栏",
+                                                "让自由下落的岛仔识别并站立在可见窗口顶边或任务栏上（窗口移动时跟随）",
+                                                &mut mcfg_pet.pet_window_perch_enabled,
+                                            );
+                                        }
                                     });
                                     ui.add_space(6.0);
                                     settings_card(ui, |ui| {
@@ -2271,19 +2471,18 @@ impl App {
                                 mcfg_pet.mascot_island_roam_enabled,
                                 mcfg_pet.mascot_weather_interact_enabled,
                                 mcfg_pet.mascot_mini_outside_enabled,
-                                mcfg_pet.mascot_bubble_enabled,
-                                mcfg_pet.mascot_bubble_style,
                                 mcfg_pet.mascot_headphone_style,
                                 mcfg_pet.mascot_hat_style,
                             ) != (
                                 prev_mi.0, prev_mi.1, prev_mi.2, prev_mi.3,
                                 prev_mi.4, prev_mi.5, prev_mi.6, prev_mi.7,
-                                prev_mi.8, prev_mi.9, prev_mi.10, prev_mi.11,
-                            ) || mcfg_pet.ai_work_display_mode != prev_mi.12
-                                || mcfg_pet.mascot_dual_ai_buddy_enabled != prev_mi.13
-                                || mcfg_pet.mascot_multi_ai_squad_enabled != prev_mi.14
+                                prev_mi.8, prev_mi.9,
+                            ) || mcfg_pet.ai_work_display_mode != prev_mi.10
+                                || mcfg_pet.mascot_dual_ai_buddy_enabled != prev_mi.11
+                                || mcfg_pet.mascot_multi_ai_squad_enabled != prev_mi.12
                                 || mcfg_pet.mascot_focus_care_enabled != prev_focus_care
                                 || mcfg_pet.mascot_clipboard_assist_enabled != prev_clip_assist
+                                || (mcfg_pet.pet_gravity_sandbox_enabled, mcfg_pet.pet_window_perch_enabled) != prev_pet_sandbox
                             {
                                 crate::auralsle_ai_status::config::update(|c| {
                                     c.ai_work_display_mode = mcfg_pet.ai_work_display_mode;
@@ -2295,14 +2494,14 @@ impl App {
                                     c.mascot_island_roam_enabled = mcfg_pet.mascot_island_roam_enabled;
                                     c.mascot_weather_interact_enabled = mcfg_pet.mascot_weather_interact_enabled;
                                     c.mascot_mini_outside_enabled = mcfg_pet.mascot_mini_outside_enabled;
-                                    c.mascot_bubble_enabled = mcfg_pet.mascot_bubble_enabled;
-                                    c.mascot_bubble_style = mcfg_pet.mascot_bubble_style;
                                     c.mascot_headphone_style = mcfg_pet.mascot_headphone_style;
                                     c.mascot_hat_style = mcfg_pet.mascot_hat_style;
                                     c.mascot_dual_ai_buddy_enabled = mcfg_pet.mascot_dual_ai_buddy_enabled;
                                     c.mascot_multi_ai_squad_enabled = mcfg_pet.mascot_multi_ai_squad_enabled;
                                     c.mascot_focus_care_enabled = mcfg_pet.mascot_focus_care_enabled;
                                     c.mascot_clipboard_assist_enabled = mcfg_pet.mascot_clipboard_assist_enabled;
+                                    c.pet_gravity_sandbox_enabled = mcfg_pet.pet_gravity_sandbox_enabled;
+                                    c.pet_window_perch_enabled = mcfg_pet.pet_window_perch_enabled;
                                 });
                             }
                         });
@@ -2440,13 +2639,15 @@ impl App {
                         }
                     },
                     19=>crate::translation::draw_settings_page(ui),  // [wisland] 独立翻译设置页
-                    // [需求 12] 统一「设备」分类页：显示器与亮度 / 无线外设与胶囊
+                    // [需求 12] 统一「设备」分类页：显示器与亮度 / 无线外设与胶囊 / 局域网快传
                     20=>{
                         let dev_sub = dev_sub_tab;
                         if dev_sub == 0 {
                             crate::twinkle_page::draw_settings(ui, &mut self.displays);
-                        } else {
+                        } else if dev_sub == 1 {
                             self.draw_wireless_device_settings(ui);
+                        } else {
+                            crate::lan_share::ui::draw_lan_share_settings(self, ui);
                         }
                     },
                     21=>{
@@ -2513,6 +2714,7 @@ impl App {
                             mcfg.notebook_battery_enabled,
                             mcfg.mod_daozai_house_enabled,
                             mcfg.mod_time_island_enabled,
+                            mcfg.mod_lan_share_enabled,
                         ];
                         if oppo_installed {
                             mod_flags.push(mcfg.mod_oppo_connect_enabled);
@@ -2614,6 +2816,7 @@ impl App {
                                     mcfg.notebook_battery_enabled = false;
                                     mcfg.mod_oppo_connect_enabled = false;
                                     mcfg.mod_daozai_house_enabled = false;
+                                    mcfg.mod_lan_share_enabled = false;
                                     self.music_artwork = None;
                                     self.mail.recent.clear();
                                     self.mail.reading = None;
@@ -2640,6 +2843,7 @@ impl App {
                                     mcfg.mod_display_brightness_enabled = true;
                                     mcfg.mod_bt_devices_enabled = true;
                                     mcfg.notebook_battery_enabled = true;
+                                    mcfg.mod_lan_share_enabled = true;
                                     mcfg.mod_oppo_connect_enabled = oppo_installed;
                                     ui.data_mut(|d| {
                                         d.insert_temp(msg_id, format!("已恢复全部 {total_mods} 个功能模块"));
@@ -2674,6 +2878,7 @@ impl App {
                                 ("笔记本电池", "实时电量、续航、功率与 24h 曲线", &mut mcfg.notebook_battery_enabled),
                                 ("岛仔小屋", "在岛体上开启专属岛仔小屋互动页（默认关闭）", &mut mcfg.mod_daozai_house_enabled),
                                 ("时光岛", "微缩海湾灯塔天气演示、时间轴滑动与日程待办聚合", &mut mcfg.mod_time_island_enabled),
+                                ("局域网快传", "同局域网 PC 与手机文件互传、二维码快连与剪贴板共享", &mut mcfg.mod_lan_share_enabled),
                             ];
                             if oppo_installed {
                                 rows.push((
@@ -3530,17 +3735,16 @@ impl App {
                         }
                     }
                     10=>{
-                        ui.label(egui::RichText::new(crate::locale::tx("拖动调整常驻元素顺序，双击可直接显隐。")).size(11.5).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                         settings_label(ui,"收起态常驻元素排列与显隐");
                         settings_card(ui,|ui|self.resident_order_settings(ui));
                         if !cfg!(test) {
                             settings_label(ui, "底部标签与导航");
                             settings_card(ui, |ui| {
-                                let preview_accents: Vec<Color32> = self
-                                    .active_page_order()
-                                    .into_iter()
+                                let active_pages: Vec<usize> = self.active_page_order();
+                                let preview_accents: Vec<Color32> = active_pages
+                                    .iter()
                                     .take(10)
-                                    .map(|p| self.page_accent_color(p))
+                                    .map(|&p| self.page_accent_color(p))
                                     .collect();
                                 let mut mcfg_nav = crate::auralsle_ai_status::config::get();
                                 let prev_nav = (
@@ -3549,18 +3753,289 @@ impl App {
                                     mcfg_nav.nav_badge_pos,
                                     mcfg_nav.hide_nav_arrows,
                                 );
-                                settings_control_row_right(ui, "底部标签样式", |ui| {
-                                    settings_segmented(
-                                        ui,
-                                        &mut mcfg_nav.nav_bar_style,
-                                        &[
-                                            (1u8, "经典纯白"),
-                                            (2u8, "主题彩灯"),
-                                            (3u8, "紧凑页签"),
-                                        ],
-                                        84.0,
+                                let avail_w = layout_avail_w(ui).max(200.0);
+                                let acc = if cfg!(test) {
+                                    Color32::from_rgb(56, 189, 248)
+                                } else {
+                                    crate::auralsle_ai_status::plugins::active_accent_color()
+                                };
+                                let dark = ctx.style().visuals.dark_mode;
+                                let gap = 10.0_f32;
+                                let three_cols = avail_w >= 540.0;
+                                let two_cols = avail_w >= 380.0;
+                                let card_w = if three_cols {
+                                    ((avail_w - gap * 2.0) / 3.0).floor().max(150.0)
+                                } else if two_cols {
+                                    ((avail_w - gap) * 0.5).floor().max(150.0)
+                                } else {
+                                    avail_w
+                                };
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(crate::locale::tx("底部标签样式"))
+                                            .size(13.0)
+                                            .strong()
+                                            .color(settings_color(ctx, Color32::WHITE, Color32::from_rgb(24, 28, 36))),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(crate::locale::tx("实时同步当前岛体皮肤与页签，点击卡片直接切换"))
+                                            .size(11.0)
+                                            .color(settings_color(ctx, Color32::from_gray(158), Color32::from_rgb(100, 106, 118))),
                                     );
                                 });
+                                ui.add_space(8.0);
+                                let skin_theme = current_settings_skin_theme(ctx);
+                                let draw_nav_preview = |ui: &mut egui::Ui, mode: u8, selected: bool, title: &str, desc: &str| -> bool {
+                                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(card_w, 88.0), egui::Sense::click());
+                                    let bg = if dark {
+                                        if selected {
+                                            crate::paint::mix(skin_theme.bg_ctrl, acc, 0.14)
+                                        } else {
+                                            Color32::from_rgb(0x24, 0x24, 0x26)
+                                        }
+                                    } else if selected {
+                                        crate::paint::mix(Color32::WHITE, acc, 0.10)
+                                    } else {
+                                        Color32::from_rgb(0xF6, 0xF7, 0xFA)
+                                    };
+                                    let stroke_col = if selected {
+                                        acc
+                                    } else if resp.hovered() {
+                                        settings_color(ctx, Color32::from_gray(88), Color32::from_gray(170))
+                                    } else {
+                                        settings_color(ctx, Color32::from_rgb(0x36, 0x36, 0x38), Color32::from_rgb(0xDC, 0xDF, 0xE6))
+                                    };
+                                    ui.painter().rect(
+                                        rect,
+                                        10.0,
+                                        bg,
+                                        egui::Stroke::new(if selected { 1.5 } else { 1.0_f32 }, stroke_col),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    if selected {
+                                        let chk_c = egui::pos2(rect.right() - 15.0, rect.top() + 15.0);
+                                        ui.painter().circle_filled(chk_c, 7.5, acc);
+                                        ui.painter().line_segment(
+                                            [chk_c + egui::vec2(-3.2, 0.1), chk_c + egui::vec2(-0.8, 2.5)],
+                                            egui::Stroke::new(1.5_f32, Color32::WHITE),
+                                        );
+                                        ui.painter().line_segment(
+                                            [chk_c + egui::vec2(-0.8, 2.5), chk_c + egui::vec2(3.5, -2.5)],
+                                            egui::Stroke::new(1.5_f32, Color32::WHITE),
+                                        );
+                                    }
+                                    let title_col = settings_color(ctx, Color32::from_gray(238), Color32::from_rgb(24, 28, 36));
+                                    let desc_col = settings_color(ctx, Color32::from_gray(160), Color32::from_rgb(100, 106, 118));
+                                    ui.painter().text(
+                                        egui::pos2(rect.left() + 12.0, rect.top() + 10.0),
+                                        egui::Align2::LEFT_TOP,
+                                        crate::locale::tx(title),
+                                        egui::FontId::proportional(12.2),
+                                        title_col,
+                                    );
+                                    ui.painter().text(
+                                        egui::pos2(rect.left() + 12.0, rect.top() + 28.0),
+                                        egui::Align2::LEFT_TOP,
+                                        crate::locale::tx(desc),
+                                        egui::FontId::proportional(10.0),
+                                        desc_col,
+                                    );
+                                    // 1:1 真实岛体材质与底部导航预览条
+                                    let island_r = egui::Rect::from_min_max(
+                                        egui::pos2(rect.left() + 10.0, rect.bottom() - 36.0),
+                                        egui::pos2(rect.right() - 10.0, rect.bottom() - 10.0),
+                                    );
+                                    self.paint_preview_island_body(ui.painter(), island_r, true, 1.0);
+                                    let cy = island_r.center().y;
+                                    let ptr_hover = resp.hover_pos();
+                                    let drawer_style = self.top_drawer_style();
+                                    if mode == 3 {
+                                        let demo_pages: Vec<usize> = if active_pages.is_empty() {
+                                            vec![0, 1, 2, 3, 4]
+                                        } else {
+                                            active_pages.clone()
+                                        };
+                                        let len = demo_pages.len();
+                                        let idx_id = egui::Id::new("settings_nav_style3_preview_idx");
+                                        let mut target_idx = ui.data(|d| d.get_temp::<f32>(idx_id)).unwrap_or(0.0);
+                                        if resp.hovered() {
+                                            let wheel = ui.ctx().input(|i| i.raw_scroll_delta.x - i.raw_scroll_delta.y);
+                                            if wheel.abs() >= 18.0 {
+                                                target_idx += if wheel > 0.0 { 1.0 } else { -1.0 };
+                                                ui.data_mut(|d| d.insert_temp(idx_id, target_idx));
+                                            }
+                                        }
+                                        let vis_idx = ui.ctx().animate_value_with_time(idx_id.with("vis"), target_idx, 0.22);
+                                        if (vis_idx - target_idx).abs() > 0.005 {
+                                            ui.ctx().request_repaint();
+                                        }
+                                        let center_x = island_r.center().x;
+                                        let clip_r = island_r.shrink2(egui::vec2(6.0, 0.0));
+                                        let cp = ui.painter().with_clip_rect(clip_r);
+                                        let half_w = clip_r.width() * 0.5;
+                                        let slot_step = 48.0_f32;
+                                        let center_slot = vis_idx.round() as isize;
+                                        let center_page = demo_pages[center_slot.rem_euclid(len as isize) as usize];
+                                        let center_lbl = self.tab_short_label_for(center_page);
+                                        let center_acc = self.page_accent_color(center_page);
+                                        let lbl_font = crate::theme::font(8.8, crate::theme::W::Bold);
+                                        let center_tw = cp.layout_no_wrap(center_lbl.clone(), lbl_font.clone(), Color32::WHITE).size().x;
+                                        let ring_w = (center_tw + 18.0).clamp(38.0, 74.0);
+                                        let ring_r = egui::Rect::from_center_size(egui::pos2(center_x, cy), egui::vec2(ring_w, 17.0));
+                                        // 与真实岛体一致：仅描边空心果冻框，无填充色
+                                        cp.rect_stroke(
+                                            ring_r,
+                                            8.5,
+                                            egui::Stroke::new(1.15_f32, Color32::from_rgba_unmultiplied(center_acc.r(), center_acc.g(), center_acc.b(), 235)),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                        for offset in -3isize..=3 {
+                                            let slot = center_slot + offset;
+                                            let p_idx = slot.rem_euclid(len as isize) as usize;
+                                            let p = demo_pages[p_idx];
+                                            let rel = slot as f32 - vis_idx;
+                                            let item_cx = center_x + rel * slot_step;
+                                            let dist = (item_cx - center_x).abs();
+                                            if dist > half_w + 16.0 {
+                                                continue;
+                                            }
+                                            let edge_a = ((half_w - dist + 8.0) / 34.0).clamp(0.0, 1.0);
+                                            if edge_a <= 0.03 {
+                                                continue;
+                                            }
+                                            let focus = (1.0 - rel.abs()).clamp(0.0, 1.0);
+                                            let lbl = self.tab_short_label_for(p);
+                                            let font = crate::theme::font(8.6, if focus > 0.5 { crate::theme::W::Bold } else { crate::theme::W::Semibold });
+                                            let tw = cp.layout_no_wrap(lbl.clone(), font.clone(), Color32::WHITE).size().x;
+                                            let content_w = 4.6 + 4.0 + tw;
+                                            let start_x = item_cx - content_w * 0.5;
+                                            let item_acc = self.page_accent_color(p);
+                                            let alpha_mul = edge_a * (0.62 + 0.38 * focus);
+                                            let dot_r = 1.9 + 0.7 * focus;
+                                            cp.circle_filled(
+                                                egui::pos2(start_x + 2.3, cy - 0.4 * focus),
+                                                dot_r,
+                                                Color32::from_rgba_unmultiplied(item_acc.r(), item_acc.g(), item_acc.b(), (255.0 * alpha_mul) as u8),
+                                            );
+                                            let base_fg = if focus > 0.5 { drawer_style.text_active } else { drawer_style.text_idle };
+                                            let fg = Color32::from_rgba_unmultiplied(
+                                                base_fg.r(),
+                                                base_fg.g(),
+                                                base_fg.b(),
+                                                ((base_fg.a() as f32) * alpha_mul).round() as u8,
+                                            );
+                                            cp.text(
+                                                egui::pos2(start_x + 8.6, cy - 0.4 * focus),
+                                                egui::Align2::LEFT_CENTER,
+                                                lbl,
+                                                font,
+                                                fg,
+                                            );
+                                        }
+                                    } else {
+                                        let count = preview_accents.len().clamp(5, 9);
+                                        let active_idx = 2usize.min(count - 1);
+                                        let dot_gap = if mode == 1 { 4.2_f32 } else { 5.2_f32 };
+                                        let mut widths = Vec::with_capacity(count);
+                                        let mut total_dots_w = 0.0_f32;
+                                        for i in 0..count {
+                                            let w = if mode == 1 {
+                                                if i == active_idx { 16.0 } else { 4.0 }
+                                            } else if i == active_idx {
+                                                18.0
+                                            } else {
+                                                10.0
+                                            };
+                                            total_dots_w += w;
+                                            widths.push(w);
+                                        }
+                                        total_dots_w += dot_gap * (count as f32 - 1.0);
+                                        let mut x = island_r.center().x - total_dots_w * 0.5;
+                                        let near_strip = ptr_hover.is_some_and(|pt| island_r.expand(6.0).contains(pt));
+                                        for i in 0..count {
+                                            let is_cur = i == active_idx;
+                                            let base_w = widths[i];
+                                            let dot_cx = x + base_w * 0.5;
+                                            let dock_mag = if near_strip {
+                                                let dx = (ptr_hover.unwrap().x - dot_cx).abs();
+                                                (-(dx * dx) / (2.0 * 14.0 * 14.0)).exp()
+                                            } else {
+                                                0.0
+                                            };
+                                            let w = base_w * (1.0 + if mode == 1 { 0.42 } else { 0.20 } * dock_mag);
+                                            let base_h = if mode == 1 { 4.0 } else if is_cur { 8.2 } else { 6.0 };
+                                            let h = base_h * (1.0 + if mode == 1 { 0.58 } else { 0.16 } * dock_mag);
+                                            let lift = if mode == 1 { -2.8 } else { -2.0 } * dock_mag;
+                                            let dr = egui::Rect::from_center_size(egui::pos2(dot_cx, cy + lift), egui::vec2(w, h));
+                                            if mode == 1 {
+                                                let t = (if is_cur { 1.0 } else { 0.0 } + dock_mag * 0.65).clamp(0.0, 1.0);
+                                                let col = crate::paint::mix(Color32::from_rgb(92, 92, 96), Color32::WHITE, t);
+                                                ui.painter().rect_filled(dr, h * 0.5, col);
+                                            } else {
+                                                let c_rgb = *preview_accents.get(i).unwrap_or(&acc);
+                                                let col = if is_cur || dock_mag > 0.35 {
+                                                    c_rgb
+                                                } else {
+                                                    crate::paint::mix(c_rgb, Color32::from_rgb(148, 152, 164), 0.18).gamma_multiply(0.86)
+                                                };
+                                                if is_cur || dock_mag > 0.3 {
+                                                    let glow_a = ((if is_cur { 0.42 } else { 0.0 } + dock_mag * 0.22).clamp(0.0, 0.55) * 255.0) as u8;
+                                                    ui.painter().rect_stroke(
+                                                        dr.expand(1.1),
+                                                        (h + 2.2) * 0.5,
+                                                        egui::Stroke::new(1.1_f32, Color32::from_rgba_unmultiplied(c_rgb.r(), c_rgb.g(), c_rgb.b(), glow_a)),
+                                                        egui::StrokeKind::Outside,
+                                                    );
+                                                }
+                                                ui.painter().rect_filled(dr, h * 0.5, col);
+                                            }
+                                            x += base_w + dot_gap;
+                                        }
+                                    }
+                                    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                                };
+                                let cur_nav_style = mcfg_nav.nav_bar_style;
+                                if three_cols {
+                                    ui.horizontal_top(|ui| {
+                                        ui.spacing_mut().item_spacing.x = gap;
+                                        if draw_nav_preview(ui, 1, cur_nav_style == 1, "样式 1 · 经典纯白", "极简白胶囊当前页 · 悬停放大") {
+                                            mcfg_nav.nav_bar_style = 1;
+                                        }
+                                        if draw_nav_preview(ui, 2, cur_nav_style == 2, "样式 2 · 主题彩灯", "多彩主题灯 · 柔光外环") {
+                                            mcfg_nav.nav_bar_style = 2;
+                                        }
+                                        if draw_nav_preview(ui, 3, cur_nav_style == 3, "样式 3 · 紧凑页签", "居中空心果冻框 · 滚轮循环切页") {
+                                            mcfg_nav.nav_bar_style = 3;
+                                        }
+                                    });
+                                } else if two_cols {
+                                    ui.horizontal_top(|ui| {
+                                        ui.spacing_mut().item_spacing.x = gap;
+                                        if draw_nav_preview(ui, 1, cur_nav_style == 1, "样式 1 · 经典纯白", "极简白胶囊当前页 · 悬停放大") {
+                                            mcfg_nav.nav_bar_style = 1;
+                                        }
+                                        if draw_nav_preview(ui, 2, cur_nav_style == 2, "样式 2 · 主题彩灯", "多彩主题灯 · 柔光外环") {
+                                            mcfg_nav.nav_bar_style = 2;
+                                        }
+                                    });
+                                    ui.add_space(6.0);
+                                    if draw_nav_preview(ui, 3, cur_nav_style == 3, "样式 3 · 紧凑页签", "居中空心果冻框 · 滚轮循环切页") {
+                                        mcfg_nav.nav_bar_style = 3;
+                                    }
+                                } else {
+                                    if draw_nav_preview(ui, 1, cur_nav_style == 1, "样式 1 · 经典纯白", "极简白胶囊当前页 · 悬停放大") {
+                                        mcfg_nav.nav_bar_style = 1;
+                                    }
+                                    ui.add_space(6.0);
+                                    if draw_nav_preview(ui, 2, cur_nav_style == 2, "样式 2 · 主题彩灯", "多彩主题灯 · 柔光外环") {
+                                        mcfg_nav.nav_bar_style = 2;
+                                    }
+                                    ui.add_space(6.0);
+                                    if draw_nav_preview(ui, 3, cur_nav_style == 3, "样式 3 · 紧凑页签", "居中空心果冻框 · 滚轮循环切页") {
+                                        mcfg_nav.nav_bar_style = 3;
+                                    }
+                                }
                                 if mcfg_nav.nav_bar_style != 3 {
                                     twinkle_card_break(ui);
                                     settings_control_row_right(ui, "悬浮页名位置", |ui| {
@@ -3592,192 +4067,6 @@ impl App {
                                 #[cfg(feature="sdk-js")]
                                 if self.plugins.page_shortcut_settings(ui, &mut self.settings.show_page_shortcuts, &mut self.settings.hide_page_arrows) {
                                     twinkle_card_break(ui);
-                                } else {
-                                    twinkle_card_break(ui);
-                                }
-                                #[cfg(not(feature="sdk-js"))]
-                                twinkle_card_break(ui);
-                                let avail_w = layout_avail_w(ui).max(200.0);
-                                let acc = if cfg!(test) {
-                Color32::from_rgb(56, 189, 248)
-            } else {
-                crate::auralsle_ai_status::plugins::active_accent_color()
-            };
-                                let dark = ctx.style().visuals.dark_mode;
-                                let gap = 10.0_f32;
-                                let three_cols = avail_w >= 540.0;
-                                let two_cols = avail_w >= 380.0;
-                                let card_w = if three_cols {
-                                    ((avail_w - gap * 2.0) / 3.0).floor().max(150.0)
-                                } else if two_cols {
-                                    ((avail_w - gap) * 0.5).floor().max(150.0)
-                                } else {
-                                    avail_w
-                                };
-                                let draw_nav_preview = |ui: &mut egui::Ui, mode: u8, selected: bool, title: &str, desc: &str| -> bool {
-                                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(card_w, 72.0), egui::Sense::click());
-                                    let bg = if dark {
-                                        if selected { Color32::from_rgb(0x2F, 0x35, 0x42) } else { Color32::from_rgb(0x24, 0x24, 0x26) }
-                                    } else if selected {
-                                        Color32::from_rgb(0xEE, 0xF3, 0xFB)
-                                    } else {
-                                        Color32::from_rgb(0xF6, 0xF7, 0xFA)
-                                    };
-                                    let stroke_col = if selected {
-                                        acc
-                                    } else if resp.hovered() {
-                                        settings_color(ctx, Color32::from_gray(88), Color32::from_gray(170))
-                                    } else {
-                                        settings_color(ctx, Color32::from_rgb(0x36, 0x36, 0x38), Color32::from_rgb(0xDC, 0xDF, 0xE6))
-                                    };
-                                    ui.painter().rect(
-                                        rect,
-                                        8.0,
-                                        bg,
-                                        egui::Stroke::new(if selected { 1.5 } else { 1.0_f32 }, stroke_col),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                    let title_col = settings_color(ctx, Color32::from_gray(236), Color32::from_rgb(28, 30, 36));
-                                    let desc_col = settings_color(ctx, Color32::from_gray(158), Color32::from_rgb(100, 106, 118));
-                                    ui.painter().text(
-                                        egui::pos2(rect.left() + 10.0, rect.top() + 10.0),
-                                        egui::Align2::LEFT_TOP,
-                                        crate::locale::tx(title),
-                                        egui::FontId::proportional(12.0),
-                                        title_col,
-                                    );
-                                    ui.painter().text(
-                                        egui::pos2(rect.left() + 10.0, rect.top() + 26.5),
-                                        egui::Align2::LEFT_TOP,
-                                        crate::locale::tx(desc),
-                                        egui::FontId::proportional(10.0),
-                                        desc_col,
-                                    );
-                                    // 模拟灵动岛底部胶囊排
-                                    let island_r = egui::Rect::from_min_max(
-                                        egui::pos2(rect.left() + 10.0, rect.bottom() - 25.0),
-                                        egui::pos2(rect.right() - 10.0, rect.bottom() - 7.0),
-                                    );
-                                    ui.painter().rect_filled(island_r, 9.0, Color32::from_rgb(24, 24, 28));
-                                    let cy = island_r.center().y;
-                                    if mode == 3 {
-                                        let demo_tabs = [("专注", 1usize), ("置物", 2), ("剪贴", 3), ("待办", 4)];
-                                        let pill_gap = 4.0_f32;
-                                        let count = 4usize;
-                                        let pill_w = ((island_r.width() - 12.0 - pill_gap * (count as f32 - 1.0)) / count as f32).clamp(24.0, 44.0);
-                                        let total_w = pill_w * count as f32 + pill_gap * (count as f32 - 1.0);
-                                        let mut px = island_r.center().x - total_w * 0.5;
-                                        for (idx, (lbl, ci)) in demo_tabs.into_iter().enumerate() {
-                                            let is_cur = idx == 0;
-                                            let c_rgb = *preview_accents.get(ci).unwrap_or(&acc);
-                                            let pr = egui::Rect::from_center_size(egui::pos2(px + pill_w * 0.5, cy), egui::vec2(pill_w, 13.0));
-                                            let pbg = if is_cur {
-                                                Color32::from_rgba_unmultiplied(c_rgb.r(), c_rgb.g(), c_rgb.b(), 64)
-                                            } else {
-                                                Color32::from_white_alpha(14)
-                                            };
-                                            ui.painter().rect_filled(pr, 6.5, pbg);
-                                            if is_cur {
-                                                ui.painter().rect_stroke(
-                                                    pr,
-                                                    6.5,
-                                                    egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(c_rgb.r(), c_rgb.g(), c_rgb.b(), 190)),
-                                                    egui::StrokeKind::Inside,
-                                                );
-                                            }
-                                            ui.painter().circle_filled(egui::pos2(pr.left() + 5.5, cy), 1.8, c_rgb);
-                                            ui.painter().text(
-                                                egui::pos2(pr.left() + 9.5, cy),
-                                                egui::Align2::LEFT_CENTER,
-                                                crate::locale::tx(lbl),
-                                                egui::FontId::proportional(7.2),
-                                                if is_cur { Color32::WHITE } else { Color32::from_gray(195) },
-                                            );
-                                            px += pill_w + pill_gap;
-                                        }
-                                    } else {
-                                        let count = preview_accents.len().clamp(5, 8);
-                                        let active_idx = 1usize.min(count - 1);
-                                        let dot_gap = 5.0_f32;
-                                        let mut widths = Vec::with_capacity(count);
-                                        let mut total_dots_w = 0.0_f32;
-                                        for i in 0..count {
-                                            let w = if i == active_idx { 22.0 } else { 10.0 };
-                                            total_dots_w += w;
-                                            widths.push(w);
-                                        }
-                                        total_dots_w += dot_gap * (count as f32 - 1.0);
-                                        let mut x = island_r.center().x - total_dots_w * 0.5;
-                                        for i in 0..count {
-                                            let is_cur = i == active_idx;
-                                            let w = widths[i];
-                                            let h = if is_cur { 7.5 } else { 6.0 };
-                                            let dr = egui::Rect::from_center_size(egui::pos2(x + w * 0.5, cy), egui::vec2(w, h));
-                                            if mode == 1 {
-                                                let col = if is_cur { Color32::WHITE } else { Color32::from_rgb(92, 92, 96) };
-                                                ui.painter().rect_filled(dr, h * 0.5, col);
-                                            } else {
-                                                let c_rgb = *preview_accents.get(i).unwrap_or(&acc);
-                                                let col = if is_cur {
-                                                    c_rgb
-                                                } else {
-                                                    crate::paint::mix(c_rgb, Color32::from_rgb(148, 152, 164), 0.18).gamma_multiply(0.86)
-                                                };
-                                                if is_cur {
-                                                    ui.painter().rect_stroke(
-                                                        dr.expand(1.1),
-                                                        (h + 2.2) * 0.5,
-                                                        egui::Stroke::new(1.1_f32, Color32::from_rgba_unmultiplied(c_rgb.r(), c_rgb.g(), c_rgb.b(), 120)),
-                                                        egui::StrokeKind::Outside,
-                                                    );
-                                                }
-                                                ui.painter().rect_filled(dr, h * 0.5, col);
-                                            }
-                                            x += w + dot_gap;
-                                        }
-                                    }
-                                    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-                                };
-                                let cur_nav_style = mcfg_nav.nav_bar_style;
-                                if three_cols {
-                                    ui.horizontal_top(|ui| {
-                                        ui.spacing_mut().item_spacing.x = gap;
-                                        if draw_nav_preview(ui, 1, cur_nav_style == 1, "样式 1 · 经典纯白", "白胶囊当前页 · 灰点切页") {
-                                            mcfg_nav.nav_bar_style = 1;
-                                        }
-                                        if draw_nav_preview(ui, 2, cur_nav_style == 2, "样式 2 · 主题彩灯", "多彩指示灯 · 微光外环") {
-                                            mcfg_nav.nav_bar_style = 2;
-                                        }
-                                        if draw_nav_preview(ui, 3, cur_nav_style == 3, "样式 3 · 紧凑页签", "底部可点击文字页签条") {
-                                            mcfg_nav.nav_bar_style = 3;
-                                        }
-                                    });
-                                } else if two_cols {
-                                    ui.horizontal_top(|ui| {
-                                        ui.spacing_mut().item_spacing.x = gap;
-                                        if draw_nav_preview(ui, 1, cur_nav_style == 1, "样式 1 · 经典纯白", "白胶囊当前页 · 灰点切页") {
-                                            mcfg_nav.nav_bar_style = 1;
-                                        }
-                                        if draw_nav_preview(ui, 2, cur_nav_style == 2, "样式 2 · 主题彩灯", "多彩指示灯 · 微光外环") {
-                                            mcfg_nav.nav_bar_style = 2;
-                                        }
-                                    });
-                                    ui.add_space(6.0);
-                                    if draw_nav_preview(ui, 3, cur_nav_style == 3, "样式 3 · 紧凑页签", "底部可点击文字页签条") {
-                                        mcfg_nav.nav_bar_style = 3;
-                                    }
-                                } else {
-                                    if draw_nav_preview(ui, 1, cur_nav_style == 1, "样式 1 · 经典纯白", "白胶囊当前页 · 灰点切页") {
-                                        mcfg_nav.nav_bar_style = 1;
-                                    }
-                                    ui.add_space(6.0);
-                                    if draw_nav_preview(ui, 2, cur_nav_style == 2, "样式 2 · 主题彩灯", "多彩指示灯 · 微光外环") {
-                                        mcfg_nav.nav_bar_style = 2;
-                                    }
-                                    ui.add_space(6.0);
-                                    if draw_nav_preview(ui, 3, cur_nav_style == 3, "样式 3 · 紧凑页签", "底部可点击文字页签条") {
-                                        mcfg_nav.nav_bar_style = 3;
-                                    }
                                 }
                                 if (
                                     mcfg_nav.nav_bar_style,
@@ -4018,7 +4307,7 @@ impl App {
                                         builtin_order.push(p);
                                     }
                                 }
-                                for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17] {
+                                for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18] {
                                     if !builtin_order.contains(&def_p) {
                                         builtin_order.push(def_p);
                                     }
@@ -4128,6 +4417,7 @@ impl App {
                                                                     15 => ("笔记本电池", "收起态续航/电量、健康度、容量与 24h 曲线"),
                                                                     16 => ("岛仔小屋", "放大版岛仔养成互动页、亲密度进度与快捷动作"),
                                                                     17 => ("时光岛", "海湾灯塔天气演示、24h 时间轴与日程待办聚合"),
+                                                                    18 => ("局域网快传", "同局域网 PC 与手机文件互传、二维码快连与图文剪贴板同步"),
                                                                     p if p < 10 => (PAGE_NAMES[p], descriptions[p]),
                                                                     _ => ("扩展页面", ""),
                                                                 };
@@ -4144,6 +4434,7 @@ impl App {
                                                                         15 => mcfg.notebook_battery_page_visible,
                                                                         16 => mcfg.mod_daozai_house_enabled,
                                                                         17 => mcfg.mod_time_island_enabled,
+                                                                        18 => mcfg.lan_share_page_visible,
                                                                         p if p < 10 => self.settings.visible_pages[p],
                                                                         _ => true,
                                                                     }
@@ -4178,6 +4469,7 @@ impl App {
                                                                         15 => mcfg.notebook_battery_page_visible = visible,
                                                                         16 => mcfg.mod_daozai_house_enabled = visible,
                                                                         17 => mcfg.mod_time_island_enabled = visible,
+                                                                        18 => mcfg.lan_share_page_visible = visible,
                                                                         p if p < 10 => {
                                                                             if visible != self.settings.visible_pages[p] {
                                                                                 self.set_page_visible(p, visible);
@@ -4706,6 +4998,249 @@ impl App {
                                             }
                                         });
                                 });
+                            });
+                        }
+                        {
+                            settings_card(ui, |ui| {
+                                let macro_open_id = egui::Id::new("tw_macro_capsule_open");
+                                let mut macro_open = ui.data(|d| d.get_temp::<bool>(macro_open_id)).unwrap_or(false);
+                                let macro_anim_id = egui::Id::new("tw_macro_capsule_anim");
+                                let mut macro_anim = ui.data(|d| d.get_temp::<f32>(macro_anim_id)).unwrap_or(0.0);
+                                if settings_expand_header(
+                                    ui,
+                                    "tw-macro-capsule-hdr",
+                                    "自然语言宏流水线与日终时光胶囊",
+                                    "管理内置/自定义一键宏（Alt+Space 直呼），配置 Ollama 自动拆解与每日人生小票提醒",
+                                    &mut macro_open,
+                                ) {
+                                    ui.data_mut(|d| d.insert_temp(macro_open_id, macro_open));
+                                }
+                                settings_subpanel(ui, &mut macro_anim, macro_open, "tw-macro-capsule-sub", |ui| {
+                                    let mut mcfg_v6 = crate::auralsle_ai_status::config::get();
+                                    let prev_v6 = (
+                                        mcfg_v6.macro_ollama_enabled,
+                                        mcfg_v6.macro_ollama_model.clone(),
+                                        mcfg_v6.capsule_reminder_enabled,
+                                        mcfg_v6.capsule_reminder_hour,
+                                    );
+                                    let macros = crate::macro_pipeline::all_macros();
+                                    let mut run_macro: Option<crate::macro_pipeline::MacroPipeline> = None;
+                                    let mut del_macro_id: Option<String> = None;
+                                    for m in macros {
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new(&m.name).size(12.5).strong());
+                                            if !m.triggers.is_empty() {
+                                                ui.label(
+                                                    egui::RichText::new(format!("（{}）", m.triggers.join(" / ")))
+                                                        .size(11.0)
+                                                        .color(theme::GRAY),
+                                                );
+                                            }
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if !m.builtin && ui.small_button(crate::locale::tx("删除")).clicked() {
+                                                    del_macro_id = Some(m.id.clone());
+                                                }
+                                                if ui.small_button(crate::locale::tx("立即运行")).clicked() {
+                                                    run_macro = Some(m.clone());
+                                                }
+                                            });
+                                        });
+                                    }
+                                    if let Some(mid) = del_macro_id {
+                                        crate::macro_pipeline::delete_custom_macro(&mid);
+                                    }
+                                    if let Some(m) = run_macro {
+                                        self.execute_macro_pipeline(&m);
+                                    }
+                                    ui.add_space(4.0);
+                                    // 可视化新建自定义宏编辑器
+                                    {
+                                        let m_open_id = egui::Id::new("tw-macro-builder-open");
+                                        let m_name_id = egui::Id::new("tw-macro-builder-name");
+                                        let m_trig_id = egui::Id::new("tw-macro-builder-trig");
+                                        let m_kind_id = egui::Id::new("tw-macro-builder-kind");
+                                        let m_num_id = egui::Id::new("tw-macro-builder-num");
+                                        let m_str_id = egui::Id::new("tw-macro-builder-str");
+                                        let m_steps_id = egui::Id::new("tw-macro-builder-steps");
+                                        let mut b_open = ui.ctx().data(|d| d.get_temp::<bool>(m_open_id).unwrap_or(false));
+                                        if twinkle_button(
+                                            ui,
+                                            if b_open { "收起自定义宏编辑器" } else { "＋ 新建自定义宏" },
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            b_open = !b_open;
+                                            ui.ctx().data_mut(|d| d.insert_temp(m_open_id, b_open));
+                                        }
+                                        if b_open {
+                                            let mut b_name = ui.ctx().data(|d| d.get_temp::<String>(m_name_id).unwrap_or_default());
+                                            let mut b_trig = ui.ctx().data(|d| d.get_temp::<String>(m_trig_id).unwrap_or_default());
+                                            let mut b_kind = ui.ctx().data(|d| d.get_temp::<usize>(m_kind_id).unwrap_or(0));
+                                            let mut b_num = ui.ctx().data(|d| d.get_temp::<i32>(m_num_id).unwrap_or(30));
+                                            let mut b_str = ui.ctx().data(|d| d.get_temp::<String>(m_str_id).unwrap_or_default());
+                                            let mut b_steps = ui.ctx().data(|d| {
+                                                d.get_temp::<Vec<crate::macro_pipeline::MacroStep>>(m_steps_id)
+                                                    .unwrap_or_default()
+                                            });
+                                            ui.add_space(4.0);
+                                            ui.horizontal(|ui| {
+                                                ui.label(egui::RichText::new(crate::locale::tx("宏名称")).size(11.5));
+                                                ui.add(egui::TextEdit::singleline(&mut b_name).desired_width(130.0).hint_text(crate::locale::tx("如：晚间阅读")));
+                                                ui.label(egui::RichText::new(crate::locale::tx("触发词")).size(11.5));
+                                                ui.add(egui::TextEdit::singleline(&mut b_trig).desired_width(150.0).hint_text(crate::locale::tx("逗号分隔，如：阅读,读书")));
+                                            });
+                                            const STEP_LABELS: [&str; 11] = [
+                                                "开启勿扰",
+                                                "关闭勿扰",
+                                                "启动专注 (分钟)",
+                                                "屏幕亮度 (%)",
+                                                "启动应用",
+                                                "播放 / 暂停音乐",
+                                                "切换麦克风静音",
+                                                "打开岛页编号",
+                                                "打开 AI 编队黑板",
+                                                "打开今日时光胶囊",
+                                                "整屏热力灯带模式",
+                                            ];
+                                            ui.horizontal(|ui| {
+                                                egui::ComboBox::from_id_salt("tw-macro-step-kind")
+                                                    .selected_text(crate::locale::tx(STEP_LABELS[b_kind.min(10)]))
+                                                    .width(142.0)
+                                                    .show_ui(ui, |ui| {
+                                                        for (idx, lbl) in STEP_LABELS.iter().enumerate() {
+                                                            ui.selectable_value(&mut b_kind, idx, crate::locale::tx(lbl));
+                                                        }
+                                                    });
+                                                if matches!(b_kind, 2 | 3 | 7 | 10) {
+                                                    ui.add(egui::DragValue::new(&mut b_num).range(0..=180));
+                                                } else if b_kind == 4 {
+                                                    ui.add(egui::TextEdit::singleline(&mut b_str).desired_width(120.0).hint_text("notepad.exe"));
+                                                }
+                                                if twinkle_button(ui, "添加步骤", false).clicked() {
+                                                    use crate::macro_pipeline::MacroStep;
+                                                    let step = match b_kind {
+                                                        0 => MacroStep::SetDnd(true),
+                                                        1 => MacroStep::SetDnd(false),
+                                                        2 => MacroStep::StartFocus { mins: b_num.clamp(1, 180) as u32 },
+                                                        3 => MacroStep::SetBrightness { pct: b_num.clamp(5, 100) as u8 },
+                                                        4 => MacroStep::LaunchApp(b_str.trim().to_owned()),
+                                                        5 => MacroStep::MediaPlayPause,
+                                                        6 => MacroStep::ToggleMicMute,
+                                                        7 => MacroStep::OpenIslandPage(b_num.clamp(0, 18) as usize),
+                                                        8 => MacroStep::OpenFleetBoard,
+                                                        9 => MacroStep::OpenTimeCapsule,
+                                                        _ => MacroStep::SetAmbientMode(b_num.clamp(0, 2) as u8),
+                                                    };
+                                                    if !matches!(&step, MacroStep::LaunchApp(s) if s.is_empty()) {
+                                                        b_steps.push(step);
+                                                    }
+                                                }
+                                            });
+                                            let mut rm_idx: Option<usize> = None;
+                                            for (si, st) in b_steps.iter().enumerate() {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(egui::RichText::new(format!("{}. {}", si + 1, st.summary())).size(11.2));
+                                                    if ui.small_button("×").clicked() {
+                                                        rm_idx = Some(si);
+                                                    }
+                                                });
+                                            }
+                                            if let Some(ri) = rm_idx {
+                                                b_steps.remove(ri);
+                                            }
+                                            ui.horizontal(|ui| {
+                                                if twinkle_button(ui, "保存自定义宏", true).clicked()
+                                                    && !b_name.trim().is_empty()
+                                                    && !b_steps.is_empty()
+                                                {
+                                                    let triggers: Vec<String> = b_trig
+                                                        .split([',', '，'])
+                                                        .map(str::trim)
+                                                        .filter(|s| !s.is_empty())
+                                                        .map(str::to_owned)
+                                                        .collect();
+                                                    crate::macro_pipeline::save_custom_macro(
+                                                        crate::macro_pipeline::MacroPipeline {
+                                                            id: String::new(),
+                                                            name: b_name.trim().to_owned(),
+                                                            triggers,
+                                                            steps: b_steps.clone(),
+                                                            builtin: false,
+                                                        },
+                                                    );
+                                                    b_name.clear();
+                                                    b_trig.clear();
+                                                    b_str.clear();
+                                                    b_steps.clear();
+                                                    b_open = false;
+                                                    ui.ctx().data_mut(|d| d.insert_temp(m_open_id, false));
+                                                }
+                                            });
+                                            ui.ctx().data_mut(|d| {
+                                                d.insert_temp(m_name_id, b_name);
+                                                d.insert_temp(m_trig_id, b_trig);
+                                                d.insert_temp(m_kind_id, b_kind);
+                                                d.insert_temp(m_num_id, b_num);
+                                                d.insert_temp(m_str_id, b_str);
+                                                d.insert_temp(m_steps_id, b_steps);
+                                            });
+                                        }
+                                    }
+                                    twinkle_card_break(ui);
+                                    setting_row(
+                                        ui,
+                                        "启用本地 Ollama 宏拆解",
+                                        "当本地规则未命中复杂指令时，异步调用本机 Ollama 拆解为宏步骤",
+                                        &mut mcfg_v6.macro_ollama_enabled,
+                                    );
+                                    if mcfg_v6.macro_ollama_enabled {
+                                        settings_control_row_right(ui, "Ollama 模型名", |ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut mcfg_v6.macro_ollama_model)
+                                                    .desired_width(180.0)
+                                                    .hint_text("qwen2.5:7b"),
+                                            );
+                                        });
+                                    }
+                                    twinkle_card_break(ui);
+                                    setting_row(
+                                        ui,
+                                        "晚间自动弹出日终时光胶囊",
+                                        "到点自动提醒并打开今日专注、AI 战绩与硬件峰值人生小票",
+                                        &mut mcfg_v6.capsule_reminder_enabled,
+                                    );
+                                    let mut cap_hr = mcfg_v6.capsule_reminder_hour as i32;
+                                    setting_number(ui, "提醒时间（整点）", &mut cap_hr, 18, 23, " :00", 1.0);
+                                    mcfg_v6.capsule_reminder_hour = cap_hr.clamp(18, 23) as u8;
+                                    ui.add_space(4.0);
+                                    if twinkle_button(ui, "预览今日时光胶囊", false).clicked() {
+                                        crate::time_capsule::open_capsule_window();
+                                    }
+                                    if (
+                                        mcfg_v6.macro_ollama_enabled,
+                                        mcfg_v6.macro_ollama_model.as_str(),
+                                        mcfg_v6.capsule_reminder_enabled,
+                                        mcfg_v6.capsule_reminder_hour,
+                                    ) != (
+                                        prev_v6.0,
+                                        prev_v6.1.as_str(),
+                                        prev_v6.2,
+                                        prev_v6.3,
+                                    ) {
+                                        let ne = mcfg_v6.macro_ollama_enabled;
+                                        let nm = mcfg_v6.macro_ollama_model.clone();
+                                        let cr = mcfg_v6.capsule_reminder_enabled;
+                                        let ch = mcfg_v6.capsule_reminder_hour;
+                                        crate::auralsle_ai_status::config::update(|c| {
+                                            c.macro_ollama_enabled = ne;
+                                            c.macro_ollama_model = nm;
+                                            c.capsule_reminder_enabled = cr;
+                                            c.capsule_reminder_hour = ch;
+                                        });
+                                    }
+                                });
+                                ui.data_mut(|d| d.insert_temp(macro_anim_id, macro_anim));
                             });
                         }
 
@@ -5736,7 +6271,7 @@ impl App {
                     1=>{
                         let mut mcfg = crate::auralsle_ai_status::config::get();
                         if music_sub_tab == 1 {
-                            settings_label(ui, "显示与切回行为");
+                            settings_label(ui, "播放与歌词");
                             let mut mh_toggle = mcfg.music_auto_hide_when_idle;
                             setting_row_card(
                                 ui,
@@ -5749,78 +6284,127 @@ impl App {
                                 crate::auralsle_ai_status::config::update(|c| c.music_auto_hide_when_idle = mh_toggle);
                                 self.dots_target();
                             }
+                            setting_row_card(ui, "岛上歌词", "收起时显示当前句；无同步歌词时显示封面和歌名", &mut self.settings.island_lyrics);
+                            setting_row_card(ui, "展开时显示歌词", "启用同步歌词抓取与展开页歌词显示", &mut self.settings.lyrics_enabled);
+                            self.show_lyrics = self.settings.lyrics_enabled;
+
                             settings_card(ui, |ui| {
-                                let mut p_ret = mcfg.music_pause_return_secs;
-                                if setting_number(ui, "暂停多少秒后自动切回默认页面（0 = 不切回）", &mut p_ret, 0, 3600, " 秒", 1.0) {
-                                    mcfg.music_pause_return_secs = p_ret;
-                                    crate::auralsle_ai_status::config::update(|c| c.music_pause_return_secs = p_ret);
+                                settings_control_row_right(ui, "歌词翻译", |ui| {
+                                    let mut tr_mode: u8 = if !mcfg.auralsle_show_translation && !mcfg.auralsle_compact_translation {
+                                        0
+                                    } else if mcfg.auralsle_compact_translation {
+                                        2
+                                    } else {
+                                        1
+                                    };
+                                    if settings_segmented(
+                                        ui,
+                                        &mut tr_mode,
+                                        &[(0u8, "关闭"), (1u8, "仅展开"), (2u8, "收起+展开")],
+                                        74.0,
+                                    ) {
+                                        let (sh, co) = match tr_mode {
+                                            0 => (false, false),
+                                            2 => (true, true),
+                                            _ => (true, false),
+                                        };
+                                        mcfg.auralsle_show_translation = sh;
+                                        mcfg.auralsle_compact_translation = co;
+                                        crate::auralsle_ai_status::config::update(|c| {
+                                            c.auralsle_show_translation = sh;
+                                            c.auralsle_compact_translation = co;
+                                        });
+                                    }
+                                });
+                                twinkle_card_break(ui);
+                                let mut advance = -self.settings.lyric_delay_ms as f64 / 1000.0;
+                                if setting_number(ui, "时间偏移（正数提前，负数延后）", &mut advance, -5.0, 5.0, " 秒", 0.1) {
+                                    self.settings.lyric_delay_ms = (-advance * 1000.0).round() as i32;
                                 }
                             });
 
-                            settings_label(ui, "歌词与胶囊设置");
-                            setting_row_card(ui, "展开时显示歌词", "启用同步歌词抓取与展开页歌词显示", &mut self.settings.lyrics_enabled);
-                            self.show_lyrics = self.settings.lyrics_enabled;
-                            setting_row_card(ui, "岛上歌词", "收起时显示当前句；无同步歌词时显示封面和歌名", &mut self.settings.island_lyrics);
-                            ui.add_enabled_ui(self.settings.island_lyrics, |ui| {
-                                let mut m_ai = mcfg.music_show_ai_status;
-                                setting_row_card(ui, "歌词岛显示 AI 工作状态", "AI 运行时在收起态歌词岛显示图标与状态灯", &mut m_ai);
-                                if m_ai != mcfg.music_show_ai_status {
-                                    mcfg.music_show_ai_status = m_ai;
-                                    crate::auralsle_ai_status::config::update(|c| c.music_show_ai_status = m_ai);
+                            let mut wh = mcfg.auralsle_word_highlight;
+                            setting_row_card(ui, "逐字高亮与发光", "跟随演唱进度点亮并辉光渲染当前歌词原文", &mut wh);
+                            if wh != mcfg.auralsle_word_highlight {
+                                mcfg.auralsle_word_highlight = wh;
+                                crate::auralsle_ai_status::config::update(|c| c.auralsle_word_highlight = wh);
+                            }
+
+                            settings_card(ui, |ui| {
+                                let adv_open_id = egui::Id::new("auralsle_music_adv_open");
+                                let adv_anim_id = egui::Id::new("auralsle_music_adv_anim");
+                                let mut adv_open = ui.data(|d| d.get_temp::<bool>(adv_open_id).unwrap_or(false));
+                                let mut adv_anim = ui.data(|d| d.get_temp::<f32>(adv_anim_id).unwrap_or(0.0));
+                                if settings_expand_header(
+                                    ui,
+                                    "tw-music-adv-hdr",
+                                    "更多与微调",
+                                    "切回时长、歌词岛长度、AI 状态、双行预告、翻译按钮与插件样式",
+                                    &mut adv_open,
+                                ) {
+                                    ui.data_mut(|d| d.insert_temp(adv_open_id, adv_open));
                                 }
-                                let mut ly_tc = mcfg.lyric_island_time_capsule;
-                                setting_row_card(ui, "歌词岛左侧显示时间胶囊", "收起态歌词岛左侧显示同材质时间胶囊", &mut ly_tc);
-                                if ly_tc != mcfg.lyric_island_time_capsule {
-                                    mcfg.lyric_island_time_capsule = ly_tc;
-                                    crate::auralsle_ai_status::config::update(|c| c.lyric_island_time_capsule = ly_tc);
-                                }
-                                settings_card(ui, |ui| {
-                                    let mut ly_w = mcfg.lyric_island_width.clamp(200, 440) as u32;
-                                    if setting_number(ui, "歌词岛长度（默认 300 px）", &mut ly_w, 200, 440, " px", 10.0) {
-                                        let w16 = ly_w.clamp(200, 440) as u16;
-                                        mcfg.lyric_island_width = w16;
-                                        crate::auralsle_ai_status::config::update(|c| c.lyric_island_width = w16);
+                                settings_subpanel(ui, &mut adv_anim, adv_open, "tw-music-adv-sub", |ui| {
+                                    let mut p_ret = mcfg.music_pause_return_secs;
+                                    if setting_number(ui, "暂停多少秒后自动切回默认页面（0 = 不切回）", &mut p_ret, 0, 3600, " 秒", 1.0) {
+                                        mcfg.music_pause_return_secs = p_ret;
+                                        crate::auralsle_ai_status::config::update(|c| c.music_pause_return_secs = p_ret);
                                     }
-                                });
-                            });
-                            ui.add_enabled_ui(self.settings.lyrics_enabled || self.settings.island_lyrics, |ui| {
-                                settings_card(ui, |ui| {
+                                    twinkle_card_break(ui);
+                                    ui.add_enabled_ui(self.settings.island_lyrics, |ui| {
+                                        let mut ly_w = mcfg.lyric_island_width.clamp(200, 440) as u32;
+                                        if setting_number(ui, "歌词岛长度（默认 300 px）", &mut ly_w, 200, 440, " px", 10.0) {
+                                            let w16 = ly_w.clamp(200, 440) as u16;
+                                            mcfg.lyric_island_width = w16;
+                                            crate::auralsle_ai_status::config::update(|c| c.lyric_island_width = w16);
+                                        }
+                                        let mut m_ai = mcfg.music_show_ai_status;
+                                        setting_row(ui, "歌词岛显示 AI 工作状态", "AI 运行时在收起态歌词岛显示图标与状态灯", &mut m_ai);
+                                        if m_ai != mcfg.music_show_ai_status {
+                                            mcfg.music_show_ai_status = m_ai;
+                                            crate::auralsle_ai_status::config::update(|c| c.music_show_ai_status = m_ai);
+                                        }
+                                        let mut ly_tc = mcfg.lyric_island_time_capsule;
+                                        setting_row(ui, "歌词岛左侧显示时间胶囊", "收起态歌词岛左侧显示同材质时间胶囊", &mut ly_tc);
+                                        if ly_tc != mcfg.lyric_island_time_capsule {
+                                            mcfg.lyric_island_time_capsule = ly_tc;
+                                            crate::auralsle_ai_status::config::update(|c| c.lyric_island_time_capsule = ly_tc);
+                                        }
+                                    });
+                                    twinkle_card_break(ui);
+                                    crate::auralsle_music_editor::show_auralsle_music_tab(ui, self, &mut mcfg, 1);
                                     #[cfg(feature="sdk-js")]
-                                    if self.plugins.appearance_picker(ui, crate::sdk_spike::local::appearance_assets::Kind::Lyrics, None) {
-                                        if self.plugins.lyrics_surface(true).is_some() {
-                                            if crate::sdk_spike::local::plugin_setting_switch_row(
-                                                ui,
-                                                "island-lyric-style",
-                                                "岛上歌词样式",
-                                                "收起时使用所选插件样式",
-                                                self.settings.island_lyric_style,
-                                                true,
-                                            ) {
-                                                self.settings.island_lyric_style = !self.settings.island_lyric_style;
+                                    if self.settings.lyrics_enabled || self.settings.island_lyrics {
+                                        if self.plugins.appearance_picker(ui, crate::sdk_spike::local::appearance_assets::Kind::Lyrics, None) {
+                                            if self.plugins.lyrics_surface(true).is_some() {
+                                                if crate::sdk_spike::local::plugin_setting_switch_row(
+                                                    ui,
+                                                    "island-lyric-style",
+                                                    "岛上歌词样式",
+                                                    "收起时使用所选插件样式",
+                                                    self.settings.island_lyric_style,
+                                                    true,
+                                                ) {
+                                                    self.settings.island_lyric_style = !self.settings.island_lyric_style;
+                                                }
+                                            }
+                                            if self.plugins.lyrics_surface(false).is_some() {
+                                                if crate::sdk_spike::local::plugin_setting_switch_row(
+                                                    ui,
+                                                    "expanded-lyric-style",
+                                                    "展开页歌词样式",
+                                                    "展开时使用所选插件样式",
+                                                    self.settings.expanded_lyric_style,
+                                                    true,
+                                                ) {
+                                                    self.settings.expanded_lyric_style = !self.settings.expanded_lyric_style;
+                                                }
                                             }
                                         }
-                                        if self.plugins.lyrics_surface(false).is_some() {
-                                            if crate::sdk_spike::local::plugin_setting_switch_row(
-                                                ui,
-                                                "expanded-lyric-style",
-                                                "展开页歌词样式",
-                                                "展开时使用所选插件样式",
-                                                self.settings.expanded_lyric_style,
-                                                true,
-                                            ) {
-                                                self.settings.expanded_lyric_style = !self.settings.expanded_lyric_style;
-                                            }
-                                        }
-                                        twinkle_card_break(ui);
-                                    }
-                                    let mut advance = -self.settings.lyric_delay_ms as f64 / 1000.0;
-                                    if setting_number(ui, "时间偏移（正数提前，负数延后）", &mut advance, -5.0, 5.0, " 秒", 0.1) {
-                                        self.settings.lyric_delay_ms = (-advance * 1000.0).round() as i32;
                                     }
                                 });
+                                ui.data_mut(|d| d.insert_temp(adv_anim_id, adv_anim));
                             });
-                            settings_label(ui, "交互与翻译扩展");
-                            crate::auralsle_music_editor::show_auralsle_music_tab(ui, self, &mut mcfg, 1);
                         } else {
                             crate::auralsle_music_editor::show_auralsle_music_tab(ui, self, &mut mcfg, music_sub_tab);
                         }
@@ -6449,6 +7033,7 @@ impl App {
                                     mcfg_upd.update_check_interval_hours,
                                     mcfg_upd.auto_open_settings_on_update,
                                     mcfg_upd.opening_splash_enabled,
+                                    mcfg_upd.opening_splash_every_open,
                                 );
                                 twinkle_card_break(ui);
                                 setting_row(
@@ -6479,25 +7064,39 @@ impl App {
                                 setting_row(
                                     ui,
                                     "打开设置时播放开屏动画",
-                                    "每次启动后首次打开设置展示 DotIsle 光学折射手写体开屏动画（点击或按 Esc 可随时跳过）",
+                                    "打开设置窗口时展示 DotIsle 光学折射手写体开屏动画（点击或按 Esc 可随时跳过）",
                                     &mut mcfg_upd.opening_splash_enabled,
                                 );
+                                if mcfg_upd.opening_splash_enabled {
+                                    twinkle_card_break(ui);
+                                    settings_control_row_right(ui, "开屏动画触发时机", |ui| {
+                                        settings_segmented(
+                                            ui,
+                                            &mut mcfg_upd.opening_splash_every_open,
+                                            &[(true, "每次打开设置"), (false, "仅启动后首次")],
+                                            108.0,
+                                        );
+                                    });
+                                }
                                 if (
                                     mcfg_upd.auto_check_updates,
                                     mcfg_upd.update_check_interval_hours,
                                     mcfg_upd.auto_open_settings_on_update,
                                     mcfg_upd.opening_splash_enabled,
+                                    mcfg_upd.opening_splash_every_open,
                                 ) != prev_upd
                                 {
                                     let na = mcfg_upd.auto_check_updates;
                                     let nh = mcfg_upd.update_check_interval_hours;
                                     let nu = mcfg_upd.auto_open_settings_on_update;
                                     let ns = mcfg_upd.opening_splash_enabled;
+                                    let ne = mcfg_upd.opening_splash_every_open;
                                     crate::auralsle_ai_status::config::update(|c| {
                                         c.auto_check_updates = na;
                                         c.update_check_interval_hours = nh;
                                         c.auto_open_settings_on_update = nu;
                                         c.opening_splash_enabled = ns;
+                                        c.opening_splash_every_open = ne;
                                     });
                                 }
                                 twinkle_card_break(ui);
@@ -6756,14 +7355,14 @@ impl App {
     }
 }
 
-const DEFAULT_FULL_PAGE_ORDER: [usize; 18] = [0, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17];
+const DEFAULT_FULL_PAGE_ORDER: [usize; 19] = [0, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18];
 
 const ISLAND_PAGE_PRESETS: [(usize, &str, &str, &[usize]); 5] = [
     (0, "极简轻量", "音乐、实时天气、待办、剪贴板与无线设备", &[0, 10, 4, 12, 13]),
     (1, "AI 开发者", "Agent、AI 额度、系统性能、剪贴板、待办、翻译与音乐", &[8, 6, 9, 12, 4, 11, 0]),
     (2, "学生专注", "日程课表、番茄专注、待办、饮水健康、翻译、天气与音乐", &[7, 1, 4, 2, 11, 10, 0]),
-    (3, "办公全能", "邮箱、日程、待办、置物架、剪贴板、翻译、天气、无线设备与亮度", &[5, 7, 4, 3, 12, 11, 10, 13, 14]),
-    (4, "恢复全部", "恢复并开启全部 18 项灵屿内置功能页面与默认排序", &DEFAULT_FULL_PAGE_ORDER),
+    (3, "办公全能", "邮箱、日程、待办、置物架、剪贴板、翻译、天气、无线设备、亮度与快传", &[5, 7, 4, 3, 12, 11, 10, 13, 14, 18]),
+    (4, "恢复全部", "恢复并开启全部 19 项灵屿内置功能页面与默认排序", &DEFAULT_FULL_PAGE_ORDER),
 ];
 
 fn enable_required_module_for_page(
@@ -6796,6 +7395,7 @@ fn enable_required_module_for_page(
         15 => mcfg.notebook_battery_enabled = true,
         16 => mcfg.mod_daozai_house_enabled = true,
         17 => mcfg.mod_time_island_enabled = true,
+        18 => mcfg.mod_lan_share_enabled = true,
         _ => {}
     }
 }
@@ -6818,6 +7418,7 @@ pub(crate) fn apply_island_page_preset(
     mcfg.device_page_visible = false;
     mcfg.brightness_page_visible = false;
     mcfg.notebook_battery_page_visible = false;
+    mcfg.lan_share_page_visible = false;
 
     let mut new_full = Vec::with_capacity(DEFAULT_FULL_PAGE_ORDER.len());
     for &p in pages {
@@ -6830,6 +7431,7 @@ pub(crate) fn apply_island_page_preset(
             13 => mcfg.device_page_visible = true,
             14 => mcfg.brightness_page_visible = true,
             15 => mcfg.notebook_battery_page_visible = true,
+            18 => mcfg.lan_share_page_visible = true,
             _ => {}
         }
         if !new_full.contains(&p) {
@@ -6878,6 +7480,7 @@ pub(crate) fn matches_island_page_preset(
         (13usize, mcfg.mod_bt_devices_enabled && mcfg.device_page_visible && mcfg.show_bt_battery_on_island),
         (14usize, mcfg.mod_display_brightness_enabled && mcfg.brightness_page_visible),
         (15usize, mcfg.notebook_battery_enabled && mcfg.notebook_battery_page_visible),
+        (18usize, mcfg.mod_lan_share_enabled && mcfg.lan_share_page_visible),
     ];
     for (p, actual) in ext_checks {
         if actual != target.contains(&p) {

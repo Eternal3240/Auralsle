@@ -21,27 +21,69 @@ const LIGHT_TEX_H: usize = 65;
 const ID_SPLASH_START_T: &str = "auraisle_refraction_splash_start_t_v2";
 
 static SPLASH_PLAYED_SESSION: AtomicBool = AtomicBool::new(false);
+static SPLASH_ARMED_FOR_OPEN: AtomicBool = AtomicBool::new(true);
 static SPLASH_REPLAY_PENDING: AtomicBool = AtomicBool::new(false);
+
+fn should_trigger_on_open(
+    enabled: bool,
+    every_open: bool,
+    armed: &AtomicBool,
+    played_session: &AtomicBool,
+) -> bool {
+    if !enabled {
+        return false;
+    }
+    if every_open {
+        if armed.swap(false, Ordering::AcqRel) {
+            played_session.store(true, Ordering::Release);
+            return true;
+        }
+        return false;
+    }
+    if !played_session.swap(true, Ordering::AcqRel) {
+        armed.store(false, Ordering::Release);
+        return true;
+    }
+    false
+}
+
+/// 标记下次重新打开设置窗口时允许再次触发开屏动画。
+pub fn arm_for_next_open() {
+    SPLASH_ARMED_FOR_OPEN.store(true, Ordering::Release);
+}
+
+/// 设置窗口关闭时清理当前开屏状态，并为下次打开重新布防。
+pub fn on_settings_closed(ctx: &egui::Context) {
+    dismiss(ctx);
+    arm_for_next_open();
+}
 
 #[cfg(feature = "sdk-js")]
 const WORDMARK_FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/Allura-Regular.ttf");
 
-/// 每次进程首次打开设置窗口时自动触发一次开屏动画（开启开关且非测试环境下生效）。
-pub fn trigger_if_first_open(ctx: &egui::Context, enabled: bool) {
+/// 打开设置窗口时根据配置触发开屏动画（支持每次打开播放，或仅进程启动后首次打开播放）。
+pub fn trigger_on_open(ctx: &egui::Context, enabled: bool, every_open: bool) {
     if cfg!(test) {
         return;
     }
     if SPLASH_REPLAY_PENDING.swap(false, Ordering::AcqRel) {
+        SPLASH_ARMED_FOR_OPEN.store(false, Ordering::Release);
+        SPLASH_PLAYED_SESSION.store(true, Ordering::Release);
         let now = ctx.input(|i| i.time);
         ctx.data_mut(|d| d.insert_temp(egui::Id::new(ID_SPLASH_START_T), Some(now)));
         ctx.request_repaint();
         return;
     }
-    if enabled && !SPLASH_PLAYED_SESSION.swap(true, Ordering::AcqRel) {
+    if should_trigger_on_open(enabled, every_open, &SPLASH_ARMED_FOR_OPEN, &SPLASH_PLAYED_SESSION) {
         let now = ctx.input(|i| i.time);
         ctx.data_mut(|d| d.insert_temp(egui::Id::new(ID_SPLASH_START_T), Some(now)));
         ctx.request_repaint();
     }
+}
+
+/// 每次进程首次打开设置窗口时自动触发一次开屏动画（兼容旧调用方）。
+pub fn trigger_if_first_open(ctx: &egui::Context, enabled: bool) {
+    trigger_on_open(ctx, enabled, false);
 }
 
 /// 手动请求立即重播一次开屏动画（关于页按钮 / 更新引导现场演示按钮）。
@@ -778,5 +820,22 @@ mod tests {
         let end = evaluate_timeline(OPENING_DURATION_SECS, false);
         let field_end = render_light_field(&end, true, false);
         assert!(field_end.iter().all(|&b| b == 0), "结束后折射场应完全透明归零");
+    }
+
+    #[test]
+    fn every_open_mode_rearms_after_close_while_first_open_runs_once() {
+        let armed = AtomicBool::new(true);
+        let played = AtomicBool::new(false);
+        assert!(!should_trigger_on_open(false, true, &armed, &played));
+        assert!(should_trigger_on_open(true, true, &armed, &played));
+        assert!(!should_trigger_on_open(true, true, &armed, &played));
+        armed.store(true, Ordering::Release);
+        assert!(should_trigger_on_open(true, true, &armed, &played));
+
+        let armed_once = AtomicBool::new(true);
+        let played_once = AtomicBool::new(false);
+        assert!(should_trigger_on_open(true, false, &armed_once, &played_once));
+        armed_once.store(true, Ordering::Release);
+        assert!(!should_trigger_on_open(true, false, &armed_once, &played_once));
     }
 }

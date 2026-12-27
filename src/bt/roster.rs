@@ -127,6 +127,33 @@ impl Roster {
             }
         }
 
+        // 跨传输去重：同一台设备在线 2.4GHz 与离线蓝牙条目同名且类型兼容时合并为在线条目
+        let kinds_compatible = |a: DeviceKind, b: DeviceKind| -> bool {
+            a == b
+                || a == DeviceKind::Receiver24G
+                || b == DeviceKind::Receiver24G
+                || a == DeviceKind::Other
+                || b == DeviceKind::Other
+        };
+        for i in 0..all.len() {
+            if all[i].id.starts_with("mac:") || !all[i].connected {
+                continue;
+            }
+            let ni = all[i].name.trim().to_ascii_lowercase();
+            if ni.is_empty() {
+                continue;
+            }
+            let ki = all[i].kind;
+            for j in 0..all.len() {
+                if i == j || !all[j].id.starts_with("mac:") || all[j].connected {
+                    continue;
+                }
+                if all[j].name.trim().to_ascii_lowercase() == ni && kinds_compatible(ki, all[j].kind) {
+                    union(i, j);
+                }
+            }
+        }
+
         let mut groups: HashMap<usize, Vec<Device>> = HashMap::new();
         for (idx, dev) in all.into_iter().enumerate() {
             let root = find(&mut parent, idx);
@@ -263,5 +290,32 @@ mod tests {
         let phone = merged.iter().find(|d| d.id == "mac:AABBCCDDEEFF").unwrap();
         assert_eq!(phone.battery, Some(75));
         assert_eq!(phone.reading.as_ref().unwrap().source, BatterySource::PhoneLink);
+    }
+
+    #[test]
+    fn roster_merges_online_24g_with_offline_bt_same_name() {
+        let now = Instant::now();
+        let mut roster = Roster::default();
+        let base = vec![Device {
+            id: "mac:112233445599".into(),
+            name: "G3M PRO".into(),
+            battery: None,
+            kind: DeviceKind::Mouse,
+            connected: false,
+            ..Default::default()
+        }];
+        let extras = vec![Device {
+            id: "hecate-g3m:320F:706E".into(),
+            name: "G3M PRO".into(),
+            battery: Some(82),
+            kind: DeviceKind::Mouse,
+            connected: true,
+            reading: Some(BatteryReading::new(82, BatterySource::UsbReceiver, now, Some(false))),
+            ..Default::default()
+        }];
+        let merged = roster.merge(base, extras);
+        assert_eq!(merged.len(), 1);
+        assert!(merged[0].connected);
+        assert_eq!(merged[0].battery, Some(82));
     }
 }

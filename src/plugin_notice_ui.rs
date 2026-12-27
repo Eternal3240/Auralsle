@@ -133,6 +133,7 @@ impl App {
                     revealed_in_capsule: false,
                     icon_png: None,
                     dedupe_key: None,
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
                 };
                 let source = &completion.source;
                 let oldest_from_source = self.plugin_notice_ui.unread.iter().enumerate()

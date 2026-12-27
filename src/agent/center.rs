@@ -867,6 +867,69 @@ impl AgentCenter {
         self.answer_action(ask_id, KEY_TERMINAL);
     }
 
+    /// 当用户点击屏幕且对应 Agent 应用位于前台时，自动收起匹配的等待审批 / 提问提示（不视为拒绝）。
+    pub fn dismiss_foreground_clicked_asks(
+        &self,
+        fg_pid: Option<u32>,
+        fg_exe_lower: &str,
+        fg_title: &str,
+    ) -> Vec<String> {
+        let candidates: Vec<(u64, String, String, String, String)> = {
+            let asks = self.asks.lock().unwrap();
+            asks.iter()
+                .filter(|e| !e.ask.sample)
+                .map(|e| {
+                    (
+                        e.ask.id,
+                        e.ask.replace_key.clone(),
+                        e.ask.harness.clone(),
+                        e.ask.session_id.clone(),
+                        e.ask.project.clone(),
+                    )
+                })
+                .collect()
+        };
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let mut dismissed_keys = Vec::new();
+        for (ask_id, replace_key, harness, session_id, ask_project) in candidates {
+            let (sess_pid, sess_project, sess_cwd) = {
+                let store = self.sessions.lock().unwrap();
+                store
+                    .find(&harness, &session_id)
+                    .map(|s| (s.pid, s.project.clone(), s.cwd.clone()))
+                    .unwrap_or((None, String::new(), None))
+            };
+            let project = if sess_project.is_empty() {
+                ask_project.as_str()
+            } else {
+                sess_project.as_str()
+            };
+            let ancestors = sess_pid
+                .map(crate::agent::focus::process_ancestor_pids)
+                .unwrap_or_default();
+            if crate::agent::focus::foreground_matches_agent_window(
+                &harness,
+                sess_pid,
+                project,
+                sess_cwd.as_deref(),
+                fg_pid,
+                fg_exe_lower,
+                fg_title,
+                &ancestors,
+            ) {
+                self.dismiss_ask(ask_id);
+                {
+                    let mut store = self.sessions.lock().unwrap();
+                    let _ = store.mark_read_for_foreground(fg_pid, fg_title);
+                }
+                dismissed_keys.push(replace_key);
+            }
+        }
+        dismissed_keys
+    }
+
     pub fn forget_session(&self, harness: &str, session_id: &str) {
         self.close_ask_by_key(&agent_key_for(harness, session_id), true);
         let key_internal = format!("{harness}\u{0001}{session_id}");

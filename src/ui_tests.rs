@@ -8835,6 +8835,7 @@ fn clicking_notice_banner_buttons_does_not_open_island_or_jump_pages() {
             revealed_in_capsule: false,
             icon_png: None,
             dedupe_key: None,
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
         });
         for _ in 0..45 {
             h.frame(vec![]);
@@ -9323,6 +9324,7 @@ fn remaining_skins_and_otp_capsule_unify_theme() {
             revealed_in_capsule: false,
             icon_png: None,
             dedupe_key: None,
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
         });
         for _ in 0..45 {
             h.frame(vec![]);
@@ -9796,6 +9798,7 @@ fn agent_approval_banner_buttons_fit_inside_panel() {
         revealed_in_capsule: false,
         icon_png: None,
         dedupe_key: Some(dkey),
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
     });
     for _ in 0..45 {
         h.frame(vec![]);
@@ -9847,6 +9850,7 @@ fn agent_start_and_done_banners_use_agent_badge_and_open_page_8() {
         revealed_in_capsule: false,
         icon_png: None,
         dedupe_key: Some("agent-start:claude:s1".into()),
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
     });
     for _ in 0..45 {
         h.frame(vec![]);
@@ -9878,6 +9882,7 @@ fn agent_start_and_done_banners_use_agent_badge_and_open_page_8() {
         revealed_in_capsule: false,
         icon_png: None,
         dedupe_key: Some("agent-done:codex:s2".into()),
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
     });
     for _ in 0..45 {
         h.frame(vec![]);
@@ -9911,6 +9916,7 @@ fn notice_general_fx_restricted_to_message_mail_otp_and_sample() {
         revealed_in_capsule: false,
         icon_png: None,
         dedupe_key: dedupe.map(str::to_owned),
+        action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
     };
 
     assert!(App::alert_uses_general_notice_fx(&mk(
@@ -10349,4 +10355,13 @@ fn runtime_notification_header_centers_title_and_avoids_filter_bar_and_controls(
         })
         .expect("邮箱筛选空态应显示「还没有配置邮箱」");
     assert!(empty_mail_title.top() >= H::local(0.0, 60.0).y);
+}
+
+#[test]
+fn click_mode_and_shot_freeze_suppress_copy_hover_expand() {
+    assert!(!crate::app::copy_hover_auto_expand_allowed(0, false, false));
+    assert!(!crate::app::copy_hover_auto_expand_allowed(0, true, false));
+    assert!(!crate::app::copy_hover_auto_expand_allowed(1, true, false));
+    assert!(!crate::app::copy_hover_auto_expand_allowed(1, false, true));
+    assert!(crate::app::copy_hover_auto_expand_allowed(1, false, false));
 }

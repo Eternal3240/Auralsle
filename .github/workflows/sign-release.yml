@@ -157,7 +157,8 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          FILES=(dist/*.exe dist/*.zip dist/*.tar.gz dist/*.deb)
+          gh release download "$TAG" -p '*.apk' -D dist --clobber 2>/dev/null || true
+          FILES=(dist/*.exe dist/*.zip dist/*.tar.gz dist/*.deb dist/*.apk)
           if [ "${#FILES[@]}" -eq 0 ]; then
             echo "未找到任何可发布的构建产物" >&2
             exit 1
@@ -166,7 +167,7 @@ jobs:
           (
             cd dist
             shopt -s nullglob
-            sha256sum *.exe *.zip *.tar.gz *.deb > SHA256SUMS.txt
+            sha256sum *.exe *.zip *.tar.gz *.deb *.apk > SHA256SUMS.txt
           )
 
           python3 - << 'PY'
@@ -243,7 +244,7 @@ jobs:
           dist = pathlib.Path("dist")
           upload_files = sorted(
               p for p in dist.iterdir()
-              if p.is_file() and (p.suffix in (".exe", ".zip", ".gz", ".deb") or p.name == "SHA256SUMS.txt")
+              if p.is_file() and (p.suffix in (".exe", ".zip", ".gz", ".deb", ".apk") or p.name == "SHA256SUMS.txt")
           )
           for p in upload_files:
               for item in existing:

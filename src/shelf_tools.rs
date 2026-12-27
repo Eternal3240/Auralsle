@@ -270,6 +270,7 @@ impl App {
                         .is_some_and(|s| ["jpg", "jpeg", "png", "webp"].iter().any(|ext| s.eq_ignore_ascii_case(ext)))
                 });
                 if images {
+                    w += 4.0 + btn_w(crate::tr!("钉图", "Pin"));
                     w += 4.0 + btn_w(crate::tr!("压缩", "JPEG"));
                     w += 4.0 + btn_w(crate::tr!("缩小 50%", "50%"));
                     if count > 1 {
@@ -346,6 +347,24 @@ impl App {
                 .and_then(|s| s.to_str())
                 .is_some_and(|s| ["jpg", "jpeg", "png", "webp"].iter().any(|ext| s.eq_ignore_ascii_case(ext)))
         });
+        if images
+            && button(
+                "shelf-pin",
+                crate::tr!("钉图", "Pin"),
+                crate::tr!("置顶悬浮钉图（支持扫码/OCR转表格/丢AI）", "Pin image on top with QR/OCR/AI actions"),
+                false,
+            )
+        {
+            if let Some(first) = selection.iter().next().cloned() {
+                if let Err(e) = crate::pin_image::pin_file(first) {
+                    self.say(e);
+                } else {
+                    self.say("已创建悬浮钉图（滚轮透明度 · Ctrl+滚轮缩放）");
+                }
+            }
+            self.shelf_tools.selection = None;
+            return true;
+        }
         let op = if button(
             "shelf-zip",
             &crate::tr!("打包 {count}","ZIP {count}";),

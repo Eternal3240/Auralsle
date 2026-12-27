@@ -2173,11 +2173,11 @@ fn draw_win_widgets_settings_inner(ui: &mut egui::Ui, cfg: &mut config::Config) 
         crate::extras::twinkle_card_break(ui);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(crate::locale::tx("显示内容要素：")).size(11.5).strong());
-            ui.checkbox(&mut cfg.plugin_show_title, crate::locale::tx("标题与色标"));
-            ui.checkbox(&mut cfg.plugin_show_value, crate::locale::tx("核心数值"));
-            ui.checkbox(&mut cfg.plugin_show_sub, crate::locale::tx("副标题详情"));
-            ui.checkbox(&mut cfg.plugin_show_bar, crate::locale::tx("进度条与 60 秒趋势线"));
-            ui.checkbox(&mut cfg.monitor_cores, crate::locale::tx("底部每核负载条"));
+            crate::extras::fluent_chip_toggle(ui, &mut cfg.plugin_show_title, "标题与色标");
+            crate::extras::fluent_chip_toggle(ui, &mut cfg.plugin_show_value, "核心数值");
+            crate::extras::fluent_chip_toggle(ui, &mut cfg.plugin_show_sub, "副标题详情");
+            crate::extras::fluent_chip_toggle(ui, &mut cfg.plugin_show_bar, "进度条与 60 秒趋势线");
+            crate::extras::fluent_chip_toggle(ui, &mut cfg.monitor_cores, "底部每核负载条");
         });
     });
     } // end show_style_sec
@@ -2755,12 +2755,12 @@ pub fn monitor_preview(ui: &mut egui::Ui, on: bool) {
 
 pub fn monitor_options(ui: &mut egui::Ui, cfg: &mut config::Config) {
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut cfg.monitor_cpu, "CPU");
-        ui.checkbox(&mut cfg.monitor_gpu, "GPU");
-        ui.checkbox(&mut cfg.monitor_mem, crate::locale::tx("内存"));
-        ui.checkbox(&mut cfg.monitor_disk, crate::locale::tx("磁盘"));
-        ui.checkbox(&mut cfg.monitor_net, crate::locale::tx("网络"));
-        ui.checkbox(&mut cfg.monitor_battery, crate::locale::tx("电池"));
+        crate::extras::fluent_chip_toggle(ui, &mut cfg.monitor_cpu, "CPU");
+        crate::extras::fluent_chip_toggle(ui, &mut cfg.monitor_gpu, "GPU");
+        crate::extras::fluent_chip_toggle(ui, &mut cfg.monitor_mem, "内存");
+        crate::extras::fluent_chip_toggle(ui, &mut cfg.monitor_disk, "磁盘");
+        crate::extras::fluent_chip_toggle(ui, &mut cfg.monitor_net, "网络");
+        crate::extras::fluent_chip_toggle(ui, &mut cfg.monitor_battery, "电池");
     });
 }
 
@@ -4285,14 +4285,14 @@ pub fn draw_weather_display_toggles_inner(ui: &mut egui::Ui) {
     ui.label(RichText::new(crate::locale::tx("岛内显示内容")).size(12.5).strong());
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut cfg.weather_show_hourly, crate::locale::tx("24小时逐时温度趋势曲线"));
-        ui.checkbox(&mut cfg.weather_show_daily, crate::locale::tx("未来 5 日温差胶囊条预报"));
-        ui.checkbox(&mut cfg.weather_show_aqi, crate::locale::tx("空气质量 AQI 与 PM2.5"));
+        crate::extras::fluent_chip_toggle(ui, &mut cfg.weather_show_hourly, "24小时逐时温度趋势曲线");
+        crate::extras::fluent_chip_toggle(ui, &mut cfg.weather_show_daily, "未来 5 日温差胶囊条预报");
+        crate::extras::fluent_chip_toggle(ui, &mut cfg.weather_show_aqi, "空气质量 AQI 与 PM2.5");
     });
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut cfg.weather_show_wind, crate::locale::tx("风向风速与大气压"));
-        ui.checkbox(&mut cfg.weather_show_uv_hum, crate::locale::tx("☀ 紫外线指数与相对湿度"));
-        ui.checkbox(&mut cfg.weather_show_sun, crate::locale::tx("日出日落时间与生活提示"));
+        crate::extras::fluent_chip_toggle(ui, &mut cfg.weather_show_wind, "风向风速与大气压");
+        crate::extras::fluent_chip_toggle(ui, &mut cfg.weather_show_uv_hum, "☀ 紫外线指数与相对湿度");
+        crate::extras::fluent_chip_toggle(ui, &mut cfg.weather_show_sun, "日出日落时间与生活提示");
     });
     if cfg != before {
         config::update(|c| *c = cfg);

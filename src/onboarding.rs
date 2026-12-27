@@ -1,6 +1,6 @@
 //! 新手引导、版本更新指引与快捷键速查模块：
-//! - 首次安装自动进入设置并展示 5 步交互式新手引导（基础偏好 → 场景预设 → 双仔伙伴 → 通知隐私 → 手势功能），与设置左侧页签实时联动
-//! - 版本更新后按开关自动进入设置并展示「本次更新亮点」5 步渐进引导（支持一键跳转设置页、不再自动弹出开关）
+//! - 首次安装自动进入设置并展示 6 步交互式新手引导（基础偏好 → 外观搭档 → 双仔互动 → 页面切换 → 灵屿互联 → 功能模块），与设置左侧页签实时联动
+//! - 版本更新后按开关自动进入设置并展示「本次更新亮点」6 步渐进引导（支持一键跳转设置页、不再自动弹出开关）
 //! - 快捷键速查浮窗（不占主界面，按需弹出）
 
 use eframe::egui::{self, Color32};
@@ -25,7 +25,7 @@ static TOUR_ENLARGE_PAUSED: AtomicBool = AtomicBool::new(false);
 static DEMO_THROW_COOKIE: AtomicBool = AtomicBool::new(false);
 static DEMO_AI_SIDE_SWAP: AtomicBool = AtomicBool::new(false);
 
-/// 当前是否正处于 4 阶段沉浸式新手引导中。
+/// 当前是否正处于 5 阶段沉浸式新手引导中。
 pub fn is_interactive_tour_active() -> bool {
     TOUR_ACTIVE.load(Ordering::Acquire)
 }
@@ -68,15 +68,15 @@ pub fn notify_page_switched() {
     }
 }
 
-/// 当前新手引导所处阶段（0..=4）。
+/// 当前新手引导所处阶段（0..=5）。
 pub fn current_tour_stage() -> u8 {
     TOUR_STAGE.load(Ordering::Acquire)
 }
 
-/// 当前引导阶段实操动作是否已完成（第 4 屏庆祝态默认返回 `true`）。
+/// 当前引导阶段实操动作是否已完成（第 5 屏庆祝态默认返回 `true`）。
 pub fn current_tour_stage_done() -> bool {
     let stage = TOUR_STAGE.load(Ordering::Acquire);
-    if stage >= 4 {
+    if stage >= 5 {
         return true;
     }
     (TOUR_DONE_MASK.load(Ordering::Acquire) & (1 << stage)) != 0
@@ -97,19 +97,22 @@ pub fn active_page_helper_tip(ctx: &egui::Context, cur_tab: usize) -> Option<&'s
         let msg = match stage {
             0 => "第 1 步实操：请将鼠标移至屏幕顶部，点击呼吸光环标出的灵屿胶囊展开主岛；也可先在下方挑选主题与停靠位置",
             1 => "第 2 步实操：点选下方任意「AI 专属形象」或「精选自由形态」，顶部放大的 Claude × Ollama 双仔会同步变身",
-            2 => "第 3 步实操：去屏幕顶部戳戳或揉揉正在领航的双仔伙伴，也可点击底部导览卡「扔块测试饼干」体验互动",
-            3 => "第 4 步实操：展开顶部主岛后滚动鼠标滚轮或按 ← / → 切换页面，也可直接在下方开关常用功能页面",
-            _ => "引导即将完成：在下方「功能模块」中随时轻点开关，只保留你真正用到的工具，让桌面始终轻盈顺手",
+            2 => "第 3 步实操：去屏幕顶部戳戳或拖出正在领航的双仔伙伴体验重力沙盒与窗口站立，也可点「扔块测试饼干」",
+            3 => "第 4 步实操：滚轮切页逛逛岛上小工具，也可按 Alt+Space 直呼 Spotlight 自然语言宏、钉图与时光胶囊",
+            4 => "第 5 步：在下方「局域网快传」开启灵屿互联，手机扫码或用伴侣 App 即可无感互联、互传文件与镜像通知",
+            _ => "引导即将完成：在下方「功能模块」随时按需开关扩展工具，让灵屿始终轻盈顺手",
         };
         Some(msg)
     } else {
         let msg = match cur_tab {
-            17 => "更新亮点：默认升级为 Claude + Ollama 并肩协作；点击下方形态卡片即可随时更换或恢复默认",
-            0 => "更新亮点：新增 DotIsle 光学折射手写体开屏动画与 Fluent 统一引导，可在下方微调外观或导出备份",
-            6 => "更新亮点：本机通知、邮箱验证码与 OPPO 互联镜像消息统一聚合于此，支持开启正文隐私遮罩",
-            11 => "更新亮点：在此接入常用 AI 助手钩子与额度统计后，桌面 AI 仔将实时跟随任务状态演绎",
-            21 => "更新亮点：双列「功能模块」支持随时开关扩展能力，让灵屿始终轻快顺手",
-            _ => "跟随下方导览卡片继续浏览本页新功能亮点",
+            20 => "v6.0.0 新功能：左右弹性分舱快传、全新 Android 伴侣 App v6.4.0（液态玻璃底栏/应用通知白名单/截屏秒传/无保存预览）与互联诊断",
+            11 => "v6.0.0 新功能：AI 编队黑板实时展示多 AI 并发甘特条、撞文件红灯预警与内联 Allow / Deny",
+            17 => "v6.0.0 新功能：开启真·重力桌宠物理沙盒与窗口站立，拖出岛外松手即可落到窗口顶边或任务栏",
+            13 => "v6.0.0 新功能：实时硬件热力边框支持胶囊外环与整屏超薄灯带，并可选 OpenRGB 外设联动",
+            0 => "v6.0.0 新功能：自然语言宏流水线、日终时光胶囊人生小票、悬浮钉图/解二维码/表格转 CSV 全集成",
+            6 => "通知聚合：本机通知、邮箱验证码与 OPPO 互联镜像消息统一聚合，支持外圈呼吸辉光与隐私遮罩",
+            21 => "v6.0.0 模块管理：按需组合 15+ 效率工具与局域网/AI 编队能力，按 Alt+Space 随时直达",
+            _ => "跟随下方导览卡片继续浏览 v6.0.0 旗舰版新功能亮点",
         };
         Some(msg)
     }
@@ -133,13 +136,13 @@ pub fn take_demo_triggers() -> (bool, bool) {
     )
 }
 
-/// 更新引导每一步对应的设置左侧页签：
-/// 0=岛仔(17), 1=常规(0), 2=通知邮箱日程(6), 3=AI(11), 4=功能模块(21)
-pub const UPDATE_GUIDE_TABS: [usize; 5] = [17, 0, 6, 11, 21];
+/// 更新引导每一步对应的设置左侧页签（v6.0.0 旗舰版 6 步导览）：
+/// 0=设备/局域网快传(20), 1=AI(11), 2=岛仔(17), 3=系统性能(13), 4=常规(0), 5=功能模块(21)
+pub const UPDATE_GUIDE_TABS: [usize; 6] = [20, 11, 17, 13, 0, 21];
 
 /// 新手引导每一步对应的设置左侧页签：
-/// 0=常规(0), 1=岛仔·外观造型(17), 2=岛仔·互动与行为(17), 3=页面管理(10), 4=功能模块(21)
-pub const NEW_USER_TOUR_TABS: [usize; 5] = [0, 17, 17, 10, 21];
+/// 0=常规(0), 1=岛仔·外观造型(17), 2=岛仔·互动与行为(17), 3=页面管理(10), 4=设备·灵屿互联(20), 5=功能模块(21)
+pub const NEW_USER_TOUR_TABS: [usize; 6] = [0, 17, 17, 10, 20, 21];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JumpTarget {
@@ -582,17 +585,19 @@ fn draw_duo_coach_stage(
     );
 
     let card = crate::paint::Card::new(ui, rect.min, rect);
-    let amp = if mission_done || stage == 4 { 3.5_f32 } else { 1.3_f32 };
-    let freq = if mission_done || stage == 4 { 6.2_f32 } else { 2.3_f32 };
+    let amp = if mission_done || stage == 5 { 3.5_f32 } else { 1.3_f32 };
+    let freq = if mission_done || stage == 5 { 6.2_f32 } else { 2.3_f32 };
     let bob_l = -(now * freq).sin().abs() * amp;
     let bob_r = -((now * freq + 0.9).sin()).abs() * amp;
     let gaze_x = if mission_done { 0.0 } else { (now * 1.4).sin() * 0.45 };
-    let (claude_mood, ollama_mood) = if mission_done || stage == 4 {
+    let (claude_mood, ollama_mood) = if mission_done || stage == 5 {
         (ClawdMood::Dance, ClawdMood::Happy)
     } else if stage == 2 {
         (ClawdMood::Petted, ClawdMood::Happy)
     } else if stage == 3 {
         (ClawdMood::Working, ClawdMood::Working)
+    } else if stage == 4 {
+        (ClawdMood::Happy, ClawdMood::Working)
     } else {
         (ClawdMood::Happy, ClawdMood::Idle)
     };
@@ -635,14 +640,14 @@ fn draw_duo_coach_stage(
     } else {
         pal.pill_bg
     };
-    let badge_text = if stage == 4 {
+    let badge_text = if stage == 5 {
         "🎉 搭档就绪"
     } else if mission_done {
         "✓ 实操已完成"
     } else {
         "Claude × Ollama"
     };
-    let badge_col = if mission_done || stage == 4 {
+    let badge_col = if mission_done || stage == 5 {
         if dark { Color32::from_rgb(110, 231, 183) } else { Color32::from_rgb(5, 150, 105) }
     } else {
         pal.acc
@@ -688,61 +693,71 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
     });
     let coach_offset_x = if vp_rect.width() >= 860.0 { 104.0 } else { 0.0 };
 
-    // 1. 更新后 5 步亮点功能引导（底中交互导览卡，支持一键「收起」为单行轻胶囊不遮挡设置）
+    // 1. 更新后 6 步 v6.0.0 旗舰版亮点功能引导（底中交互导览卡，支持一键「收起」为单行轻胶囊不遮挡设置）
     if wn_open {
         TOUR_ACTIVE.store(false, Ordering::Release);
-        let mut step = ctx.data(|d| d.get_temp::<u8>(egui::Id::new(ID_UPDATE_STEP)).unwrap_or(0)).min(4);
+        let mut step = ctx.data(|d| d.get_temp::<u8>(egui::Id::new(ID_UPDATE_STEP)).unwrap_or(0)).min(5);
         let mut wn_min = ctx.data(|d| d.get_temp::<bool>(egui::Id::new(ID_UPDATE_MINIMIZED)).unwrap_or(false));
-        let steps: [(&str, &str, [&str; 3], &str); 5] = [
+        let steps: [(&str, &str, [&str; 3], &str); 6] = [
             (
-                "Claude × Ollama 主动上下文协同与休息关怀",
+                "灵屿互联 2.0：弹性分舱快传 & 原生安卓伴侣 App",
+                "当前定位：设置 › 设备 › 局域网快传",
+                [
+                    "拖文件展开「左右弹性分舱」（左置物架 / 右快传），跨网段 mDNS 发现 + 长轮询无感直连，全面支持端到端加密与断点续传",
+                    "全新原生 Android 伴侣 App v6.4.0：纯净液态玻璃底栏、应用列表图标白名单镜像通知（双向消除/快捷回复/来电暂停）与截屏极速 Ctrl+V",
+                    "手机端支持无保存预览电脑剪贴板与置物架（列表/大图标/紧凑多视图）、掌上活体岛仔、AI 远程审批、实景控屏与二次确认远程关机",
+                ],
+                "右侧「局域网快传」已新增互联通道健康度诊断卡片，扫码或安装伴侣 APK 即可秒连",
+            ),
+            (
+                "AI 编队黑板 & 撞文件冲突红灯预警",
+                "当前定位：设置 › AI",
+                [
+                    "独立浮动编队黑板聚合所有并发活跃的 AI 编码会话，实时展示甘特流星进度条",
+                    "多只 AI 同时编辑同一文件时自动拉响红灯撞文件预警，支持一键切回终端或 IDE 窗口",
+                    "黑板与手机 PWA 2.0 均内联 Allow / Deny 权限审批按钮，多线协同更从容",
+                ],
+                "点击下方按钮可立即预览 AI 编队黑板浮动窗口",
+            ),
+            (
+                "真·重力桌宠物理沙盒 & 窗口标题栏站立",
                 "当前定位：设置 › 岛仔",
                 [
-                    "默认 Claude 螃蟹与 Ollama 小羊驼同排协作，连续专注 45 分钟主动端来热咖啡提醒休息",
-                    "剪贴板捕获长段英文或报错堆栈时智能弹出可点击气泡，一键直达翻译或代码解释",
-                    "AI 仔平滑漫步走过主岛告别瞬移，可在「岛仔 › 互动与行为」随时微调各项开关",
+                    "将岛仔拖出主岛松手后受重力自然抛落，实时识别桌面可见窗口顶边与任务栏边缘",
+                    "窗口移动时岛仔平稳跟随站立，窗口最小化或关闭后自动坠落到下一层窗口或任务栏",
+                    "全程零文字气泡打扰，三击岛仔即可平滑走回顶部灵动岛",
                 ],
-                "右侧即可试调 Claude × Ollama 协同开关，并在顶部看到实时动态",
+                "可在「岛仔 › 互动与行为」随时开关重力沙盒与窗口停靠",
             ),
             (
-                "全局快捷键 Alt+T / Alt+Space 与命令面板",
+                "实时硬件热力边框与 OpenRGB 外设联动",
+                "当前定位：设置 › 系统性能",
+                [
+                    "根据 CPU 温度/功耗、AI 思考审批态或音乐主色在冷青 → 翡翠 → 琥珀 → 珊瑚红间柔光呼吸",
+                    "支持切换「关闭 / 仅胶囊外环 / 整屏四边超薄灯带」，全屏游戏/视频与离电节能自动休眠",
+                    "可选连接本机 OpenRGB SDK（127.0.0.1:6742），后台低频同步灯条与外设灯效",
+                ],
+                "可在当前「系统性能」页配置热力边框模式与 OpenRGB 地址",
+            ),
+            (
+                "时光胶囊人生小票、悬浮钉图与自然语言宏",
                 "当前定位：设置 › 常规",
                 [
-                    "任意应用中选中文本按 Alt+T 自动抓取并呼出灵动岛即时翻译，支持自定义修改热键",
-                    "按 Alt+Space 呼出居中 Spotlight 命令面板：瞬时算式求值、tr/explain 与页面直达",
-                    "支持 classic / 悬浮云 / 液态玻璃 材质与 1.40s 光学折射开屏动画",
+                    "每日纯本地记录专注、AI 战绩、饮水、听歌与硬件峰值，晚间一键导出极简「人生小票」PNG 海报",
+                    "置物架图片支持一键「钉图」（最多 4 张置顶悬浮），内置纯 Rust 解二维码、OCR 表格转 UTF-8 CSV 与丢给 AI",
+                    "Alt+Space 命令面板集成 6 套内置自然语言宏与自定义 macros.json，可选本机 Ollama 自动拆解步骤",
                 ],
-                "可在当前「常规 · 启动与性能」直接录入或调整全局快捷键",
+                "可在当前「常规」下方展开宏与时光胶囊管理卡片，或立即预览今日胶囊",
             ),
             (
-                "6 大核心岛页视觉层次升级与通知聚合",
-                "当前定位：设置 › 通知、邮箱与日程",
-                [
-                    "统一翻译、通知中心、AI 额度/Agent、笔记本电池、系统性能与剪贴板 sRGB 色彩层级",
-                    "聚合本机通知、微信/QQ 与 OPPO 互联镜像消息，外圈呼吸辉光与隐私遮罩防窥",
-                    "支持邮箱验证码自动识别复制与每日日程摘要，关键提醒一目了然",
-                ],
-                "推荐按需勾选通知通道与正文隐私遮罩开关",
-            ),
-            (
-                "Ollama 本地翻译 + 代码解释双模式与对照大窗",
-                "当前定位：设置 › 翻译 / AI",
-                [
-                    "新增免费免密钥「Ollama 本地」服务，自动探测 /api/tags 已安装模型并支持从 AI 模块复用",
-                    "翻译页新增「翻译 / 代码解释」双模式与源语种/代码类型自动检测徽标",
-                    "点击翻译页底部「展开」即可打开独立置顶双栏对照大窗，长文与堆栈解析更轻松",
-                ],
-                "可在「翻译」页探测本地 Ollama 模型或导入已配好的大模型配置",
-            ),
-            (
-                "引导卡一键「收起」与 15+ 模块按需组合",
+                "模块按需组合与全快捷键掌控",
                 "当前定位：设置 › 功能模块",
                 [
-                    "任意引导浮层右上角支持「收起」为底部单行轻胶囊，彻底避免遮挡设置控件",
-                    "15+ 模块支持精细按需启用或静默关闭，只保留你日常真正高频使用的效率工具",
-                    "搭配键盘导航 ←/→、1–9 直达与 Esc 收起，桌面操控行云流水",
+                    "15+ 核心与扩展模块均支持独立启停，随时精简桌面常驻体验",
+                    "任意引导浮层右上角均支持「收起」为单行轻胶囊，不遮挡设置选项",
+                    "搭配 Alt+Space 自然语言宏、Alt+T 即时翻译与 ←/→/1–9 岛页直达，效率拉满",
                 ],
-                "引导完成！随时点击左侧页签继续微调各项细节",
+                "v6.0.0 引导完成！点击左侧页签继续探索各项细节",
             ),
         ];
         let (title, loc_label, bullets, foot_hint) = &steps[step as usize];
@@ -770,7 +785,7 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new(format!(
-                                        "{} v{} · {}/5 · {}",
+                                        "{} v{} · {}/6 · {}",
                                         crate::locale::tx("更新导览"),
                                         cur_ver,
                                         step + 1,
@@ -861,31 +876,51 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
                             draw_bullet(ui, line, pal.acc, pal.body);
                             ui.add_space(2.0);
                         }
-                        if step == 0 || step == 1 {
+                        if matches!(step, 0 | 1 | 2 | 4) {
                             ui.add_space(6.0);
-                            let demo_lbl = if step == 0 {
-                                "👀 让 AI 仔走去另一侧"
-                            } else {
-                                "✨ 现场重播开屏动画"
-                            };
-                            let demo_btn = egui::Button::new(
-                                egui::RichText::new(crate::locale::tx(demo_lbl))
-                                    .size(11.6)
-                                    .strong()
-                                    .color(pal.acc),
-                            )
-                            .fill(pal.pill_bg)
-                            .stroke(egui::Stroke::new(1.0_f32, pal.btn_secondary_border))
-                            .corner_radius(egui::CornerRadius::same(7));
-                            if ui.add(demo_btn).clicked() {
-                                if step == 0 {
-                                    trigger_demo_ai_side_swap();
-                                } else {
-                                    crate::opening_splash::request_replay(ctx);
+                            ui.horizontal_wrapped(|ui| {
+                                let mk_demo = |ui: &mut egui::Ui, lbl: &str| {
+                                    ui.add(
+                                        egui::Button::new(
+                                            egui::RichText::new(crate::locale::tx(lbl))
+                                                .size(11.6)
+                                                .strong()
+                                                .color(pal.acc),
+                                        )
+                                        .fill(pal.pill_bg)
+                                        .stroke(egui::Stroke::new(1.0_f32, pal.btn_secondary_border))
+                                        .corner_radius(egui::CornerRadius::same(7)),
+                                    )
+                                };
+                                match step {
+                                    0 => {
+                                        if mk_demo(ui, "📡 定位灵屿互联设置").clicked() {
+                                            action.jump_tab = Some(20);
+                                        }
+                                    }
+                                    1 => {
+                                        if mk_demo(ui, "⚡ 打开 AI 编队黑板").clicked() {
+                                            crate::ai_fleet::open_fleet_board();
+                                        }
+                                    }
+                                    2 => {
+                                        if mk_demo(ui, "👀 让 AI 仔走去另一侧").clicked() {
+                                            trigger_demo_ai_side_swap();
+                                        }
+                                    }
+                                    4 => {
+                                        if mk_demo(ui, "🎞 预览今日时光胶囊").clicked() {
+                                            crate::time_capsule::open_capsule_window();
+                                        }
+                                        if mk_demo(ui, "✨ 现场重播开屏动画").clicked() {
+                                            crate::opening_splash::request_replay(ctx);
+                                        }
+                                    }
+                                    _ => {}
                                 }
-                            }
+                            });
                         }
-                        if step == 0 {
+                        if step == 2 {
                             ui.add_space(6.0);
                             let mut cur_pol = crate::auralsle_ai_status::config::get().battery_power_policy;
                             ui.horizontal_wrapped(|ui| {
@@ -922,7 +957,7 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
                                 disable_auto = true;
                                 close_now = true;
                             }
-                            if step == 4 {
+                            if step == 5 {
                                 let sc_btn = fluent_secondary_btn("快捷键速查", &pal, 11.8);
                                 if ui.add(sc_btn).clicked() {
                                     sc_open = true;
@@ -930,7 +965,7 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
                                 }
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let primary_lbl = if step < 4 { "下一步" } else { "完成引导" };
+                                let primary_lbl = if step < 5 { "下一步" } else { "完成引导" };
                                 let next_btn = egui::Button::new(
                                     egui::RichText::new(crate::locale::tx(primary_lbl))
                                         .size(12.2)
@@ -940,7 +975,7 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
                                 .fill(pal.acc)
                                 .corner_radius(egui::CornerRadius::same(7));
                                 if ui.add(next_btn).clicked() {
-                                    if step < 4 {
+                                    if step < 5 {
                                         step += 1;
                                         action.jump_tab = Some(UPDATE_GUIDE_TABS[step as usize]);
                                     } else {
@@ -978,10 +1013,10 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
         });
     }
 
-    // 2. 4 阶段实操互动 + 第 5 屏庆祝新手引导（支持一键「收起」为底部轻胶囊不遮挡设置）
+    // 2. 5 阶段实操互动 + 第 6 屏庆祝新手引导（支持一键「收起」为底部轻胶囊不遮挡设置）
     if tour_open {
         TOUR_ACTIVE.store(true, Ordering::Release);
-        let mut step = ctx.data(|d| d.get_temp::<u8>(egui::Id::new(ID_TOUR_STEP)).unwrap_or(0)).min(4);
+        let mut step = ctx.data(|d| d.get_temp::<u8>(egui::Id::new(ID_TOUR_STEP)).unwrap_or(0)).min(5);
         let mut tour_min = ctx.data(|d| d.get_temp::<bool>(egui::Id::new(ID_TOUR_MINIMIZED)).unwrap_or(false));
         TOUR_STAGE.store(step, Ordering::Release);
         let mut close_now = false;
@@ -995,6 +1030,7 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
             1 => (done_mask & (1 << 1)) != 0,
             2 => (done_mask & (1 << 2)) != 0,
             3 => (done_mask & (1 << 3)) != 0,
+            4 => (done_mask & (1 << 4)) != 0 || crate::auralsle_ai_status::config::get().mod_lan_share_enabled,
             _ => true,
         };
 
@@ -1046,8 +1082,8 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
                         .inner_margin(egui::Margin::symmetric(14, 7))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                let label = if step < 4 {
-                                    format!("{} · 第 {}/4 步", crate::locale::tx("新手实操引导"), step + 1)
+                                let label = if step < 5 {
+                                    format!("{} · 第 {}/5 步", crate::locale::tx("新手实操引导"), step + 1)
                                 } else {
                                     crate::locale::tx("新手引导已完成").to_owned()
                                 };
@@ -1098,8 +1134,8 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
                                 .corner_radius(egui::CornerRadius::same(6))
                                 .inner_margin(egui::Margin::symmetric(8, 3))
                                 .show(ui, |ui| {
-                                    let badge_s = if step < 4 {
-                                        format!("{} {}/4", crate::locale::tx("实操引导"), step + 1)
+                                    let badge_s = if step < 5 {
+                                        format!("{} {}/5", crate::locale::tx("实操引导"), step + 1)
                                     } else {
                                         crate::locale::tx("引导完成").to_owned()
                                     };
@@ -1115,6 +1151,7 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
                                 1 => "第 2 步 · 挑选材质与双仔搭档",
                                 2 => "第 3 步 · 去顶部触摸双仔或扔块饼干",
                                 3 => "第 4 步 · 滚轮或 ←/→ 切换岛上页面",
+                                4 => "第 5 步 · 开启灵屿互联与手机伴侣 App",
                                 _ => "全员就绪 · 开启效率新桌面",
                             };
                             ui.add_space(4.0);
@@ -1361,15 +1398,75 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
                                         });
                                         ui.add_space(4.0);
                                         for line in [
-                                            "在展开的顶部主岛上滚动鼠标滚轮，或按 ← / → / 1–9 即可流式切换音乐、专注、待办、AI 额度等页面",
-                                            "拖放任意本地文件到主岛还可临时放入「置物架」，双击岛仔或按 Alt+H 打开独立岛仔小屋",
+                                            "在展开的顶部主岛上滚动鼠标滚轮，或按 ← / → / 1–9 切换音乐、专注、待办、AI 额度与快传页",
+                                            "按 Alt+Space 呼出自然语言宏流水线；置物架图片可一键「钉图」解二维码/表格转 CSV，时光岛可冲洗「日终胶片」",
                                         ] {
                                             draw_bullet(ui, line, pal.acc, pal.body);
                                             ui.add_space(2.0);
                                         }
                                     }
+                                    4 => {
+                                        let lan_on = crate::auralsle_ai_status::config::get().mod_lan_share_enabled;
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(crate::locale::tx("灵屿互联：手机与电脑无缝协同"))
+                                                    .size(15.5)
+                                                    .strong()
+                                                    .color(pal.title),
+                                            );
+                                            if lan_on {
+                                                ui.label(
+                                                    egui::RichText::new(crate::locale::tx("✓ 灵屿互联已开启"))
+                                                        .size(11.0)
+                                                        .strong()
+                                                        .color(Color32::from_rgb(52, 211, 153)),
+                                                );
+                                            }
+                                        });
+                                        ui.add_space(4.0);
+                                        for line in [
+                                            "拖文件靠近灵动岛自动展开「左右弹性分舱」（左存置物架 / 右发快传），支持端到端加密与断点续传",
+                                            "安装 Android 伴侣 App「灵屿互联」v6.4.0 即可无感直连：截屏极速 Ctrl+V、剪贴板/置物架无保存预览与多视图切换",
+                                            "支持手机应用列表白名单镜像通知（原图标/双向消除/快捷回复）、来电自动暂停媒体、隔空逗岛仔与 AI 远程审批",
+                                        ] {
+                                            draw_bullet(ui, line, pal.acc, pal.body);
+                                            ui.add_space(2.0);
+                                        }
+                                        ui.add_space(6.0);
+                                        if !lan_on {
+                                            let enable_btn = egui::Button::new(
+                                                egui::RichText::new(crate::locale::tx("📡 一键开启灵屿互联"))
+                                                    .size(11.8)
+                                                    .strong()
+                                                    .color(pal.acc_fg),
+                                            )
+                                            .fill(pal.acc)
+                                            .corner_radius(egui::CornerRadius::same(7));
+                                            if ui.add(enable_btn).clicked() {
+                                                crate::auralsle_ai_status::config::update(|c| c.mod_lan_share_enabled = true);
+                                                let rctx = ctx.clone();
+                                                crate::lan_share::reconcile_running(true, move || rctx.request_repaint());
+                                                TOUR_DONE_MASK.fetch_or(1 << 4, Ordering::AcqRel);
+                                            }
+                                        } else {
+                                            let open_btn = egui::Button::new(
+                                                egui::RichText::new(crate::locale::tx("📡 查看互联与扫码配置"))
+                                                    .size(11.6)
+                                                    .strong()
+                                                    .color(pal.acc),
+                                            )
+                                            .fill(pal.pill_bg)
+                                            .stroke(egui::Stroke::new(1.0_f32, pal.btn_secondary_border))
+                                            .corner_radius(egui::CornerRadius::same(7));
+                                            if ui.add(open_btn).clicked() {
+                                                action.jump_tab = Some(20);
+                                                TOUR_DONE_MASK.fetch_or(1 << 4, Ordering::AcqRel);
+                                            }
+                                        }
+                                    }
                                     _ => {
-                                        let done_cnt = (0..4).filter(|b| (done_mask & (1 << b)) != 0).count();
+                                        let lan_bit = if crate::auralsle_ai_status::config::get().mod_lan_share_enabled { 1u8 << 4 } else { 0 };
+                                        let done_cnt = (0..5).filter(|b| ((done_mask | lan_bit) & (1 << b)) != 0).count();
                                         ui.label(
                                             egui::RichText::new(crate::locale::tx("🎉 太棒了！你已掌握灵屿核心用法"))
                                                 .size(16.0)
@@ -1379,7 +1476,7 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
                                         ui.add_space(4.0);
                                         ui.label(
                                             egui::RichText::new(crate::locale::tx(&format!(
-                                                "本次已完成 {done_cnt}/4 项桌面实操体验。背景中的「功能模块」支持随时静默开关暂时用不到的功能，让灵屿始终轻快顺手。"
+                                                "本次已完成 {done_cnt}/5 项桌面实操体验。背景中的「功能模块」支持随时静默开关暂时用不到的功能，让灵屿始终轻快顺手。"
                                             )))
                                             .size(11.8)
                                             .color(pal.body),
@@ -1413,7 +1510,7 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
                                 close_now = true;
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let primary_lbl = if step < 4 { "下一步" } else { "开始使用灵屿" };
+                                let primary_lbl = if step < 5 { "下一步" } else { "开始使用灵屿" };
                                 let next_btn = egui::Button::new(
                                     egui::RichText::new(crate::locale::tx(primary_lbl))
                                         .size(12.2)
@@ -1423,7 +1520,7 @@ pub fn draw_guide(ctx: &egui::Context, settings: &mut crate::model::Settings, da
                                 .fill(pal.acc)
                                 .corner_radius(egui::CornerRadius::same(7));
                                 if ui.add(next_btn).clicked() {
-                                    if step < 4 {
+                                    if step < 5 {
                                         step += 1;
                                         TOUR_STAGE.store(step, Ordering::Release);
                                         action.jump_tab = Some(NEW_USER_TOUR_TABS[step as usize]);
@@ -1925,9 +2022,11 @@ mod tests {
 
     #[test]
     fn guide_steps_reference_valid_settings_tabs() {
+        assert!(NEW_USER_TOUR_TABS.contains(&20), "new user tour must include LAN Share tab 20");
+        assert!(UPDATE_GUIDE_TABS.contains(&20), "update guide must include LAN Share tab 20");
         for tab in UPDATE_GUIDE_TABS.iter().chain(NEW_USER_TOUR_TABS.iter()) {
             assert!(
-                matches!(*tab, 0 | 6 | 10 | 11 | 17 | 21),
+                matches!(*tab, 0 | 6 | 10 | 11 | 13 | 17 | 20 | 21),
                 "unexpected guide settings tab {}",
                 tab
             );

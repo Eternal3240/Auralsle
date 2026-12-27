@@ -728,6 +728,7 @@ pub struct Editor {
     pub weeks: String,
     pub room: String,
     pub teacher: String,
+    pub color: String,
 }
 
 impl Default for Editor {
@@ -741,6 +742,7 @@ impl Default for Editor {
             weeks: "1-16".into(),
             room: String::new(),
             teacher: String::new(),
+            color: String::new(),
         }
     }
 }
@@ -755,6 +757,7 @@ pub struct CourseRow {
     pub weeks: String,
     pub room: String,
     pub teacher: String,
+    pub color: String,
 }
 
 impl Editor {
@@ -769,6 +772,7 @@ impl Editor {
             weeks: if row.weeks.is_empty() { "1-16".into() } else { row.weeks.clone() },
             room: row.room.clone(),
             teacher: row.teacher.clone(),
+            color: row.color.clone(),
         }
     }
 }
@@ -837,6 +841,7 @@ fn read_rows() -> Vec<CourseRow> {
                     weeks: item.get("weeks").and_then(Value::as_str).unwrap_or("1-16").to_owned(),
                     room: item.get("room").and_then(Value::as_str).unwrap_or("").to_owned(),
                     teacher: item.get("teacher").and_then(Value::as_str).unwrap_or("").to_owned(),
+                    color: item.get("color").and_then(Value::as_str).unwrap_or("").to_owned(),
                 })
                 .collect()
         })
@@ -860,6 +865,7 @@ fn read_rows() -> Vec<CourseRow> {
                             weeks: r.weeks,
                             room: r.room,
                             teacher: r.teacher,
+                            color: String::new(),
                         })
                         .collect();
                     v["periods"] = Value::Array(parsed.periods);
@@ -875,6 +881,7 @@ fn read_rows() -> Vec<CourseRow> {
                                     "from": r.from,
                                     "to": r.to,
                                     "weeks": r.weeks,
+                                    "color": r.color,
                                 })
                             })
                             .collect(),
@@ -897,6 +904,7 @@ fn read_rows() -> Vec<CourseRow> {
                         "from": r.from,
                         "to": r.to,
                         "weeks": r.weeks,
+                        "color": r.color,
                     })
                 })
                 .collect(),
@@ -1052,6 +1060,7 @@ pub fn save_editor() -> Result<String, String> {
         "from": e.from,
         "to": e.to,
         "weeks": weeks,
+        "color": e.color.trim(),
     });
     let updated = match e.index {
         Some(i) if i < arr.len() => {

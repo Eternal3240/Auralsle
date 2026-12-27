@@ -12,6 +12,7 @@
 pub mod config;
 pub mod course;
 pub mod course_import;
+pub mod course_layout;
 pub mod course_ui;
 pub mod aora_shapes_data;
 pub mod aora_face;

@@ -174,6 +174,24 @@ impl ReadBook {
         }
     }
 
+    pub(super) fn reset_all_backoff(&mut self, now: Instant) {
+        let stopped_hws: HashSet<String> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.stopped)
+            .map(|(hw, _)| hw.clone())
+            .collect();
+        for (run_key, run) in self.runs.iter_mut() {
+            let hw = run_key.split('|').next().unwrap_or("");
+            if stopped_hws.contains(hw) {
+                continue;
+            }
+            run.rounds = 0;
+            run.next_at = Some(now);
+            run.again_count = 0;
+        }
+    }
+
     #[allow(dead_code)]
     pub(super) fn again(&mut self, now: Instant, woke: bool) {
         for run in self.runs.values_mut() {

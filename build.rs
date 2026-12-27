@@ -50,7 +50,7 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "5.5.1".to_owned());
+    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "6.0.0".to_owned());
     let nums: Vec<u16> = version
         .split(|c: char| !c.is_ascii_digit())
         .filter(|s| !s.is_empty())

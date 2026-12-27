@@ -139,6 +139,38 @@ pub fn spawn() -> Service {
 
 static GLOBAL_PERIPHERALS: std::sync::OnceLock<std::sync::Mutex<Vec<Device>>> = std::sync::OnceLock::new();
 static BT_UI_CTX: std::sync::OnceLock<std::sync::Mutex<Option<eframe::egui::Context>>> = std::sync::OnceLock::new();
+#[cfg(windows)]
+static RESCAN_HOOK: std::sync::OnceLock<std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>> =
+    std::sync::OnceLock::new();
+static RESCAN_FORCE_RESET: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// 注册后台外设扫描唤醒回调（由 Windows 蓝牙/2.4G 后台线程在启动时调用）。
+#[cfg(windows)]
+pub(super) fn register_rescan_hook(hook: Box<dyn Fn() + Send + Sync>) {
+    if let Ok(mut slot) = RESCAN_HOOK.get_or_init(|| std::sync::Mutex::new(None)).lock() {
+        *slot = Some(hook);
+    }
+}
+
+/// 立即触发一轮 2.4GHz / 蓝牙外设重扫，并重置协议探测退避状态。
+pub fn request_peripheral_rescan() {
+    RESCAN_FORCE_RESET.store(true, std::sync::atomic::Ordering::Release);
+    #[cfg(windows)]
+    if let Some(mtx) = RESCAN_HOOK.get() {
+        if let Ok(guard) = mtx.lock() {
+            if let Some(ref hook) = *guard {
+                hook();
+            }
+        }
+    }
+}
+
+/// 消费一次强扫重置标志（供后台外设轮询线程调用）。
+#[cfg(windows)]
+pub(super) fn take_rescan_force_reset() -> bool {
+    RESCAN_FORCE_RESET.swap(false, std::sync::atomic::Ordering::AcqRel)
+}
 
 /// 注册主界面 `egui::Context`，以便后台检测到无线外设连接/断开时第一时间唤醒 UI 线程立即刷新。
 pub fn register_ui_ctx(ctx: &eframe::egui::Context) {

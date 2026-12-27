@@ -2548,6 +2548,7 @@ pub struct CardEvents {
     pub seek_to: Option<f64>,
     pub clicked_button: Option<i32>,
     pub pin_clicked: bool,
+    pub home_clicked: bool,
     pub volume_wheel_delta: Option<f32>,
     pub header_clicked: bool,
     pub hovered_element: Option<u8>,
@@ -3017,6 +3018,48 @@ pub fn paint_auralsle_music_card(
         paint::hold_pin(&c.scaled(pcx, pcy, scale_p), pcx, pcy, active_t, pin_ink);
         if p_clicked {
             events.pin_clicked = true;
+        }
+    }
+
+    // 展开态歌词岛右上角「主岛」快速返回胶囊
+    if input.allow_seek_and_buttons {
+        let hw = 36.0_f32;
+        let hh = 17.5_f32;
+        let hx = input.width - hw - 10.0;
+        let hy = 8.0_f32;
+        let h_resp = c
+            .hit(hx, hy, hw, hh, (input.id_salt, "btn-home-island"))
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(crate::locale::tx("回到主岛"));
+        let (hhov, _) = c.hover_t(&h_resp);
+        c.fill(
+            hx,
+            hy,
+            hw,
+            hh,
+            hh * 0.5,
+            Color32::from_white_alpha((18.0 + hhov * 28.0) as u8),
+        );
+        c.stroke(
+            hx,
+            hy,
+            hw,
+            hh,
+            hh * 0.5,
+            0.7,
+            Color32::from_white_alpha((32.0 + hhov * 40.0) as u8),
+        );
+        c.centered_text(
+            hx + hw * 0.5,
+            hy + hh * 0.5,
+            &crate::locale::tx("主岛"),
+            8.2,
+            W::Semibold,
+            paint::mix(palette.muted, crate::theme::WHITE, 0.35 + hhov * 0.65),
+            H::Center,
+        );
+        if c.live && h_resp.clicked() {
+            events.home_clicked = true;
         }
     }
 

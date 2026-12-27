@@ -100,6 +100,63 @@ pub(crate) fn page_visibility_action(ui: &mut egui::Ui, on: bool, hidden: bool, 
     response.clicked()
 }
 
+pub(crate) fn fluent_chip_toggle(ui: &mut egui::Ui, value: &mut bool, label: &str) -> bool {
+    let ctx = ui.ctx().clone();
+    let dark = ctx.style().visuals.dark_mode;
+    let skin = current_settings_skin_theme(&ctx);
+    let acc = crate::auralsle_ai_status::plugins::active_accent_color();
+    let txt = crate::locale::tx(label);
+    let font = egui::FontId::proportional(11.4);
+    let galley = ui.fonts(|f| f.layout_no_wrap(txt.clone(), font.clone(), Color32::WHITE));
+    let w = (galley.size().x + 26.0).max(52.0);
+    let h = 24.0_f32;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    let hovered = resp.hovered();
+    let on = *value;
+    let fill = if on {
+        Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), if dark { 42 } else { 26 })
+    } else if hovered {
+        crate::paint::mix(skin.bg_ctrl, acc, 0.12)
+    } else {
+        skin.bg_ctrl
+    };
+    let stroke_col = if on {
+        Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), if dark { 165 } else { 150 })
+    } else {
+        skin.border
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 12.0, fill);
+    p.rect_stroke(rect, 12.0, egui::Stroke::new(1.0_f32, stroke_col), egui::StrokeKind::Inside);
+    let dot_c = egui::pos2(rect.left() + 10.5, rect.center().y);
+    if on {
+        p.circle_filled(dot_c, 3.0, acc);
+    } else {
+        p.circle_stroke(
+            dot_c,
+            2.8,
+            egui::Stroke::new(1.1_f32, settings_color(&ctx, Color32::from_gray(142), Color32::from_gray(120))),
+        );
+    }
+    let fg = if on {
+        settings_color(&ctx, Color32::WHITE, Color32::from_rgb(20, 26, 36))
+    } else {
+        settings_color(&ctx, Color32::from_gray(190), Color32::from_rgb(80, 88, 102))
+    };
+    p.text(
+        egui::pos2(rect.left() + 18.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        txt,
+        font,
+        fg,
+    );
+    let clicked = resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+    if clicked {
+        *value = !*value;
+    }
+    clicked
+}
+
 pub(crate) fn settings_apply_style(ui: &mut egui::Ui) {
     let ctx = &ui.ctx().clone();
     ui.visuals_mut().widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32,
@@ -1544,6 +1601,7 @@ pub(crate) fn page_jump_target(page: usize) -> (usize, Option<usize>) {
         crate::app::BATTERY_PAGE => (13, Some(1)),
         crate::app::DAOZAI_HOUSE_PAGE => (17, None),
         crate::app::TIME_ISLAND_PAGE => (18, None),
+        crate::app::LAN_SHARE_PAGE => (20, Some(2)),
         _ => (10, None),
     }
 }

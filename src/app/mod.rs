@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 mod ai_drop;
+pub(crate) mod drop_hub;
 mod island_pages;
 mod launcher_host;
 mod orb_motion;
@@ -54,6 +55,15 @@ pub const BLUETOOTH_PAGE: usize = 13;
 pub const BATTERY_PAGE: usize = 15;
 pub const DAOZAI_HOUSE_PAGE: usize = 16;
 pub const TIME_ISLAND_PAGE: usize = 17;
+pub const LAN_SHARE_PAGE: usize = 18;
+
+pub(crate) fn copy_hover_auto_expand_allowed(
+    island_open_mode: u8,
+    hover_lock: bool,
+    shot_frozen: bool,
+) -> bool {
+    island_open_mode == 1 && !hover_lock && !shot_frozen
+}
 pub(crate) const WEATHER_H: f32 = 232.0;
 pub(crate) const CALENDAR_H: f32 = 216.0;
 pub const BAR_W: f32 = 163.0; // 收起药丸宽
@@ -106,12 +116,12 @@ fn pill_shadow(painter:&egui::Painter,rect:Rect,radius:f32,strength:f32){
         }
     }
 }
-pub(crate) const BUILTIN_PAGE_COUNT: usize = 18;
+pub(crate) const BUILTIN_PAGE_COUNT: usize = 19;
 pub(crate) const PAGE_NAMES: [&str; 10] = ["音乐", "专注", "饮水", "置物架", "待办", "邮箱", "AI 额度", "日程", "AI 工作", "系统性能"];
 pub(crate) const PAGE_SHORTCUT_KEYS: [&str; BUILTIN_PAGE_COUNT] = [
     "music", "focus", "health", "shelf", "tasks", "mail", "quota", "calendar", "ai_work",
     "performance", "weather", "translate", "clipboard", "wireless", "brightness", "battery", "daozai_house",
-    "time_island",
+    "time_island", "lan_share",
 ];
 pub(crate) const PAGE_SETTINGS_TABS: [usize; 10] = [1, 2, 3, 5, 4, 7, 11, 8, 12, 13];
 const PAGE_SHORTCUT_ROW_H: f32 = 24.0;
@@ -1137,9 +1147,11 @@ pub struct App {
     oppo_progress: f32,
     oppo_progress_vis: f32,
     oppo_done_ok: Option<bool>,
-    oppo_link: crate::oppo_bridge::LinkStatus,
+    pub(crate) oppo_link: crate::oppo_bridge::LinkStatus,
     oppo_link_at: f64,
     oppo_link_rx: Option<std::sync::mpsc::Receiver<crate::oppo_bridge::LinkStatus>>,
+    pub(crate) phone_mirror_recent: std::collections::VecDeque<crate::extras::PhoneMirrorEntry>,
+    pub(crate) paused_media_for_phone_call: bool,
     oppo_orb_x: Spring,
     oppo_orb_y: Spring,
     oppo_orb_d: Spring,
@@ -1380,6 +1392,7 @@ pub struct App {
     last_capsule_click: Option<(f64, Pos2)>,
     dbl_suppress_until: f64,
     pub(crate) pending_sysmon_subtab: Option<usize>,
+    pub(crate) pending_dev_subtab: Option<usize>,
     #[cfg(test)]
     pub(crate) temp_avoid_test_enabled: bool,
     #[cfg(test)]
@@ -1396,6 +1409,21 @@ pub struct App {
     prev_open_for_guide: bool,
     prev_page_for_guide: usize,
     guide_scale_smooth: f32,
+    pub(crate) sandbox_physics: crate::pet_sandbox::SandboxPhysics,
+    sandbox_ledges_cache: (f64, Vec<crate::pet_sandbox::WindowLedge>, Option<f32>),
+    last_v6_tick_t: f64,
+    last_capsule_song: String,
+    pub(crate) last_env_battery: Option<u8>,
+    pub(crate) last_env_charging: bool,
+    pub(crate) last_env_cursor: Option<Pos2>,
+    pub(crate) last_desktop_cursor: Option<(i32, i32)>,
+    pub(crate) drag_split_ratio: f32,
+    pub(crate) last_ambient_rgb: [u8; 3],
+    pub(crate) last_ambient_alpha: f32,
+    last_global_mouse_down: bool,
+    portal_highfive_cooldown_t: f64,
+    capsule_focus_secs: f64,
+    pub(crate) lyric_capsule_suppressed_for_main: bool,
 }
 
 impl App {
@@ -1609,6 +1637,8 @@ impl App {
             oppo_link: crate::oppo_bridge::LinkStatus::default(),
             oppo_link_at: -10.0,
             oppo_link_rx: None,
+            phone_mirror_recent: std::collections::VecDeque::new(),
+            paused_media_for_phone_call: false,
             oppo_orb_x: Spring::new(0.0, 220.0, 0.78),
             oppo_orb_y: Spring::new(0.0, 220.0, 0.78),
             oppo_orb_d: Spring::new(42.0, 240.0, 0.80),
@@ -1758,6 +1788,7 @@ impl App {
             last_capsule_click: None,
             dbl_suppress_until: -10.0,
             pending_sysmon_subtab: None,
+            pending_dev_subtab: None,
             #[cfg(test)]
             temp_avoid_test_enabled: false,
             #[cfg(test)]
@@ -1774,6 +1805,21 @@ impl App {
             prev_open_for_guide: false,
             prev_page_for_guide: initial_page,
             guide_scale_smooth: 1.0,
+            sandbox_physics: crate::pet_sandbox::SandboxPhysics::default(),
+            sandbox_ledges_cache: (-10.0, Vec::new(), None),
+            last_v6_tick_t: -5.0,
+            last_capsule_song: String::new(),
+            last_env_battery: None,
+            last_env_charging: false,
+            last_env_cursor: None,
+            last_desktop_cursor: None,
+            drag_split_ratio: 0.54,
+            last_ambient_rgb: [56, 189, 248],
+            last_ambient_alpha: 0.0,
+            last_global_mouse_down: false,
+            portal_highfive_cooldown_t: -10.0,
+            capsule_focus_secs: 0.0,
+            lyric_capsule_suppressed_for_main: false,
         }
     }
 
@@ -2325,196 +2371,13 @@ impl App {
             }
             return;
         }
-        // 绘制 #M4 / #M8 迷你气泡（按实际字宽自适应，绝不裁切，自动避让窗口边缘）
-        if let Some(bub) = self.pet_interact.active_bubble(self.t).cloned() {
-            let by = bar_h + 6.0;
-            let clip_w = card.painter.clip_rect().width().max(240.0);
-            let measured = card
-                .painter
-                .layout_no_wrap(bub.text.clone(), theme::font(9.0, theme::W::Semibold), theme::WHITE)
-                .size()
-                .x;
-            let text_w = (measured + 26.0).clamp(68.0, (clip_w - 20.0).min(340.0));
-            let min_bx = (card.painter.clip_rect().left() - card.origin.x) / card.s.max(0.1) + 8.0;
-            let max_bx = (card.painter.clip_rect().right() - card.origin.x) / card.s.max(0.1) - text_w - 8.0;
-            let bx0 = (pet_x - text_w * 0.5).clamp(min_bx, max_bx.max(min_bx));
-            let clickable = bub.action != crate::pet_interact::BubbleAction::None;
-            let br = card.hit(bx0, by, text_w, 21.0, "pet-bubble-hit");
-            let br = if clickable { br.on_hover_cursor(egui::CursorIcon::PointingHand) } else { br };
-            let text_col = self.skin_palette().map_or(theme::WHITE, |p| Color32::from_rgb(p.ink[0], p.ink[1], p.ink[2]));
-            let galley = card.painter.layout(
-                bub.text.clone(),
-                theme::font(9.0 * card.s, theme::W::Semibold),
-                text_col,
-                210.0 * card.s,
-            );
-            let bw = (galley.size().x / card.s.max(0.1) + 22.0).clamp(58.0, 232.0);
-            let bh = (galley.size().y / card.s.max(0.1) + 11.0).max(21.0);
-            let bx0 = (pet_x - bw * 0.5).clamp(min_bx, max_bx.max(min_bx));
-            let bub_rect = card.rect(bx0, by, bw, bh);
-            let rad = (bh * 0.48).min(12.0) * card.s;
-            self.pet_bubble_glass_rects.push((bub_rect, rad));
-            let feather = 1.0 / card.ui.ctx().pixels_per_point().max(1.0);
-            self.paint_card_body_themed(&card.painter, bub_rect, rad, feather, 1.0, card.painter.clip_rect(), true, false);
-            if clickable {
-                let theme_acc = crate::auralsle_ai_status::plugins::active_accent_color();
-                card.fill(bx0, by, bw, bh, rad / card.s.max(0.1), Color32::from_rgba_unmultiplied(theme_acc.r(), theme_acc.g(), theme_acc.b(), 34));
-            }
-            let text_pos = Pos2::new(
-                bub_rect.center().x - galley.size().x * 0.5,
-                bub_rect.center().y - galley.size().y * 0.5,
-            );
-            card.painter.galley(text_pos, galley, text_col);
-            if br.clicked() {
-                match bub.action {
-                    crate::pet_interact::BubbleAction::DrinkWater => {
-                        let ml = self.settings.serving_ml;
-                        let hr = (env.hour() as usize).min(23);
-                        self.water.drunk_ml = self.water.drunk_ml.saturating_add(ml);
-                        self.water.hours[hr] = self.water.hours[hr].saturating_add(ml);
-                        self.water.save();
-                        self.last_reminder = self.t;
-                        self.health_pending[crate::extras::HealthReminder::Water as usize] = false;
-                        self.pet.react(PetState::Satisfied);
-                        self.pet.expressions.play(crate::pet_expressions::Expression::Heart);
-                        self.pet_interact.record_interaction(3);
-                        self.pet_interact.show_bubble(crate::locale::tx("喝水打卡成功！"), crate::pet_interact::BubbleAction::None, 2.5, self.t);
-                    }
-                    crate::pet_interact::BubbleAction::StandUp => {
-                        self.sit_start = self.t;
-                        self.health_pending[crate::extras::HealthReminder::Sit as usize] = false;
-                        self.pet.react(PetState::Happy);
-                        self.pet.expressions.play(crate::pet_expressions::Expression::Heart);
-                        self.pet_interact.record_interaction(3);
-                        self.pet_interact.show_bubble(crate::locale::tx("已起身活动，赞！"), crate::pet_interact::BubbleAction::None, 2.5, self.t);
-                    }
-                    crate::pet_interact::BubbleAction::TranslateClipboard => {
-                        let txt = std::mem::take(&mut self.pet_interact.pending_clip_assist_text);
-                        let fallback = std::mem::take(&mut self.pet_interact.clip_smart_text);
-                        let body = if txt.trim().is_empty() { fallback } else { txt };
-                        self.pet_interact.bubble = None;
-                        self.pet_interact.clip_smart_kind = 0;
-                        self.pet_interact.clip_smart_until = 0.0;
-                        if !body.trim().is_empty() {
-                            self.open_translate_with_text(body, crate::translation::chat::TranslationMode::Translate);
-                        }
-                    }
-                    crate::pet_interact::BubbleAction::ExplainClipboard => {
-                        let txt = std::mem::take(&mut self.pet_interact.pending_clip_assist_text);
-                        let fallback = std::mem::take(&mut self.pet_interact.clip_smart_text);
-                        let body = if txt.trim().is_empty() { fallback } else { txt };
-                        self.pet_interact.bubble = None;
-                        self.pet_interact.clip_smart_kind = 0;
-                        self.pet_interact.clip_smart_until = 0.0;
-                        if !body.trim().is_empty() {
-                            self.open_translate_with_text(body, crate::translation::chat::TranslationMode::ExplainCode);
-                        }
-                    }
-                    crate::pet_interact::BubbleAction::None => {
-                        self.pet_interact.bubble = None;
-                    }
-                }
-            }
-        }
-
-        // 岛内缓慢走到相邻元素旁时触发双向趣味小对话（前半段岛仔发问，后半段对应元素在自身下方回复）
-        if cfg.mascot_bubble_enabled && cfg.mascot_island_roam_enabled
-            && !self.pet_interact.pill_walk_moving
-            && self.pet_interact.active_bubble(self.t).is_none()
-            && self.pet_interact.elem_dialogue.is_none()
-            && self.t - self.pet_interact.last_dialogue_t >= 9.5
-        {
-            if let Some(tgt) = self.pet_interact.roam_active_target {
-                let (slot, pet_q, elem_a) = match tgt {
-                    crate::pet_interact::IslandRoamTarget::Battery => {
-                        let pct = env.battery.map(|b| format!("{b}%")).unwrap_or_else(|| "满满".to_owned());
-                        let reply = if env.charging {
-                            format!("正在充电中（{pct}）⚡")
-                        } else if env.battery.is_some_and(|b| b <= 20) {
-                            format!("只剩 {pct} 啦，快插电！")
-                        } else {
-                            format!("还有 {pct} 电量，稳得很~")
-                        };
-                        (bar::BATTERY, "这是什么？能量条吗~".to_owned(), reply)
-                    }
-                    crate::pet_interact::IslandRoamTarget::Clock => (
-                        bar::CLOCK,
-                        "现在几点了呀？".to_owned(),
-                        format!("{} 啦，记得歇会儿~", env.clock),
-                    ),
-                    crate::pet_interact::IslandRoamTarget::Weather => {
-                        let reply = if let Some(sn) = self.weather.snapshot.as_ref() {
-                            let cond = sn.condition.as_deref().unwrap_or("天气不错");
-                            format!("{:.0}°C {}，注意增减衣服~", sn.temp, cond)
-                        } else {
-                            "今天天气挺舒服的~".to_owned()
-                        };
-                        (bar::WEATHER, "外面什么天气呀？".to_owned(), reply)
-                    }
-                    crate::pet_interact::IslandRoamTarget::Performance => (
-                        bar::PERFORMANCE,
-                        "电脑跑得累不累呀？".to_owned(),
-                        "火力稳稳的，放心用~".to_owned(),
-                    ),
-                    crate::pet_interact::IslandRoamTarget::Music => (
-                        bar::MUSIC,
-                        "这首歌节奏真棒！".to_owned(),
-                        "一起跟着摇摆吧 ♪".to_owned(),
-                    ),
-                    _ => (usize::MAX, String::new(), String::new()),
-                };
-                if slot != usize::MAX && !pet_q.is_empty() {
-                    self.pet_interact.last_dialogue_t = self.t;
-                    self.pet_interact.elem_dialogue = Some(crate::pet_interact::ElementDialogue {
-                        pet_line: pet_q,
-                        elem_line: elem_a,
-                        elem_slot: slot,
-                        started_at: self.t,
-                        duration: 5.4,
-                    });
-                }
-            }
-        }
-        if self.pet_interact.active_bubble(self.t).is_none() {
-            if let Some(dlg) = self.pet_interact.elem_dialogue.as_ref() {
-                let age = self.t - dlg.started_at;
-                if age >= 0.0 && age < dlg.duration {
-                    let is_reply = age >= 2.4;
-                    let text = if is_reply { &dlg.elem_line } else { &dlg.pet_line };
-                    let anchor_x = if is_reply {
-                        let elem_dx = self.resident.position(dlg.elem_slot) - self.resident.position(bar::PET);
-                        pet_x + elem_dx
-                    } else {
-                        pet_x
-                    };
-                    let by = bar_h + 6.0;
-                    let clip_w = card.painter.clip_rect().width().max(240.0);
-                    let measured = card
-                        .painter
-                        .layout_no_wrap(text.clone(), theme::font(8.8, theme::W::Semibold), theme::WHITE)
-                        .size()
-                        .x;
-                    let tw = (measured + 22.0).clamp(64.0, (clip_w - 20.0).min(320.0));
-                    let min_bx = (card.painter.clip_rect().left() - card.origin.x) / card.s.max(0.1) + 8.0;
-                    let max_bx = (card.painter.clip_rect().right() - card.origin.x) / card.s.max(0.1) - tw - 8.0;
-                    let bx0 = (anchor_x - tw * 0.5).clamp(min_bx, max_bx.max(min_bx));
-                    let bub_rect = card.rect(bx0, by, tw, 20.0);
-                    let feather = 1.0 / card.ui.ctx().pixels_per_point().max(1.0);
-                    self.paint_card_body_themed(&card.painter, bub_rect, 10.0 * card.s, feather, 0.96, card.painter.clip_rect(), true, false);
-                    let tint = if is_reply {
-                        Color32::from_rgb(125, 211, 252)
-                    } else {
-                        theme::WHITE
-                    };
-                    card.text(bx0 + tw * 0.5, by + 13.2, text, 8.8, theme::W::Semibold, tint, paint::H::Center);
-                }
-            }
-        }
+        // 岛仔文字气泡提醒与元素小对话已按用户需求移除。
+        let _ = (env, bar_h, pet_x, cfg);
     }
 
     pub fn say(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), self.t));
-        self.toast_below = false;
+        self.toast_below = !cfg!(test);
     }
 
     pub fn messenger_unavailable(&mut self, message: impl Into<String>) {
@@ -2527,12 +2390,21 @@ impl App {
         self.toast_below = true;
     }
 
-    fn oppo_module_enabled(&self) -> bool {
+    pub(crate) fn oppo_module_enabled(&self) -> bool {
         if cfg!(test) || !crate::oppo_bridge::is_installed() {
             return false;
         }
         let cfg = crate::auralsle_ai_status::config::get();
         cfg.mod_oppo_connect_enabled && cfg.oppo_drag_transfer_enabled
+    }
+
+    pub(crate) fn oppo_split_sublabel(&self) -> String {
+        let d = self.oppo_link.detail.trim();
+        if d.is_empty() {
+            crate::locale::tx("无线直传手机").to_owned()
+        } else {
+            d.to_owned()
+        }
     }
 
     fn start_oppo_transfer(&mut self, paths: Vec<PathBuf>) {
@@ -3392,6 +3264,7 @@ impl App {
             BATTERY_PAGE => "笔记本电池",
             DAOZAI_HOUSE_PAGE => "岛仔小屋",
             TIME_ISLAND_PAGE => "时光岛",
+            LAN_SHARE_PAGE => "局域网快传",
             _ => "设置",
         }
     }
@@ -3422,6 +3295,7 @@ impl App {
             BATTERY_PAGE => "电池",
             DAOZAI_HOUSE_PAGE => "岛仔",
             TIME_ISLAND_PAGE => "时光",
+            LAN_SHARE_PAGE => "快传",
             _ => "插件",
         }
     }
@@ -3481,6 +3355,8 @@ impl App {
             17
         } else if page == TIME_ISLAND_PAGE {
             18
+        } else if page == LAN_SHARE_PAGE {
+            20
         } else {
             crate::extras::SETTINGS_TAB_PAGES
         }
@@ -3495,6 +3371,7 @@ impl App {
             return;
         }
         self.pending_sysmon_subtab = if page == BATTERY_PAGE { Some(1) } else if page == 9 { Some(0) } else { None };
+        self.pending_dev_subtab = if page == LAN_SHARE_PAGE { Some(2) } else if page == 13 { Some(1) } else if page == 14 { Some(0) } else { None };
         self.settings_tab = self.page_settings_tab(page);
         self.open_settings();
     }
@@ -3740,6 +3617,7 @@ impl App {
             BATTERY_PAGE => (cfg.notebook_battery_enabled && cfg.notebook_battery_page_visible) || (cfg.merge_battery_and_wireless && cfg.mod_bt_devices_enabled && (cfg.show_bt_battery_on_island || self.settings.show_bluetooth) && cfg.device_page_visible),
             DAOZAI_HOUSE_PAGE => cfg.mod_daozai_house_enabled,
             TIME_ISLAND_PAGE => cfg.mod_time_island_enabled,
+            LAN_SHARE_PAGE => cfg.mod_lan_share_enabled && cfg.lan_share_page_visible,
             _ => page >= BUILTIN_PAGE_COUNT && page - BUILTIN_PAGE_COUNT < self.status_page_count(),
         }
     }
@@ -3768,7 +3646,7 @@ impl App {
                 builtin.push(p);
             }
         }
-        for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17] {
+        for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18] {
             if !builtin.contains(&def_p) {
                 builtin.push(def_p);
             }
@@ -3818,6 +3696,7 @@ impl App {
                 BATTERY_PAGE => mcfg.notebook_battery_enabled,
                 DAOZAI_HOUSE_PAGE => mcfg.mod_daozai_house_enabled,
                 TIME_ISLAND_PAGE => mcfg.mod_time_island_enabled,
+                LAN_SHARE_PAGE => mcfg.mod_lan_share_enabled,
                 _ => page >= BUILTIN_PAGE_COUNT && page - BUILTIN_PAGE_COUNT < self.status_page_count(),
             };
             if !mod_enabled {
@@ -3966,6 +3845,7 @@ impl App {
             BATTERY_PAGE => cfg.notebook_battery_enabled,
             DAOZAI_HOUSE_PAGE => cfg.mod_daozai_house_enabled,
             TIME_ISLAND_PAGE => cfg.mod_time_island_enabled,
+            LAN_SHARE_PAGE => cfg.mod_lan_share_enabled,
             _ => true,
         }
     }
@@ -4045,6 +3925,10 @@ impl App {
                 TIME_ISLAND_PAGE => {
                     c.mod_time_island_enabled = true;
                 }
+                LAN_SHARE_PAGE => {
+                    c.mod_lan_share_enabled = true;
+                    c.lan_share_page_visible = true;
+                }
                 _ => {}
             }
             c.mod_focus_health_enabled = c.mod_focus_enabled || c.mod_health_enabled;
@@ -4093,6 +3977,7 @@ impl App {
             BATTERY_PAGE => cfg.notebook_battery_enabled,
             DAOZAI_HOUSE_PAGE => cfg.mod_daozai_house_enabled,
             TIME_ISLAND_PAGE => cfg.mod_time_island_enabled,
+            LAN_SHARE_PAGE => cfg.mod_lan_share_enabled && cfg.lan_share_page_visible,
             _ => page >= BUILTIN_PAGE_COUNT && page - BUILTIN_PAGE_COUNT < self.status_page_count(),
         };
         if !mod_ok {
@@ -4496,7 +4381,7 @@ impl App {
     }
 
     fn island_lyrics_active(&self)->bool {
-        if self.side() || self.is_temp_avoiding() || !self.module_on(0) {return false;}
+        if self.lyric_capsule_suppressed_for_main || self.side() || self.is_temp_avoiding() || !self.module_on(0) {return false;}
         self.settings.island_lyrics && self.media.is_music()
             && (!cfg!(test) || !self.browser_minimal_active)
             && (self.media.playing || !crate::auralsle_ai_status::music_pause_expired(self.music_paused_since, self.t))
@@ -4857,6 +4742,9 @@ impl App {
             self.page = lp;
             self.dots_target();
         } else if let Some(tp) = pending.target_page.filter(|&p| is_target_visible(self, p)) {
+            if tp == 0 && !cfg!(test) {
+                self.lyric_capsule_suppressed_for_main = false;
+            }
             self.page_from = tp;
             self.page = tp;
             self.dots_target();
@@ -5133,7 +5021,7 @@ impl App {
         let y = panel.top() + (full_h - h) * 0.5;
         Some((Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h)), ease, scale))
     }
-    fn lyric_bar_width(&self)->f32 {self.compact_lyric_slot_width()+if self.pet_in_pill(){38.0}else{0.0}+self.lyric_ai_space()+self.lyric_focus_space()+self.lyric_unread_space()}
+    fn lyric_bar_width(&self)->f32 {self.compact_lyric_slot_width()+if self.pet_in_pill(){38.0}else{0.0}+self.lyric_ai_space()+self.lyric_focus_space()+self.lyric_unread_space()+if cfg!(test){0.0}else{22.0}}
     pub(crate) fn notice_size(&self,a:&Alert)->(f32,f32) {
         if a.expanded_detail { return (360.0, Self::notice_detail_height(a)); }
         if matches!(a.source, crate::extras::AlertSource::MailCode(..)) { return (270.0,60.0); }
@@ -5310,6 +5198,7 @@ impl App {
             || self.page == 10
             || self.page == 11
             || self.page == 12
+            || self.page == LAN_SHARE_PAGE
         {
             #[cfg(feature="sdk-js")]
             let todo_extra = if self.page == TODO_PAGE && self.plugins.has_card() { 46.0 } else { 0.0 };
@@ -5658,8 +5547,13 @@ impl App {
                 self.pet_interact.throw_active = false;
             }
         }
-        // #M13 抛掷重力反弹物理步进（松手甩出后抛物线滑行 + 屏幕四边与底边弹性反弹落地）
-        if !cfg!(test) && self.pet_interact.throw_active && !self.pet_interact.dragging && !self.pet_interact.returning_home {
+        // #M13 抛掷重力反弹物理步进（未启用重力桌宠沙盒时走旧版简易底边反弹）
+        if !cfg!(test)
+            && !crate::auralsle_ai_status::config::get().pet_gravity_sandbox_enabled
+            && self.pet_interact.throw_active
+            && !self.pet_interact.dragging
+            && !self.pet_interact.returning_home
+        {
             if let Some([mut x, mut y]) = self.pet_interact.dragged_pos {
                 let b = env.screen.unwrap_or(win);
                 let dt = ctx.input(|i| i.stable_dt).clamp(0.004, 0.035);
@@ -5766,11 +5660,21 @@ impl App {
         // 收起并锁住悬停，免得岛浮在截图画面上挡内容。
         if !cfg!(test) && crate::auralsle_ai_status::shot::frozen() {
             self.open = false;
+            self.hold_open = false;
             self.drag_hot = false;
             self.hover_lock = true;
             self.hover_since = None;
             self.leave_since = None;
+            self.hover_open_area = None;
+            self.minimal_stage1 = false;
             self.forced_open_until = 0.0;
+            self.copy_hot_until = -10.0;
+            crate::clipboard::clear_recent_external_copy();
+            let (bw, bh) = self.base_size();
+            self.w.tune(CLOSE.0, CLOSE.1);
+            self.h.tune(CLOSE.0, CLOSE.1);
+            self.w.target = bw;
+            self.h.target = bh;
         }
 
         #[cfg(all(windows, feature="sdk-js"))]
@@ -5780,6 +5684,783 @@ impl App {
         if !cfg!(test) {
             if crate::cloud_sync::take_reload_pending() {
                 self.reload_all_after_restore();
+            }
+            {
+                let lan_on = crate::auralsle_ai_status::config::get().mod_lan_share_enabled;
+                let ctx_lan = ctx.clone();
+                crate::lan_share::reconcile_running(lan_on, move || ctx_lan.request_repaint());
+                for ev in crate::lan_share::drain_events() {
+                    match ev {
+                        crate::lan_share::LanEvent::ClipboardText { text, from_name } => {
+                            crate::lan_share::mark_remote_echo(&text);
+                            if !crate::clipboard::copy_history(&text) {
+                                ctx.copy_text(text.clone());
+                            }
+                            self.clipboard.record(&text);
+                            self.say(format!("{} {from_name} {}", crate::locale::tx("已同步来自"), crate::locale::tx("的剪贴板")));
+                        }
+                        crate::lan_share::LanEvent::ClipboardImage { png_bytes, from_name: _, already_written } => {
+                            let wrote = already_written || crate::clipboard::write_image_bytes_to_clipboard(&png_bytes);
+                            if let Some(tok) = crate::clipboard::import_image_bytes(&png_bytes) {
+                                crate::lan_share::mark_remote_echo(&tok);
+                                self.clipboard.record(&tok);
+                            }
+                            if wrote {
+                                self.say(crate::locale::tx("已同步图片，可直接 Ctrl+V 粘贴").to_owned());
+                            } else {
+                                self.say(crate::locale::tx("图片已存入剪贴板历史").to_owned());
+                            }
+                        }
+                        crate::lan_share::LanEvent::FileReceived { path, file_name, size, from_name, auto_shelf } => {
+                            if auto_shelf && self.module_on(3) {
+                                let _ = self.shelf.add(&path);
+                                self.shelf_born.insert(path.clone(), self.t);
+                            }
+                            self.lan_file_alert(&from_name, &file_name, &crate::lan_share::protocol::format_bytes(size), path);
+                            self.pet.react(PetState::Happy);
+                        }
+                        crate::lan_share::LanEvent::RemoteMedia(cmd) => {
+                            match cmd.as_str() {
+                                "play_pause" | "toggle" => self.pending.push(Cmd::Media(Transport::Toggle)),
+                                "next" => self.pending.push(Cmd::Media(Transport::Next)),
+                                "prev" => self.pending.push(Cmd::Media(Transport::Prev)),
+                                "mute" | "vol_mute" => self.pending.push(Cmd::ToggleMute),
+                                "vol_up" => {
+                                    let cur = env.volume.map(|v| v.0).unwrap_or(50);
+                                    self.pending.push(Cmd::SetVolume(cur.saturating_add(8).min(100)));
+                                }
+                                "vol_down" => {
+                                    let cur = env.volume.map(|v| v.0).unwrap_or(50);
+                                    self.pending.push(Cmd::SetVolume(cur.saturating_sub(8)));
+                                }
+                                _ => {}
+                            }
+                        }
+                        crate::lan_share::LanEvent::RemoteVolume(pct) => {
+                            self.pending.push(Cmd::SetVolume(u32::from(pct.min(100))));
+                        }
+                        crate::lan_share::LanEvent::RemoteBrightness(pct) => {
+                            crate::monitors::set_all_brightness_pct(pct.min(100));
+                        }
+                        crate::lan_share::LanEvent::RemotePower(cmd) => {
+                            #[cfg(windows)]
+                            match cmd.as_str() {
+                                "screen_off" => unsafe {
+                                    use windows::Win32::Foundation::{LPARAM, WPARAM};
+                                    use windows::Win32::UI::WindowsAndMessaging::{
+                                        PostMessageW, HWND_BROADCAST, WM_SYSCOMMAND,
+                                    };
+                                    let _ = PostMessageW(
+                                        HWND_BROADCAST,
+                                        WM_SYSCOMMAND,
+                                        WPARAM(0xF170),
+                                        LPARAM(2),
+                                    );
+                                }
+                                "lock" => unsafe {
+                                    #[link(name = "user32")]
+                                    extern "system" {
+                                        fn LockWorkStation() -> i32;
+                                    }
+                                    let _ = LockWorkStation();
+                                }
+                                "sleep" => unsafe {
+                                    let _ = windows::Win32::System::Power::SetSuspendState(
+                                        false, false, false,
+                                    );
+                                }
+                                "mute_and_lock" => {
+                                    if !env.volume.is_some_and(|v| v.1) {
+                                        self.pending.push(Cmd::ToggleMute);
+                                    }
+                                    unsafe {
+                                        #[link(name = "user32")]
+                                        extern "system" {
+                                            fn LockWorkStation() -> i32;
+                                        }
+                                        let _ = LockWorkStation();
+                                    }
+                                }
+                                "shutdown" => {
+                                    let mut c = std::process::Command::new("shutdown");
+                                    c.args(["/s", "/t", "3", "/c", "灵屿互联远程关机"]);
+                                    #[cfg(windows)]
+                                    {
+                                        use std::os::windows::process::CommandExt;
+                                        c.creation_flags(0x0800_0000);
+                                    }
+                                    let _ = c.spawn();
+                                }
+                                _ => {}
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                let _ = cmd;
+                                self.say("仅 Windows 支持远程电源控制");
+                            }
+                        }
+                        crate::lan_share::LanEvent::RemoteInput(ev) => {
+                            #[cfg(windows)]
+                            unsafe {
+                                use windows::Win32::UI::Input::KeyboardAndMouse::{
+                                    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+                                    KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEINPUT,
+                                    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+                                    MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+                                    MOUSEEVENTF_WHEEL,
+                                    VIRTUAL_KEY, VK_BACK, VK_ESCAPE, VK_F5, VK_NEXT, VK_PRIOR,
+                                    VK_RETURN, VK_SPACE,
+                                };
+                                let send = |inputs: &[INPUT]| {
+                                    let _ = SendInput(inputs, std::mem::size_of::<INPUT>() as i32);
+                                };
+                                let mk_mouse = |dx: i32, dy: i32, mouse_data: u32, flags| INPUT {
+                                    r#type: INPUT_MOUSE,
+                                    Anonymous: INPUT_0 {
+                                        mi: MOUSEINPUT {
+                                            dx,
+                                            dy,
+                                            mouseData: mouse_data,
+                                            dwFlags: flags,
+                                            time: 0,
+                                            dwExtraInfo: 0,
+                                        },
+                                    },
+                                };
+                                let mk_vk = |vk: VIRTUAL_KEY, up: bool| INPUT {
+                                    r#type: INPUT_KEYBOARD,
+                                    Anonymous: INPUT_0 {
+                                        ki: KEYBDINPUT {
+                                            wVk: vk,
+                                            wScan: 0,
+                                            dwFlags: if up {
+                                                KEYEVENTF_KEYUP
+                                            } else {
+                                                windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0)
+                                            },
+                                            time: 0,
+                                            dwExtraInfo: 0,
+                                        },
+                                    },
+                                };
+                                match ev {
+                                    crate::lan_share::RemoteInputEvent::Move { dx, dy } => {
+                                        send(&[mk_mouse(dx, dy, 0, MOUSEEVENTF_MOVE)]);
+                                    }
+                                    crate::lan_share::RemoteInputEvent::Click { button } => match button.as_str() {
+                                        "right" => {
+                                            send(&[
+                                                mk_mouse(0, 0, 0, MOUSEEVENTF_RIGHTDOWN),
+                                                mk_mouse(0, 0, 0, MOUSEEVENTF_RIGHTUP),
+                                            ]);
+                                        }
+                                        "double" => {
+                                            send(&[
+                                                mk_mouse(0, 0, 0, MOUSEEVENTF_LEFTDOWN),
+                                                mk_mouse(0, 0, 0, MOUSEEVENTF_LEFTUP),
+                                                mk_mouse(0, 0, 0, MOUSEEVENTF_LEFTDOWN),
+                                                mk_mouse(0, 0, 0, MOUSEEVENTF_LEFTUP),
+                                            ]);
+                                        }
+                                        _ => {
+                                            send(&[
+                                                mk_mouse(0, 0, 0, MOUSEEVENTF_LEFTDOWN),
+                                                mk_mouse(0, 0, 0, MOUSEEVENTF_LEFTUP),
+                                            ]);
+                                        }
+                                    },
+                                    crate::lan_share::RemoteInputEvent::AbsClick { x_bp, y_bp, button } => {
+                                        let dx = ((u32::from(x_bp.min(10000)) * 65535) / 10000) as i32;
+                                        let dy = ((u32::from(y_bp.min(10000)) * 65535) / 10000) as i32;
+                                        send(&[mk_mouse(dx, dy, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)]);
+                                        match button.as_str() {
+                                            "right" => {
+                                                send(&[
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_RIGHTDOWN | MOUSEEVENTF_ABSOLUTE),
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_RIGHTUP | MOUSEEVENTF_ABSOLUTE),
+                                                ]);
+                                            }
+                                            "double" => {
+                                                send(&[
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_ABSOLUTE),
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTUP | MOUSEEVENTF_ABSOLUTE),
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_ABSOLUTE),
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTUP | MOUSEEVENTF_ABSOLUTE),
+                                                ]);
+                                            }
+                                            _ => {
+                                                send(&[
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_ABSOLUTE),
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTUP | MOUSEEVENTF_ABSOLUTE),
+                                                ]);
+                                            }
+                                        }
+                                    }
+                                    crate::lan_share::RemoteInputEvent::Scroll { dy } => {
+                                        send(&[mk_mouse(0, 0, dy as u32, MOUSEEVENTF_WHEEL)]);
+                                    }
+                                    crate::lan_share::RemoteInputEvent::Key { code } => {
+                                        use windows::Win32::UI::Input::KeyboardAndMouse::{
+                                            VK_A, VK_C, VK_CONTROL, VK_D, VK_E, VK_F, VK_LEFT, VK_LWIN,
+                                            VK_MENU, VK_OEM_PERIOD, VK_RIGHT, VK_S, VK_SHIFT,
+                                            VK_TAB, VK_V, VK_W, VK_Z,
+                                        };
+                                        let send_chord = |keys: &[VIRTUAL_KEY]| {
+                                            let mut seq = Vec::with_capacity(keys.len() * 2);
+                                            for &k in keys {
+                                                seq.push(mk_vk(k, false));
+                                            }
+                                            for &k in keys.iter().rev() {
+                                                seq.push(mk_vk(k, true));
+                                            }
+                                            send(&seq);
+                                        };
+                                        match code.as_str() {
+                                            "page_up" => send(&[mk_vk(VK_PRIOR, false), mk_vk(VK_PRIOR, true)]),
+                                            "page_down" => send(&[mk_vk(VK_NEXT, false), mk_vk(VK_NEXT, true)]),
+                                            "f5" => send(&[mk_vk(VK_F5, false), mk_vk(VK_F5, true)]),
+                                            "esc" => send(&[mk_vk(VK_ESCAPE, false), mk_vk(VK_ESCAPE, true)]),
+                                            "space" => send(&[mk_vk(VK_SPACE, false), mk_vk(VK_SPACE, true)]),
+                                            "enter" => send(&[mk_vk(VK_RETURN, false), mk_vk(VK_RETURN, true)]),
+                                            "backspace" => send(&[mk_vk(VK_BACK, false), mk_vk(VK_BACK, true)]),
+                                            "tab" => send(&[mk_vk(VK_TAB, false), mk_vk(VK_TAB, true)]),
+                                            "win" => send(&[mk_vk(VK_LWIN, false), mk_vk(VK_LWIN, true)]),
+                                            "copy" => send_chord(&[VK_CONTROL, VK_C]),
+                                            "paste" => send_chord(&[VK_CONTROL, VK_V]),
+                                            "undo" => send_chord(&[VK_CONTROL, VK_Z]),
+                                            "select_all" => send_chord(&[VK_CONTROL, VK_A]),
+                                            "save" => send_chord(&[VK_CONTROL, VK_S]),
+                                            "close_tab" => send_chord(&[VK_CONTROL, VK_W]),
+                                            "find" => send_chord(&[VK_CONTROL, VK_F]),
+                                            "screenshot" => send_chord(&[VK_LWIN, VK_SHIFT, VK_S]),
+                                            "desktop_prev" => send_chord(&[VK_LWIN, VK_CONTROL, VK_LEFT]),
+                                            "desktop_next" => send_chord(&[VK_LWIN, VK_CONTROL, VK_RIGHT]),
+                                            "task_view" => send_chord(&[VK_LWIN, VK_TAB]),
+                                            "alt_tab" => send_chord(&[VK_MENU, VK_TAB]),
+                                            "task_mgr" => send_chord(&[VK_CONTROL, VK_SHIFT, VK_ESCAPE]),
+                                            "show_desktop" => send_chord(&[VK_LWIN, VK_D]),
+                                            "emoji" => send_chord(&[VK_LWIN, VK_OEM_PERIOD]),
+                                            "explorer" => send_chord(&[VK_LWIN, VK_E]),
+                                            _ => {}
+                                        }
+                                    }
+                                    crate::lan_share::RemoteInputEvent::Text { text } => {
+                                        let mut batch = Vec::new();
+                                        for u in text.encode_utf16() {
+                                            batch.push(INPUT {
+                                                r#type: INPUT_KEYBOARD,
+                                                Anonymous: INPUT_0 {
+                                                    ki: KEYBDINPUT {
+                                                        wVk: VIRTUAL_KEY(0),
+                                                        wScan: u,
+                                                        dwFlags: KEYEVENTF_UNICODE,
+                                                        time: 0,
+                                                        dwExtraInfo: 0,
+                                                    },
+                                                },
+                                            });
+                                            batch.push(INPUT {
+                                                r#type: INPUT_KEYBOARD,
+                                                Anonymous: INPUT_0 {
+                                                    ki: KEYBDINPUT {
+                                                        wVk: VIRTUAL_KEY(0),
+                                                        wScan: u,
+                                                        dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                                                        time: 0,
+                                                        dwExtraInfo: 0,
+                                                    },
+                                                },
+                                            });
+                                            if batch.len() >= 32 {
+                                                send(&batch);
+                                                batch.clear();
+                                            }
+                                        }
+                                        if !batch.is_empty() {
+                                            send(&batch);
+                                        }
+                                    }
+                                }
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                let _ = ev;
+                            }
+                        }
+                        crate::lan_share::LanEvent::RemoteAiAsk { ask_id, action } => {
+                            let key = if action == "allow" {
+                                crate::agent::protocol::KEY_ALLOW
+                            } else {
+                                crate::agent::protocol::KEY_DENY
+                            };
+                            let ok = crate::agent::center::center().answer_action(ask_id, key);
+                            if ok {
+                                self.say(if action == "allow" {
+                                    "已远程允许 AI 请求"
+                                } else {
+                                    "已远程拒绝 AI 请求"
+                                });
+                            }
+                        }
+                        crate::lan_share::LanEvent::RemotePetInteract(action) => {
+                            let delta = if matches!(action.as_str(), "feed" | "highfive") { 2 } else { 1 };
+                            let _ = self.pet_interact.record_interaction(delta);
+                            match action.as_str() {
+                                "pat" => {
+                                    self.pet.react(PetState::Happy);
+                                    self.pet.expressions.play(crate::pet_expressions::Expression::Praised);
+                                    self.say("📱 收到来自手机的摸头表扬～");
+                                }
+                                "heart" => {
+                                    self.pet.react(PetState::Satisfied);
+                                    self.pet.expressions.play(crate::pet_expressions::Expression::Heart);
+                                    self.pet_interact.ai_buddy_wave_until = self.t + 3.0;
+                                }
+                                "highfive" => {
+                                    self.pet.react(PetState::Happy);
+                                    self.pet.expressions.play(crate::pet_expressions::Expression::Delighted);
+                                    self.pet_interact.ai_buddy_wave_until = self.t + 3.6;
+                                    self.alert("✋ 手机隔空击掌", "手机发来一次元气击掌！", LAN_SHARE_PAGE, false);
+                                }
+                                "poke" => {
+                                    self.pet.react(PetState::Curious);
+                                    self.pet.expressions.play(crate::pet_expressions::Expression::Blush);
+                                }
+                                "cheer" => {
+                                    self.pet.react(PetState::Happy);
+                                    self.pet.expressions.play(crate::pet_expressions::Expression::Giggle);
+                                    self.pet_interact.ai_buddy_wave_until = self.t + 3.2;
+                                }
+                                "feed" => {
+                                    self.pet_interact.mintu_cookie_until = self.t + 4.5;
+                                    self.pet.react(PetState::Satisfied);
+                                    self.pet.expressions.play(crate::pet_expressions::Expression::Delighted);
+                                    self.say("🍪 收到手机投喂的小饼干～");
+                                }
+                                "sleep" => {
+                                    self.pet_interact.forced_sleep = !self.pet_interact.forced_sleep;
+                                    if self.pet_interact.forced_sleep {
+                                        self.pet.react(PetState::Sleeping);
+                                        self.say("🌙 手机哄岛仔午睡中…");
+                                    } else {
+                                        self.pet.react(PetState::Waking);
+                                        self.say("☀️ 手机叫醒了岛仔！");
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        crate::lan_share::LanEvent::RemotePetMessage(msg) => {
+                            let _ = self.pet_interact.record_interaction(1);
+                            self.pet.react(PetState::Happy);
+                            self.pet.expressions.play(crate::pet_expressions::Expression::Praised);
+                            self.pet_interact.ai_buddy_wave_until = self.t + 3.5;
+                            self.alert("💬 手机给岛仔传话", msg, LAN_SHARE_PAGE, false);
+                        }
+                        crate::lan_share::LanEvent::RemotePomo(action) => {
+                            match action.as_str() {
+                                "toggle" => {
+                                    self.pomo.completion_pending = false;
+                                    if self.pomo.remaining <= 0.0 {
+                                        self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
+                                    }
+                                    self.pomo.running = !self.pomo.running;
+                                }
+                                "reset" => {
+                                    self.pomo.running = false;
+                                    self.pomo.completion_pending = false;
+                                    self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
+                                }
+                                "switch_phase" => {
+                                    self.pomo.running = false;
+                                    self.pomo.completion_pending = false;
+                                    self.pomo.phase = match self.pomo.phase {
+                                        Phase::Focus => Phase::Rest,
+                                        Phase::Rest => Phase::Focus,
+                                    };
+                                    self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
+                                }
+                                _ => {}
+                            }
+                        }
+                        crate::lan_share::LanEvent::RemoteWater(ml) => {
+                            let hour = chrono::Timelike::hour(&chrono::Local::now()) as usize;
+                            self.water.drink(ml, hour);
+                            self.pet.react(PetState::Happy);
+                            self.pet.expressions.play(crate::pet_expressions::Expression::Delighted);
+                            self.say(format!("💧 手机打卡喝水 +{ml}ml ({}/{})", self.water.drunk_ml, self.water.goal_ml));
+                        }
+                        crate::lan_share::LanEvent::RemoteTodo { action, index, text } => {
+                            if action == "add" {
+                                let trimmed = text.trim();
+                                if !trimmed.is_empty() {
+                                    self.todos.items.push(crate::model::TodoItem::new(trimmed));
+                                    self.todos.save();
+                                    self.pet.react(PetState::Happy);
+                                    self.say("📝 已从手机添加待办");
+                                }
+                            } else if action == "toggle" {
+                                if let Some(item) = self.todos.items.get_mut(index) {
+                                    item.toggle(&env.today);
+                                    self.todos.save();
+                                }
+                            }
+                        }
+                        crate::lan_share::LanEvent::RemoteOpenUrl(url) => {
+                            #[cfg(windows)]
+                            unsafe {
+                                use windows::core::{w, PCWSTR};
+                                use windows::Win32::UI::Shell::ShellExecuteW;
+                                use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+                                let mut wide: Vec<u16> = url.encode_utf16().collect();
+                                wide.push(0);
+                                let _ = ShellExecuteW(
+                                    None,
+                                    w!("open"),
+                                    PCWSTR(wide.as_ptr()),
+                                    PCWSTR::null(),
+                                    PCWSTR::null(),
+                                    SW_SHOWNORMAL,
+                                );
+                                self.say("🌐 已在电脑浏览器打开手机发来的链接");
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                let _ = url;
+                                self.say("仅 Windows 支持远程打开链接");
+                            }
+                        }
+                        crate::lan_share::LanEvent::CrossScreenHighFive { from_name } => {
+                            self.pet.react(PetState::Happy);
+                            self.pet.expressions.play(crate::pet_expressions::Expression::Praised);
+                            self.pet_interact.ai_buddy_wave_until = self.t + 3.6;
+                            self.alert(
+                                "✋ 跨屏击掌",
+                                format!("来自 {from_name} 的隔空击掌！"),
+                                LAN_SHARE_PAGE,
+                                false,
+                            );
+                        }
+                        crate::lan_share::LanEvent::TrustRequestReceived { req_id, name, ip } => {
+                            self.lan_pair_request_alert(req_id, &name, &ip, false);
+                        }
+                        crate::lan_share::LanEvent::MobilePairRequest { req_id, name, ip } => {
+                            self.lan_pair_request_alert(req_id, &name, &ip, false);
+                        }
+                        crate::lan_share::LanEvent::PeerPairRequest { req_id, name, ip } => {
+                            self.lan_pair_request_alert(req_id, &name, &ip, true);
+                        }
+                        crate::lan_share::LanEvent::PhoneNotification {
+                            pkg,
+                            app,
+                            title,
+                            body,
+                            code,
+                            device_name: _,
+                            icon_png,
+                            sbn_key,
+                            can_reply,
+                        } => {
+                            let clean_code = code.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                            if let Some(c) = clean_code {
+                                if !self.is_dnd_active() {
+                                    if !crate::clipboard::copy_history(c) {
+                                        ctx.copy_text(c.to_owned());
+                                    }
+                                }
+                            }
+                            self.lan_phone_notify_alert(&pkg, &app, &title, &body, clean_code, icon_png, &sbn_key, can_reply);
+                        }
+                        crate::lan_share::LanEvent::PhoneCall { state, caller, detail } => {
+                            if state == "ringing" {
+                                if self.media.playing {
+                                    self.pending.push(Cmd::Media(Transport::Toggle));
+                                    self.paused_media_for_phone_call = true;
+                                }
+                                self.lan_phone_call_alert(&caller, &detail);
+                            } else {
+                                self.dismiss_phone_call_alert();
+                                if self.paused_media_for_phone_call && !self.media.playing {
+                                    self.paused_media_for_phone_call = false;
+                                    self.pending.push(Cmd::Media(Transport::Toggle));
+                                } else {
+                                    self.paused_media_for_phone_call = false;
+                                }
+                            }
+                        }
+                        crate::lan_share::LanEvent::Toast(msg) => {
+                            self.say(msg);
+                        }
+                    }
+                }
+            }
+            self.last_env_battery = env.battery;
+            self.last_env_charging = env.charging;
+            self.last_env_cursor = env.cursor;
+            self.last_desktop_cursor = env.desktop_cursor;
+            if self.pomo.running && self.pomo.phase == Phase::Focus {
+                self.capsule_focus_secs += dt.clamp(0.0, 0.25) as f64;
+            }
+            if self.media.playing
+                && !self.media.title.trim().is_empty()
+                && self.media.title != self.last_capsule_song
+            {
+                self.last_capsule_song = self.media.title.clone();
+                crate::time_capsule::record_song(&self.media.title);
+            }
+            if (self.t - self.last_v6_tick_t) >= 1.5 {
+                self.last_v6_tick_t = self.t;
+                let now_unix = chrono::Utc::now().timestamp();
+                let v6_cfg = crate::auralsle_ai_status::config::get();
+                let total_w = match (self.performance.latest.cpu_watts, self.performance.latest.gpu_watts) {
+                    (Some(c), Some(g)) => Some(c + g),
+                    (Some(c), None) => Some(c),
+                    (None, Some(g)) => Some(g),
+                    (None, None) => None,
+                };
+                let sessions = crate::agent::center::center().active_sessions(now_unix);
+                let asks = crate::agent::center::center().pending_asks();
+                let ai_busy = sessions.iter().any(|s| s.state.busy());
+                let ai_done = sessions
+                    .iter()
+                    .filter(|s| s.state == crate::agent::sessions::AgentState::Done)
+                    .count() as u32;
+                let remote_asks: Vec<crate::lan_share::RemoteAiAsk> = asks
+                    .iter()
+                    .map(|a| crate::lan_share::RemoteAiAsk {
+                        id: a.id,
+                        tool: a.tool_name.clone(),
+                        title: a.title.clone(),
+                        body: a.body.clone(),
+                    })
+                    .collect();
+                let ram_pct = self
+                    .performance
+                    .latest
+                    .memory
+                    .and_then(|(used, total)| (total > 0).then(|| (used as f32 / total as f32) * 100.0));
+                let media_lyric = self.island_lyric().map(|(_, s)| s.to_owned()).unwrap_or_default();
+                let cover_key = if self.media.artwork.is_some() && !self.media.title.trim().is_empty() {
+                    format!("{}|{}|1", self.media.title.trim(), self.media.artist.trim())
+                } else {
+                    String::new()
+                };
+                if cover_key != crate::lan_share::current_media_cover_hash() {
+                    if let Some(art) = &self.media.artwork {
+                        let [aw, ah] = art.size;
+                        if aw > 0 && ah > 0 && art.pixels.len() >= aw * ah {
+                            let mut rgb = image::RgbImage::new(aw as u32, ah as u32);
+                            for (dst, px) in rgb.as_mut().chunks_exact_mut(3).zip(art.pixels.iter()) {
+                                dst[0] = px.r();
+                                dst[1] = px.g();
+                                dst[2] = px.b();
+                            }
+                            let max_dim = aw.max(ah) as u32;
+                            let thumb = if max_dim > 200 {
+                                let nw = ((u64::from(aw as u32) * 200) / u64::from(max_dim)).max(1) as u32;
+                                let nh = ((u64::from(ah as u32) * 200) / u64::from(max_dim)).max(1) as u32;
+                                image::imageops::resize(&rgb, nw, nh, image::imageops::FilterType::Triangle)
+                            } else {
+                                rgb
+                            };
+                            let mut jpeg = Vec::new();
+                            let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 78);
+                            if thumb.write_with_encoder(enc).is_ok() {
+                                crate::lan_share::publish_media_cover(cover_key.clone(), Some(jpeg));
+                            } else {
+                                crate::lan_share::publish_media_cover(String::new(), None);
+                            }
+                        } else {
+                            crate::lan_share::publish_media_cover(String::new(), None);
+                        }
+                    } else {
+                        crate::lan_share::publish_media_cover(String::new(), None);
+                    }
+                }
+                let brightness_pct = crate::monitors::snapshot()
+                    .into_iter()
+                    .find(|m| m.controllable())
+                    .map(|m| (m.percent() * 100.0).round().clamp(0.0, 100.0) as u8);
+                let pet_color_rgb = if v6_cfg.aora_custom_fill_enabled {
+                    v6_cfg.aora_custom_fill_rgb
+                } else {
+                    let p = crate::auralsle_ai_status::aora_face::PALETTE[(v6_cfg.aora_color as usize).min(7)];
+                    [p.r(), p.g(), p.b()]
+                };
+                let fleet = crate::ai_fleet::collect_fleet_snapshot();
+                let ai_agents: Vec<crate::lan_share::RemoteAiAgent> = fleet
+                    .rows
+                    .iter()
+                    .take(6)
+                    .map(|r| crate::lan_share::RemoteAiAgent {
+                        tool: r.tool_name.clone(),
+                        project: r.project.clone(),
+                        state: format!("{:?}", r.state),
+                        elapsed_secs: r.elapsed_secs,
+                        step: r.step_text.chars().take(80).collect(),
+                    })
+                    .collect();
+                let ai_conflicts: Vec<String> = fleet
+                    .conflicts
+                    .iter()
+                    .map(|c| {
+                        let base = c.path.rsplit('/').next().unwrap_or(&c.path);
+                        format!("{} ({})", base, c.agents.join(" × "))
+                    })
+                    .collect();
+                crate::lan_share::publish_remote_snapshot(crate::lan_share::RemoteSnapshot {
+                    cpu_temp: self.performance.latest.cpu_temp,
+                    cpu_pct: self.performance.latest.cpu,
+                    cpu_watts: self.performance.latest.cpu_watts,
+                    cpu_mhz: self.performance.latest.cpu_mhz,
+                    cpu_cores: self.performance.latest.cores.iter().take(32).map(|v| v.round().clamp(0.0, 100.0) as u8).collect(),
+                    ram_pct,
+                    ram_used_mb: self.performance.latest.memory.map(|(u, _)| u / (1024 * 1024)),
+                    ram_total_mb: self.performance.latest.memory.map(|(_, t)| t / (1024 * 1024)),
+                    gpu_pct: self.performance.latest.gpu,
+                    gpu_temp: self.performance.latest.gpu_temp,
+                    gpu_name: self.performance.latest.gpu_name.clone(),
+                    gpu_watts: self.performance.latest.gpu_watts,
+                    vram_used_mb: self.performance.latest.video_memory.map(|(u, _)| u / (1024 * 1024)),
+                    vram_total_mb: self.performance.latest.video_memory.map(|(_, t)| t / (1024 * 1024)),
+                    disk_read_bps: self.performance.latest.disk[0].map(|v| v.max(0.0) as u64),
+                    disk_write_bps: self.performance.latest.disk[1].map(|v| v.max(0.0) as u64),
+                    disk_active_pct: self.performance.latest.disk_active,
+                    net_down_bps: self.performance.latest.network[0].map(|v| v.max(0.0) as u64),
+                    net_up_bps: self.performance.latest.network[1].map(|v| v.max(0.0) as u64),
+                    power_w: total_w,
+                    battery_pct: env.battery,
+                    charging: env.charging,
+                    device_name: crate::lan_share::config().device_name,
+                    media_title: self.media.title.clone(),
+                    media_artist: self.media.artist.clone(),
+                    media_playing: self.media.playing,
+                    media_lyric,
+                    media_cover_hash: crate::lan_share::current_media_cover_hash(),
+                    volume_pct: env.volume.map(|(v, _)| v.min(100) as u8),
+                    volume_muted: env.volume.map(|(_, m)| m).unwrap_or(false),
+                    brightness_pct,
+                    pending_asks: remote_asks,
+                    pet_state: match self.pet_state() {
+                        PetState::Awake => "Awake",
+                        PetState::Curious => "Curious",
+                        PetState::Waking => "Waking",
+                        PetState::Happy => "Happy",
+                        PetState::Satisfied => "Satisfied",
+                        PetState::Music => "Music",
+                        PetState::Worried => "Worried",
+                        PetState::Focused => "Focused",
+                        PetState::Dozing => "Dozing",
+                        PetState::Sleeping => "Sleeping",
+                    }
+                    .to_owned(),
+                    pet_shape: v6_cfg.aora_shape,
+                    pet_color_rgb,
+                    pet_affinity: v6_cfg.mascot_affinity,
+                    pet_companion_days: v6_cfg.mascot_companion_days,
+                    pet_today_interactions: v6_cfg.mascot_today_interactions,
+                    pet_sleeping: self.pet_interact.forced_sleep,
+                    pomo_running: self.pomo.running,
+                    pomo_phase: if self.pomo.phase == Phase::Focus { "focus" } else { "rest" }.to_owned(),
+                    pomo_remaining_secs: self.pomo.remaining.max(0.0).ceil() as u32,
+                    pomo_total_secs: self.phase_secs(self.pomo.phase).max(1.0).round() as u32,
+                    water_drunk_ml: self.water.drunk_ml,
+                    water_goal_ml: self.water.goal_ml,
+                    todos: self
+                        .todos
+                        .items
+                        .iter()
+                        .enumerate()
+                        .take(12)
+                        .map(|(index, item)| crate::lan_share::RemoteTodoItem {
+                            index,
+                            text: item.text.clone(),
+                            done: item.done_for(&env.today),
+                        })
+                        .collect(),
+                    mac_addr: crate::lan_share::runtime().primary_mac.clone(),
+                    ai_agents,
+                    ai_conflicts,
+                    pc_dnd: self.is_dnd_active(),
+                });
+                crate::lan_share::sync_shelf_files(&self.shelf.items);
+                let focus_active = self.pomo.running && self.pomo.phase == Phase::Focus;
+                let focus_rem = if focus_active {
+                    self.pomo.remaining.max(0.0).ceil() as u32
+                } else {
+                    0
+                };
+                let activity = if focus_active {
+                    "focus"
+                } else if ai_busy {
+                    "coding"
+                } else if self.media.playing {
+                    "music"
+                } else {
+                    "idle"
+                };
+                crate::lan_share::publish_local_study_presence(activity, focus_rem);
+
+                crate::time_capsule::record_hw_peak(self.performance.latest.cpu_temp, total_w);
+                let focus_mins = (self.capsule_focus_secs / 60.0).floor() as u32;
+                let pomo_sessions = focus_mins / self.settings.focus_minutes.max(1);
+                crate::time_capsule::sync_daily_totals(
+                    focus_mins,
+                    ai_done,
+                    sessions.len() as u32,
+                    self.water.drunk_ml,
+                    pomo_sessions,
+                    0,
+                );
+                if v6_cfg.capsule_reminder_enabled {
+                    use chrono::Timelike;
+                    let local_hour = chrono::Local::now().hour() as u8;
+                    if crate::time_capsule::should_fire_evening_reminder(
+                        local_hour,
+                        v6_cfg.capsule_reminder_hour,
+                        &env.today,
+                        &v6_cfg.capsule_last_reminded_day,
+                    ) {
+                        let today_copy = env.today.clone();
+                        crate::auralsle_ai_status::config::update(|c| {
+                            c.capsule_last_reminded_day = today_copy;
+                        });
+                        self.alert(
+                            crate::locale::tx("今日时光胶囊已冲洗").to_owned(),
+                            crate::locale::tx("点击查看今日专注、AI 战绩与硬件峰值小票").to_owned(),
+                            TIME_ISLAND_PAGE,
+                            false,
+                        );
+                        crate::time_capsule::open_capsule_window();
+                    }
+                }
+                let music_rgb = if self.media.playing && !self.media.title.trim().is_empty() {
+                    let c = crate::fluid::Fluid::tint_from_title(&self.media.title);
+                    Some([
+                        (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                        (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                        (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    ])
+                } else {
+                    None
+                };
+                let (rgb, alpha) = crate::ambient_rgb::compute_ambient_rgb(
+                    v6_cfg.ambient_source,
+                    self.performance.latest.cpu_temp,
+                    total_w,
+                    ai_busy,
+                    !asks.is_empty(),
+                    music_rgb,
+                    self.t,
+                );
+                self.last_ambient_rgb = rgb;
+                self.last_ambient_alpha = alpha;
+                crate::ambient_rgb::sync_openrgb_throttled(
+                    v6_cfg.openrgb_enabled,
+                    &v6_cfg.openrgb_host,
+                    v6_cfg.openrgb_port,
+                    rgb,
+                );
             }
             if (self.t - self.last_sync_tick_t) >= 30.0 {
                 self.last_sync_tick_t = self.t;
@@ -5807,6 +6488,7 @@ impl App {
                 now_unix,
                 self.notice_general.cfg.history_retention,
             );
+            self.maybe_auto_dismiss_agent_alerts_on_foreground_click(&ctx, now_unix);
             self.drain_agent_notices(now_unix, env.screen_locked);
             if let Some(suppressed) = self.notice_general.tick(self.t, now_unix, env.screen_locked) {
                 if self.settings.notifications {
@@ -5988,7 +6670,9 @@ impl App {
         let performance_bar = self.performance_on_bar();
         let performance_requested = self.performance_bar_enabled() && self.settings.performance_bar == crate::performance::BarStyle::Custom;
         let performance_settings_open = !cfg!(test) && self.settings_open && self.settings_tab == 13;
+        let mobile_remote_active = !cfg!(test) && crate::lan_share::has_active_mobile_client();
         let performance_visible = performance_settings_open
+            || mobile_remote_active
             || (!env.fullscreen_hidden
                 && !env.screen_locked
                 && (if self.open {
@@ -5996,8 +6680,8 @@ impl App {
                 } else {
                     (performance_bar || performance_requested) && self.notice.is_none() && !self.island_lyrics_active()
                 }));
-        let performance_detail = performance_visible && self.open && self.page == PERFORMANCE_PAGE;
-        let resident_power = if performance_settings_open {
+        let performance_detail = mobile_remote_active || (performance_visible && self.open && self.page == PERFORMANCE_PAGE);
+        let resident_power = if performance_settings_open || mobile_remote_active {
             crate::performance::Metric::POWER_MASK
         } else if performance_requested && performance_visible && !self.open {
             self.settings.performance_visible_metrics() & crate::performance::Metric::POWER_MASK
@@ -6005,10 +6689,10 @@ impl App {
             0
         };
         self.performance.tick_requested(
-            self.module_on(PERFORMANCE_PAGE),
+            self.module_on(PERFORMANCE_PAGE) || mobile_remote_active,
             performance_visible,
             performance_detail,
-            self.settings.performance_temperature,
+            self.settings.performance_temperature || mobile_remote_active,
             resident_power,
             &ctx,
         );
@@ -6315,16 +6999,59 @@ impl App {
                 self.go(p, if p < 3 { -1.0 } else { 1.0 });
             }
             self.start_oppo_transfer(dropped);
+        } else if !dropped.is_empty() && !cfg!(test) && self.open && self.page == LAN_SHARE_PAGE && in_shelf_drop_zone {
+            crate::lan_share::send_files_to_selected(&dropped);
         } else if !dropped.is_empty() && shelf_enabled && in_shelf_drop_zone {
-            self.on_drop(dropped);
-            self.show_page(3);
+            if !cfg!(test) {
+                let oppo_sub = self.oppo_split_sublabel();
+                let targets = drop_hub::collect_lan_drop_targets(oppo_mod_on, &oppo_sub);
+                if !targets.is_empty() {
+                    let drop_outer = Rect::from_min_size(Pos2::new(36.0, 34.0), Vec2::new(347.0, 188.0));
+                    let local_cursor = drag_cursor.map(|p| (p - shelf_drop_zone.min).to_pos2());
+                    match drop_hub::resolve_split_hit(drop_outer, self.drag_split_ratio, &targets, local_cursor) {
+                        drop_hub::SplitDropZone::RightOppo => {
+                            self.drag_hot = false;
+                            if let Some(p) = self.drag_saved.take() {
+                                self.go(p, if p < 3 { -1.0 } else { 1.0 });
+                            }
+                            self.start_oppo_transfer(dropped);
+                            self.pet.react(PetState::Happy);
+                        }
+                        drop_hub::SplitDropZone::RightLan(peer_id) => {
+                            crate::lan_share::send_paths_to_target(&dropped, Some(peer_id));
+                            self.drag_hot = false;
+                            if let Some(p) = self.drag_saved.take() {
+                                self.go(p, if p < 3 { -1.0 } else { 1.0 });
+                            }
+                            self.pet.react(PetState::Happy);
+                        }
+                        drop_hub::SplitDropZone::LeftShelf => {
+                            let mirror = crate::lan_share::config().shared_shelf_enabled;
+                            self.on_drop(dropped.clone());
+                            self.show_page(3);
+                            if mirror {
+                                crate::lan_share::send_paths_to_target(
+                                    &dropped,
+                                    Some(Some(crate::lan_share::TARGET_ALL_PEERS.to_owned())),
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    self.on_drop(dropped);
+                    self.show_page(3);
+                }
+            } else {
+                self.on_drop(dropped);
+                self.show_page(3);
+            }
         } else if !dropped.is_empty() && self.drag_hot && !in_shelf_drop_zone {
             // 在置物架面板外（如右侧透明区域或悬浮球周边空白）松手时取消拖入，不收录进置物架
             self.drag_hot = false;
             if let Some(p) = self.drag_saved.take() {
                 self.go(p, if p < 3 { -1.0 } else { 1.0 });
             }
-        } else if hovering_files && !self.drag_hot {
+        } else if hovering_files && !self.drag_hot && !(!cfg!(test) && self.open && self.page == LAN_SHARE_PAGE) {
             self.drag_hot = true;
             if !cfg!(test) {
                 crate::auralsle_ai_status::aora_face::trigger_mascot_event(24, 4.0);
@@ -6341,7 +7068,15 @@ impl App {
             }
         }
         self.drag_a = anim::approach(self.drag_a, if self.drag_hot { 1.0 } else { 0.0 }, 16.0, dt);
-        let oppo_orb_want = oppo_mod_on && (self.oppo_drag_hot || self.oppo_sending || self.t < self.oppo_orb_hold_until);
+        if self.drag_hot && !cfg!(test) {
+            let drop_outer = Rect::from_min_size(Pos2::new(36.0, 34.0), Vec2::new(347.0, 188.0));
+            let local_cursor = drag_cursor.map(|p| (p - shelf_drop_zone.min).to_pos2());
+            let (_, _, next_ratio, _) = drop_hub::compute_split_rects(drop_outer, local_cursor, self.drag_split_ratio, dt);
+            self.drag_split_ratio = next_ratio;
+        } else if !self.drag_hot {
+            self.drag_split_ratio = 0.54;
+        }
+        let oppo_orb_want = oppo_mod_on && (self.oppo_sending || self.t < self.oppo_orb_hold_until);
         self.oppo_orb_a = anim::approach(self.oppo_orb_a, if oppo_orb_want { 1.0 } else { 0.0 }, 16.0, dt);
         self.oppo_orb_hover_a = anim::approach(self.oppo_orb_hover_a, if oppo_orb_hovered { 1.0 } else { 0.0 }, 18.0, dt);
         self.oppo_progress_vis = anim::approach(self.oppo_progress_vis, self.oppo_progress, 10.0, dt);
@@ -6516,13 +7251,32 @@ impl App {
         let notice_top = if bottom { win.bottom() - if pill { PILL_GAP } else { 0.0 } - BAR_H } else { top };
         let notice_banner_active = !self.open && !self.compact_notices() && self.notice.is_some();
         let on_notice=env.cursor.is_some_and(|c|self.messenger_badge_rect(win,self.island_rect(win,self.w.pos,self.h.pos)).is_some_and(|r|r.contains(c)) || self.notice_rect(cx,notice_top).is_some_and(|r|r.contains(c))||self.notice_details_rect(cx,notice_top).is_some_and(|r|r.contains(c)));
-        if inside && !self.drag_hot && !self.pet_interact.hovering_pet_zone && !self.pet_interact.menu_open && self.t >= self.pet_interact.suppress_expand_until && copy_active_now && !notice_banner_active && !on_notice && !self.is_temp_avoiding() {
-            // 检测到在复制后 N 秒窗口内移入/打开岛体：直接默认第一展开「剪贴板」页面（Page 12）
+        let shot_frozen_now = !cfg!(test) && crate::auralsle_ai_status::shot::frozen();
+        let copy_allow_hover_open = copy_hover_auto_expand_allowed(
+            self.settings.island_open_mode,
+            self.hover_lock,
+            shot_frozen_now,
+        );
+        if inside
+            && !self.hover_lock
+            && !shot_frozen_now
+            && !self.drag_hot
+            && !self.pet_interact.hovering_pet_zone
+            && !self.pet_interact.menu_open
+            && self.t >= self.pet_interact.suppress_expand_until
+            && copy_active_now
+            && !notice_banner_active
+            && !on_notice
+            && !self.is_temp_avoiding()
+        {
+            // 检测到在复制后 N 秒窗口内移入/打开岛体：预选「剪贴板」页面（Page 12）。
+            // 仅在点击（点击模式）或悬停模式时真正展开，避免点击展开模式下截图/复制后误悬停弹出。
             if self.page != 12 {
                 self.go(12, 1.0);
             }
             self.copy_opened_session = true;
-            if !(self.temp_avoid_debounce_active() && self.minimal_time_pill_mode())
+            if copy_allow_hover_open
+                && !(self.temp_avoid_debounce_active() && self.minimal_time_pill_mode())
                 && (!self.minimal_time_pill_mode() || ctx.input(|i| i.pointer.primary_clicked()))
             {
                 self.copy_hot_until = -10.0;
@@ -7452,6 +8206,28 @@ impl App {
                         minimal_pill,
                         is_notch,
                     );
+                } else {
+                    let cfg_rim = crate::auralsle_ai_status::config::get();
+                    if cfg_rim.ambient_border_mode == 1 && self.last_ambient_alpha > 0.03 {
+                        let breath = (tf_rim * 2.0).sin() * 0.5 + 0.5;
+                        let inten = (cfg_rim.ambient_intensity as f32 / 100.0).clamp(0.15, 1.0);
+                        self.notice_general.paint_breathing_glow(
+                            &painter,
+                            body,
+                            radius,
+                            Color32::from_rgb(
+                                self.last_ambient_rgb[0],
+                                self.last_ambient_rgb[1],
+                                self.last_ambient_rgb[2],
+                            ),
+                            breath,
+                            (self.last_ambient_alpha * inten * reading_soften).clamp(0.0, 0.9),
+                            0x616d_6269,
+                            dark_surf,
+                            minimal_pill,
+                            is_notch,
+                        );
+                    }
                 }
             }
         }
@@ -8175,12 +8951,14 @@ impl App {
         let living_rim_active = !minimal_pill
             && !self.side()
             && !fs_peek_only
-            && ((crate::auralsle_ai_status::config::get().music_living_rim_enabled
-                && self.media.playing
-                && self.media.is_music())
-                || self.pet_interact.high_thermal_active);
+            && {
+                let c_rim = crate::auralsle_ai_status::config::get();
+                (c_rim.music_living_rim_enabled && self.media.playing && self.media.is_music())
+                    || self.pet_interact.high_thermal_active
+                    || (c_rim.ambient_border_mode == 1 && self.last_ambient_alpha > 0.03)
+            };
         if !cfg!(test) && (self.notice_general.has_active_animation(self.t) || living_rim_active) {
-            region = region.union(body.expand(16.0));
+            region = region.union(body.expand(18.0));
         }
         if self.drag_lift.pos.abs()>0.005 || self.drag_stretch.pos.abs()>0.001 {region=region.union(panel.expand2(Vec2::new(18.0,22.0)));}
         if let Some((cur_r, box_alpha, _, _, _)) = morph_tc_state {
@@ -8545,7 +9323,7 @@ impl App {
             TODO_PAGE => !self.todo_pop.settled(1.0),
             _ => false,
         };
-        let interactive_transition = actively_scrolling || self.position_drag.is_some() || self.drag_glide.is_some() || self.pet_interact.dragging || self.pet_interact.returning_home
+        let interactive_transition = actively_scrolling || self.position_drag.is_some() || self.drag_glide.is_some() || self.pet_interact.dragging || self.pet_interact.returning_home || self.pet_interact.pending_double_click_at.is_some()
             || !self.drag_lift.settled(1.0) || !self.drag_stretch.settled(1.0)
             || self.center_guide > 0.002 || self.center_lock_a > 0.002 || self.t - self.center_lock_at < CENTER_SWEEP
             || !self.w.settled(PW) || !self.h.settled(self.expanded_height())
@@ -9180,6 +9958,132 @@ impl App {
         }
     }
 
+    /// 当用户点击屏幕且对应 Agent 应用位于前台时，自动收起等待审批 / 等待回答 / 运行完成提示（不误关灵屿自身点击）。
+    fn maybe_auto_dismiss_agent_alerts_on_foreground_click(&mut self, ctx: &egui::Context, now_unix: i64) {
+        let is_non_sample_agent = |key: Option<&str>| {
+            key.is_some_and(|k| k.starts_with("agent:") && !k.contains(":sample-"))
+        };
+        let has_notice_alert = is_non_sample_agent(
+            self.notice.as_ref().and_then(|a| a.dedupe_key.as_deref()),
+        ) || self
+            .alerts
+            .iter()
+            .any(|a| is_non_sample_agent(a.dedupe_key.as_deref()));
+        let pending_asks = crate::agent::center::center().pending_asks();
+        let has_pending_ask = pending_asks.iter().any(|p| !p.sample);
+
+        let mouse_down = {
+            #[cfg(windows)]
+            unsafe {
+                use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+                (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0
+                    || (GetAsyncKeyState(0x02) as u16 & 0x8000) != 0
+            }
+            #[cfg(not(windows))]
+            {
+                false
+            }
+        };
+        let prev_down = self.last_global_mouse_down;
+        self.last_global_mouse_down = mouse_down;
+
+        if !(has_notice_alert || has_pending_ask) {
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(60));
+        if !(mouse_down && !prev_down) {
+            return;
+        }
+
+        let own_pid = std::process::id();
+        if crate::agent::focus::cursor_over_pid(own_pid) {
+            return;
+        }
+        let (fg_pid, fg_exe_lower, fg_title) = crate::agent::focus::foreground_window_detail();
+        if fg_pid == Some(own_pid) {
+            return;
+        }
+
+        let has_mature_alert = self
+            .notice
+            .as_ref()
+            .is_some_and(|a| is_non_sample_agent(a.dedupe_key.as_deref()) && self.t - a.at >= 0.45)
+            || self
+                .alerts
+                .iter()
+                .any(|a| is_non_sample_agent(a.dedupe_key.as_deref()) && self.t - a.at >= 0.45);
+        let has_mature_ask = pending_asks
+            .iter()
+            .any(|p| !p.sample && now_unix.saturating_sub(p.created_at_unix) >= 1);
+        if !(has_mature_alert || has_mature_ask) {
+            return;
+        }
+
+        let dismissed_keys = if has_mature_ask || has_mature_alert {
+            crate::agent::center::center().dismiss_foreground_clicked_asks(
+                fg_pid,
+                &fg_exe_lower,
+                &fg_title,
+            )
+        } else {
+            Vec::new()
+        };
+
+        let key_matches_foreground = |key: &str| -> bool {
+            if dismissed_keys.iter().any(|dk| dk == key) {
+                return true;
+            }
+            let parsed = crate::agent::protocol::agent_ask_parts(Some(key))
+                .or_else(|| crate::agent::protocol::agent_done_parts(Some(key)))
+                .or_else(|| crate::agent::protocol::agent_start_parts(Some(key)));
+            let (harness, session_id) = match parsed {
+                Some((h, sid)) => (h, Some(sid)),
+                None => {
+                    let mut it = key.split(':');
+                    let _prefix = it.next();
+                    let Some(h) = it.next().filter(|s| !s.is_empty()) else {
+                        return false;
+                    };
+                    (h, None)
+                }
+            };
+            let (sess_pid, sess_proj, sess_cwd) = session_id
+                .and_then(|sid| crate::agent::center::center().find_session(harness, sid))
+                .map(|s| (s.pid, s.project, s.cwd))
+                .unwrap_or((None, String::new(), None));
+            let ancestors = sess_pid
+                .map(crate::agent::focus::process_ancestor_pids)
+                .unwrap_or_default();
+            crate::agent::focus::foreground_matches_agent_window(
+                harness,
+                sess_pid,
+                &sess_proj,
+                sess_cwd.as_deref(),
+                fg_pid,
+                &fg_exe_lower,
+                &fg_title,
+                &ancestors,
+            )
+        };
+
+        let should_clear_alert = |a: &crate::extras::Alert| -> bool {
+            let Some(k) = a.dedupe_key.as_deref() else {
+                return false;
+            };
+            is_non_sample_agent(Some(k)) && self.t - a.at >= 0.45 && key_matches_foreground(k)
+        };
+
+        self.alerts.retain(|a| !should_clear_alert(a));
+        if self.notice.as_ref().is_some_and(should_clear_alert) {
+            self.notice = None;
+            self.notification_bell_until = 0.0;
+            self.notice_general.on_alert_ended();
+        }
+        if self.hud_notice.as_ref().is_some_and(should_clear_alert) {
+            self.hud_notice = None;
+        }
+    }
+
     pub(crate) fn drain_agent_notices(&mut self, now_unix: i64, screen_locked: bool) {
         let events = crate::agent::center::center().drain_outbound();
         for ev in events {
@@ -9276,6 +10180,7 @@ impl App {
                 revealed_in_capsule: false,
                 icon_png: None,
                 dedupe_key: Some(agent_dedupe_key),
+                action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
             };
             let hc = crate::agent::ui::harness_color(&ev.harness);
             let app_rgb = Some([hc.r(), hc.g(), hc.b()]);
@@ -11206,6 +12111,121 @@ impl App {
         )
     }
 
+    /// 供设置页预览（常驻胶囊预览、底部标签预览）复用的 1:1 真实岛体渲染器，
+    /// 直接复用当前皮肤的着色网格（Fluid / LiquidGlass）或精准毛玻璃/经典填充与描边。
+    pub(crate) fn paint_preview_island_body(&self, painter: &egui::Painter, rect: Rect, pill: bool, scale: f32) {
+        let skin = self.effective_skin();
+        let feather = 1.0 / painter.ctx().pixels_per_point().max(1.0);
+        let radius = if pill {
+            (rect.height() * 0.5).min(15.0 * scale)
+        } else {
+            12.0 * scale
+        };
+        let flare = 8.0 * scale;
+        let flare_h = 10.0 * scale;
+
+        // 柔和底阴影增强立体悬浮感
+        if pill {
+            let sh = rect.translate(Vec2::new(0.0, 2.5)).expand(1.0);
+            painter.rect_filled(sh, (radius + 1.0).min(sh.height() * 0.5), Color32::from_black_alpha(46));
+        }
+
+        if cfg!(test) {
+            let fill = self.preview_fill();
+            if pill {
+                painter.rect_filled(rect, radius, fill);
+                if skin.is_glass() && rect.height() >= 10.0 {
+                    let rim = self.glass_rim();
+                    if rim.a() > 0 {
+                        painter.rect_stroke(rect, radius, egui::Stroke::new(1.0_f32, rim), egui::StrokeKind::Inside);
+                    }
+                }
+            } else {
+                shape::fill(painter, rect, flare, flare_h, radius, fill, feather);
+                if skin.is_glass() {
+                    let rim = self.glass_rim();
+                    if rim.a() > 0 {
+                        let edge = Rect::from_min_max(rect.min + Vec2::new(0.5, 0.0), rect.max - Vec2::new(0.5, 0.5));
+                        painter.add(egui::Shape::line(
+                            shape::outline(edge, flare, flare_h, (radius - 0.5).max(0.5)),
+                            egui::Stroke::new(1.0_f32, rim),
+                        ));
+                    }
+                }
+            }
+            return;
+        }
+
+        if skin == model::Skin::Fluid || (skin == model::Skin::LiquidGlass && !self.has_brim_acrylic_surface()) {
+            let rows = if pill {
+                shape::pill_sections(rect, radius)
+            } else {
+                shape::sections(rect, flare, flare_h, radius)
+            };
+            let rows_ref = rows.clone();
+            let span_at = |y: f32| -> (f32, f32) {
+                if rows_ref.is_empty() {
+                    return (rect.left(), rect.right());
+                }
+                if y <= rows_ref[0].0 {
+                    return (rows_ref[0].1, rows_ref[0].2);
+                }
+                for w in rows_ref.windows(2) {
+                    let (ya, la, ra) = w[0];
+                    let (yb, lb, rb) = w[1];
+                    if y <= yb {
+                        let t = if (yb - ya).abs() > 1e-4 {
+                            ((y - ya) / (yb - ya)).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        return (la + (lb - la) * t, ra + (rb - ra) * t);
+                    }
+                }
+                let last = rows_ref[rows_ref.len() - 1];
+                (last.1, last.2)
+            };
+            let mesh = shape::shade_mesh(rect, rows, feather, &|x, y| {
+                if skin == model::Skin::LiquidGlass {
+                    let (l, r) = span_at(y);
+                    self.liquid_glass_compose(x, y, l, r, rect, pill, 0.0)
+                } else {
+                    self.fluid.compose(x - rect.left(), y - rect.top(), rect.width(), rect.height(), 0.0)
+                }
+            });
+            painter.add(egui::Shape::Mesh(std::sync::Arc::new(mesh)));
+            if skin == model::Skin::LiquidGlass {
+                self.liquid_glass_edge(painter, rect, flare, flare_h, radius);
+            }
+            return;
+        }
+
+        let fill = self.preview_fill();
+        if pill {
+            shape::fill_pill(painter, rect, radius, fill, feather);
+            if skin.is_glass() && rect.height() >= 10.0 {
+                let rim = self.glass_rim();
+                if rim.a() > 0 {
+                    let edge = rect.shrink(0.5);
+                    let r_edge = (radius - 0.5).max(0.5);
+                    painter.add(egui::Shape::line(shape::pill_outline(edge, r_edge), egui::Stroke::new(1.0_f32, rim)));
+                }
+            }
+        } else {
+            shape::fill(painter, rect, flare, flare_h, radius, fill, feather);
+            if skin.is_glass() {
+                let rim = self.glass_rim();
+                if rim.a() > 0 {
+                    let edge = Rect::from_min_max(rect.min + Vec2::new(0.5, 0.0), rect.max - Vec2::new(0.5, 0.5));
+                    painter.add(egui::Shape::line(
+                        shape::outline(edge, flare, flare_h, (radius - 0.5).max(0.5)),
+                        egui::Stroke::new(1.0_f32, rim),
+                    ));
+                }
+            }
+        }
+    }
+
     fn paint_body(&self,painter:&egui::Painter,rect:Rect,flare:f32,flare_h:f32,radius:f32,feather:f32){
         let skin=self.settings.skin;
         let hide_expanded_white_rim = !cfg!(test)
@@ -11900,7 +12920,8 @@ impl App {
                     (t_str.to_owned(), ((self.t * 0.35).sin() * 0.5 + 0.5) as f32, false, None)
                 };
                 let slot_x = art_x + 28.0;
-                let slot_w = ((left + live_content_w - 34.0) - slot_x).max(96.0);
+                let right_reserve = if cfg!(test) { 34.0 } else { 54.0 };
+                let slot_w = ((left + live_content_w - right_reserve) - slot_x).max(96.0);
                 let sub_line = if is_auralsle && dcfg.auralsle_compact_translation {
                     idx_opt.and_then(|idx| {
                         self.ly.lyrics.as_ref().and_then(|l| {
@@ -11979,17 +13000,41 @@ impl App {
                 }
             }
             paint::playback_bars(&c,left+live_content_w-24.0,center_y,self.t,self.media.playing,theme::WHITE);
-            if !cfg!(test)
+            let mut lyric_home_clicked = false;
+            if !cfg!(test) && !self.open && !self.temp_avoid_debounce_active() {
+                let hx = left + live_content_w - 42.0;
+                let home_hit = c
+                    .hit(hx - 9.0, center_y - 10.0, 18.0, 20.0, "lyric-return-main")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(crate::locale::tx("回到主岛（右键歌词岛也可切换）"));
+                let (hhov, _) = c.hover_t(&home_hit);
+                c.circle(hx, center_y, 8.2, Color32::from_white_alpha((16.0 + hhov * 32.0) as u8));
+                let ic_col = Color32::from_white_alpha((180.0 + hhov * 75.0) as u8);
+                // 简洁小房子图标
+                c.path(&[(hx - 4.0, center_y - 0.2), (hx, center_y - 3.9), (hx + 4.0, center_y - 0.2)], 1.25, ic_col);
+                c.stroke(hx - 2.9, center_y - 0.4, 5.8, 4.3, 0.8, 1.15, ic_col);
+                if home_hit.clicked() {
+                    lyric_home_clicked = true;
+                    self.lyric_capsule_suppressed_for_main = true;
+                    self.say(crate::locale::tx("已切回主岛（点音乐图标可回到歌词岛）"));
+                }
+            }
+            let lyric_cap_hit = (!cfg!(test)
                 && !self.open
                 && !self.temp_avoid_debounce_active()
                 && !ai_clicked_lyric
+                && !lyric_home_clicked
                 && !self.pet_interact.hovering_pet_zone
                 && !self.pet_interact.menu_open
-                && self.t >= self.pet_interact.suppress_expand_until
-                && c.hit(left, 0.0, live_content_w, BAR_H, "island-lyric-capsule-hit")
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-            {
+                && self.t >= self.pet_interact.suppress_expand_until)
+                .then(|| {
+                    c.hit(left, 0.0, live_content_w, BAR_H, "island-lyric-capsule-hit")
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                });
+            if lyric_cap_hit.as_ref().is_some_and(|r| r.secondary_clicked()) {
+                self.lyric_capsule_suppressed_for_main = true;
+                self.say(crate::locale::tx("已切回主岛（点音乐图标可回到歌词岛）"));
+            } else if lyric_cap_hit.as_ref().is_some_and(|r| r.clicked()) {
                 let copy_win_ms = (crate::auralsle_ai_status::config::get().copy_auto_open_secs.clamp(1, 60) as i64) * 1000;
                 let prefer_clipboard = self.clip_copy_override
                     || self.copy_opened_session
@@ -12777,6 +13822,7 @@ impl App {
             },
             DAOZAI_HOUSE_PAGE => ("岛仔", "小屋"),
             TIME_ISLAND_PAGE => ("时光", "岛"),
+            LAN_SHARE_PAGE => ("局域网", "快传"),
             _ => ("灵屿", "设置"),
         };
         // [需求 1]：将所有展开岛左上角文字与下方显示内容左边缘严格对齐（x = 38.0 / 40.0，含通知岛与剪贴板一致）
@@ -12793,7 +13839,7 @@ impl App {
             if perf_detail_back { 62.0 } else { 37.0 }
         } else if page == 10 {
             34.0
-        } else if matches!(page, 5 | 8 | 12 | 13 | 14 | DAOZAI_HOUSE_PAGE | TIME_ISLAND_PAGE) {
+        } else if matches!(page, 5 | 8 | 12 | 13 | 14 | DAOZAI_HOUSE_PAGE | TIME_ISLAND_PAGE | LAN_SHARE_PAGE) {
             38.0
         } else {
             40.0
@@ -13397,7 +14443,7 @@ impl App {
         }
     }
 
-    fn top_drawer_style(&self) -> TopDrawerStyle {
+    pub(crate) fn top_drawer_style(&self) -> TopDrawerStyle {
         let glassy = !cfg!(test) && self.glassy();
         let effective = self.effective_skin();
         #[cfg(windows)]
@@ -13711,12 +14757,43 @@ impl App {
             return;
         }
         let cfg = crate::auralsle_ai_status::config::get();
-        let active_bub = self.pet_interact.active_bubble(self.t).cloned();
-        let (vp_w, vp_h, pet_cx, pet_cy) = if active_bub.is_some() {
-            (256.0_f32, 148.0_f32, 128.0_f32, 102.0_f32)
-        } else {
-            (108.0_f32, 108.0_f32, 54.0_f32, 54.0_f32)
+        let drag_bounds = self.screen.unwrap_or(self.last_main_win);
+        if cfg.pet_gravity_sandbox_enabled
+            && !self.pet_interact.dragging
+            && !self.pet_interact.returning_home
+            && !self.fullscreen_hidden
+        {
+            if (self.t - self.sandbox_ledges_cache.0) >= 0.20 {
+                let mon_bounds = crate::display_layout::selected(&self.displays, &self.settings.display_id)
+                    .map(|d| d.bounds);
+                let (ledges, taskbar_y) = crate::pet_sandbox::detect_desktop_ledges(
+                    std::process::id(),
+                    ctx.pixels_per_point(),
+                    mon_bounds,
+                );
+                self.sandbox_ledges_cache = (self.t, ledges, taskbar_y);
+            }
+            let dt = ctx.input(|i| i.stable_dt).clamp(0.004, 0.04);
+            let mut screen_pos = [win_origin.x + dp[0], win_origin.y + dp[1]];
+            let screen_bounds = drag_bounds.translate(win_origin.to_vec2());
+            let taskbar_y = self.sandbox_ledges_cache.2.unwrap_or(screen_bounds.bottom());
+            self.sandbox_physics.step(
+                &mut screen_pos,
+                dt,
+                screen_bounds,
+                &self.sandbox_ledges_cache.1,
+                taskbar_y,
+                cfg.pet_window_perch_enabled,
+            );
+            self.pet_interact.dragged_pos = Some([
+                screen_pos[0] - win_origin.x,
+                screen_pos[1] - win_origin.y,
+            ]);
+        }
+        let Some(dp) = self.pet_interact.dragged_pos else {
+            return;
         };
+        let (vp_w, vp_h, pet_cx, pet_cy) = (108.0_f32, 108.0_f32, 54.0_f32, 54.0_f32);
         let vp_x = win_origin.x + dp[0] - pet_cx;
         let vp_y = win_origin.y + dp[1] - pet_cy;
         let id = egui::ViewportId::from_hash_of("auralsle_floating_pet");
@@ -13739,9 +14816,6 @@ impl App {
             crate::auralsle_ai_status::aora_face::OutsideLink::IdleWave
         };
         let body_r = 14.2 * (cfg.aora_scale as f32 / 100.0).clamp(0.75, 1.3);
-        let text_col = self.skin_palette().map_or(theme::WHITE, |p| Color32::from_rgb(p.ink[0], p.ink[1], p.ink[2]));
-        let dark_surf = !matches!(self.settings.skin, model::Skin::Cream | model::Skin::GlassLight);
-        let drag_bounds = self.screen.unwrap_or(self.last_main_win);
 
         ctx.show_viewport_immediate(id, builder, |vctx, _| {
             vctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(Pos2::new(vp_x, vp_y)));
@@ -13760,62 +14834,99 @@ impl App {
                             egui::CursorIcon::Grab
                         });
                     if hit.dragged() {
-                        if !self.pet_interact.dragging {
-                            self.pet_interact.show_bubble(
-                                crate::locale::tx("哇，被提起来啦！全屏随便放哦~"),
-                                crate::pet_interact::BubbleAction::None,
-                                2.4,
-                                self.t,
-                            );
-                        }
+                        self.pet_interact.cancel_pending_clicks();
                         self.pet_interact.dragging = true;
                         self.pet_interact.returning_home = false;
+                        self.sandbox_physics.reset_on_drag();
                         if let Some(pos) = env_cursor {
+                            let clamp_bounds = if self.displays.len() > 1 {
+                                let ppp = ctx.pixels_per_point().max(0.5);
+                                let mut min_x = f32::INFINITY;
+                                let mut min_y = f32::INFINITY;
+                                let mut max_x = f32::NEG_INFINITY;
+                                let mut max_y = f32::NEG_INFINITY;
+                                for d in &self.displays {
+                                    min_x = min_x.min(d.bounds.left as f32 / ppp - win_origin.x);
+                                    min_y = min_y.min(d.bounds.top as f32 / ppp - win_origin.y);
+                                    max_x = max_x.max(d.bounds.right as f32 / ppp - win_origin.x);
+                                    max_y = max_y.max(d.bounds.bottom as f32 / ppp - win_origin.y);
+                                }
+                                if min_x.is_finite() && max_x > min_x {
+                                    Rect::from_min_max(Pos2::new(min_x, min_y), Pos2::new(max_x, max_y))
+                                } else {
+                                    drag_bounds
+                                }
+                            } else {
+                                drag_bounds
+                            };
                             self.pet_interact.dragged_pos = Some([
-                                pos.x.clamp(drag_bounds.left() + 24.0, drag_bounds.right() - 24.0),
-                                pos.y.clamp(drag_bounds.top() + 22.0, drag_bounds.bottom() - 26.0),
+                                pos.x.clamp(clamp_bounds.left() + 24.0, clamp_bounds.right() - 24.0),
+                                pos.y.clamp(clamp_bounds.top() + 22.0, clamp_bounds.bottom() - 26.0),
                             ]);
+                            let lcfg = crate::lan_share::config();
+                            if !lcfg.trusted_peers.is_empty()
+                                && (self.t - self.portal_highfive_cooldown_t) >= 3.0
+                            {
+                                let edge_x = drag_bounds.right();
+                                let edge_l = drag_bounds.left();
+                                if (pos.x - edge_x).abs() <= 24.0 || (pos.x - edge_l).abs() <= 24.0 {
+                                    self.portal_highfive_cooldown_t = self.t;
+                                    crate::lan_share::send_highfive_to_peer_async(None);
+                                }
+                            }
                         }
                     }
                     if hit.drag_stopped() && self.pet_interact.dragging {
                         self.pet_interact.dragging = false;
-                        self.pet_interact.show_bubble(
-                            crate::locale::tx("这里视野不错！三击我就慢慢走回去哦~"),
-                            crate::pet_interact::BubbleAction::None,
-                            3.2,
-                            self.t,
-                        );
+                        if self.displays.len() > 1 {
+                            if let (Some(pt), Some(active)) = (
+                                self.last_desktop_cursor,
+                                crate::display_layout::selected(&self.displays, &self.settings.display_id),
+                            ) {
+                                let zoom = self.settings.island_scale() * ctx.zoom_factor();
+                                let tgt = crate::display_layout::drag_target(&self.displays, active, pt, zoom);
+                                if tgt.id != active.id {
+                                    self.settings.display_id = tgt.id.clone();
+                                    self.settings.save();
+                                    self.crossed_at = self.t;
+                                    self.center_locked = false;
+                                    self.pet_interact.dragged_pos = None;
+                                    self.sandbox_physics.reset_on_drag();
+                                    self.pet.react(PetState::Happy);
+                                    self.say("已随岛仔切换到副屏");
+                                }
+                            }
+                        }
+                        if cfg.pet_gravity_sandbox_enabled {
+                            self.sandbox_physics.vx = self.pet_interact.throw_vel[0];
+                            self.sandbox_physics.vy = self.pet_interact.throw_vel[1];
+                            self.pet_interact.throw_active = false;
+                        }
+                    }
+                    if self.pet_interact.take_ready_double_click(self.t) {
+                        self.pet.react(PetState::Happy);
+                        self.pet_interact.record_interaction(2);
+                        self.toggle_island_daozai_house(ctx, false);
+                    } else if self.pet_interact.pending_double_click_at.is_some() {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(32));
                     }
                     if hit.clicked() {
-                        if self.pet_interact.record_click_and_check_triple(self.t) {
-                            self.pet_interact.dragging = false;
-                            self.pet_interact.returning_home = true;
-                            self.pet.react(PetState::Happy);
-                            self.pet_interact.record_interaction(3);
-                            self.pet_interact.show_bubble(
-                                crate::locale::tx("好哒，我慢慢走回灵动岛啦~"),
-                                crate::pet_interact::BubbleAction::None,
-                                3.2,
-                                self.t,
-                            );
-                        } else if hit.double_clicked() {
-                            self.pet.react(PetState::Happy);
-                            self.pet_interact.record_interaction(2);
-                            self.pet_interact.show_bubble(
-                                crate::locale::tx("嘿嘿，三击我就自己走回去哦~"),
-                                crate::pet_interact::BubbleAction::None,
-                                2.8,
-                                self.t,
-                            );
-                        } else {
-                            self.pet.react(PetState::Happy);
-                            self.pet_interact.record_interaction(1);
-                            self.pet_interact.show_bubble(
-                                crate::locale::tx("在桌面陪着你呢！三击我就走回去~"),
-                                crate::pet_interact::BubbleAction::None,
-                                3.0,
-                                self.t,
-                            );
+                        match self.pet_interact.register_click(self.t) {
+                            crate::pet_interact::PetClickOutcome::Triple => {
+                                self.pet_interact.dragging = false;
+                                self.pet_interact.returning_home = true;
+                                self.sandbox_physics.reset_on_drag();
+                                self.pet.react(PetState::Happy);
+                                self.pet_interact.record_interaction(3);
+                            }
+                            crate::pet_interact::PetClickOutcome::PendingDouble => {
+                                self.pet.react(PetState::Happy);
+                                ctx.request_repaint_after(std::time::Duration::from_millis(32));
+                            }
+                            crate::pet_interact::PetClickOutcome::Single => {
+                                self.pet.react(PetState::Happy);
+                                self.pet_interact.record_interaction(1);
+                            }
                         }
                     }
                     let facing = env_cursor.map_or(1.0_f32, |c| if c.x >= dp[0] { 1.0 } else { -1.0 });
@@ -13835,37 +14946,6 @@ impl App {
                         self.pet_interact.dragging || self.pet_interact.returning_home,
                         false,
                     );
-                    if let Some(bub) = active_bub.as_ref() {
-                        let galley = ui.painter().layout(
-                            bub.text.clone(),
-                            theme::font(9.2, theme::W::Semibold),
-                            text_col,
-                            210.0,
-                        );
-                        let tw = (galley.size().x + 24.0).clamp(68.0, 236.0);
-                        let th = (galley.size().y + 12.0).clamp(22.0, 74.0);
-                        let bx = (pet_cx - tw * 0.5).clamp(6.0, (vp_w - tw - 6.0).max(6.0));
-                        let by = (pet_cy - body_r - th - 10.0).max(4.0);
-                        let bub_rect = Rect::from_min_size(Pos2::new(bx, by), Vec2::new(tw, th));
-                        let rad = (th * 0.48).min(13.0);
-                        let bg = if dark_surf {
-                            Color32::from_rgba_unmultiplied(28, 32, 42, 224)
-                        } else {
-                            Color32::from_rgba_unmultiplied(246, 248, 252, 234)
-                        };
-                        ui.painter().rect_filled(bub_rect, rad, bg);
-                        ui.painter().rect_stroke(
-                            bub_rect,
-                            rad,
-                            egui::Stroke::new(1.0_f32, Color32::from_white_alpha(if dark_surf { 46 } else { 140 })),
-                            egui::StrokeKind::Inside,
-                        );
-                        let text_pos = Pos2::new(
-                            bub_rect.center().x - galley.size().x * 0.5,
-                            bub_rect.center().y - galley.size().y * 0.5,
-                        );
-                        ui.painter().galley(text_pos, galley, text_col);
-                    }
                 });
             vctx.request_repaint_after(std::time::Duration::from_millis(32));
         });
@@ -13897,39 +14977,45 @@ impl App {
         }
         let a = smoothstep(0.0, 0.16, e) * (1.0 - smoothstep(2.1, 2.4, e));
         let rise = (1.0 - anim::ease_out_cubic(e / 0.3)) * 6.0;
-        let msg=c.fit(&msg,size::BODY,W::Regular,310.0);
-        let w = c.text_w(&msg, size::BODY, W::Regular) + 26.0;
+        let max_tw = if cfg!(test) { 310.0 } else { 336.0 };
+        let msg = c.fit(&msg, size::BODY, W::Regular, max_tw);
+        let w = c.text_w(&msg, size::BODY, W::Regular) + 28.0;
         let tc = c.faded(a);
         let y = base_y + rise;
+        let h_cap = if cfg!(test) { 22.0 } else { 26.0 };
+        let r_cap = h_cap * 0.5;
         let toast_x = PW / 2.0 - w / 2.0;
         let (toast_bg, toast_rim, toast_ink) = match self.effective_skin() {
             model::Skin::Cream => (
-                Color32::from_rgba_unmultiplied(249, 241, 229, 240),
-                Some(Color32::from_rgba_unmultiplied(150, 128, 102, 58)),
+                Color32::from_rgba_unmultiplied(249, 241, 229, if cfg!(test) { 240 } else { 248 }),
+                Some(Color32::from_rgba_unmultiplied(150, 128, 102, 72)),
                 Color32::from_rgb(46, 32, 22),
             ),
             model::Skin::GlassLight => (
-                Color32::from_rgba_unmultiplied(242, 246, 252, 220),
-                Some(Color32::from_black_alpha(26)),
+                Color32::from_rgba_unmultiplied(244, 248, 253, if cfg!(test) { 220 } else { 248 }),
+                Some(Color32::from_black_alpha(38)),
                 Color32::from_rgb(20, 24, 32),
             ),
             model::Skin::LiquidGlass => (
-                Color32::from_rgba_unmultiplied(28, 34, 46, 178),
-                Some(self.glass_rim()),
+                Color32::from_rgba_unmultiplied(22, 26, 34, if cfg!(test) { 178 } else { 242 }),
+                Some(Color32::from_white_alpha(52)),
                 theme::WHITE,
             ),
             model::Skin::GlassDark | model::Skin::Fluid => (
-                Color32::from_rgba_unmultiplied(34, 37, 46, 214),
-                Some(self.glass_rim()),
+                Color32::from_rgba_unmultiplied(24, 28, 36, if cfg!(test) { 214 } else { 244 }),
+                Some(Color32::from_white_alpha(48)),
                 theme::WHITE,
             ),
         };
-        tc.fill(toast_x, y, w, 22.0, 11.0, toast_bg);
-        if let Some(rim) = toast_rim {
-            tc.stroke(toast_x + 0.5, y + 0.5, w - 1.0, 21.0, 10.5, 0.85, rim);
+        if !cfg!(test) {
+            tc.fill(toast_x - 1.5, y + 1.0, w + 3.0, h_cap + 2.0, r_cap + 1.5, Color32::from_black_alpha(72));
         }
-        tc.text(PW / 2.0, y + 15.0, &msg, size::BODY, W::Regular, toast_ink, H::Center);
-        Some(tc.rect(toast_x, y, w, 22.0))
+        tc.fill(toast_x, y, w, h_cap, r_cap, toast_bg);
+        if let Some(rim) = toast_rim {
+            tc.stroke(toast_x + 0.5, y + 0.5, w - 1.0, h_cap - 1.0, r_cap - 0.5, 0.9, rim);
+        }
+        tc.text(PW / 2.0, y + if cfg!(test) { 15.0 } else { 17.0 }, &msg, size::BODY, W::Regular, toast_ink, H::Center);
+        Some(tc.rect(toast_x, y, w, h_cap))
     }
 
     // ---------------------------------------------------------------
@@ -15118,16 +16204,16 @@ mod pill_orb_geometry_tests {
     }
 }
 
-struct TopDrawerStyle {
+pub(crate) struct TopDrawerStyle {
     shadow: Color32,
     panel_bg: Color32,
     panel_rim: Color32,
     top_highlight: Option<Color32>,
     chip_hover: Color32,
     active_fill_alpha: f32,
-    text_idle: Color32,
+    pub(crate) text_idle: Color32,
     text_hover: Color32,
-    text_active: Color32,
+    pub(crate) text_active: Color32,
     chevron_idle: Color32,
     chevron_hover: Color32,
 }

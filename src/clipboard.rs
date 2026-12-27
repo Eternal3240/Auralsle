@@ -363,7 +363,14 @@ impl Shared {
         if !from_history && !text.trim().is_empty() {
             mark_external_copy();
         }
-        !from_history && self.record(text)
+        let added = !from_history && self.record(text);
+        if added && !cfg!(test) {
+            crate::lan_share::notify_local_clipboard_change(text);
+        }
+        added
+    }
+    pub fn latest_clip_text(&self) -> Option<String> {
+        self.lock().display_items().into_iter().next().map(|c| c.text)
     }
     pub fn record(&self, text: &str) -> bool {
         if !self.is_enabled() { return false; }
@@ -456,7 +463,9 @@ pub fn watch(shared: Shared, repaint: impl Fn() + Send + 'static) -> Option<Watc
                 if let Some(cur) = read_linux_clipboard() {
                     if cur != last {
                         last = cur.clone();
-                        shared.record(&cur);
+                        if shared.record(&cur) && !cfg!(test) {
+                            crate::lan_share::notify_local_clipboard_change(&cur);
+                        }
                         repaint();
                     }
                 }
@@ -850,6 +859,66 @@ pub fn store_clipboard_rgba_image(w: u32, h: u32, rgba: Vec<u8>, hash: u64) -> O
     Some(token)
 }
 
+/// 从远端同步或手机上传的 PNG/JPEG/WebP 字节流导入剪贴板图片（≤ 5 MB），返回 `[图片 W×H] <path>`。
+pub fn import_image_bytes(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > 5 * 1024 * 1024 {
+        return None;
+    }
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let rgba = decoded.to_rgba8();
+    let (w, h) = (rgba.width(), rgba.height());
+    let hex = crate::lan_share::protocol::sha256_hex(bytes);
+    let hash = u64::from_str_radix(&hex[..16], 16).unwrap_or(0);
+    store_clipboard_rgba_image(w, h, rgba.into_raw(), hash)
+}
+
+/// 将 PNG/JPEG/WebP 字节流直接写入系统剪贴板（同时写入 `CF_DIB` 与 `"PNG"` 格式），支持 `Ctrl+V` 即时粘贴。
+pub fn write_image_bytes_to_clipboard(bytes: &[u8]) -> bool {
+    #[cfg(windows)]
+    {
+        if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+            return false;
+        }
+        let Ok(decoded) = image::load_from_memory(bytes) else {
+            return false;
+        };
+        let rgba = decoded.to_rgba8();
+        let (w, h) = (rgba.width() as usize, rgba.height() as usize);
+        let pre_png = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some(bytes)
+        } else {
+            None
+        };
+        write_rgba_to_windows_clipboard(w, h, rgba.as_raw(), pre_png)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = bytes;
+        false
+    }
+}
+
+/// 将图片文件写入系统剪贴板（标记为内部来源，避免触发本地监听回环）。
+pub fn write_image_file_to_clipboard(path: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        if let Ok(bytes) = std::fs::read(path) {
+            return write_image_bytes_to_clipboard(&bytes);
+        }
+        if let Ok(img) = image::open(path) {
+            let rgba = img.to_rgba8();
+            let (w, h) = (rgba.width() as usize, rgba.height() as usize);
+            return write_rgba_to_windows_clipboard(w, h, rgba.as_raw(), None);
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 static CLIP_IMAGE_PENDING: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
 
 fn clip_image_pending() -> &'static Mutex<std::collections::HashSet<String>> {
@@ -893,8 +962,11 @@ pub fn get_clip_image_preview(text: &str) -> Option<ClipImagePreview> {
                     png_path: path,
                 };
                 if let Ok(mut map) = clip_image_cache().lock() {
-                    map.insert(key_owned, prev);
+                    map.insert(key_owned.clone(), prev);
                 }
+            }
+            if let Ok(mut pend) = clip_image_pending().lock() {
+                pend.remove(&key_owned);
             }
         });
     None
@@ -957,11 +1029,7 @@ pub fn paste_clip_to_active_window(ctx: &eframe::egui::Context, text: &str, auto
         #[cfg(windows)]
         {
             if let Some((_, _, path)) = parse_image_clip(text) {
-                if let Ok(img) = image::open(&path) {
-                    let rgba = img.to_rgba8();
-                    let (w, h) = (rgba.width() as usize, rgba.height() as usize);
-                    let _ = write_rgba_to_windows_clipboard(w, h, rgba.as_raw());
-                }
+                let _ = write_image_file_to_clipboard(&path);
             }
         }
         #[cfg(not(windows))]
@@ -1053,55 +1121,88 @@ pub fn paste_clip_to_active_window(ctx: &eframe::egui::Context, text: &str, auto
 }
 
 #[cfg(windows)]
-fn write_rgba_to_windows_clipboard(w: usize, h: usize, rgba: &[u8]) -> bool {
-    use windows::Win32::Foundation::{HANDLE, HWND};
+fn write_rgba_to_windows_clipboard(w: usize, h: usize, rgba: &[u8], pre_png: Option<&[u8]>) -> bool {
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
     };
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 
     const CF_DIB_FMT: u32 = 8;
-    let dib_size = 40 + w * h * 4;
-    unsafe {
-        if OpenClipboard(HWND::default()).is_err() {
-            return false;
-        }
-        let _ = EmptyClipboard();
-        let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, dib_size) else {
-            let _ = CloseClipboard();
+
+    unsafe fn set_clip_bytes(fmt: u32, data: &[u8]) -> bool {
+        let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, data.len()) else {
             return false;
         };
         let ptr = GlobalLock(hmem) as *mut u8;
         if ptr.is_null() {
-            let _ = CloseClipboard();
+            let _ = GlobalFree(hmem);
             return false;
         }
-        let dst = std::slice::from_raw_parts_mut(ptr, dib_size);
-        dst[0..4].copy_from_slice(&(40u32).to_le_bytes());
-        dst[4..8].copy_from_slice(&(w as i32).to_le_bytes());
-        dst[8..12].copy_from_slice(&(h as i32).to_le_bytes()); // bottom-up DIB
-        dst[12..14].copy_from_slice(&(1u16).to_le_bytes());
-        dst[14..16].copy_from_slice(&(32u16).to_le_bytes());
-        dst[16..20].copy_from_slice(&(0u32).to_le_bytes()); // BI_RGB
-        dst[20..24].copy_from_slice(&((w * h * 4) as u32).to_le_bytes());
-        for y in 0..h {
-            let src_y = h - 1 - y;
-            for x in 0..w {
-                let si = (src_y * w + x) * 4;
-                let di = 40 + (y * w + x) * 4;
-                dst[di] = rgba[si + 2];     // B
-                dst[di + 1] = rgba[si + 1]; // G
-                dst[di + 2] = rgba[si];     // R
-                dst[di + 3] = rgba[si + 3]; // A
-            }
-        }
+        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
         let _ = GlobalUnlock(hmem);
-        let ok = SetClipboardData(CF_DIB_FMT, HANDLE(hmem.0)).is_ok();
-        if let Some(fmt) = clipboard_win::register_format(HISTORY_COPY_FORMAT) {
-            let _ = clipboard_win::raw::set_without_clear(fmt.get(), &[1]);
+        if SetClipboardData(fmt, HANDLE(hmem.0)).is_err() {
+            let _ = GlobalFree(hmem);
+            return false;
+        }
+        true
+    }
+
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return false;
+    }
+
+    let png_slice = pre_png;
+
+    let stride = (w * 3 + 3) & !3;
+    let img_bytes = stride * h;
+    let dib_size = 40 + img_bytes;
+    let mut dib = vec![0u8; dib_size];
+    dib[0..4].copy_from_slice(&(40u32).to_le_bytes());
+    dib[4..8].copy_from_slice(&(w as i32).to_le_bytes());
+    dib[8..12].copy_from_slice(&(h as i32).to_le_bytes()); // bottom-up DIB
+    dib[12..14].copy_from_slice(&(1u16).to_le_bytes());
+    dib[14..16].copy_from_slice(&(24u16).to_le_bytes()); // 24-bit BI_RGB for universal Win32 paste
+    dib[16..20].copy_from_slice(&(0u32).to_le_bytes());  // BI_RGB
+    dib[20..24].copy_from_slice(&(img_bytes as u32).to_le_bytes());
+    for y in 0..h {
+        let src_y = h - 1 - y;
+        let row_off = 40 + y * stride;
+        for x in 0..w {
+            let si = (src_y * w + x) * 4;
+            let di = row_off + x * 3;
+            dib[di] = rgba[si + 2];     // B
+            dib[di + 1] = rgba[si + 1]; // G
+            dib[di + 2] = rgba[si];     // R
+        }
+    }
+
+    let png_fmt = clipboard_win::register_format("PNG").map(|f| f.get());
+    let hist_fmt = clipboard_win::register_format(HISTORY_COPY_FORMAT).map(|f| f.get());
+
+    unsafe {
+        let mut opened = false;
+        for _ in 0..12 {
+            if OpenClipboard(HWND::default()).is_ok() {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if !opened {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let ok_dib = set_clip_bytes(CF_DIB_FMT, &dib);
+        let ok_png = match (png_fmt, png_slice) {
+            (Some(fmt), Some(bytes)) if !bytes.is_empty() => set_clip_bytes(fmt, bytes),
+            _ => false,
+        };
+        if let Some(fmt) = hist_fmt {
+            let _ = set_clip_bytes(fmt, &[1]);
         }
         let _ = CloseClipboard();
-        ok
+        ok_dib || ok_png
     }
 }
 

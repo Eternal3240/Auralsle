@@ -671,6 +671,8 @@ pub struct Config {
     pub interactive_onboarding_v2_done: bool,
     /// 打开设置窗口时是否播放字符矩阵开屏动画
     pub opening_splash_enabled: bool,
+    /// 是否每次打开设置窗口都播放开屏动画（false = 仅进程启动后首次打开）
+    pub opening_splash_every_open: bool,
     /// 上次已阅览「本次更新亮点」的版本号
     pub last_seen_version: String,
     /// 版本更新后首次启动是否自动弹出设置并进入更新引导
@@ -678,6 +680,22 @@ pub struct Config {
     /// 可选「岛仔小屋」独立互动面板（默认关闭）
     pub mod_daozai_house_enabled: bool,
     pub mod_time_island_enabled: bool,
+    pub mod_lan_share_enabled: bool,
+    pub lan_share_page_visible: bool,
+    // v6.0.0 旗舰特性配置
+    pub pet_gravity_sandbox_enabled: bool,
+    pub pet_window_perch_enabled: bool,
+    pub capsule_reminder_enabled: bool,
+    pub capsule_reminder_hour: u8,
+    pub capsule_last_reminded_day: String,
+    pub macro_ollama_enabled: bool,
+    pub macro_ollama_model: String,
+    pub ambient_border_mode: u8, // 0=关闭, 1=仅胶囊外环, 2=整屏四边超薄灯带
+    pub ambient_source: u8,      // 0=硬件热力, 1=AI 状态, 2=音乐主色
+    pub ambient_intensity: u8,   // 0..=100
+    pub openrgb_enabled: bool,
+    pub openrgb_host: String,
+    pub openrgb_port: u16,
 }
 
 impl Default for Config {
@@ -865,7 +883,7 @@ impl Default for Config {
             copy_auto_open_clipboard: true,
             copy_auto_open_secs: 10,
             plugin_ui_mode: 0,
-            full_page_order: vec![0, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17],
+            full_page_order: vec![0, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18],
             show_island_page_title: true,
             clipboard_ui_mode: 0,
             clipboard_auto_paste: true,
@@ -989,7 +1007,7 @@ impl Default for Config {
             mascot_island_roam_enabled: true,
             mascot_weather_interact_enabled: true,
             mascot_mini_outside_enabled: false,
-            mascot_bubble_enabled: true,
+            mascot_bubble_enabled: false,
             mascot_bubble_style: 0,
             mascot_headphone_style: 0,
             mascot_hat_style: 0,
@@ -1026,10 +1044,26 @@ impl Default for Config {
             onboarding_completed: false,
             interactive_onboarding_v2_done: false,
             opening_splash_enabled: true,
+            opening_splash_every_open: true,
             last_seen_version: String::new(),
             auto_open_settings_on_update: true,
             mod_daozai_house_enabled: false,
             mod_time_island_enabled: true,
+            mod_lan_share_enabled: true,
+            lan_share_page_visible: true,
+            pet_gravity_sandbox_enabled: true,
+            pet_window_perch_enabled: true,
+            capsule_reminder_enabled: true,
+            capsule_reminder_hour: 23,
+            capsule_last_reminded_day: String::new(),
+            macro_ollama_enabled: false,
+            macro_ollama_model: String::new(),
+            ambient_border_mode: 1,
+            ambient_source: 0,
+            ambient_intensity: 65,
+            openrgb_enabled: false,
+            openrgb_host: "127.0.0.1".to_owned(),
+            openrgb_port: 6742,
         }
     }
 }
@@ -1134,7 +1168,8 @@ impl Config {
             course_xlsx: str_or(field(&v, "course_xlsx"), &d.course_xlsx),
             course_start: str_or(field(&v, "course_start"), &d.course_start),
             course_style: if bool_or(field(&v, "course_template_v38"), false) {
-                i64_or(field(&v, "course_style"), d.course_style as i64).clamp(0, 3) as u8
+                let raw_cs = i64_or(field(&v, "course_style"), d.course_style as i64).clamp(0, 3) as u8;
+                if raw_cs == 2 { 3 } else { raw_cs }
             } else {
                 1
             },
@@ -1439,17 +1474,17 @@ impl Config {
                     .map(|arr| {
                         arr.iter()
                             .filter_map(|x| x.as_u64().map(|n| n as usize))
-                            .filter(|&p| p <= 15)
+                            .filter(|&p| p <= 18)
                             .collect()
                     })
                     .unwrap_or_default();
-                let mut dedup = Vec::with_capacity(16);
+                let mut dedup = Vec::with_capacity(19);
                 for p in ord.drain(..) {
                     if !dedup.contains(&p) {
                         dedup.push(p);
                     }
                 }
-                for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17] {
+                for &def_p in &[0usize, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18] {
                     if !dedup.contains(&def_p) {
                         dedup.push(def_p);
                     }
@@ -1635,10 +1670,26 @@ impl Config {
             onboarding_completed: bool_or(field(&v, "onboarding_completed"), d.onboarding_completed),
             interactive_onboarding_v2_done: bool_or(field(&v, "interactive_onboarding_v2_done"), d.interactive_onboarding_v2_done),
             opening_splash_enabled: bool_or(field(&v, "opening_splash_enabled"), d.opening_splash_enabled),
+            opening_splash_every_open: bool_or(field(&v, "opening_splash_every_open"), d.opening_splash_every_open),
             last_seen_version: str_or(field(&v, "last_seen_version"), &d.last_seen_version),
             auto_open_settings_on_update: bool_or(field(&v, "auto_open_settings_on_update"), d.auto_open_settings_on_update),
             mod_daozai_house_enabled: bool_or(field(&v, "mod_daozai_house_enabled"), d.mod_daozai_house_enabled),
             mod_time_island_enabled: bool_or(field(&v, "mod_time_island_enabled"), d.mod_time_island_enabled),
+            mod_lan_share_enabled: bool_or(field(&v, "mod_lan_share_enabled"), d.mod_lan_share_enabled),
+            lan_share_page_visible: bool_or(field(&v, "lan_share_page_visible"), d.lan_share_page_visible),
+            pet_gravity_sandbox_enabled: bool_or(field(&v, "pet_gravity_sandbox_enabled"), d.pet_gravity_sandbox_enabled),
+            pet_window_perch_enabled: bool_or(field(&v, "pet_window_perch_enabled"), d.pet_window_perch_enabled),
+            capsule_reminder_enabled: bool_or(field(&v, "capsule_reminder_enabled"), d.capsule_reminder_enabled),
+            capsule_reminder_hour: i64_or(field(&v, "capsule_reminder_hour"), d.capsule_reminder_hour as i64).clamp(0, 23) as u8,
+            capsule_last_reminded_day: str_or(field(&v, "capsule_last_reminded_day"), &d.capsule_last_reminded_day),
+            macro_ollama_enabled: bool_or(field(&v, "macro_ollama_enabled"), d.macro_ollama_enabled),
+            macro_ollama_model: str_or(field(&v, "macro_ollama_model"), &d.macro_ollama_model),
+            ambient_border_mode: i64_or(field(&v, "ambient_border_mode"), d.ambient_border_mode as i64).clamp(0, 2) as u8,
+            ambient_source: i64_or(field(&v, "ambient_source"), d.ambient_source as i64).clamp(0, 2) as u8,
+            ambient_intensity: i64_or(field(&v, "ambient_intensity"), d.ambient_intensity as i64).clamp(0, 100) as u8,
+            openrgb_enabled: bool_or(field(&v, "openrgb_enabled"), d.openrgb_enabled),
+            openrgb_host: str_or(field(&v, "openrgb_host"), &d.openrgb_host),
+            openrgb_port: i64_or(field(&v, "openrgb_port"), d.openrgb_port as i64).clamp(1, 65535) as u16,
         }
     }
 
@@ -2040,10 +2091,26 @@ impl Config {
             head.insert("onboarding_completed".to_owned(), json!(self.onboarding_completed));
             head.insert("interactive_onboarding_v2_done".to_owned(), json!(self.interactive_onboarding_v2_done));
             head.insert("opening_splash_enabled".to_owned(), json!(self.opening_splash_enabled));
+            head.insert("opening_splash_every_open".to_owned(), json!(self.opening_splash_every_open));
             head.insert("last_seen_version".to_owned(), json!(self.last_seen_version));
             head.insert("auto_open_settings_on_update".to_owned(), json!(self.auto_open_settings_on_update));
             head.insert("mod_daozai_house_enabled".to_owned(), json!(self.mod_daozai_house_enabled));
             head.insert("mod_time_island_enabled".to_owned(), json!(self.mod_time_island_enabled));
+            head.insert("mod_lan_share_enabled".to_owned(), json!(self.mod_lan_share_enabled));
+            head.insert("lan_share_page_visible".to_owned(), json!(self.lan_share_page_visible));
+            head.insert("pet_gravity_sandbox_enabled".to_owned(), json!(self.pet_gravity_sandbox_enabled));
+            head.insert("pet_window_perch_enabled".to_owned(), json!(self.pet_window_perch_enabled));
+            head.insert("capsule_reminder_enabled".to_owned(), json!(self.capsule_reminder_enabled));
+            head.insert("capsule_reminder_hour".to_owned(), json!(self.capsule_reminder_hour));
+            head.insert("capsule_last_reminded_day".to_owned(), json!(self.capsule_last_reminded_day));
+            head.insert("macro_ollama_enabled".to_owned(), json!(self.macro_ollama_enabled));
+            head.insert("macro_ollama_model".to_owned(), json!(self.macro_ollama_model));
+            head.insert("ambient_border_mode".to_owned(), json!(self.ambient_border_mode));
+            head.insert("ambient_source".to_owned(), json!(self.ambient_source));
+            head.insert("ambient_intensity".to_owned(), json!(self.ambient_intensity));
+            head.insert("openrgb_enabled".to_owned(), json!(self.openrgb_enabled));
+            head.insert("openrgb_host".to_owned(), json!(self.openrgb_host));
+            head.insert("openrgb_port".to_owned(), json!(self.openrgb_port));
         }
         v
     }
@@ -2833,18 +2900,22 @@ mod tab_and_glass_config_tests {
         let mut cfg = Config::default();
         assert_eq!(cfg.aora_shape, 72);
         assert!(cfg.opening_splash_enabled);
+        assert!(cfg.opening_splash_every_open);
         assert!(!cfg.interactive_onboarding_v2_done);
 
         cfg.opening_splash_enabled = false;
+        cfg.opening_splash_every_open = false;
         cfg.interactive_onboarding_v2_done = true;
         let v = cfg.to_json_value();
         let parsed = Config::from_json_value(&v);
         assert_eq!(parsed.aora_shape, 72);
         assert!(!parsed.opening_splash_enabled);
+        assert!(!parsed.opening_splash_every_open);
         assert!(parsed.interactive_onboarding_v2_done);
 
         let parsed_str = Config::from_json_str(&v.to_string());
         assert!(!parsed_str.opening_splash_enabled);
+        assert!(!parsed_str.opening_splash_every_open);
         assert!(parsed_str.interactive_onboarding_v2_done);
     }
 }

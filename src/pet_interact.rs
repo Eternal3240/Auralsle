@@ -57,6 +57,13 @@ impl PetMood {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PetClickOutcome {
+    Single,
+    PendingDouble,
+    Triple,
+}
+
 #[derive(Default)]
 pub struct PetInteractState {
     // #M1 摸头检测
@@ -107,6 +114,7 @@ pub struct PetInteractState {
     pub dragging: bool,
     pub returning_home: bool,
     pub triple_click_times: [f64; 3],
+    pub pending_double_click_at: Option<f64>,
     pub spin_until: f64,
     // #M11 独立 AI 仔平滑坐标与停靠侧（与日常岛仔彻底解耦，绝不瞬移或强行贴身）
     pub ai_buddy_pos: Option<[f32; 2]>,
@@ -197,6 +205,8 @@ pub struct PetInteractState {
     pub cross_screen_dir: f32,
     pub cross_screen_target_id: Option<String>,
     pub cross_screen_stay_secs: f32,
+    /// 锁存后的切屏提示 `(目标显示器 id, 方向, 过期时间)`，避免光标回主屏点胶囊时瞬间消失。
+    pub cross_screen_offer: Option<(String, f32, f64)>,
     pub mouse_gravity_x: f32,
     /// AI 仔右键「表情秀 / 夸夸 / 投喂」临时表情演绎状态
     pub ai_buddy_emote_show_until: f64,
@@ -207,18 +217,12 @@ pub struct PetInteractState {
 
 impl PetInteractState {
     pub fn show_bubble(&mut self, text: impl Into<String>, action: BubbleAction, duration: f64, now: f64) {
-        self.bubble = Some(PetBubble {
-            text: text.into(),
-            until: now + duration.max(1.5),
-            action,
-        });
+        let _ = (text, action, duration, now);
+        self.bubble = None;
     }
 
-    pub fn active_bubble(&self, now: f64) -> Option<&PetBubble> {
-        if !crate::auralsle_ai_status::config::get().mascot_bubble_enabled {
-            return None;
-        }
-        self.bubble.as_ref().filter(|b| b.until > now)
+    pub fn active_bubble(&self, _now: f64) -> Option<&PetBubble> {
+        None
     }
 
     pub fn clear_expired(&mut self, now: f64) {
@@ -233,16 +237,46 @@ impl PetInteractState {
         }
     }
 
-    /// 记录点击时间并判断是否在 0.78 秒内完成三击（用于三击缓慢走回原位 / 原地转圈彩蛋）。
-    pub fn record_click_and_check_triple(&mut self, now: f64) -> bool {
+    /// 统一登记点击事件，避免第 2 次点击立即触发双击而打断第 3 次点击的三击归位。
+    pub fn register_click(&mut self, now: f64) -> PetClickOutcome {
         self.triple_click_times[0] = self.triple_click_times[1];
         self.triple_click_times[1] = self.triple_click_times[2];
         self.triple_click_times[2] = now;
-        let ok = self.triple_click_times[0] > 0.0 && (now - self.triple_click_times[0]) <= 0.78;
-        if ok {
+        if self.triple_click_times[0] > 0.0 && (now - self.triple_click_times[0]) <= 0.78 {
             self.triple_click_times = [0.0; 3];
+            self.pending_double_click_at = None;
+            return PetClickOutcome::Triple;
         }
-        ok
+        if self.triple_click_times[1] > 0.0 && (now - self.triple_click_times[1]) <= 0.40 {
+            self.pending_double_click_at = Some(now);
+            return PetClickOutcome::PendingDouble;
+        }
+        self.pending_double_click_at = None;
+        PetClickOutcome::Single
+    }
+
+    /// 超过 0.28s 仍未收到第 3 次点击时，确认触发双击动作（仅触发一次）。
+    pub fn take_ready_double_click(&mut self, now: f64) -> bool {
+        if let Some(t2) = self.pending_double_click_at {
+            if now - t2 >= 0.28 {
+                self.pending_double_click_at = None;
+                self.triple_click_times = [0.0; 3];
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 取消未决定的点击序列（开始拖动或右键菜单时调用）。
+    pub fn cancel_pending_clicks(&mut self) {
+        self.pending_double_click_at = None;
+        self.triple_click_times = [0.0; 3];
+    }
+
+    /// 记录点击时间并判断是否在 0.78 秒内完成三击（用于三击缓慢走回原位 / 原地转圈彩蛋）。
+    #[allow(dead_code)]
+    pub fn record_click_and_check_triple(&mut self, now: f64) -> bool {
+        self.register_click(now) == PetClickOutcome::Triple
     }
 
     /// 增加亲密度与今日互动次数，并自动维护陪伴天数（零联网本地持久化）。
@@ -943,6 +977,30 @@ mod tests {
             ),
             Some(ClipboardAssistKind::ErrorStack)
         );
+    }
+
+    #[test]
+    fn click_disambiguation_prevents_double_triple_conflict() {
+        let mut st = PetInteractState::default();
+        // 双击：第 2 下先进入 PendingDouble，0.20s 未满不触发，0.29s 后仅触发一次
+        assert_eq!(st.register_click(1.00), PetClickOutcome::Single);
+        assert_eq!(st.register_click(1.16), PetClickOutcome::PendingDouble);
+        assert!(!st.take_ready_double_click(1.36));
+        assert!(st.take_ready_double_click(1.45));
+        assert!(!st.take_ready_double_click(1.80));
+
+        // 三击：第 3 下取消待定双击并直接返回 Triple，之后双击绝不误触发
+        assert_eq!(st.register_click(1.00), PetClickOutcome::Single);
+        assert_eq!(st.register_click(1.18), PetClickOutcome::PendingDouble);
+        assert_eq!(st.register_click(1.34), PetClickOutcome::Triple);
+        assert_eq!(st.pending_double_click_at, None);
+        assert!(!st.take_ready_double_click(2.00));
+
+        // 拖动或右键时取消待定双击
+        assert_eq!(st.register_click(3.00), PetClickOutcome::Single);
+        assert_eq!(st.register_click(3.15), PetClickOutcome::PendingDouble);
+        st.cancel_pending_clicks();
+        assert!(!st.take_ready_double_click(4.00));
     }
 }
 

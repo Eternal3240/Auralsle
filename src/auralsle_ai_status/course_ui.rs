@@ -16,8 +16,9 @@ use chrono::{Datelike, Duration as ChronoDuration, Local};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use std::sync::{Mutex, OnceLock};
 
-const GUTTER: f32 = 60.0;
-const HEADER_H: f32 = 34.0;
+const GUTTER: f32 = 58.0;
+const HEADER_H: f32 = 44.0;
+const SECTION_BREAK_H: f32 = 16.0;
 const PERIODS: u32 = 13;
 const DAYS_MON: [(&str, u32); 7] = [
     ("一", 1),
@@ -38,18 +39,18 @@ const DAYS_SUN: [(&str, u32); 7] = [
     ("六", 6),
 ];
 
-/// 拾光课程表精选马卡龙/高对比度课程色板（同一门课按名称稳定哈希取色）。
+/// 现代柔和 Fluent/Apple Calendar 课程色板（同一门课按名称稳定哈希取色）。
 const COLORS: [Color32; 10] = [
-    Color32::from_rgb(59, 130, 246),  // 晴空蓝
-    Color32::from_rgb(16, 185, 129),  // 翡翠绿
-    Color32::from_rgb(245, 158, 11),  // 琥珀橙
-    Color32::from_rgb(168, 85, 247),  // 丁香紫
-    Color32::from_rgb(244, 63, 94),   // 珊瑚红
-    Color32::from_rgb(14, 165, 233),  // 冰川青
-    Color32::from_rgb(236, 72, 153),  // 樱花粉
-    Color32::from_rgb(132, 204, 22),  // 青柠绿
-    Color32::from_rgb(99, 102, 241),  // 星云靛
-    Color32::from_rgb(234, 88, 12),   // 落日橘
+    Color32::from_rgb(56, 152, 236),  // 晴空蓝
+    Color32::from_rgb(45, 182, 128),  // 翡翠绿
+    Color32::from_rgb(235, 162, 52),  // 琥珀金
+    Color32::from_rgb(154, 114, 240), // 暮光紫
+    Color32::from_rgb(236, 98, 124),  // 珊瑚玫
+    Color32::from_rgb(42, 178, 206),  // 冰川青
+    Color32::from_rgb(226, 112, 178), // 樱霞粉
+    Color32::from_rgb(68, 182, 164),  // 鼠尾草青
+    Color32::from_rgb(112, 128, 240), // 星云靛
+    Color32::from_rgb(232, 126, 86),  // 暖杏橘
 ];
 
 fn course_color(name: &str) -> Color32 {
@@ -58,6 +59,20 @@ fn course_color(name: &str) -> Color32 {
         .fold(0u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32));
     COLORS[(h as usize) % COLORS.len()]
 }
+
+fn course_color_for(row: &course::CourseRow) -> Color32 {
+    if !row.color.trim().is_empty() {
+        if let Some([r, g, b, _]) = plugins::parse_hex_rgba(&row.color) {
+            return Color32::from_rgb(r, g, b);
+        }
+    }
+    course_color(&row.name)
+}
+
+const COURSE_COLOR_HEXES: [&str; 10] = [
+    "#3898EC", "#2DB680", "#EBA234", "#9A72F0", "#EC627C",
+    "#2AB2CE", "#E270B2", "#44B6A4", "#7080F0", "#E87E56",
+];
 
 fn dim_text(ui: &egui::Ui) -> Color32 {
     if ui.ctx().style().visuals.dark_mode {
@@ -208,6 +223,642 @@ fn color_field(ui: &mut egui::Ui, label: &str, value: &mut String) {
 fn size_field(ui: &mut egui::Ui, label: &str, value: &mut f32) {
     ui.label(egui::RichText::new(crate::locale::tx(label)).size(11.0));
     ui.add(egui::DragValue::new(value).range(6.0..=32.0).speed(0.5));
+}
+
+/// 课程岛样式可视化选择卡片（微缩线框示意 + 标题 + 一句话描述）。
+#[allow(clippy::too_many_arguments)]
+fn draw_course_style_card(
+    ui: &mut egui::Ui,
+    w: f32,
+    h: f32,
+    style_id: u8,
+    active: bool,
+    title: &str,
+    subtitle: &str,
+    acc: Color32,
+    skin: &crate::extras::SettingsSkinTheme,
+    dark: bool,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    let hovered = resp.hovered();
+    let p = ui.painter_at(rect);
+
+    let bg = if active {
+        Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), if dark { 34 } else { 22 })
+    } else if hovered {
+        crate::paint::mix(skin.bg_ctrl, acc, 0.14)
+    } else {
+        skin.bg_ctrl
+    };
+    let border = if active {
+        acc
+    } else if hovered {
+        crate::paint::mix(skin.border, acc, 0.4)
+    } else {
+        skin.border
+    };
+    p.rect_filled(rect, 10.0, bg);
+    p.rect_stroke(
+        rect,
+        10.0,
+        Stroke::new(if active { 1.6_f32 } else { 0.9_f32 }, border),
+        egui::StrokeKind::Inside,
+    );
+
+    // 顶部微缩线框画布
+    let thumb = Rect::from_min_size(
+        Pos2::new(rect.left() + 8.0, rect.top() + 8.0),
+        Vec2::new((w - 16.0).max(40.0), 34.0),
+    );
+    let thumb_bg = if dark {
+        Color32::from_rgba_unmultiplied(15, 18, 26, 210)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 220)
+    };
+    let bar_pri = if dark { Color32::from_white_alpha(175) } else { Color32::from_rgba_unmultiplied(30, 41, 59, 170) };
+    let bar_dim = if dark { Color32::from_white_alpha(64) } else { Color32::from_rgba_unmultiplied(30, 41, 59, 64) };
+    let bar_acc = if active { acc } else { crate::paint::mix(acc, bar_pri, 0.35) };
+    p.rect_filled(thumb, 6.0, thumb_bg);
+
+    match style_id {
+        0 => {
+            // 经典时钟：左侧大块时间 + 右侧双行信息 + 底部细进度条
+            p.rect_filled(
+                Rect::from_min_size(Pos2::new(thumb.left() + 6.0, thumb.top() + 7.0), Vec2::new(22.0, 14.0)),
+                3.0,
+                bar_acc,
+            );
+            let rx = thumb.left() + 33.0;
+            let rw = (thumb.right() - 6.0 - rx).max(16.0);
+            p.rect_filled(Rect::from_min_size(Pos2::new(rx, thumb.top() + 8.0), Vec2::new(rw, 5.0)), 2.5, bar_pri);
+            p.rect_filled(Rect::from_min_size(Pos2::new(rx, thumb.top() + 16.0), Vec2::new(rw * 0.72, 4.0)), 2.0, bar_dim);
+            p.rect_filled(Rect::from_min_size(Pos2::new(thumb.left() + 6.0, thumb.bottom() - 7.0), Vec2::new((thumb.width() - 12.0) * 0.65, 2.5)), 1.25, bar_acc);
+        }
+        1 => {
+            // 灵动模板：三行可编辑块 + 虚线分割感
+            let rw = (thumb.width() - 14.0).max(18.0);
+            p.rect_filled(Rect::from_min_size(Pos2::new(thumb.left() + 7.0, thumb.top() + 6.0), Vec2::new(rw * 0.56, 4.5)), 2.0, bar_pri);
+            p.rect_filled(Rect::from_min_size(Pos2::new(thumb.right() - 7.0 - rw * 0.28, thumb.top() + 6.0), Vec2::new(rw * 0.28, 4.5)), 2.0, bar_acc);
+            p.rect_filled(Rect::from_min_size(Pos2::new(thumb.left() + 7.0, thumb.top() + 13.5), Vec2::new(rw * 0.44, 3.5)), 1.75, bar_dim);
+            p.line_segment(
+                [Pos2::new(thumb.left() + 7.0, thumb.top() + 20.5), Pos2::new(thumb.right() - 7.0, thumb.top() + 20.5)],
+                Stroke::new(0.8_f32, bar_dim),
+            );
+            p.rect_filled(Rect::from_min_size(Pos2::new(thumb.left() + 7.0, thumb.top() + 24.0), Vec2::new(rw * 0.4, 4.0)), 2.0, bar_acc);
+            p.rect_filled(Rect::from_min_size(Pos2::new(thumb.right() - 7.0 - rw * 0.3, thumb.top() + 24.0), Vec2::new(rw * 0.3, 4.0)), 2.0, bar_dim);
+        }
+        _ => {
+            // 双栏看板：顶部双色胶囊 + 中部大圆角卡 + 底部进度条与徽章
+            p.rect_filled(Rect::from_min_size(Pos2::new(thumb.left() + 6.0, thumb.top() + 5.0), Vec2::new(22.0, 5.0)), 2.5, bar_acc);
+            p.rect_filled(Rect::from_min_size(Pos2::new(thumb.right() - 28.0, thumb.top() + 5.0), Vec2::new(22.0, 5.0)), 2.5, Color32::from_rgb(245, 180, 76));
+            p.rect_filled(Rect::from_min_size(Pos2::new(thumb.left() + 6.0, thumb.top() + 12.5), Vec2::new(thumb.width() - 12.0, 11.5)), 3.0, bar_dim);
+            p.rect_filled(Rect::from_min_size(Pos2::new(thumb.left() + 10.0, thumb.top() + 16.0), Vec2::new((thumb.width() - 24.0) * 0.65, 4.0)), 2.0, bar_pri);
+            p.rect_filled(Rect::from_min_size(Pos2::new(thumb.left() + 6.0, thumb.bottom() - 6.5), Vec2::new((thumb.width() - 32.0) * 0.6, 2.5)), 1.25, bar_acc);
+            p.rect_filled(Rect::from_min_size(Pos2::new(thumb.right() - 22.0, thumb.bottom() - 7.5), Vec2::new(16.0, 4.5)), 2.25, bar_acc);
+        }
+    }
+
+    if active {
+        p.circle_filled(Pos2::new(rect.left() + 12.0, rect.top() + 54.0), 2.8, acc);
+    }
+    let title_x = if active { rect.left() + 19.0 } else { rect.left() + 10.0 };
+    p.text(
+        Pos2::new(title_x, rect.top() + 54.0),
+        Align2::LEFT_CENTER,
+        crate::locale::tx(title),
+        FontId::proportional(11.8),
+        if active {
+            if dark { Color32::WHITE } else { Color32::from_rgb(15, 23, 42) }
+        } else {
+            if dark { Color32::from_gray(225) } else { Color32::from_rgb(40, 48, 60) }
+        },
+    );
+    p.text(
+        Pos2::new(rect.left() + 10.0, rect.top() + 70.0),
+        Align2::LEFT_CENTER,
+        ellipsis(&crate::locale::tx(subtitle), w - 18.0, 9.5),
+        FontId::proportional(9.5),
+        if dark { Color32::from_gray(152) } else { Color32::from_gray(104) },
+    );
+
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// Fluent 滑条行：左侧标题 + 中间无默认文本框的平滑滑条 + 右侧等宽数值胶囊。
+fn course_slider_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    value_text: String,
+    skin: &crate::extras::SettingsSkinTheme,
+    text_pri: Color32,
+) -> bool {
+    let mut changed = false;
+    let total_w = crate::extras::layout_avail_w(ui).max(200.0);
+    let slider_w = (total_w - 178.0).clamp(80.0, 280.0);
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(
+            Vec2::new(96.0, 24.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label(egui::RichText::new(crate::locale::tx(label)).size(12.5).color(text_pri));
+            },
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (pill_rect, _) = ui.allocate_exact_size(Vec2::new(58.0, 22.0), egui::Sense::hover());
+            ui.painter().rect_filled(pill_rect, 6.0, skin.bg_ctrl);
+            ui.painter().rect_stroke(
+                pill_rect,
+                6.0,
+                Stroke::new(0.8_f32, skin.border),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().text(
+                pill_rect.center(),
+                Align2::CENTER_CENTER,
+                value_text,
+                FontId::monospace(10.5),
+                text_pri,
+            );
+            ui.add_space(6.0);
+            ui.spacing_mut().slider_width = slider_w;
+            if ui.add(egui::Slider::new(value, range).show_value(false)).changed() {
+                changed = true;
+            }
+        });
+    });
+    changed
+}
+
+/// 紧凑圆角字号微调控件块（标签在左、数值拖拽框在右）。
+fn course_size_chip(
+    ui: &mut egui::Ui,
+    w: f32,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    skin: &crate::extras::SettingsSkinTheme,
+    text_dim: Color32,
+) {
+    egui::Frame::new()
+        .fill(skin.bg_ctrl)
+        .stroke(Stroke::new(0.9_f32, skin.border))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(8, 5))
+        .show(ui, |ui| {
+            ui.set_width((w - 18.0).max(60.0));
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(crate::locale::tx(label)).size(11.0).color(text_dim));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_sized(
+                        [50.0, 20.0],
+                        egui::DragValue::new(value).range(range).speed(0.5).suffix(" pt"),
+                    );
+                });
+            });
+        });
+}
+
+#[derive(Clone)]
+struct CourseEditorState {
+    undo: Vec<crate::auralsle_ai_status::course_layout::CourseCustomLayout>,
+    redo: Vec<crate::auralsle_ai_status::course_layout::CourseCustomLayout>,
+    selected: u8,
+    inspector_tab: usize,
+    drag_before: Option<crate::auralsle_ai_status::course_layout::CourseCustomLayout>,
+    drag_id: Option<u8>,
+    drag_pos: (f32, f32),
+}
+
+impl Default for CourseEditorState {
+    fn default() -> Self {
+        Self {
+            undo: Vec::new(),
+            redo: Vec::new(),
+            selected: crate::auralsle_ai_status::course_layout::EL_TITLE,
+            inspector_tab: 0,
+            drag_before: None,
+            drag_id: None,
+            drag_pos: (0.0, 0.0),
+        }
+    }
+}
+
+/// 课程岛「灵动模板」可视自定义编辑器（参考音乐岛编辑器：预设 / 撤销重做 / 网格拖拽画布 / 三栏检查器）。
+fn apply_course_mutation(
+    layout: &mut crate::auralsle_ai_status::course_layout::CourseCustomLayout,
+    ed: &mut CourseEditorState,
+    mutated: &mut bool,
+    f: impl FnOnce(&mut crate::auralsle_ai_status::course_layout::CourseCustomLayout),
+) {
+    let before = layout.clone();
+    f(layout);
+    if *layout != before {
+        ed.undo.push(before);
+        if ed.undo.len() > 60 {
+            ed.undo.remove(0);
+        }
+        ed.redo.clear();
+        *mutated = true;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_course_custom_editor(
+    ui: &mut egui::Ui,
+    cfg: &mut config::Config,
+    preview_mode: u8,
+    acc: Color32,
+    skin: &crate::extras::SettingsSkinTheme,
+    dark: bool,
+    text_pri: Color32,
+    text_dim: Color32,
+) {
+    use crate::auralsle_ai_status::course_layout::*;
+    let state_id = egui::Id::new("auralsle_course_editor_state");
+    let mut ed = ui.ctx().data(|d| d.get_temp::<CourseEditorState>(state_id)).unwrap_or_default();
+    let mut layout = CourseCustomLayout::from_setting(&cfg.course_layout);
+    let mut mutated = false;
+
+    // 顶栏：预设 + 撤销 / 重做 / 恢复默认
+    let bar_w = crate::extras::layout_avail_w(ui).max(200.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.set_max_width(bar_w);
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        ui.label(egui::RichText::new(crate::locale::tx("模板预设")).size(12.0).strong().color(text_pri));
+        for (lbl, preset) in [
+            ("均衡卡片", CourseCustomLayout::preset_balanced()),
+            ("极简专注", CourseCustomLayout::preset_minimal()),
+            ("紧凑效率", CourseCustomLayout::preset_compact()),
+        ] {
+            let is_active = layout == preset;
+            let btn = egui::Button::new(
+                egui::RichText::new(crate::locale::tx(lbl))
+                    .size(11.0)
+                    .color(if is_active { Color32::WHITE } else { text_pri }),
+            )
+            .fill(if is_active { acc } else { skin.bg_ctrl })
+            .stroke(Stroke::new(0.9_f32, if is_active { acc } else { skin.border }))
+            .corner_radius(7.0);
+            if ui.add(btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let target = preset.clone();
+                apply_course_mutation(&mut layout, &mut ed, &mut mutated, |l| *l = target);
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            if ui.button(crate::locale::tx("恢复默认")).clicked() {
+                let def = CourseCustomLayout::preset_balanced();
+                apply_course_mutation(&mut layout, &mut ed, &mut mutated, |l| *l = def);
+            }
+            if ui.add_enabled(!ed.redo.is_empty(), egui::Button::new(crate::locale::tx("重做"))).clicked() {
+                if let Some(next) = ed.redo.pop() {
+                    ed.undo.push(layout.clone());
+                    layout = next;
+                    mutated = true;
+                }
+            }
+            if ui.add_enabled(!ed.undo.is_empty(), egui::Button::new(crate::locale::tx("撤销"))).clicked() {
+                if let Some(prev) = ed.undo.pop() {
+                    ed.redo.push(layout.clone());
+                    layout = prev;
+                    mutated = true;
+                }
+            }
+        });
+    });
+
+    ui.add_space(8.0);
+    let avail = crate::extras::layout_avail_w(ui).max(220.0);
+    let split = avail >= 480.0;
+    let col_gap = 12.0_f32;
+    let left_w = if split { ((avail - col_gap) * 0.56).max(260.0) } else { avail };
+    let right_w = if split { (avail - col_gap - left_w).max(196.0) } else { avail };
+
+    let sample_alert = crate::auralsle_ai_status::ui::sample_course_alert(cfg, preview_mode);
+
+    if split {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = col_gap;
+            ui.vertical(|ui| {
+                ui.set_width(left_w);
+                draw_course_editor_canvas(ui, left_w, cfg, &sample_alert, &mut layout, &mut ed, &mut mutated, skin, dark, text_dim);
+            });
+            ui.vertical(|ui| {
+                ui.set_width(right_w);
+                draw_course_editor_inspector(ui, right_w, &mut layout, &mut ed, &mut mutated, acc, skin, dark, text_pri, text_dim);
+            });
+        });
+    } else {
+        draw_course_editor_canvas(ui, left_w, cfg, &sample_alert, &mut layout, &mut ed, &mut mutated, skin, dark, text_dim);
+        ui.add_space(8.0);
+        draw_course_editor_inspector(ui, right_w, &mut layout, &mut ed, &mut mutated, acc, skin, dark, text_pri, text_dim);
+    }
+
+    if mutated {
+        let encoded = layout.to_setting_string();
+        cfg.course_layout = encoded.clone();
+        cfg.course_show_sep = layout.show_sep;
+        config::update(|c| {
+            c.course_layout = encoded;
+            c.course_show_sep = layout.show_sep;
+        });
+        course::invalidate();
+        ui.ctx().request_repaint();
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(state_id, ed));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_course_editor_canvas(
+    ui: &mut egui::Ui,
+    cw: f32,
+    cfg: &config::Config,
+    sample_alert: &course::Alert,
+    layout: &mut crate::auralsle_ai_status::course_layout::CourseCustomLayout,
+    ed: &mut CourseEditorState,
+    mutated: &mut bool,
+    skin: &crate::extras::SettingsSkinTheme,
+    dark: bool,
+    text_dim: Color32,
+) {
+    use crate::auralsle_ai_status::course_layout::*;
+    let grid_frame_bg = if dark { Color32::from_rgb(20, 23, 30) } else { Color32::from_rgb(236, 240, 246) };
+    let scale = ((cw - 24.0) / COURSE_CARD_W).clamp(0.85, 1.48);
+    let canvas_h = (COURSE_CARD_H * scale + 28.0).clamp(160.0, 242.0);
+    let (canvas_r, _) = ui.allocate_exact_size(egui::vec2(cw, canvas_h), egui::Sense::hover());
+    let gp = ui.painter_at(canvas_r);
+    gp.rect_filled(canvas_r, 10.0, grid_frame_bg);
+    gp.rect_stroke(canvas_r, 10.0, Stroke::new(0.9_f32, skin.border), egui::StrokeKind::Inside);
+    let grid_line = if dark { Color32::from_white_alpha(11) } else { Color32::from_black_alpha(11) };
+    let step = 12.0_f32 * scale;
+    let mut gx = canvas_r.left() + step;
+    while gx < canvas_r.right() - 2.0 {
+        gp.line_segment([Pos2::new(gx, canvas_r.top()), Pos2::new(gx, canvas_r.bottom())], Stroke::new(0.7_f32, grid_line));
+        gx += step;
+    }
+    let mut gy = canvas_r.top() + step;
+    while gy < canvas_r.bottom() - 2.0 {
+        gp.line_segment([Pos2::new(canvas_r.left(), gy), Pos2::new(canvas_r.right(), gy)], Stroke::new(0.7_f32, grid_line));
+        gy += step;
+    }
+
+    let card_rect = Rect::from_center_size(
+        canvas_r.center(),
+        Vec2::new(COURSE_CARD_W * scale, COURSE_CARD_H * scale),
+    );
+    let card = crate::paint::Card::new(ui, card_rect.min, canvas_r.intersect(ui.clip_rect()))
+        .scaled(0.0, 0.0, scale);
+    let r_corner = cfg.course_corner_r.clamp(4.0, 22.0);
+    let alpha_u8 = ((cfg.course_card_alpha.clamp(30, 100) as f32 / 100.0) * 245.0) as u8;
+    let base_bg = plugins::active_win_fill(alpha_u8)
+        .unwrap_or_else(|| Color32::from_rgba_unmultiplied(26, 28, 36, alpha_u8));
+    card.fill(0.0, 0.0, COURSE_CARD_W, COURSE_CARD_H, r_corner, base_bg);
+    card.stroke(0.0, 0.0, COURSE_CARD_W, COURSE_CARD_H, r_corner, 0.85, Color32::from_white_alpha(26));
+
+    let ev = crate::auralsle_ai_status::ui::draw_course_custom_card(
+        &card,
+        0.0,
+        0.0,
+        COURSE_CARD_W,
+        COURSE_CARD_H,
+        sample_alert,
+        cfg,
+        layout,
+        true,
+        Some(ed.selected),
+        "course-editor-canvas",
+    );
+    if let Some(id) = ev.pressed_element {
+        ed.selected = id;
+    }
+    if let Some((eid, delta, active)) = ev.dragged_element {
+        let geom_now = layout.geometry(COURSE_CARD_W, COURSE_CARD_H);
+        if active && (delta.x != 0.0 || delta.y != 0.0) {
+            if ed.drag_id != Some(eid) {
+                let cur_r = geom_now.slots[eid as usize];
+                ed.drag_id = Some(eid);
+                ed.drag_before = Some(layout.clone());
+                ed.drag_pos = (cur_r.x, cur_r.y);
+            }
+            if ed.drag_id == Some(eid) {
+                ed.drag_pos.0 += delta.x;
+                ed.drag_pos.1 += delta.y;
+                layout.set_element(eid, ed.drag_pos.0, ed.drag_pos.1, None);
+                *mutated = true;
+            }
+        } else if !active && ed.drag_id == Some(eid) {
+            if let Some(before) = ed.drag_before.take() {
+                if *layout != before {
+                    ed.undo.push(before);
+                    if ed.undo.len() > 60 {
+                        ed.undo.remove(0);
+                    }
+                    ed.redo.clear();
+                }
+            }
+            ed.drag_id = None;
+        }
+    }
+
+    let geom_after = layout.geometry(COURSE_CARD_W, COURSE_CARD_H);
+    let sr = geom_after.slots[ed.selected as usize];
+    ui.add_space(4.0);
+    let readout = if sr.is_visible() {
+        format!(
+            "{} · X {:.0} / Y {:.0} / W {:.0} px",
+            crate::locale::tx(element_label(ed.selected)),
+            sr.x,
+            sr.y,
+            sr.w
+        )
+    } else {
+        format!(
+            "{} · {}",
+            crate::locale::tx(element_label(ed.selected)),
+            crate::locale::tx("当前已隐藏")
+        )
+    };
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(crate::locale::tx("拖动元素按 4px 网格吸附")).size(10.5).color(text_dim));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(egui::RichText::new(readout).monospace().size(10.2).color(text_dim));
+        });
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_course_editor_inspector(
+    ui: &mut egui::Ui,
+    iw: f32,
+    layout: &mut crate::auralsle_ai_status::course_layout::CourseCustomLayout,
+    ed: &mut CourseEditorState,
+    mutated: &mut bool,
+    acc: Color32,
+    skin: &crate::extras::SettingsSkinTheme,
+    dark: bool,
+    text_pri: Color32,
+    text_dim: Color32,
+) {
+    use crate::auralsle_ai_status::course_layout::*;
+    egui::Frame::new()
+        .fill(skin.bg_ctrl)
+        .stroke(Stroke::new(0.9_f32, skin.border))
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(10, 9))
+        .show(ui, |ui| {
+            let inner_w = (iw - 20.0).max(160.0);
+            ui.set_width(inner_w);
+            crate::extras::settings_segmented(
+                ui,
+                &mut ed.inspector_tab,
+                &[(0usize, "元素"), (1usize, "模块"), (2usize, "排版")],
+                ((inner_w - 8.0) / 3.0).floor().max(48.0),
+            );
+            ui.add_space(8.0);
+            match ed.inspector_tab {
+                0 => {
+                    let sel = ed.selected;
+                    let mut el_vis = layout.is_element_visible(sel);
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(crate::locale::tx(element_label(sel))).size(12.5).strong().color(text_pri));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if crate::extras::switch(ui, &mut el_vis) {
+                                apply_course_mutation(layout, ed, mutated, |l| l.set_element_visible(sel, el_vis));
+                            }
+                            if layout.has_element_override(sel) {
+                                if ui.small_button(crate::locale::tx("复位位置")).clicked() {
+                                    apply_course_mutation(layout, ed, mutated, |l| l.reset_element(sel));
+                                }
+                            }
+                        });
+                    });
+                    let geom_now = layout.geometry(COURSE_CARD_W, COURSE_CARD_H);
+                    let cur_r = geom_now.slots[sel as usize];
+                    if cur_r.is_visible() {
+                        ui.add_space(4.0);
+                        let mut px = cur_r.x;
+                        let mut py = cur_r.y;
+                        let mut pw = cur_r.w;
+                        let px_txt = format!("{:.0} px", px);
+                        if course_slider_row(ui, "横向位置", &mut px, 8.0..=(COURSE_CARD_W - 16.0), px_txt, skin, text_pri) {
+                            apply_course_mutation(layout, ed, mutated, |l| l.set_element(sel, px, py, None));
+                        }
+                        let py_txt = format!("{:.0} px", py);
+                        if course_slider_row(ui, "纵向位置", &mut py, 6.0..=(COURSE_CARD_H - 12.0), py_txt, skin, text_pri) {
+                            apply_course_mutation(layout, ed, mutated, |l| l.set_element(sel, px, py, None));
+                        }
+                        if resizable(sel) {
+                            let pw_txt = format!("{:.0} px", pw);
+                            if course_slider_row(ui, "元素宽度", &mut pw, 36.0..=(COURSE_CARD_W - 16.0), pw_txt, skin, text_pri) {
+                                apply_course_mutation(layout, ed, mutated, |l| l.set_element(sel, px, py, Some(pw)));
+                            }
+                        }
+                    }
+                    ui.add_space(6.0);
+                    let chip_w = ((inner_w - 6.0) * 0.5).floor().max(68.0);
+                    for pair in ALL_ELEMENT_IDS.chunks(2) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            for &eid in pair {
+                                let on = ed.selected == eid;
+                                let vis = layout.is_element_visible(eid);
+                                let (cr, resp) = ui.allocate_exact_size(Vec2::new(chip_w, 24.0), egui::Sense::click());
+                                let bg = if on {
+                                    Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), if dark { 46 } else { 30 })
+                                } else if resp.hovered() {
+                                    crate::paint::mix(skin.bg_card, acc, 0.14)
+                                } else {
+                                    skin.bg_card
+                                };
+                                ui.painter().rect_filled(cr, 6.0, bg);
+                                ui.painter().rect_stroke(
+                                    cr,
+                                    6.0,
+                                    Stroke::new(if on { 1.2_f32 } else { 0.8_f32 }, if on { acc } else { skin.border }),
+                                    egui::StrokeKind::Inside,
+                                );
+                                ui.painter().text(
+                                    cr.center(),
+                                    Align2::CENTER_CENTER,
+                                    crate::locale::tx(element_label(eid)),
+                                    FontId::proportional(10.6),
+                                    if vis { text_pri } else { text_dim },
+                                );
+                                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                    ed.selected = eid;
+                                }
+                            }
+                        });
+                        ui.add_space(4.0);
+                    }
+                }
+                1 => {
+                    let mlen = layout.modules.len();
+                    for idx in 0..mlen {
+                        let kind = layout.modules[idx].kind;
+                        let mut vis = layout.modules[idx].visible;
+                        ui.horizontal(|ui| {
+                            ui.set_width(inner_w);
+                            if crate::extras::switch(ui, &mut vis) {
+                                apply_course_mutation(layout, ed, mutated, |l| l.modules[idx].visible = vis);
+                            }
+                            ui.label(egui::RichText::new(crate::locale::tx(kind.label())).size(11.5).color(if vis { text_pri } else { text_dim }));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                if ui.add_enabled(idx + 1 < mlen, egui::Button::new("↓").small()).clicked() {
+                                    apply_course_mutation(layout, ed, mutated, |l| l.move_module(idx, idx + 1));
+                                }
+                                if ui.add_enabled(idx > 0, egui::Button::new("↑").small()).clicked() {
+                                    apply_course_mutation(layout, ed, mutated, |l| l.move_module(idx, idx - 1));
+                                }
+                            });
+                        });
+                        ui.add_space(3.0);
+                    }
+                }
+                _ => {
+                    ui.label(egui::RichText::new(crate::locale::tx("对齐方式")).size(11.5).strong().color(text_pri));
+                    ui.add_space(3.0);
+                    let mut al = layout.alignment;
+                    if crate::extras::settings_segmented(
+                        ui,
+                        &mut al,
+                        &[(0u8, "左对齐"), (1u8, "居中"), (2u8, "右对齐")],
+                        ((inner_w - 8.0) / 3.0).floor().max(48.0),
+                    ) {
+                        apply_course_mutation(layout, ed, mutated, |l| l.alignment = al);
+                    }
+                    ui.add_space(6.0);
+                    let mut gv = layout.gap;
+                    let gv_txt = format!("{:.0} px", gv.round());
+                    if course_slider_row(ui, "模块间距", &mut gv, 4.0..=14.0, gv_txt, skin, text_pri) {
+                        apply_course_mutation(layout, ed, mutated, |l| l.gap = gv.round());
+                    }
+                    ui.add_space(6.0);
+                    let mut badges = layout.show_badges;
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(crate::locale::tx("胶囊标签风格")).size(11.8).color(text_pri));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if crate::extras::switch(ui, &mut badges) {
+                                apply_course_mutation(layout, ed, mutated, |l| l.show_badges = badges);
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    let mut sep = layout.show_sep;
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(crate::locale::tx("显示分隔虚线")).size(11.8).color(text_pri));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if crate::extras::switch(ui, &mut sep) {
+                                apply_course_mutation(layout, ed, mutated, |l| l.show_sep = sep);
+                            }
+                        });
+                    });
+                }
+            }
+        });
 }
 
 fn week_slot() -> &'static Mutex<(bool, u32)> {
@@ -439,21 +1090,26 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                         });
                 }
 
+                let fit_id = egui::Id::new("shiguang_course_fit_screen");
+                let mut fit_screen = ui.data(|d| d.get_temp::<bool>(fit_id)).unwrap_or(true);
                 ui.horizontal_wrapped(|ui| {
-                    ui.checkbox(&mut cfg.course_show_weekend, crate::locale::tx("显示周末（周六、周日）"));
-                    ui.checkbox(&mut cfg.course_show_non_current, crate::locale::tx("显示非本周课程（灰显）"));
-                    if cfg.course_show_weekend {
-                        ui.checkbox(&mut cfg.course_sunday_first, crate::locale::tx("周日作为一周起始"));
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    crate::extras::fluent_chip_toggle(ui, &mut cfg.course_show_non_current, "非本周灰显");
+                    if crate::extras::fluent_chip_toggle(ui, &mut fit_screen, "自适应一屏") {
+                        ui.data_mut(|d| d.insert_temp(fit_id, fit_screen));
                     }
-                    ui.label(
-                        egui::RichText::new(crate::locale::tx("✦ 点课程块直接编辑，点空白格在该节次新建课程"))
-                            .size(10.5)
-                            .color(dim_text(ui)),
-                    );
+                    crate::extras::fluent_chip_toggle(ui, &mut cfg.course_show_weekend, "显示周末");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(crate::locale::tx("点课块编辑 · 点空格新建"))
+                                .size(10.5)
+                                .color(dim_text(ui)),
+                        );
+                    });
                 });
 
-                ui.add_space(2.0);
-                if let Some(index) = draw_week_grid(ui, &rows, week) {
+                ui.add_space(4.0);
+                if let Some(index) = draw_week_grid(ui, &rows, week, fit_screen) {
                     if let Ok(mut slot) = course::editor().lock() {
                         *slot = course::Editor::from_row(index, &rows[index]);
                     }
@@ -545,7 +1201,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                 } else {
                     ("已结束", Color32::from_gray(130))
                 };
-                let ccol = course_color(&r.name);
+                let ccol = course_color_for(r);
                 let dark = ui.ctx().style().visuals.dark_mode;
                 let skin = course_skin(ui);
                 let header_col = if dark { ccol } else { crate::paint::mix(ccol, Color32::BLACK, 0.28) };
@@ -593,7 +1249,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                         if today_list.is_empty() {
                             ui.add_space(6.0);
                             ui.label(egui::RichText::new(crate::locale::tx("今天没有安排课程，享受自由时光吧！")).size(12.5).strong());
-                            ui.label(egui::RichText::new(crate::locale::tx("可前往「全局课程与作息」从 Excel 导入或新增课程。")).size(10.5).color(dim_text(ui)));
+                            ui.label(egui::RichText::new(crate::locale::tx("可前往「课程与作息」从 Excel 导入或新增课程。")).size(10.5).color(dim_text(ui)));
                             ui.add_space(6.0);
                         } else {
                             for (_, r) in &today_list {
@@ -692,7 +1348,7 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                                         ui.label(egui::RichText::new(crate::locale::tx("无课")).size(10.5).color(dim_text(ui)));
                                     } else {
                                         for (row_idx, r) in day_courses {
-                                            let ccol = course_color(&r.name);
+                                            let ccol = course_color_for(r);
                                             let btn_txt = format!("{}-{}节 {}", r.from, r.to, ellipsis(&r.name, 96.0, 10.5));
                                             let chip_fill = crate::paint::mix(ccol, Color32::from_rgb(20, 24, 34), if dark { 0.18 } else { 0.08 });
                                             if ui
@@ -727,13 +1383,9 @@ pub fn draw_settings(ui: &mut egui::Ui) {
         // =========================================================================
         2 => {
             settings_label(ui, "从 Excel 导入课表");
-            settings_card(ui, |ui| draw_excel_import(ui, &mut cfg));
-
-            settings_label(ui, "课程编辑与快速添加");
-            settings_card(ui, |ui| draw_editor_form(ui, &rows));
-
-            settings_label(ui, &format!("全局课程列表（共 {} 条上课记录）", rows.len()));
             settings_card(ui, |ui| {
+                draw_excel_import(ui, &mut cfg);
+                ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(crate::locale::tx("导出通用日历 (.ics)")).clicked() {
                         let dest = crate::model::config_dir().join("shiguang-courses.ics");
@@ -744,53 +1396,10 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                         };
                     }
                 });
-                if rows.is_empty() {
-                    ui.label(egui::RichText::new(crate::locale::tx("当前暂无课程：可在上方用 Excel 导入，或手动新增课程。")).size(11.5).color(dim_text(ui)));
-                } else {
-                    egui::ScrollArea::vertical()
-                        .id_salt("shiguang-global-courses")
-                        .max_height(210.0)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            let mut to_del: Option<usize> = None;
-                            for (i, r) in rows.iter().enumerate() {
-                                let ccol = course_color(&r.name);
-                                ui.horizontal_wrapped(|ui| {
-                                    let (dot_r, _) = ui.allocate_exact_size(egui::vec2(8.0, 18.0), Sense::hover());
-                                    ui.painter().rect_filled(dot_r, 3.0, ccol);
-                                    ui.label(egui::RichText::new(&r.name).size(12.5).strong());
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "{} {} · {} · {} · {}",
-                                            crate::locale::tx(&format!("周{}", DAYS_MON[(r.weekday.clamp(1, 7) - 1) as usize].0)),
-                                            crate::locale::tx(&format!("第{}-{}节", r.from, r.to)),
-                                            crate::locale::tx(&format!("{}周", r.weeks)),
-                                            if r.room.is_empty() { crate::locale::tx("无教室") } else { r.room.clone() },
-                                            if r.teacher.is_empty() { crate::locale::tx("无教师") } else { r.teacher.clone() }
-                                        ))
-                                        .size(11.0)
-                                        .color(dim_text(ui)),
-                                    );
-                                    if ui.small_button(crate::locale::tx("编辑")).clicked() {
-                                        if let Ok(mut slot) = course::editor().lock() {
-                                            *slot = course::Editor::from_row(i, r);
-                                        }
-                                    }
-                                    if ui.small_button(crate::locale::tx("删除")).clicked() {
-                                        to_del = Some(i);
-                                    }
-                                });
-                            }
-                            if let Some(di) = to_del {
-                                if let Ok(msg) = course::delete_row(di) {
-                                    if let Ok(mut s) = course::import_status().lock() {
-                                        *s = msg;
-                                    }
-                                }
-                            }
-                        });
-                }
             });
+
+            settings_label(ui, "课程编辑与快速添加");
+            settings_card(ui, |ui| draw_editor_form(ui, &rows));
 
             settings_label(ui, "学期起始设置");
             settings_card(ui, |ui| {
@@ -823,6 +1432,41 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                 egui::CollapsingHeader::new(crate::locale::tx("点击展开编辑第 1 ~ 13 节作息时间"))
                     .default_open(false)
                     .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                            ui.label(egui::RichText::new(crate::locale::tx("常用预设")).size(11.0).color(dim_text(ui)));
+                            let presets: [(&str, [(&str, &str); 13]); 3] = [
+                                ("45分标准 (08:00)", [
+                                    ("08:00", "08:45"), ("08:55", "09:40"), ("10:00", "10:45"), ("10:55", "11:40"),
+                                    ("12:45", "13:30"), ("13:30", "14:15"), ("14:30", "15:15"), ("15:25", "16:10"),
+                                    ("16:30", "17:15"), ("17:25", "18:10"), ("19:00", "19:45"), ("19:55", "20:40"),
+                                    ("20:50", "21:35"),
+                                ]),
+                                ("50分连排 (08:00)", [
+                                    ("08:00", "08:50"), ("09:00", "09:50"), ("10:10", "11:00"), ("11:10", "12:00"),
+                                    ("14:00", "14:50"), ("15:00", "15:50"), ("16:10", "17:00"), ("17:10", "18:00"),
+                                    ("19:00", "19:50"), ("20:00", "20:50"), ("21:00", "21:50"), ("22:00", "22:50"),
+                                    ("23:00", "23:45"),
+                                ]),
+                                ("早八半 (08:30)", [
+                                    ("08:30", "09:15"), ("09:20", "10:05"), ("10:25", "11:10"), ("11:15", "12:00"),
+                                    ("14:00", "14:45"), ("14:50", "15:35"), ("15:55", "16:40"), ("16:45", "17:30"),
+                                    ("18:30", "19:15"), ("19:20", "20:05"), ("20:15", "21:00"), ("21:05", "21:50"),
+                                    ("21:55", "22:40"),
+                                ]),
+                            ];
+                            for (plbl, arr) in presets {
+                                if ui.small_button(crate::locale::tx(plbl)).clicked() {
+                                    draft = arr.iter().map(|&(a, b)| (a.to_owned(), b.to_owned())).collect();
+                                    let mut status = course::import_status().lock().unwrap();
+                                    *status = match course::save_periods(&draft) {
+                                        Ok(m) => m,
+                                        Err(e) => e,
+                                    };
+                                }
+                            }
+                        });
+                        ui.add_space(4.0);
                         for (idx, (st, et)) in draft.iter_mut().enumerate() {
                             ui.horizontal(|ui| {
                                 ui.label(egui::RichText::new(crate::locale::tx(&format!("第 {:>2} 节", idx + 1))).size(11.0));
@@ -844,10 +1488,237 @@ pub fn draw_settings(ui: &mut egui::Ui) {
         }
 
         // =========================================================================
-        // 分栏 3：课表岛与网格个性化（实时预览 + 拾光网格参数 + 提醒设置）
+        // 分栏 3：课程岛设计工坊（1:1 实时预览舞台 + 样式卡片 + 配色预设 + 提醒与网格）
         // =========================================================================
         _ => {
-            settings_label(ui, "课表提醒与免打扰");
+            let skin = course_skin(ui);
+            let dark = ui.ctx().style().visuals.dark_mode;
+            let text_pri = primary_text(ui);
+            let text_dim = dim_text(ui);
+            let preview_id = egui::Id::new("shiguang_course_preview_mode");
+            let mut preview_mode = ui.data(|d| d.get_temp::<u8>(preview_id)).unwrap_or(0).min(2);
+
+            // ── 1. 课程岛实时预览与 4 款样式卡片（灵动模板直接使用单一可拖拽画布，消除双画布堆叠） ──
+            settings_label(ui, "课程岛设计工坊");
+            settings_card(ui, |ui| {
+                if cfg.course_style == 1 {
+                    draw_course_custom_editor(ui, &mut cfg, preview_mode, acc, &skin, dark, text_pri, text_dim);
+                } else {
+                    let head_w = crate::extras::layout_avail_w(ui);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.set_max_width(head_w);
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new(crate::locale::tx("实时预览")).size(13.5).strong().color(text_pri));
+                            ui.label(
+                                egui::RichText::new(crate::locale::tx("所见即所得 · 实时同步桌面课程岛"))
+                                    .size(11.0)
+                                    .color(text_dim),
+                            );
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let reset_btn = ui.add(
+                                egui::Button::new(
+                                    egui::RichText::new(crate::locale::tx("恢复默认"))
+                                        .size(11.5)
+                                        .color(text_dim),
+                                )
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::new(1.0_f32, skin.border))
+                                .corner_radius(7.0),
+                            );
+                            if reset_btn.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                config::reset_course_style(&mut cfg);
+                                course::invalidate();
+                                ui.ctx().request_repaint();
+                            }
+                            crate::extras::settings_segmented(
+                                ui,
+                                &mut preview_mode,
+                                &[(0u8, "实时"), (1u8, "课前"), (2u8, "上课中")],
+                                54.0,
+                            );
+                        });
+                    });
+                    ui.data_mut(|d| d.insert_temp(preview_id, preview_mode));
+                    ui.add_space(6.0);
+                    crate::auralsle_ai_status::ui::draw_course_preview_studio(ui, &cfg, preview_mode);
+                }
+
+                ui.add_space(10.0);
+                if cfg.course_style == 2 {
+                    cfg.course_style = 3;
+                    config::update(|c| c.course_style = 3);
+                }
+                let styles: [(u8, &str, &str); 3] = [
+                    (0, "经典时钟", "大字时间 · 清爽直观"),
+                    (1, "灵动模板", "可视拖拽 · 自由排版"),
+                    (3, "双栏看板", "信息全景 · 双色标签"),
+                ];
+                let cards_w = crate::extras::layout_avail_w(ui).max(200.0);
+                let cols = if cards_w >= 360.0 { 3usize } else { 1usize };
+                let gap = 8.0_f32;
+                let card_w = ((cards_w - gap * (cols as f32 - 1.0)) / cols as f32).floor().max(96.0);
+                let card_h = 84.0_f32;
+                let prev_c_style = cfg.course_style;
+                for row in styles.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for &(sid, title, subtitle) in row {
+                            let active = cfg.course_style == sid;
+                            if draw_course_style_card(ui, card_w, card_h, sid, active, title, subtitle, acc, &skin, dark) {
+                                cfg.course_style = sid;
+                            }
+                        }
+                    });
+                    if cols == 1 {
+                        ui.add_space(gap);
+                    }
+                }
+                if cfg.course_style != prev_c_style {
+                    let ns = cfg.course_style;
+                    config::update(|c| c.course_style = ns);
+                    course::invalidate();
+                    ui.ctx().request_repaint();
+                }
+            });
+
+            // ── 2. 配色预设与形态排版 ──
+            settings_label(ui, "配色与卡片形态");
+            settings_card(ui, |ui| {
+                ui.label(egui::RichText::new(crate::locale::tx("一键配色预设")).size(12.5).strong().color(text_pri));
+                ui.add_space(6.0);
+                let presets: [(&str, &str, &str, &str, &str); 5] = [
+                    ("默认冰蓝", "#9BB6FF", "#FFFFFF", "#FFBE5C", "#57B6FF"),
+                    ("琥珀暖阳", "#FCD34D", "#FFFBEB", "#FB923C", "#F59E0B"),
+                    ("翡翠极光", "#6EE7B7", "#F0FDF4", "#38BDF8", "#34D399"),
+                    ("星云暮紫", "#C4B5FD", "#FAF5FF", "#F472B6", "#A855F7"),
+                    ("极简素白", "#CBD5E1", "#FFFFFF", "#94A3B8", "#E2E8F0"),
+                ];
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(7.0, 6.0);
+                    for (pname, p_time, p_title, p_place, p_acc) in presets {
+                        let is_cur = cfg.course_time_color.trim().eq_ignore_ascii_case(p_time)
+                            && cfg.course_title_color.trim().eq_ignore_ascii_case(p_title)
+                            && cfg.course_place_color.trim().eq_ignore_ascii_case(p_place)
+                            && cfg.course_accent_color.trim().eq_ignore_ascii_case(p_acc);
+                        let c1 = plugins::parse_hex_rgba(p_acc).map_or(acc, |[r, g, b, _]| Color32::from_rgb(r, g, b));
+                        let c2 = plugins::parse_hex_rgba(p_place).map_or(Color32::WHITE, |[r, g, b, _]| Color32::from_rgb(r, g, b));
+                        let c3 = plugins::parse_hex_rgba(p_time).map_or(Color32::GRAY, |[r, g, b, _]| Color32::from_rgb(r, g, b));
+                        let label_txt = crate::locale::tx(pname);
+                        let pill_w = 96.0_f32;
+                        let pill_h = 30.0_f32;
+                        let (pr, resp) = ui.allocate_exact_size(egui::vec2(pill_w, pill_h), egui::Sense::click());
+                        let fill = if is_cur {
+                            Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), if dark { 42 } else { 28 })
+                        } else if resp.hovered() {
+                            crate::paint::mix(skin.bg_ctrl, acc, 0.14)
+                        } else {
+                            skin.bg_ctrl
+                        };
+                        let stroke_col = if is_cur { acc } else { skin.border };
+                        ui.painter().rect_filled(pr, 8.0, fill);
+                        ui.painter().rect_stroke(
+                            pr,
+                            8.0,
+                            Stroke::new(if is_cur { 1.4_f32 } else { 0.9_f32 }, stroke_col),
+                            egui::StrokeKind::Inside,
+                        );
+                        for (di, col) in [c1, c2, c3].into_iter().enumerate() {
+                            ui.painter().circle_filled(
+                                Pos2::new(pr.left() + 12.0 + di as f32 * 7.5, pr.center().y),
+                                4.0,
+                                col,
+                            );
+                        }
+                        ui.painter().text(
+                            Pos2::new(pr.left() + 36.0, pr.center().y),
+                            Align2::LEFT_CENTER,
+                            label_txt,
+                            FontId::proportional(11.0),
+                            text_pri,
+                        );
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            cfg.course_time_color = p_time.to_owned();
+                            cfg.course_title_color = p_title.to_owned();
+                            cfg.course_place_color = p_place.to_owned();
+                            cfg.course_accent_color = p_acc.to_owned();
+                        }
+                    }
+                });
+
+                crate::extras::twinkle_card_break(ui);
+                let mut corner_v = cfg.course_corner_r;
+                let corner_txt = format!("{:.1} px", corner_v);
+                if course_slider_row(ui, "卡片圆角", &mut corner_v, 4.0..=20.0, corner_txt, &skin, text_pri) {
+                    cfg.course_corner_r = (corner_v * 2.0).round() * 0.5;
+                }
+                ui.add_space(6.0);
+                let mut alpha_v = cfg.course_card_alpha as f32;
+                let alpha_txt = format!("{}%", alpha_v.round() as u8);
+                if course_slider_row(ui, "背景不透明度", &mut alpha_v, 30.0..=100.0, alpha_txt, &skin, text_pri) {
+                    cfg.course_card_alpha = alpha_v.round().clamp(30.0, 100.0) as u8;
+                }
+                ui.add_space(6.0);
+                let mut ls_v = cfg.course_letter_spacing;
+                let ls_txt = format!("{:.1} pt", ls_v);
+                if course_slider_row(ui, "字间距", &mut ls_v, -2.0..=8.0, ls_txt, &skin, text_pri) {
+                    cfg.course_letter_spacing = (ls_v * 10.0).round() / 10.0;
+                }
+
+                crate::extras::twinkle_card_break(ui);
+                ui.label(egui::RichText::new(crate::locale::tx("字号微调")).size(12.5).strong().color(text_pri));
+                ui.add_space(4.0);
+                let sz_w = crate::extras::layout_avail_w(ui).max(180.0);
+                let sz_cols = if sz_w >= 460.0 { 4 } else { 2 };
+                let sz_gap = 10.0_f32;
+                let sz_item_w = ((sz_w - sz_gap * (sz_cols as f32 - 1.0)) / sz_cols as f32).floor().max(80.0);
+                if sz_cols == 4 {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = sz_gap;
+                        course_size_chip(ui, sz_item_w, "课程名", &mut cfg.course_title_size, 8.0..=32.0, &skin, text_dim);
+                        course_size_chip(ui, sz_item_w, "地点", &mut cfg.course_place_size, 8.0..=32.0, &skin, text_dim);
+                        course_size_chip(ui, sz_item_w, "时间段", &mut cfg.course_time_size, 8.0..=28.0, &skin, text_dim);
+                        course_size_chip(ui, sz_item_w, "副文本", &mut cfg.course_small_size, 6.0..=20.0, &skin, text_dim);
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = sz_gap;
+                        course_size_chip(ui, sz_item_w, "课程名", &mut cfg.course_title_size, 8.0..=32.0, &skin, text_dim);
+                        course_size_chip(ui, sz_item_w, "地点", &mut cfg.course_place_size, 8.0..=32.0, &skin, text_dim);
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = sz_gap;
+                        course_size_chip(ui, sz_item_w, "时间段", &mut cfg.course_time_size, 8.0..=28.0, &skin, text_dim);
+                        course_size_chip(ui, sz_item_w, "副文本", &mut cfg.course_small_size, 6.0..=20.0, &skin, text_dim);
+                    });
+                }
+
+                crate::extras::twinkle_card_break(ui);
+                egui::CollapsingHeader::new(crate::locale::tx("高级单项配色（HEX / 透明度）"))
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ui.add_space(4.0);
+                        egui::Grid::new("course_color_align_grid_v30")
+                            .num_columns(5)
+                            .spacing([10.0, 7.0])
+                            .show(ui, |ui| {
+                                for (label, hex_ref) in [
+                                    ("时间段", &mut cfg.course_time_color),
+                                    ("课程名", &mut cfg.course_title_color),
+                                    ("地点", &mut cfg.course_place_color),
+                                    ("强调色", &mut cfg.course_accent_color),
+                                ] {
+                                    color_field_row(ui, label, hex_ref);
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            });
+
+            // ── 3. 提醒与课堂交互 ──
+            settings_label(ui, "提醒与课堂交互");
             settings_card(ui, |ui| {
                 setting_row(
                     ui,
@@ -864,138 +1735,29 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                 );
                 crate::extras::twinkle_card_break(ui);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(crate::locale::tx("课前提醒")).size(12.0));
-                    ui.add(
-                        egui::DragValue::new(&mut cfg.course_remind_minutes)
-                            .range(0..=120)
-                            .speed(5.0)
-                            .suffix(crate::locale::tx(" 分钟")),
-                    );
-                    ui.label(egui::RichText::new(crate::locale::tx("0 为不提醒")).size(11.0).color(dim_text(ui)));
-                });
-            });
-
-            settings_label(ui, "课程岛样式与实时预览");
-            settings_card(ui, |ui| {
-                // [修复需求 9]：将 4 款课程岛 UI 样式分段选择器置于预览上方，切换后同一帧立即更新下方预览与屏幕课程岛！
-                let prev_c_style = cfg.course_style;
-                crate::extras::settings_control_row_right(ui, "课程岛 UI 样式", |ui| {
-                    crate::extras::settings_segmented(
-                        ui,
-                        &mut cfg.course_style,
-                        &[
-                            (0u8, "经典时钟"),
-                            (1u8, "灵动模板"),
-                            (2u8, "圆环胶囊"),
-                            (3u8, "双栏看板"),
-                        ],
-                        72.0,
-                    );
-                });
-                if cfg.course_style != prev_c_style {
-                    let ns = cfg.course_style;
-                    config::update(|c| c.course_style = ns);
-                    course::invalidate();
-                    ui.ctx().request_repaint();
-                }
-                ui.add_space(4.0);
-                crate::auralsle_ai_status::ui::draw_course_preview(ui, &cfg);
-                crate::extras::twinkle_card_break(ui);
-                ui.checkbox(&mut cfg.course_show_weekend, crate::locale::tx("在周课表中显示周末"));
-                if cfg.course_style == 1 {
-                    crate::extras::twinkle_card_break(ui);
-                    ui.label(egui::RichText::new(crate::locale::tx("卡片排布模板")).size(11.5).strong());
-                    ui.label(egui::RichText::new(crate::locale::tx(config::COURSE_LAYOUT_HELP)).size(10.2).color(dim_text(ui)));
-                    ui.add_sized(
-                        egui::vec2(crate::extras::layout_avail_w(ui).max(160.0), 66.0),
-                        egui::TextEdit::multiline(&mut cfg.course_layout).font(egui::TextStyle::Monospace),
-                    );
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button(crate::locale::tx("恢复默认布局")).clicked() {
-                            config::reset_course_style(&mut cfg);
-                        }
-                        ui.checkbox(&mut cfg.course_show_sep, crate::locale::tx("显示虚线分割"));
-                    });
-                }
-                crate::extras::twinkle_card_break(ui);
-                // [修复需求 8 图四 `image_3a3b63.jpg` 红框处元素对齐]：
-                // 采用严格列宽的 `egui::Grid` 对齐字号、圆角、不透明度与 4 行 RGBA 调色盘（标签列、色块列、HEX列、Alpha列、预设色芯片列 100% 垂直对齐）！
-                let grid_avail_w = crate::extras::layout_avail_w(ui).max(180.0);
-                if grid_avail_w >= 360.0 {
-                    egui::Grid::new("course_size_align_grid_v30")
-                        .num_columns(6)
-                        .spacing([10.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label(egui::RichText::new(crate::locale::tx("课程名")).size(11.2));
-                            ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_title_size).range(8.0..=32.0).speed(0.5).suffix(" pt"));
-                            ui.label(egui::RichText::new(crate::locale::tx("地点")).size(11.2));
-                            ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_place_size).range(8.0..=32.0).speed(0.5).suffix(" pt"));
-                            ui.label(egui::RichText::new(crate::locale::tx("时间段")).size(11.2));
-                            ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_time_size).range(8.0..=28.0).speed(0.5).suffix(" pt"));
-                            ui.end_row();
-
-                            ui.label(egui::RichText::new(crate::locale::tx("副文本")).size(11.2));
-                            ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_small_size).range(6.0..=20.0).speed(0.5).suffix(" pt"));
-                            ui.label(egui::RichText::new(crate::locale::tx("字间距")).size(11.2));
-                            ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_letter_spacing).range(-2.0..=8.0).speed(0.1).suffix(" pt"));
-                            ui.label(egui::RichText::new(crate::locale::tx("卡片圆角")).size(11.2));
-                            ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_corner_r).range(4.0..=20.0).speed(0.5).suffix(" px"));
-                            ui.end_row();
-
-                            ui.label(egui::RichText::new(crate::locale::tx("不透明度")).size(11.2));
-                            ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_card_alpha).range(30..=100).speed(1.0).suffix("%"));
-                            ui.label(egui::RichText::new(crate::locale::tx("格子行高")).size(11.2));
-                            ui.add_sized([60.0, 22.0], egui::DragValue::new(&mut cfg.course_cell_h).range(28.0..=52.0).speed(0.5).suffix(" px"));
-                            ui.label("");
-                            ui.label("");
-                            ui.end_row();
-                        });
-                } else {
-                    egui::Grid::new("course_size_align_grid_narrow_v40")
-                        .num_columns(4)
-                        .spacing([8.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label(egui::RichText::new(crate::locale::tx("课程名")).size(11.0));
-                            ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_title_size).range(8.0..=32.0).speed(0.5).suffix(" pt"));
-                            ui.label(egui::RichText::new(crate::locale::tx("地点")).size(11.0));
-                            ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_place_size).range(8.0..=32.0).speed(0.5).suffix(" pt"));
-                            ui.end_row();
-
-                            ui.label(egui::RichText::new(crate::locale::tx("时间段")).size(11.0));
-                            ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_time_size).range(8.0..=28.0).speed(0.5).suffix(" pt"));
-                            ui.label(egui::RichText::new(crate::locale::tx("副文本")).size(11.0));
-                            ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_small_size).range(6.0..=20.0).speed(0.5).suffix(" pt"));
-                            ui.end_row();
-
-                            ui.label(egui::RichText::new(crate::locale::tx("字间距")).size(11.0));
-                            ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_letter_spacing).range(-2.0..=8.0).speed(0.1).suffix(" pt"));
-                            ui.label(egui::RichText::new(crate::locale::tx("卡片圆角")).size(11.0));
-                            ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_corner_r).range(4.0..=20.0).speed(0.5).suffix(" px"));
-                            ui.end_row();
-
-                            ui.label(egui::RichText::new(crate::locale::tx("不透明度")).size(11.0));
-                            ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_card_alpha).range(30..=100).speed(1.0).suffix("%"));
-                            ui.label(egui::RichText::new(crate::locale::tx("格子行高")).size(11.0));
-                            ui.add_sized([58.0, 22.0], egui::DragValue::new(&mut cfg.course_cell_h).range(28.0..=52.0).speed(0.5).suffix(" px"));
-                            ui.end_row();
-                        });
-                }
-                crate::extras::twinkle_card_break(ui);
-                egui::Grid::new("course_color_align_grid_v30")
-                    .num_columns(5)
-                    .spacing([10.0, 7.0])
-                    .show(ui, |ui| {
-                        for (label, hex_ref) in [
-                            ("时间段", &mut cfg.course_time_color),
-                            ("课程名", &mut cfg.course_title_color),
-                            ("地点", &mut cfg.course_place_color),
-                            ("强调色", &mut cfg.course_accent_color),
-                        ] {
-                            color_field_row(ui, label, hex_ref);
-                            ui.end_row();
+                    ui.label(egui::RichText::new(crate::locale::tx("课前提醒")).size(13.0).strong().color(text_pri));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.add_sized(
+                            [72.0, 24.0],
+                            egui::DragValue::new(&mut cfg.course_remind_minutes)
+                                .range(0..=120)
+                                .speed(5.0)
+                                .suffix(crate::locale::tx(" 分钟")),
+                        );
+                        let mut quick_min = cfg.course_remind_minutes;
+                        if crate::extras::settings_segmented(
+                            ui,
+                            &mut quick_min,
+                            &[(0i64, "关闭"), (10, "10分"), (15, "15分"), (20, "20分"), (30, "30分")],
+                            46.0,
+                        ) {
+                            cfg.course_remind_minutes = quick_min;
                         }
                     });
+                });
                 crate::extras::twinkle_card_break(ui);
+                let prev_cd_style = cfg.course_countdown_style;
                 crate::extras::settings_control_row_right(ui, "倒计时格式", |ui| {
                     let cur_cd = match cfg.course_countdown_style {
                         1 => "时钟 00:20:00",
@@ -1015,6 +1777,10 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                         ],
                     );
                 });
+                if cfg.course_countdown_style != prev_cd_style {
+                    course::invalidate();
+                }
+                crate::extras::twinkle_card_break(ui);
                 crate::extras::settings_control_row_right(ui, "上课免打扰动作", |ui| {
                     let cur_dnd = match cfg.course_dnd_action {
                         0 => "启动番茄钟",
@@ -1035,6 +1801,30 @@ pub fn draw_settings(ui: &mut egui::Ui) {
                     );
                 });
             });
+
+            // ── 4. 周课表网格 ──
+            settings_label(ui, "周课表网格");
+            settings_card(ui, |ui| {
+                setting_row(
+                    ui,
+                    "在周课表中显示周末",
+                    "关闭后周课表仅展示周一至周五",
+                    &mut cfg.course_show_weekend,
+                );
+                crate::extras::twinkle_card_break(ui);
+                setting_row(
+                    ui,
+                    "每周从周日开始",
+                    "开启周末显示时，将周日排在第一列",
+                    &mut cfg.course_sunday_first,
+                );
+                crate::extras::twinkle_card_break(ui);
+                let mut cell_h = cfg.course_cell_h;
+                let cell_h_txt = format!("{:.0} px", cell_h.round());
+                if course_slider_row(ui, "网格行高", &mut cell_h, 28.0..=52.0, cell_h_txt, &skin, text_pri) {
+                    cfg.course_cell_h = (cell_h * 2.0).round() * 0.5;
+                }
+            });
         }
     }
 
@@ -1043,16 +1833,47 @@ pub fn draw_settings(ui: &mut egui::Ui) {
     }
 }
 
-/// 一周网格（对标拾光课程表）：支持真实日期表头、今日高亮列、非本周灰显、点空白格快速建课、点色块编辑。
-fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> Option<usize> {
+/// 一周网格（Fluent / Apple Calendar 现代质感）：无斑马纹柔雾底面、午休/晚间呼吸分段带、
+/// 今日连续浅晕列与圆角日期徽章、当前时间指示线、柔彩半透明圆角课程卡与悬停详情提示。
+fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32, fit_screen: bool) -> Option<usize> {
     let cfg = config::get();
-    let row_h = cfg.course_cell_h.clamp(28.0, 52.0);
-    let corner_r = cfg.course_corner_r.clamp(2.0, 14.0);
+    let break_h = if fit_screen { 12.0 } else { SECTION_BREAK_H };
+    let row_h = if fit_screen {
+        let avail_h = (ui.ctx().screen_rect().height() - 250.0).max(400.0);
+        ((avail_h - HEADER_H - break_h * 2.0) / PERIODS as f32).clamp(28.0, 42.0)
+    } else {
+        cfg.course_cell_h.clamp(28.0, 52.0)
+    };
+    let corner_r = cfg.course_corner_r.clamp(6.0, 14.0);
     let alpha_pct = (cfg.course_card_alpha.clamp(35, 100) as f32) / 100.0;
+
+    let period_top_y = |grid_top: f32, p_1based: u32| -> f32 {
+        let idx = p_1based.saturating_sub(1);
+        let breaks = u32::from(p_1based >= 5) + u32::from(p_1based >= 9);
+        grid_top + HEADER_H + idx as f32 * row_h + breaks as f32 * break_h
+    };
+    let y_to_period = |rel_y: f32| -> Option<u32> {
+        let body_y = rel_y - HEADER_H;
+        if body_y < 0.0 {
+            return None;
+        }
+        for n in 1..=PERIODS {
+            let start = (n - 1) as f32 * row_h
+                + (u32::from(n >= 5) + u32::from(n >= 9)) as f32 * break_h;
+            if body_y >= start && body_y < start + row_h {
+                return Some(n);
+            }
+        }
+        None
+    };
+    let parse_hhmm_mins = |s: &str| -> Option<u32> {
+        let (hh, mm) = s.trim().split_once(':')?;
+        Some(hh.parse::<u32>().ok()? * 60 + mm.parse::<u32>().ok()?)
+    };
 
     // [最小窗口] 下限从 240 降到 180：课程表格子在窄窗里必须能整块塞进面板。
     let width = ui.available_width().max(180.0);
-    let height = HEADER_H + row_h * PERIODS as f32;
+    let height = HEADER_H + row_h * PERIODS as f32 + break_h * 2.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let p = ui.painter_at(rect);
     let raw_days: &[(&str, u32)] = if cfg.course_sunday_first && cfg.course_show_weekend {
@@ -1067,7 +1888,8 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
         .collect();
     let num_cols = days.len().max(1);
     let col_w = (width - GUTTER) / num_cols as f32;
-    let today = Local::now().date_naive();
+    let now_local = Local::now();
+    let today = now_local.date_naive();
     let today_wd = today.weekday().num_days_from_monday() as u32 + 1;
     let real_week = course::week_now();
     let monday_this_week = today - ChronoDuration::days(today.weekday().num_days_from_monday() as i64)
@@ -1077,48 +1899,52 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
     let dark = ui.ctx().style().visuals.dark_mode;
     let text_pri = primary_text(ui);
     let text_sec = dim_text(ui);
-    let grid_bg = crate::paint::mix(skin.bg_main, skin.bg_card, 0.35);
+    let grid_bg = if dark {
+        crate::paint::mix(skin.bg_main, skin.bg_card, 0.55)
+    } else {
+        skin.bg_card
+    };
+    let header_bg = crate::paint::mix(grid_bg, skin.bg_ctrl, if dark { 0.42 } else { 0.55 });
+    let header_rect = Rect::from_min_size(rect.min, Vec2::new(width, HEADER_H));
+    let body_top = rect.top() + HEADER_H;
 
-    p.rect_filled(rect, 8.0, grid_bg);
-    p.rect_stroke(
-        rect,
-        8.0,
-        Stroke::new(1.0_f32, skin.border),
-        egui::StrokeKind::Inside,
+    // 统一平静的容器底色 + 顶栏微抬升背景
+    p.rect_filled(rect, 10.0, grid_bg);
+    p.rect_filled(
+        header_rect,
+        egui::CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 },
+        header_bg,
     );
 
-    // 左上角月份徽章
+    // 左上角柔和月份与周次徽章
     let month_pill = Rect::from_center_size(
         Pos2::new(rect.left() + GUTTER * 0.5, rect.top() + HEADER_H * 0.5),
-        Vec2::new(GUTTER - 8.0, HEADER_H - 8.0),
+        Vec2::new(GUTTER - 12.0, HEADER_H - 12.0),
     );
-    p.rect_filled(
-        month_pill,
-        6.0,
-        Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), if dark { 28 } else { 20 }),
-    );
+    p.rect_filled(month_pill, 7.0, skin.bg_ctrl);
     p.rect_stroke(
         month_pill,
-        6.0,
-        Stroke::new(0.8_f32, crate::paint::mix(skin.border, acc, 0.35)),
+        7.0,
+        Stroke::new(0.8_f32, skin.border),
         egui::StrokeKind::Inside,
     );
     p.text(
-        Pos2::new(month_pill.center().x, month_pill.center().y - 4.5),
+        Pos2::new(month_pill.center().x, month_pill.center().y - 5.5),
         Align2::CENTER_CENTER,
         crate::locale::tx(&format!("{}月", monday_this_week.month())),
-        FontId::proportional(10.5),
+        FontId::proportional(11.0),
         text_pri,
     );
     p.text(
         Pos2::new(month_pill.center().x, month_pill.center().y + 6.5),
         Align2::CENTER_CENTER,
         format!("W{week}"),
-        FontId::proportional(8.0),
-        acc,
+        FontId::proportional(8.5),
+        if dark { crate::paint::mix(acc, Color32::WHITE, 0.35) } else { acc },
     );
 
-    // 7 列星期与真实日期表头 + 今日列高亮底色
+    // 今日列：连续超柔淡晕底色（无斑马纹切断）+ 精致日期胶囊表头
+    let mut today_col_x: Option<f32> = None;
     for (col_idx, &(day_name, wd)) in days.iter().enumerate() {
         let x0 = rect.left() + GUTTER + col_idx as f32 * col_w;
         let cx = x0 + col_w * 0.5;
@@ -1126,102 +1952,204 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
         let is_today = week == real_week && wd == today_wd;
 
         if is_today {
+            today_col_x = Some(x0);
+            let today_tint = if dark {
+                crate::paint::mix(grid_bg, crate::paint::mix(acc, Color32::WHITE, 0.35), 0.055)
+            } else {
+                crate::paint::mix(grid_bg, acc, 0.045)
+            };
             p.rect_filled(
-                Rect::from_min_size(Pos2::new(x0 + 1.0, rect.top() + 2.0), Vec2::new(col_w - 2.0, height - 4.0)),
-                6.0,
-                Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), if dark { 18 } else { 14 }),
+                Rect::from_min_size(Pos2::new(x0, body_top), Vec2::new(col_w, rect.bottom() - body_top)),
+                0.0,
+                today_tint,
             );
-            p.rect_filled(
-                Rect::from_min_size(Pos2::new(x0 + 3.0, rect.top() + 3.0), Vec2::new(col_w - 6.0, HEADER_H - 6.0)),
-                6.0,
-                acc.gamma_multiply(0.92),
+            p.line_segment(
+                [Pos2::new(x0 + 6.0, body_top + 0.75), Pos2::new(x0 + col_w - 6.0, body_top + 0.75)],
+                Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), if dark { 115 } else { 130 })),
             );
         }
 
+        let day_col = if is_today {
+            if dark { crate::paint::mix(acc, Color32::WHITE, 0.38) } else { acc }
+        } else {
+            text_sec
+        };
         p.text(
-            Pos2::new(cx, rect.top() + 10.5),
+            Pos2::new(cx, rect.top() + 12.0),
             Align2::CENTER_CENTER,
             crate::locale::tx(&format!("周{day_name}")),
-            FontId::proportional(10.5),
-            if is_today { Color32::WHITE } else { text_pri },
+            FontId::proportional(10.2),
+            day_col,
         );
+        if is_today {
+            let pill = Rect::from_center_size(Pos2::new(cx, rect.top() + 29.0), Vec2::new(40.0, 17.5));
+            let pill_fill = if dark {
+                crate::paint::mix(acc, skin.bg_ctrl, 0.22)
+            } else {
+                acc
+            };
+            p.rect_filled(pill, 8.75, pill_fill);
+            p.text(
+                pill.center(),
+                Align2::CENTER_CENTER,
+                format!("{:02}/{:02}", col_date.month(), col_date.day()),
+                FontId::proportional(9.8),
+                Color32::WHITE,
+            );
+        } else {
+            p.text(
+                Pos2::new(cx, rect.top() + 29.0),
+                Align2::CENTER_CENTER,
+                format!("{:02}/{:02}", col_date.month(), col_date.day()),
+                FontId::proportional(10.5),
+                text_pri,
+            );
+        }
+    }
+
+    // 超细腻网格分隔线 + 午休/晚间呼吸分段带
+    let periods = course::period_labels();
+    let line_weak = if dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 11)
+    } else {
+        Color32::from_rgba_unmultiplied(15, 23, 42, 14)
+    };
+    let break_fill = if dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 6)
+    } else {
+        Color32::from_rgba_unmultiplied(15, 23, 42, 7)
+    };
+    let end_time_col = if dark {
+        Color32::from_gray(112)
+    } else {
+        Color32::from_rgb(132, 140, 154)
+    };
+
+    // 顶栏底边线
+    p.line_segment(
+        [Pos2::new(rect.left(), body_top), Pos2::new(rect.right(), body_top)],
+        Stroke::new(0.8_f32, skin.border),
+    );
+
+    for (after_p, band_label) in [(4u32, "午休"), (8u32, "晚间")] {
+        let band_top = period_top_y(rect.top(), after_p) + row_h;
+        let band_r = Rect::from_min_size(Pos2::new(rect.left() + 1.0, band_top), Vec2::new(width - 2.0, break_h));
+        p.rect_filled(band_r, 0.0, break_fill);
         p.text(
-            Pos2::new(cx, rect.top() + 24.0),
+            Pos2::new(rect.left() + GUTTER * 0.5, band_r.center().y),
             Align2::CENTER_CENTER,
-            format!("{:02}/{:02}", col_date.month(), col_date.day()),
-            FontId::proportional(8.8),
-            if is_today { Color32::WHITE } else { text_sec },
+            crate::locale::tx(band_label),
+            FontId::proportional(9.0),
+            text_sec,
+        );
+        p.line_segment(
+            [Pos2::new(rect.left(), band_top), Pos2::new(rect.right(), band_top)],
+            Stroke::new(0.6_f32, line_weak),
+        );
+        p.line_segment(
+            [Pos2::new(rect.left(), band_top + break_h), Pos2::new(rect.right(), band_top + break_h)],
+            Stroke::new(0.6_f32, line_weak),
         );
     }
 
-    // 13 节行与时间标签
-    let periods = course::period_labels();
-    let odd_stripe = if dark {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 5)
-    } else {
-        Color32::from_rgba_unmultiplied(15, 23, 42, 6)
-    };
-    let line_weak = skin.border;
-    let line_break = crate::paint::mix(skin.border, text_pri, 0.24);
-    let end_time_col = if dark {
-        Color32::from_gray(116)
-    } else {
-        Color32::from_rgb(122, 130, 144)
-    };
     for n in 1..=PERIODS {
-        let y = rect.top() + HEADER_H + (n as f32 - 1.0) * row_h;
-        if n % 2 == 1 {
-            p.rect_filled(
-                Rect::from_min_size(Pos2::new(rect.left() + 1.0, y), Vec2::new(width - 2.0, row_h)),
-                0.0,
-                odd_stripe,
-            );
-        }
+        let y = period_top_y(rect.top(), n);
         p.text(
-            Pos2::new(rect.left() + 10.0, y + row_h * 0.5),
+            Pos2::new(rect.left() + 12.0, y + row_h * 0.5),
             Align2::CENTER_CENTER,
             format!("{n}"),
             FontId::proportional(10.0),
-            text_pri,
+            text_pri.gamma_multiply(0.82),
         );
         if let Some((start, end)) = periods.get(n as usize - 1) {
             p.text(
-                Pos2::new(rect.left() + 22.0, y + row_h * 0.30),
-                Align2::LEFT_CENTER,
+                Pos2::new(rect.left() + GUTTER - 6.0, y + row_h * 0.32),
+                Align2::RIGHT_CENTER,
                 start.as_str(),
-                FontId::proportional(8.2),
+                FontId::proportional(8.4),
                 text_sec,
             );
             p.text(
-                Pos2::new(rect.left() + 22.0, y + row_h * 0.72),
-                Align2::LEFT_CENTER,
+                Pos2::new(rect.left() + GUTTER - 6.0, y + row_h * 0.70),
+                Align2::RIGHT_CENTER,
                 end.as_str(),
                 FontId::proportional(8.0),
                 end_time_col,
             );
         }
-        // 午休（第4节后）与晚间（第8节后）加粗分隔线
-        let is_section_break = n == 5 || n == 9;
-        p.line_segment(
-            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
-            Stroke::new(
-                if is_section_break { 1.2 } else { 0.6_f32 },
-                if is_section_break { line_break } else { line_weak },
-            ),
-        );
+        if n > 1 && n != 5 && n != 9 {
+            p.line_segment(
+                [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+                Stroke::new(0.5_f32, line_weak),
+            );
+        }
     }
+    // 竖分隔线从表头下方起画，不割裂表头呼吸感
     for i in 0..=num_cols {
         let x = rect.left() + GUTTER + i as f32 * col_w;
         p.line_segment(
-            [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-            Stroke::new(0.6_f32, line_weak),
+            [Pos2::new(x, body_top), Pos2::new(x, rect.bottom())],
+            Stroke::new(0.5_f32, line_weak),
         );
     }
 
+    let hover_pos = resp.hover_pos();
     let click = resp.clicked().then(|| resp.interact_pointer_pos()).flatten();
     let mut hit = None;
+    let mut hovered_course_idx: Option<usize> = None;
+
+    // 悬停命中测试（先判定是否悬停在某门课程上）
+    if let Some(hp) = hover_pos {
+        for (index, row) in rows.iter().enumerate().rev() {
+            if !(1..=7).contains(&row.weekday) || row.from == 0 || row.to < row.from {
+                continue;
+            }
+            let active = course::week_applies(&row.weeks, week);
+            if !active && !cfg.course_show_non_current {
+                continue;
+            }
+            let Some(col_idx) = days.iter().position(|&(_, wd)| wd == row.weekday) else {
+                continue;
+            };
+            let x = rect.left() + GUTTER + col_idx as f32 * col_w;
+            let y0 = period_top_y(rect.top(), row.from);
+            let y1 = period_top_y(rect.top(), row.to) + row_h;
+            let block = Rect::from_min_max(Pos2::new(x + 3.0, y0 + 2.0), Pos2::new(x + col_w - 3.0, y1 - 2.0));
+            if block.contains(hp) {
+                hovered_course_idx = Some(index);
+                break;
+            }
+        }
+    }
+
+    // 空白格悬停柔亮提示与微弱 "+" 号
+    if hovered_course_idx.is_none() {
+        if let Some(hp) = hover_pos {
+            if hp.x > rect.left() + GUTTER && hp.y > body_top && hp.y < rect.bottom() {
+                let col_idx = (((hp.x - rect.left() - GUTTER) / col_w).floor() as usize).min(num_cols - 1);
+                if let Some(period) = y_to_period(hp.y - rect.top()) {
+                    let cx = rect.left() + GUTTER + col_idx as f32 * col_w;
+                    let cy = period_top_y(rect.top(), period);
+                    let cell_r = Rect::from_min_size(Pos2::new(cx + 2.0, cy + 1.5), Vec2::new(col_w - 4.0, row_h - 3.0));
+                    p.rect_filled(
+                        cell_r,
+                        6.0,
+                        if dark { Color32::from_white_alpha(8) } else { Color32::from_black_alpha(6) },
+                    );
+                    p.text(
+                        cell_r.center(),
+                        Align2::CENTER_CENTER,
+                        "+",
+                        FontId::proportional(13.0),
+                        text_sec.gamma_multiply(0.55),
+                    );
+                }
+            }
+        }
+    }
 
     // 先画非本周课程（若开启灰显），再画本周课程，确保同格冲突时本周课程在最上层
+    let mut hovered_tip: Option<String> = None;
     for pass in 0..2 {
         let want_active = pass == 1;
         if !want_active && !cfg.course_show_non_current {
@@ -1239,39 +2167,42 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
                 continue;
             };
             let x = rect.left() + GUTTER + col_idx as f32 * col_w;
-            let y = rect.top() + HEADER_H + (row.from - 1) as f32 * row_h;
-            let h = ((row.to - row.from + 1) as f32 * row_h - 3.0).max(row_h - 3.0);
-            let block = Rect::from_min_size(Pos2::new(x + 2.0, y + 1.5), Vec2::new(col_w - 4.0, h));
+            let y0 = period_top_y(rect.top(), row.from);
+            let y1 = period_top_y(rect.top(), row.to) + row_h;
+            let block = Rect::from_min_max(Pos2::new(x + 3.0, y0 + 2.0), Pos2::new(x + col_w - 3.0, y1 - 2.0));
+            let is_hovered = hovered_course_idx == Some(index);
 
-            let base_col = course_color(&row.name);
+            let base_col = course_color_for(row);
             let fill_col = if active {
-                if dark {
-                    Color32::from_rgba_unmultiplied(
-                        base_col.r(),
-                        base_col.g(),
-                        base_col.b(),
-                        (165.0 * alpha_pct).round() as u8,
-                    )
+                let mix_t = if dark {
+                    if is_hovered { 0.34 } else { 0.26 }
+                } else if is_hovered {
+                    0.22
                 } else {
-                    let tinted = crate::paint::mix(skin.bg_card, base_col, 0.22);
-                    Color32::from_rgba_unmultiplied(
-                        tinted.r(),
-                        tinted.g(),
-                        tinted.b(),
-                        (242.0 * alpha_pct).round() as u8,
-                    )
-                }
-            } else {
-                let muted = skin.bg_ctrl;
+                    0.16
+                };
+                let tinted = crate::paint::mix(grid_bg, base_col, mix_t);
                 Color32::from_rgba_unmultiplied(
-                    muted.r(),
-                    muted.g(),
-                    muted.b(),
-                    (if dark { 150.0 } else { 195.0 } * alpha_pct).round() as u8,
+                    tinted.r(),
+                    tinted.g(),
+                    tinted.b(),
+                    ((if dark { 236.0 } else { 244.0 }) * alpha_pct).round() as u8,
+                )
+            } else {
+                Color32::from_rgba_unmultiplied(
+                    skin.bg_ctrl.r(),
+                    skin.bg_ctrl.g(),
+                    skin.bg_ctrl.b(),
+                    ((if dark { 135.0 } else { 180.0 }) * alpha_pct).round() as u8,
                 )
             };
             let card_border = if active {
-                crate::paint::mix(skin.border, base_col, if dark { 0.45 } else { 0.35 })
+                Color32::from_rgba_unmultiplied(
+                    base_col.r(),
+                    base_col.g(),
+                    base_col.b(),
+                    if dark { if is_hovered { 165 } else { 115 } } else { if is_hovered { 140 } else { 95 } },
+                )
             } else {
                 skin.border
             };
@@ -1279,7 +2210,7 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
                 block,
                 corner_r,
                 fill_col,
-                Stroke::new(0.8_f32, card_border),
+                Stroke::new(1.0_f32, card_border),
                 egui::StrokeKind::Inside,
             );
 
@@ -1290,50 +2221,86 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
             } else {
                 format!("[非本周]{}", row.name.trim())
             };
-            let title = ellipsis(&raw_title, block.width() - 12.0, 10.0);
+            let inner_w = (block.width() - 15.0).max(20.0);
             let block_title_col = if active {
-                if dark { Color32::WHITE } else { Color32::from_rgb(24, 30, 42) }
+                if dark {
+                    crate::paint::mix(Color32::WHITE, base_col, 0.14)
+                } else {
+                    crate::paint::mix(Color32::from_rgb(18, 22, 30), base_col, 0.45)
+                }
             } else {
                 text_sec
             };
             let block_room_col = if active {
                 if dark {
-                    Color32::from_rgb(255, 232, 168)
+                    crate::paint::mix(Color32::from_white_alpha(230), base_col, 0.28)
                 } else {
-                    crate::paint::mix(base_col, Color32::BLACK, 0.42)
+                    crate::paint::mix(base_col, Color32::from_rgb(24, 28, 36), 0.38)
                 }
             } else {
                 text_sec
             };
             let block_teacher_col = if active {
-                if dark { Color32::from_white_alpha(210) } else { Color32::from_rgb(80, 90, 106) }
+                if dark {
+                    Color32::from_white_alpha(180)
+                } else {
+                    Color32::from_rgb(90, 98, 112)
+                }
             } else {
                 text_sec
             };
-            p.text(
-                Pos2::new(block.left() + 6.0, block.top() + 4.0),
-                Align2::LEFT_TOP,
-                title,
-                FontId::proportional(10.0),
-                block_title_col,
-            );
-            if !row.room.trim().is_empty() && block.height() > 24.0 {
+
+            // 使用 layout 自动换行（高卡片最多 2 行标题），动态排版教室与教师避免重叠
+            let title_sz = if block.height() >= 52.0 { 10.2 } else { 9.2 };
+            let title_font = FontId::proportional(title_sz);
+            let max_title_lines = if block.height() >= 52.0 { 2 } else { 1 };
+            let title_job = if max_title_lines == 1 {
+                ellipsis(&raw_title, inner_w, title_sz)
+            } else {
+                raw_title.clone()
+            };
+            let mut job = egui::text::LayoutJob::simple(title_job, title_font, block_title_col, inner_w);
+            job.wrap.max_rows = max_title_lines;
+            job.wrap.break_anywhere = true;
+            let title_galley = p.layout_job(job);
+            let text_x = block.left() + 7.5;
+            let mut cy = block.top() + 6.0;
+            p.galley(Pos2::new(text_x, cy), title_galley.clone(), block_title_col);
+            cy += title_galley.size().y + 3.0;
+
+            if !row.room.trim().is_empty() && cy + 12.0 <= block.bottom() - 4.0 {
                 p.text(
-                    Pos2::new(block.left() + 6.0, block.top() + 18.0),
+                    Pos2::new(text_x, cy),
                     Align2::LEFT_TOP,
-                    ellipsis(&format!("@{}", row.room.trim()), block.width() - 12.0, 8.6),
-                    FontId::proportional(8.6),
+                    ellipsis(&format!("@{}", row.room.trim()), inner_w, 9.0),
+                    FontId::proportional(9.0),
                     block_room_col,
                 );
+                cy += 13.0;
             }
-            if !row.teacher.trim().is_empty() && block.height() > 38.0 {
+            if !row.teacher.trim().is_empty() && cy + 11.0 <= block.bottom() - 4.0 {
                 p.text(
-                    Pos2::new(block.left() + 6.0, block.top() + 31.0),
+                    Pos2::new(text_x, cy),
                     Align2::LEFT_TOP,
-                    ellipsis(row.teacher.trim(), block.width() - 12.0, 8.2),
-                    FontId::proportional(8.2),
+                    ellipsis(row.teacher.trim(), inner_w, 8.4),
+                    FontId::proportional(8.4),
                     block_teacher_col,
                 );
+            }
+            if is_hovered {
+                let mut tip_lines = vec![raw_title.clone()];
+                let mut meta = Vec::new();
+                if !row.room.trim().is_empty() {
+                    meta.push(format!("@{}", row.room.trim()));
+                }
+                if !row.teacher.trim().is_empty() {
+                    meta.push(row.teacher.trim().to_owned());
+                }
+                if !meta.is_empty() {
+                    tip_lines.push(meta.join(" · "));
+                }
+                tip_lines.push(crate::locale::tx(&format!("第 {}-{} 节 · {}周", row.from, row.to, row.weeks)));
+                hovered_tip = Some(tip_lines.join("\n"));
             }
             if click.is_some_and(|pos| block.contains(pos)) {
                 hit = Some(index);
@@ -1341,24 +2308,82 @@ fn draw_week_grid(ui: &mut egui::Ui, rows: &[course::CourseRow], week: u32) -> O
         }
     }
 
+    // 今日列实时时间指示线（仅本周且非测试模式）
+    if !cfg!(test) {
+        if let Some(x0) = today_col_x {
+            use chrono::Timelike;
+            let now_min = now_local.hour() * 60 + now_local.minute();
+            let mut line_y: Option<f32> = None;
+            for (idx, (st, et)) in periods.iter().enumerate() {
+                let (Some(sm), Some(em)) = (parse_hhmm_mins(st), parse_hhmm_mins(et)) else {
+                    continue;
+                };
+                if em <= sm {
+                    continue;
+                }
+                let p_num = idx as u32 + 1;
+                let y_top = period_top_y(rect.top(), p_num);
+                if now_min >= sm && now_min <= em {
+                    let frac = (now_min - sm) as f32 / (em - sm) as f32;
+                    line_y = Some(y_top + frac * row_h);
+                    break;
+                }
+                if idx + 1 < periods.len() {
+                    if let Some(next_sm) = parse_hhmm_mins(&periods[idx + 1].0) {
+                        if now_min > em && now_min < next_sm {
+                            let y_next = period_top_y(rect.top(), p_num + 1);
+                            let frac = (now_min - em) as f32 / (next_sm - em).max(1) as f32;
+                            line_y = Some(y_top + row_h + frac * (y_next - (y_top + row_h)));
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some(ly) = line_y {
+                p.line_segment(
+                    [Pos2::new(x0 + 1.0, ly), Pos2::new(x0 + col_w - 1.0, ly)],
+                    Stroke::new(1.5_f32, acc),
+                );
+                p.circle_filled(Pos2::new(x0 + 2.5, ly), 3.2, acc);
+            }
+        }
+    }
+
+    // 最外层描边压在内部元素上方，圆角边缘利落
+    p.rect_stroke(
+        rect,
+        10.0,
+        Stroke::new(1.0_f32, skin.border),
+        egui::StrokeKind::Inside,
+    );
+
+    if hovered_course_idx.is_some() {
+        resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    if let Some(tip) = hovered_tip {
+        resp.on_hover_text(tip);
+    }
+
     // 点击空白格时：自动把下方表单定位到「新增课程」并填入所点的星期与节次！
     if hit.is_none() {
         if let Some(pos) = click {
-            if pos.x > rect.left() + GUTTER && pos.y > rect.top() + HEADER_H {
-                let col_idx = (((pos.x - rect.left() - GUTTER) / col_w).floor() as usize).min(6);
-                let period = (((pos.y - rect.top() - HEADER_H) / row_h).floor() as u32 + 1).clamp(1, PERIODS);
-                let wd = days[col_idx].1;
-                if let Ok(mut slot) = course::editor().lock() {
-                    *slot = course::Editor {
-                        index: None,
-                        name: String::new(),
-                        weekday: wd,
-                        from: period,
-                        to: (period + 1).min(PERIODS),
-                        weeks: "1-16".into(),
-                        room: String::new(),
-                        teacher: String::new(),
-                    };
+            if pos.x > rect.left() + GUTTER && pos.y > body_top {
+                if let Some(period) = y_to_period(pos.y - rect.top()) {
+                    let col_idx = (((pos.x - rect.left() - GUTTER) / col_w).floor() as usize).min(num_cols - 1);
+                    let wd = days[col_idx].1;
+                    if let Ok(mut slot) = course::editor().lock() {
+                        *slot = course::Editor {
+                            index: None,
+                            name: String::new(),
+                            weekday: wd,
+                            from: period,
+                            to: (period + 1).min(PERIODS),
+                            weeks: "1-16".into(),
+                            room: String::new(),
+                            teacher: String::new(),
+                            color: String::new(),
+                        };
+                    }
                 }
             }
         }
@@ -1607,6 +2632,38 @@ fn draw_editor_form(ui: &mut egui::Ui, rows: &[course::CourseRow]) {
                 .min_size(egui::vec2(0.0, 26.0))
                 .desired_width(76.0),
         );
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.set_max_width(ed_w);
+        ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
+        ui.label(egui::RichText::new(crate::locale::tx("课程颜色")).size(11.0));
+        let auto_on = e.color.trim().is_empty();
+        let skin = course_skin(ui);
+        let auto_btn = egui::Button::new(
+            egui::RichText::new(crate::locale::tx("自动"))
+                .size(10.2)
+                .color(if auto_on { Color32::WHITE } else { primary_text(ui) }),
+        )
+        .fill(if auto_on { plugins::active_accent_color() } else { skin.bg_ctrl })
+        .corner_radius(6.0);
+        if ui.add_sized([38.0, 20.0], auto_btn).clicked() {
+            e.color.clear();
+        }
+        for (hex, col) in COURSE_COLOR_HEXES.into_iter().zip(COLORS.into_iter()) {
+            let is_cur = e.color.trim().eq_ignore_ascii_case(hex);
+            let (sr, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+            ui.painter().circle_filled(sr.center(), if is_cur { 7.5 } else { 6.5 }, col);
+            if is_cur || resp.hovered() {
+                ui.painter().circle_stroke(
+                    sr.center(),
+                    8.5,
+                    Stroke::new(if is_cur { 1.6_f32 } else { 1.0_f32 }, primary_text(ui)),
+                );
+            }
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                e.color = hex.to_owned();
+            }
+        }
     });
     let mut save = false;
     let mut remove = false;

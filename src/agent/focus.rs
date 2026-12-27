@@ -185,8 +185,8 @@ fn open_deep_link(uri: &str) -> bool {
 
 fn harness_title_hints(harness: &str) -> &'static [&'static str] {
     match harness {
-        "claude" => &["claude", "windows terminal", "powershell", "cmd", "visual studio code", "cursor"],
-        "codex" => &["codex", "windows terminal", "powershell", "visual studio code", "cursor"],
+        "claude" => &["claude", "windows terminal", "powershell", "cmd", "visual studio code", "cursor", "antigravity"],
+        "codex" => &["codex", "windows terminal", "powershell", "visual studio code", "cursor", "antigravity"],
         "cursor" => &["cursor"],
         "antigravity" => &["antigravity"],
         "workbuddy" | "workbuddy-ai" => &["workbuddy", "codebuddy"],
@@ -198,6 +198,168 @@ fn harness_title_hints(harness: &str) -> &'static [&'static str] {
         "doubao" => &["豆包", "doubao"],
         _ => &["windows terminal", "visual studio code"],
     }
+}
+
+fn harness_exe_hints(harness: &str) -> &'static [&'static str] {
+    match harness {
+        "claude" => &[
+            "claude.exe",
+            "windowsterminal.exe",
+            "code.exe",
+            "cursor.exe",
+            "pwsh.exe",
+            "powershell.exe",
+            "cmd.exe",
+            "antigravity.exe",
+        ],
+        "codex" => &[
+            "codex.exe",
+            "windowsterminal.exe",
+            "code.exe",
+            "cursor.exe",
+            "pwsh.exe",
+            "powershell.exe",
+            "cmd.exe",
+            "antigravity.exe",
+        ],
+        "cursor" => &["cursor.exe"],
+        "antigravity" => &["antigravity.exe"],
+        "workbuddy" | "workbuddy-ai" => &["workbuddy.exe", "codebuddy.exe"],
+        "dsh" => &["deepseek.exe", "windowsterminal.exe", "code.exe"],
+        "opencode" => &["opencode.exe", "windowsterminal.exe", "pwsh.exe", "powershell.exe"],
+        "trae" | "trae-cn" => &["trae.exe"],
+        "qoder" | "qoder-cn" => &["qoder.exe"],
+        "kimi" => &["kimi.exe"],
+        "doubao" => &["doubao.exe"],
+        _ => &["windowsterminal.exe", "code.exe"],
+    }
+}
+
+/// 获取指定 PID 的进程及祖先链 PID 列表。
+#[cfg(windows)]
+pub fn process_ancestor_pids(pid: u32) -> Vec<u32> {
+    if pid == 0 {
+        return Vec::new();
+    }
+    ancestor_pids(pid)
+}
+
+#[cfg(not(windows))]
+pub fn process_ancestor_pids(_pid: u32) -> Vec<u32> {
+    Vec::new()
+}
+
+/// 获取当前前台窗口的 `(pid, exe_basename_lower, title)`。
+#[cfg(windows)]
+pub fn foreground_window_detail() -> (Option<u32>, String, String) {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let (pid_opt, title) = foreground_window_info();
+    let exe_lower = pid_opt
+        .and_then(|pid| unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut buf = [0u16; 512];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+            .is_ok();
+            let _ = CloseHandle(handle);
+            if !ok || len == 0 {
+                return None;
+            }
+            let full = String::from_utf16_lossy(&buf[..len as usize]);
+            std::path::Path::new(&full)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        })
+        .unwrap_or_default();
+    (pid_opt, exe_lower, title)
+}
+
+#[cfg(not(windows))]
+pub fn foreground_window_detail() -> (Option<u32>, String, String) {
+    (None, String::new(), String::new())
+}
+
+/// 判断当前物理鼠标光标是否正停留在指定 PID 的窗口上（防止误关用户点击灵动岛按钮的操作）。
+#[cfg(windows)]
+pub fn cursor_over_pid(target_pid: u32) -> bool {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowThreadProcessId, WindowFromPoint,
+    };
+    unsafe {
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt).is_err() {
+            return false;
+        }
+        let hwnd = WindowFromPoint(pt);
+        if hwnd.0.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        pid != 0 && pid == target_pid
+    }
+}
+
+#[cfg(not(windows))]
+pub fn cursor_over_pid(_target_pid: u32) -> bool {
+    false
+}
+
+/// 纯函数：判断当前前台窗口是否属于目标 Agent 会话所在应用（用于点击前台自动收起等待提示）。
+#[allow(clippy::too_many_arguments)]
+pub fn foreground_matches_agent_window(
+    harness: &str,
+    session_pid: Option<u32>,
+    project: &str,
+    cwd: Option<&str>,
+    fg_pid: Option<u32>,
+    fg_exe_lower: &str,
+    fg_title: &str,
+    session_ancestors: &[u32],
+) -> bool {
+    let low_title = fg_title.trim().to_ascii_lowercase();
+    if low_title.contains("auralsle") || low_title.contains("灵屿") {
+        return false;
+    }
+    if let Some(fp) = fg_pid {
+        if session_pid == Some(fp) || session_ancestors.contains(&fp) {
+            return true;
+        }
+    }
+    let exe = fg_exe_lower.trim().to_ascii_lowercase();
+    if !exe.is_empty() && harness_exe_hints(harness).iter().any(|h| *h == exe) {
+        return true;
+    }
+    if !low_title.is_empty() {
+        if harness_title_hints(harness).iter().any(|h| low_title.contains(h)) {
+            return true;
+        }
+        let proj_low = project.trim().to_ascii_lowercase();
+        if proj_low.chars().count() >= 2 && low_title.contains(&proj_low) {
+            return true;
+        }
+        let dir_key = cwd
+            .and_then(|c| std::path::Path::new(c).file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if dir_key.chars().count() >= 2 && low_title.contains(&dir_key) {
+            return true;
+        }
+    }
+    false
 }
 
 /// 一键跳转到对应 Agent 会话所在的桌面窗口 / 终端标签 / IDE。
@@ -291,4 +453,112 @@ pub fn focus_agent_window(
     _cwd: Option<&str>,
 ) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreground_match_detects_agent_and_rejects_self_or_unrelated_apps() {
+        // 精确 PID 与祖先链匹配
+        assert!(foreground_matches_agent_window(
+            "claude",
+            Some(1234),
+            "Dao",
+            None,
+            Some(1234),
+            "custom.exe",
+            "My Window",
+            &[],
+        ));
+        assert!(foreground_matches_agent_window(
+            "claude",
+            Some(1234),
+            "Dao",
+            None,
+            Some(999),
+            "wt.exe",
+            "Terminal",
+            &[1234, 999],
+        ));
+
+        // 进程名匹配
+        assert!(foreground_matches_agent_window(
+            "cursor",
+            None,
+            "",
+            None,
+            Some(500),
+            "Cursor.exe",
+            "main.rs",
+            &[],
+        ));
+        assert!(foreground_matches_agent_window(
+            "claude",
+            None,
+            "",
+            None,
+            Some(501),
+            "windowsterminal.exe",
+            "pwsh",
+            &[],
+        ));
+
+        // 标题 / 项目 / 工作目录匹配
+        assert!(foreground_matches_agent_window(
+            "antigravity",
+            None,
+            "MyRepo",
+            Some(r"E:\work\CoolApp"),
+            Some(600),
+            "other.exe",
+            "CoolApp - Editor",
+            &[],
+        ));
+        assert!(foreground_matches_agent_window(
+            "codex",
+            None,
+            "DaoProject",
+            None,
+            Some(601),
+            "other.exe",
+            "Working on DaoProject",
+            &[],
+        ));
+
+        // 拒绝灵屿自身窗口
+        assert!(!foreground_matches_agent_window(
+            "claude",
+            Some(1234),
+            "Dao",
+            None,
+            Some(1234),
+            "auralsle.exe",
+            "灵屿 AuraIsle 设置",
+            &[1234],
+        ));
+
+        // 拒绝无关前台应用
+        assert!(!foreground_matches_agent_window(
+            "claude",
+            Some(1234),
+            "Dao",
+            Some(r"E:\work\Dao"),
+            Some(8888),
+            "chrome.exe",
+            "Bilibili - Google Chrome",
+            &[1234, 4321],
+        ));
+        assert!(!foreground_matches_agent_window(
+            "cursor",
+            None,
+            "Dao",
+            None,
+            Some(7777),
+            "notepad.exe",
+            "无标题 - 记事本",
+            &[],
+        ));
+    }
 }

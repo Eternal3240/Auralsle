@@ -530,6 +530,26 @@ impl App {
             if weather_on && (!forecast.is_empty() || current.is_some()) {
                 self.weather_credit(c, HEIGHT - 4., true, cmds);
             }
+            let cap_x = if step > 0 { 174. } else { 243. };
+            let cap_btn = c
+                .hit(cap_x, 41., 70., 19., "island-time-capsule")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            c.fill(cap_x, 41., 70., 19., 9.5, pill_fill(cap_btn.hovered()));
+            if !cfg!(test) {
+                c.stroke(cap_x, 41., 70., 19., 9.5, 0.75, paint::alpha(tpal.pill_border, 0.65));
+            }
+            c.centered_text(
+                cap_x + 35.,
+                50.5,
+                crate::locale::tx("日终胶片").as_str(),
+                10.,
+                W::Semibold,
+                if light { accent } else { theme::CYAN },
+                H::Center,
+            );
+            if cap_btn.clicked() {
+                crate::time_capsule::open_capsule_window();
+            }
             if step > 0 {
                 let now_btn = c
                     .hit(250., 39., 62., 23., "island-now")

@@ -30,6 +30,11 @@ pub enum LauncherAction {
     PasteSnippet { title: String, expanded_body: String },
     QuickAddTodo(String),
     ActivateScene(String),
+    RunMacro(crate::macro_pipeline::MacroPipeline),
+    OpenFleetBoard,
+    OpenTimeCapsule,
+    PinLatestScreenshot,
+    UnlockAllPins,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -858,13 +863,13 @@ const SETTINGS_TAB_CATALOG: &[(usize, &str, &str)] = &[
     (9, "设置 › 关于与备份", "about update backup 关于 更新"),
 ];
 
-pub fn build_results(query: &str, visible_pages: &[bool; 18]) -> Vec<LauncherItem> {
+pub fn build_results(query: &str, visible_pages: &[bool; crate::app::BUILTIN_PAGE_COUNT]) -> Vec<LauncherItem> {
     build_results_with_context(query, visible_pages, &LauncherContext::default())
 }
 
 pub fn build_results_with_context(
     query: &str,
-    visible_pages: &[bool; 18],
+    visible_pages: &[bool; crate::app::BUILTIN_PAGE_COUNT],
     ctx: &LauncherContext,
 ) -> Vec<LauncherItem> {
     let trimmed = query.trim();
@@ -1140,8 +1145,39 @@ pub fn build_results_with_context(
         ("给岛仔递一杯暖茶", "触发暖呼呼歇口气喝茶互动动画", "tea warm rest drink 茶 休息 岛仔", "互动", LauncherAction::MascotServeTea, "act:tea"),
         ("切换 Ollama / AI 仔停靠侧", "让 AI 搭档平缓漫步走到主岛另一侧", "swap ai side ollama claude 换侧 走位 停靠", "互动", LauncherAction::MascotSwapAiSide, "act:aiside"),
         ("打开岛仔互动小屋", "独立窗口查看每日亲密度、陪伴天数与装扮道具", "house pet wardrobe 小屋 装扮", "岛仔", LauncherAction::OpenDaozaiHouse, "act:house"),
+        ("打开局域网快传 / 手机扫码", "PC 与手机双向文件互传、二维码快连与剪贴板同步", "lan share qr phone transfer 局域网 快传 手机 扫码", "快传", LauncherAction::OpenIslandPage(crate::app::LAN_SHARE_PAGE), "act:lan"),
+        ("打开 AI 编队黑板", "实时甘特进度条、跨 AI 撞文件红灯预警与内联审批", "ai fleet board squad conflict 编队 黑板 冲突", "AI", LauncherAction::OpenFleetBoard, "act:fleet"),
+        ("打开今日时光胶囊", "生成桌面人生小票与日终胶片并导出高清 PNG", "capsule poster receipt 时光 胶囊 胶片 日报", "胶囊", LauncherAction::OpenTimeCapsule, "act:capsule"),
+        ("将最新剪贴板图片设为悬浮钉图", "支持扫码解二维码、OCR 转 CSV 表格与一键丢给 AI", "pin screenshot qr ocr 钉图 扫码 表格", "工具", LauncherAction::PinLatestScreenshot, "act:pin"),
+        ("解锁全部悬浮钉图穿透", "解除所有置顶钉图的鼠标穿透，恢复拖动与关闭", "pin unlock 钉图 解锁 穿透", "工具", LauncherAction::UnlockAllPins, "act:pin-unlock"),
         ("重播灵屿开屏动画", "重新欣赏 DotIsle 光学折射手写体开屏仪式", "splash intro replay 开屏 动画", "外观", LauncherAction::ReplaySplash, "act:splash"),
     ];
+
+    if !lower.is_empty() {
+        if let Some(m) = crate::macro_pipeline::parse_natural_language_macro(query) {
+            let summary: String = m.steps.iter().map(|s| s.summary()).collect::<Vec<_>>().join(" → ");
+            out.push(LauncherItem::simple(
+                format!("宏流水线：{}", m.name),
+                summary,
+                "宏",
+                LauncherAction::RunMacro(m),
+                96,
+                "act:macro",
+            ));
+        }
+    } else {
+        for m in crate::macro_pipeline::builtin_macros().into_iter().take(2) {
+            let summary: String = m.steps.iter().map(|s| s.summary()).collect::<Vec<_>>().join(" → ");
+            out.push(LauncherItem::simple(
+                format!("宏：{}", m.name),
+                summary,
+                "宏",
+                LauncherAction::RunMacro(m),
+                12,
+                "act:macro",
+            ));
+        }
+    }
 
     for &(title, sub, kw, badge, ref act, fkey) in quick_actions {
         if let Some(score) = fuzzy_match_score(&lower, title, kw) {
@@ -1289,7 +1325,7 @@ pub fn build_results_with_context(
 pub fn draw_window(
     ctx: &egui::Context,
     dark: bool,
-    visible_pages: &[bool; 18],
+    visible_pages: &[bool; crate::app::BUILTIN_PAGE_COUNT],
 ) -> Option<LauncherAction> {
     draw_window_with_context(ctx, dark, visible_pages, &LauncherContext::default())
 }
@@ -1448,7 +1484,15 @@ fn action_hint_label(action: &LauncherAction) -> &'static str {
         LauncherAction::ActivateScene(_) | LauncherAction::ToggleMicMute | LauncherAction::ToggleDnd | LauncherAction::MascotSwapAiSide => {
             "切换"
         }
-        LauncherAction::ToggleWirelessPage | LauncherAction::MascotFeedCookie | LauncherAction::MascotServeTea | LauncherAction::ReplaySplash => {
+        LauncherAction::ToggleWirelessPage
+        | LauncherAction::MascotFeedCookie
+        | LauncherAction::MascotServeTea
+        | LauncherAction::ReplaySplash
+        | LauncherAction::RunMacro(_)
+        | LauncherAction::OpenFleetBoard
+        | LauncherAction::OpenTimeCapsule
+        | LauncherAction::PinLatestScreenshot
+        | LauncherAction::UnlockAllPins => {
             "执行"
         }
     }
@@ -1519,7 +1563,7 @@ fn paint_clipped_singleline(
 pub fn draw_window_with_context(
     ctx: &egui::Context,
     dark: bool,
-    visible_pages: &[bool; 18],
+    visible_pages: &[bool; crate::app::BUILTIN_PAGE_COUNT],
     lctx: &LauncherContext,
 ) -> Option<LauncherAction> {
     if cfg!(test) {
@@ -2062,7 +2106,7 @@ mod tests {
 
     #[test]
     fn build_results_handles_prefixes_math_and_fuzzy_commands() {
-        let vis = [true; 18];
+        let vis = [true; crate::app::BUILTIN_PAGE_COUNT];
         let tr = build_results("tr hello world", &vis);
         assert_eq!(
             tr[0].action,
@@ -2091,7 +2135,7 @@ mod tests {
 
     #[test]
     fn micro_tools_convert_timestamp_color_radix_and_units() {
-        let vis = [true; 18];
+        let vis = [true; crate::app::BUILTIN_PAGE_COUNT];
         let color = build_results("#38BDF8", &vis);
         assert!(color[0].swatch.is_some());
         assert!(color[0].title.contains("rgb(56, 189, 248)"));
@@ -2109,7 +2153,7 @@ mod tests {
 
     #[test]
     fn unified_search_supports_prefixes_quick_todo_and_frecency() {
-        let vis = [true; 18];
+        let vis = [true; crate::app::BUILTIN_PAGE_COUNT];
         let ctx = LauncherContext {
             clips: vec![
                 ("cargo test --lib".to_string(), "10:00".to_string(), false, None),

@@ -247,6 +247,35 @@ fn wireless_resident_eligible(device:&Device)->bool {
         || (device.connected&&device.battery.is_some()&&!stale(device))
 }
 
+fn protocol_badge(device: &Device) -> (&'static str, Color32) {
+    if device.connected && device.battery.is_none() && device.kind == DeviceKind::Receiver24G {
+        return ("2.4G", Color32::from_rgb(56, 189, 248));
+    }
+    if let Some(r) = device.reading.as_ref() {
+        return match r.source {
+            BatterySource::UsbReceiver => ("2.4G", Color32::from_rgb(56, 189, 248)),
+            BatterySource::Windows | BatterySource::Gatt | BatterySource::AppleAdvert => {
+                ("蓝牙", Color32::from_rgb(96, 165, 250))
+            }
+            BatterySource::Gaming => ("手柄", Color32::from_rgb(167, 139, 250)),
+            BatterySource::PhoneLink => ("手机", Color32::from_rgb(52, 211, 153)),
+            BatterySource::Hid => ("HID", Color32::from_gray(175)),
+        };
+    }
+    if device.id.starts_with("hecate-g3m:")
+        || device.id.starts_with("usb24g:")
+        || device.id.starts_with("compx:")
+        || device.id.starts_with("VOLTIDE_")
+    {
+        return ("2.4G · 休眠", Color32::from_rgb(56, 189, 248));
+    }
+    if device.connected {
+        ("在线", theme::DIM)
+    } else {
+        ("已断开", theme::DIM)
+    }
+}
+
 impl App {
     /// 展开页入场进度：每台设备错开 70ms，0.9s 画完。
     fn wireless_enter(&self,index:usize)->f32 {
@@ -318,6 +347,7 @@ impl App {
             body:format!("{} · {event} · {}",device.name,battery_percent(level,device.reading.as_ref())),full_body:None,page:BLUETOOTH_PAGE,at:self.t,duration:2.6,
             bluetooth:Some((device.kind,true)),meeting:None,unread:None,
             oppo_badge:false,verification_code:None,verification_copied:false,expanded_detail:false,detail_copied:false,revealed_in_capsule:false,icon_png:None,dedupe_key:None,
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
         },false);
     }
 
@@ -350,33 +380,51 @@ impl App {
         device.battery.is_some()&&(self.settings.bluetooth_resident_style==0||charging(device,fx)||low(device,fx))
     }
     fn resident_slot(&self,device:&Device)->f32 {
-        if !self.resident_value(device) {return 18.0;}
+        if !self.resident_value(device) {return 24.0;}
         let digits=device.battery.map_or(1,|b|b.to_string().len()) as f32;
-        let marker=if device.reading.as_ref().is_some_and(|reading|reading.approximate){8.0}else{0.0};
-        18.0+3.0+if charging(device,self.wireless_fx.get(&device.id)){8.0}else{0.0}+digits*5.8+8.0+marker
+        let marker=if device.reading.as_ref().is_some_and(|reading|reading.approximate){7.0}else{0.0};
+        let bw=if charging(device,self.wireless_fx.get(&device.id)){7.5}else{0.0};
+        22.0+bw+digits*5.6+10.0+marker
     }
-    /// 常驻条上无线设备一组的宽度（含设备之间 8 的间距）。
+    /// 常驻条上无线设备一组的宽度（含设备之间 6 的间距）。
     pub(crate) fn wireless_bar_width(&self)->f32 {
         let devices=self.wireless_resident();
-        devices.iter().map(|d|self.resident_slot(d)).sum::<f32>()+8.0*devices.len().saturating_sub(1) as f32
+        devices.iter().map(|d|self.resident_slot(d)).sum::<f32>()+6.0*devices.len().saturating_sub(1) as f32
     }
-    /// 常驻条：静止的小环 + 数字，不走流光、不呼吸。
+    /// 常驻条：磨砂微胶囊 + 发光圆环 + 等宽百分比。
     pub(crate) fn draw_wireless_bar(&mut self,c:&Card,cx:f32,layout:&bar_layout::Layout) {
         let Some(x)=layout.x[bar_layout::BLUETOOTH] else{return;};
         let devices=self.wireless_resident();let total=self.wireless_bar_width().min(layout.widths[bar_layout::BLUETOOTH]+0.5);
         let mut left=cx+x-total/2.0;
         for device in &devices {
             let w=self.resident_slot(device);if left+w>cx+x+total/2.0+0.5 {break;}
-            let spec=RingSpec{r:9.0,w:2.0,icon:10.0,live:false,enter:1.0,hover:false,linked:self.wireless_linked(device)};
             let fx=self.wireless_fx.get(&device.id);
-            ring(c,left+9.0,15.0,&spec,device,fx,self.t);
-            if self.resident_value(device) {reading(c,left+21.0+(w-21.0)/2.0,15.5,9.5,device,fx,self.t,false,1.0,true,false);}
-            if c.live {
-                let tip=format!("{} · {}",device.name,battery_label(device));
-                let hit=c.hit(left-2.0,2.0,w+4.0,26.0,("wireless-resident",&device.id));
-                if crate::quota_ui::bar_tooltip(hit,tip).clicked(){self.wireless_focus=Some(device.id.clone());self.show_page(BLUETOOTH_PAGE);}
+            let col=color(device,fx);
+            let chg=charging(device,fx);
+            let hit=if c.live {
+                Some(c.hit(left-1.0,2.0,w+2.0,26.0,("wireless-resident",&device.id)))
+            } else { None };
+            let hovered=hit.as_ref().is_some_and(|h|h.hovered());
+            let pill_bg=if hovered { Color32::from_white_alpha(28) } else { Color32::from_white_alpha(15) };
+            let pill_rim=if chg || low(device,fx) {
+                paint::alpha(col, if hovered { 0.72 } else { 0.45 })
+            } else {
+                Color32::from_white_alpha(if hovered { 48 } else { 28 })
+            };
+            c.fill(left,5.0,w,20.0,10.0,pill_bg);
+            c.stroke(left,5.0,w,20.0,10.0,0.75,pill_rim);
+
+            let spec=RingSpec{r:7.5,w:2.0,icon:8.5,live:false,enter:1.0,hover:hovered,linked:self.wireless_linked(device)};
+            let ring_cx=if self.resident_value(device) { left+11.5 } else { left+w*0.5 };
+            ring(c,ring_cx,15.0,&spec,device,fx,self.t);
+            if self.resident_value(device) {
+                reading(c,left+21.5+(w-25.5)*0.5,15.2,9.2,device,fx,self.t,false,1.0,true,false);
             }
-            left+=w+8.0;
+            if let Some(h)=hit {
+                let tip=format!("{} · {}",device.name,battery_label(device));
+                if crate::quota_ui::bar_tooltip(h,tip).clicked(){self.wireless_focus=Some(device.id.clone());self.show_page(BLUETOOTH_PAGE);}
+            }
+            left+=w+6.0;
         }
     }
     pub(crate) fn draw_wireless_side(&mut self,c:&Card,cx:f32,y:f32) {
@@ -402,9 +450,11 @@ impl App {
             d
         }).collect();
         if !self.settings.device_prefs.is_empty() {
-            devices.sort_by_key(|d|self.settings.device_prefs.iter().position(|p|p.id==d.id).unwrap_or(usize::MAX));
+            devices.sort_by_key(|d|(!d.connected, self.settings.device_prefs.iter().position(|p|p.id==d.id).unwrap_or(usize::MAX)));
+        } else {
+            devices.sort_by_key(|d|!d.connected);
         }
-        // 只有一台时直接用详情版式，不让一个小环孤零零地待在中间。
+        // 只有一台时直接用 Hero 详情卡
         if devices.len()==1 {self.wireless_detail(c,&devices[0],false);return;}
         if let Some(id)=self.wireless_focus.clone() {
             if let Some(device)=devices.iter().find(|d|d.id==id) {
@@ -415,159 +465,344 @@ impl App {
         }
         let bpal = crate::theme::IslandSurfacePalette::dark();
         let label_primary = if cfg!(test) { theme::WHITE } else { bpal.text_primary };
-        let label_secondary = if cfg!(test) { theme::GRAY } else { bpal.text_secondary };
         let label_muted = if cfg!(test) { theme::DIM } else { bpal.text_muted };
-        if devices.is_empty(){
-            crate::extras::device_icon(c,DeviceKind::Other,191.5,51.0,36.0);
-            c.text(209.5,112.0,if env.bt_ready{"还没有连接的设备"}else{"正在读取无线设备"},13.0,W::Semibold,label_primary,H::Center);
-            c.text(209.5,135.0,"连接蓝牙设备或插入支持的 2.4G 接收器",10.5,W::Regular,label_muted,H::Center);return;
+        let in_merged_battery = self.page == crate::app::BATTERY_PAGE;
+
+        // 顶部统一状态条 (y = 10..30)；合并电池页内避开居中 [ 笔记本电池 | 无线设备 · N ] 切换栏 (x = 122..298)
+        let left_x = 34.0_f32;
+        let right_x = crate::app::PW - 34.0;
+        let body_w = right_x - left_x;
+        let low_cnt = devices.iter().filter(|d| d.connected && d.battery.is_some_and(|b| b <= self.settings.device_low_pct)).count();
+        let online_cnt = devices.iter().filter(|d| d.connected).count();
+        let hdr_y = if in_merged_battery { 11.0 } else { 10.0 };
+        let hdr_h = if in_merged_battery { 21.0 } else { 20.0 };
+        let hdr_cy = hdr_y + hdr_h * 0.5;
+        if in_merged_battery {
+            if low_cnt > 0 {
+                let badge_txt = format!("⚠ {low_cnt}低电");
+                let badge_col = Color32::from_rgb(248, 113, 113);
+                let bw = (c.text_w(&badge_txt, 8.0, W::Bold) + 12.0).min(78.0);
+                c.fill(left_x, hdr_y, bw, hdr_h, hdr_h * 0.5, paint::alpha(badge_col, 0.16));
+                c.stroke(left_x, hdr_y, bw, hdr_h, hdr_h * 0.5, 0.75, paint::alpha(badge_col, 0.55));
+                c.centered_text(left_x + bw * 0.5, hdr_cy, &badge_txt, 8.0, W::Bold, badge_col, H::Center);
+            }
+            let (refresh_r, refresh_b) = paint::capsule(c, right_x - 48.0, hdr_y, 48.0, hdr_h, "wireless-refresh", Color32::from_white_alpha(16), Color32::from_white_alpha(32));
+            refresh_b.centered_text(right_x - 24.0, hdr_cy, "↻ 刷新", 8.3, W::Semibold, label_primary, H::Center);
+            if refresh_r.on_hover_cursor(eframe::egui::CursorIcon::PointingHand).clicked() {
+                crate::bt::request_peripheral_rescan();
+            }
+        } else {
+            c.fill(left_x, hdr_y, 96.0, hdr_h, 10.0, Color32::from_white_alpha(14));
+            c.circle(left_x + 10.0, hdr_cy, 2.5, Color32::from_rgb(56, 189, 248));
+            c.centered_text(left_x + 17.5, hdr_cy, "无线外设中心", 8.8, W::Bold, label_primary, H::Left);
+
+            let (refresh_r, refresh_b) = paint::capsule(c, right_x - 50.0, hdr_y, 50.0, hdr_h, "wireless-refresh", Color32::from_white_alpha(16), Color32::from_white_alpha(32));
+            refresh_b.centered_text(right_x - 25.0, hdr_cy, "↻ 刷新", 8.5, W::Semibold, label_primary, H::Center);
+            if refresh_r.on_hover_cursor(eframe::egui::CursorIcon::PointingHand).clicked() {
+                crate::bt::request_peripheral_rescan();
+            }
+            let badge_txt = if low_cnt > 0 { format!("⚠ {low_cnt} 台低电") } else { format!("{online_cnt} 台在线") };
+            let badge_col = if low_cnt > 0 { Color32::from_rgb(248, 113, 113) } else { Color32::from_rgb(52, 211, 153) };
+            let bw = c.text_w(&badge_txt, 8.2, W::Bold) + 14.0;
+            let bx = right_x - 56.0 - bw;
+            c.fill(bx, hdr_y, bw, hdr_h, 10.0, paint::alpha(badge_col, 0.16));
+            c.stroke(bx, hdr_y, bw, hdr_h, 10.0, 0.75, paint::alpha(badge_col, 0.55));
+            c.centered_text(bx + bw * 0.5, hdr_cy, &badge_txt, 8.2, W::Bold, badge_col, H::Center);
         }
-        let per_page=if devices.len()<=6 {devices.len()} else {4};
-        let pages=devices.len().div_ceil(per_page);self.wireless_offset=self.wireless_offset.min(pages-1);
-        let shown:Vec<_>=devices.iter().skip(self.wireless_offset*per_page).take(per_page).collect();
-        let compact=per_page>4;
-        let (col_w,gap,r,w,icon,pct,name,ring_y,pct_y,name_y)=if compact {(64.0,4.0,23.0,3.5,19.0,13.0,9.5,78.0,118.0,136.0)} else {(82.0,12.0,29.0,4.0,24.0,15.0,10.0,80.0,127.0,146.0)};
-        let count=shown.len() as f32;
-        // 展开页两侧留给翻页箭头，两端的设备也能完整点击。
-        let col_w=f32::min(col_w,(crate::app::PW-72.0-(count-1.0)*gap)/count);
-        let start=(crate::app::PW-(count*col_w+(count-1.0)*gap))/2.0;
-        for (index,device) in shown.iter().enumerate() {
-            let x=start+index as f32*(col_w+gap);let cx=x+col_w/2.0;
-            let linked=self.wireless_linked(device);
-            let tile_top=ring_y-r-6.0;
-            let tile_bottom=name_y+8.0;
-            let hit=c.hit(x,tile_top,col_w,tile_bottom-tile_top,("wireless-device",&device.id))
+
+        if devices.is_empty() {
+            c.fill(left_x, 38.0, body_w, 132.0, 14.0, Color32::from_white_alpha(11));
+            c.stroke(left_x, 38.0, body_w, 132.0, 14.0, 0.85, Color32::from_white_alpha(24));
+            crate::extras::device_icon(c, DeviceKind::Other, crate::app::PW * 0.5 - 16.0, 52.0, 32.0);
+            c.centered_text(crate::app::PW * 0.5, 102.0, if env.bt_ready { "暂未检测到无线外设" } else { "正在扫描蓝牙与 2.4G 外设…" }, 12.2, W::Semibold, label_primary, H::Center);
+            c.centered_text(crate::app::PW * 0.5, 121.0, "支持蓝牙与 2.4GHz 接收器（鼠标 / 键盘 / 耳机 / 手柄）", 9.0, W::Regular, label_muted, H::Center);
+            let (sr, sb) = paint::capsule(c, crate::app::PW * 0.5 - 58.0, 136.0, 116.0, 22.0, "wireless-empty-scan", paint::alpha(theme::CYAN, 0.22), paint::alpha(theme::CYAN, 0.36));
+            sb.stroke(crate::app::PW * 0.5 - 58.0, 136.0, 116.0, 22.0, 11.0, 0.8, paint::alpha(theme::CYAN, 0.65));
+            sb.centered_text(crate::app::PW * 0.5, 147.0, "立即扫描 2.4G / 蓝牙", 9.0, W::Semibold, label_primary, H::Center);
+            if sr.on_hover_cursor(eframe::egui::CursorIcon::PointingHand).clicked() {
+                crate::bt::request_peripheral_rescan();
+            }
+            return;
+        }
+
+        let per_page = 4usize;
+        let pages = devices.len().div_ceil(per_page);
+        self.wireless_offset = self.wireless_offset.min(pages - 1);
+        let shown: Vec<_> = devices.iter().skip(self.wireless_offset * per_page).take(per_page).collect();
+        let two_up = shown.len() == 2 && pages == 1;
+        let gap_x = 10.0_f32;
+        let gap_y = 8.0_f32;
+        let card_w = (body_w - gap_x) * 0.5;
+        let card_h = if two_up { 126.0 } else { 62.0 };
+        let top_y = if two_up { 40.0 } else { 36.0 };
+
+        for (index, device) in shown.iter().enumerate() {
+            let col = index % 2;
+            let row = index / 2;
+            let x = left_x + col as f32 * (card_w + gap_x);
+            let y = top_y + row as f32 * (card_h + gap_y);
+            let fx = self.wireless_fx.get(&device.id).cloned();
+            let linked = self.wireless_linked(device);
+            let enter = self.wireless_enter(index);
+            let chg = charging(device, fx.as_ref());
+            let is_low = low(device, fx.as_ref());
+            let d_col = color(device, fx.as_ref());
+            let hit = c.hit(x, y, card_w, card_h, ("wireless-device", &device.id))
                 .on_hover_cursor(eframe::egui::CursorIcon::PointingHand);
-            let hover=hit.hovered();
-            let enter=self.wireless_enter(index);let fx=self.wireless_fx.get(&device.id).cloned();
-            let cc=if device.connected {c.clone()} else {c.faded(0.4)};
-            ring(&cc,cx,ring_y,&RingSpec{r,w,icon,live:true,enter,hover,linked},device,fx.as_ref(),self.t);
-            let rise=(1.0-anim::ease_out_cubic(anim::clamp01((enter-0.25)/0.55)))*6.0;
-            let tc=cc.faded(anim::clamp01((enter-0.25)/0.55));
-            reading(&tc,cx,pct_y+rise,pct,device,fx.as_ref(),self.t,true,enter,true,linked);
-            let label=tc.fit(&device.name,name,W::Regular,col_w-2.0);
-            tc.centered_text(cx,name_y+rise,&label,name,W::Regular,if hover{theme::WHITE}else{theme::DIM},H::Center);
-            if hit.clicked() {self.wireless_focus=Some(device.id.clone());}
+            let hover = hit.hovered();
+
+            let card_bg = if is_low {
+                Color32::from_rgba_unmultiplied(239, 68, 68, if hover { 42 } else { 28 })
+            } else if hover {
+                Color32::from_white_alpha(26)
+            } else {
+                Color32::from_white_alpha(14)
+            };
+            let card_rim = if is_low {
+                paint::alpha(theme::RED, if hover { 0.85 } else { 0.58 })
+            } else if chg {
+                paint::alpha(theme::GREEN, if hover { 0.8 } else { 0.5 })
+            } else if hover {
+                Color32::from_white_alpha(58)
+            } else {
+                Color32::from_white_alpha(26)
+            };
+            let cc = if device.connected { c.clone() } else { c.faded(0.48) };
+            cc.fill(x, y, card_w, card_h, 12.0, card_bg);
+            cc.stroke(x, y, card_w, card_h, 12.0, if is_low || chg { 1.0 } else { 0.8 }, card_rim);
+
+            let (badge_txt, badge_col) = protocol_badge(device);
+            if two_up {
+                // 宽裕双卡：大环居中偏上 + 名称 + 协议标签 + 读数 + 底部进度条
+                let rcx = x + card_w * 0.5;
+                ring(&cc, rcx, y + 36.0, &RingSpec { r: 23.0, w: 3.6, icon: 18.0, live: true, enter, hover, linked }, device, fx.as_ref(), self.t);
+                let bw_p = cc.text_w(badge_txt, 7.6, W::Bold) + 10.0;
+                cc.fill(x + card_w - bw_p - 8.0, y + 8.0, bw_p, 15.0, 7.5, paint::alpha(badge_col, 0.18));
+                cc.centered_text(x + card_w - 8.0 - bw_p * 0.5, y + 15.5, badge_txt, 7.6, W::Bold, badge_col, H::Center);
+                let fit_n = cc.fit(&device.name, 10.8, W::Bold, card_w - 18.0);
+                cc.centered_text(rcx, y + 73.0, &fit_n, 10.8, W::Bold, label_primary, H::Center);
+                reading(&cc, rcx, y + 92.0, 15.5, device, fx.as_ref(), self.t, true, enter, true, linked);
+                if !device.parts.is_empty() {
+                    let parts_s = device.parts.iter().map(|(lb, v, _)| format!("{lb}{}", v.map_or("--".to_owned(), |n| format!("{n}%")))).collect::<Vec<_>>().join(" · ");
+                    cc.centered_text(rcx, y + 107.0, &cc.fit(&parts_s, 7.6, W::Regular, card_w - 16.0), 7.6, W::Regular, label_muted, H::Center);
+                }
+                let bx0 = x + 12.0; let by0 = y + card_h - 11.0; let b_len = card_w - 24.0;
+                cc.fill(bx0, by0, b_len, 4.5, 2.25, Color32::from_white_alpha(20));
+                if let Some(pct) = device.battery {
+                    let ratio = (pct as f32 / 100.0).clamp(0.05, 1.0);
+                    cc.fill(bx0, by0, b_len * ratio, 4.5, 2.25, d_col);
+                }
+            } else {
+                // 紧凑 2×2 玻璃卡：左发光环 + 右上名称/百分比 + 协议徽章 + 底部进度条
+                ring(&cc, x + 27.0, y + 29.0, &RingSpec { r: 18.5, w: 3.0, icon: 14.5, live: true, enter, hover, linked }, device, fx.as_ref(), self.t);
+                let tx = x + 52.0;
+                let pct_txt = match device.battery {
+                    Some(level) => format!("{}{level}%", if chg { "⚡" } else { "" }),
+                    None if linked => if chg { "充电中".to_owned() } else { "在线".to_owned() },
+                    None => "···".to_owned(),
+                };
+                let pct_sz = if device.battery.is_some() { 11.8 } else { 9.2 };
+                let pct_w = cc.text_w(&pct_txt, pct_sz, W::Bold);
+                cc.centered_text(x + card_w - 10.0, y + 19.0, &pct_txt, pct_sz, W::Bold, if device.battery.is_some() { d_col } else { theme::LINK_SOFT }, H::Right);
+                let max_name_w = (card_w - (tx - x) - pct_w - 18.0).max(36.0);
+                let fit_n = cc.fit(&device.name, 10.2, W::Bold, max_name_w);
+                cc.centered_text(tx, y + 19.0, &fit_n, 10.2, W::Bold, label_primary, H::Left);
+                let bw_p = cc.text_w(badge_txt, 7.2, W::Bold) + 8.0;
+                cc.fill(tx, y + 30.0, bw_p, 13.5, 6.75, paint::alpha(badge_col, 0.18));
+                cc.centered_text(tx + bw_p * 0.5, y + 36.8, badge_txt, 7.2, W::Bold, badge_col, H::Center);
+                if !device.parts.is_empty() {
+                    let ps = device.parts.iter().map(|(lb, v, _)| format!("{lb}{}", v.map_or("--".to_owned(), |n| format!("{n}")))).collect::<Vec<_>>().join(" ");
+                    cc.centered_text(tx + bw_p + 5.0, y + 36.8, &cc.fit(&ps, 7.2, W::Regular, card_w - (tx - x) - bw_p - 12.0), 7.2, W::Regular, label_muted, H::Left);
+                }
+                let bx0 = tx; let by0 = y + card_h - 11.5; let b_len = card_w - (tx - x) - 10.0;
+                cc.fill(bx0, by0, b_len, 4.0, 2.0, Color32::from_white_alpha(20));
+                if let Some(pct) = device.battery {
+                    let ratio = (pct as f32 / 100.0).clamp(0.05, 1.0);
+                    cc.fill(bx0, by0, b_len * ratio, 4.0, 2.0, d_col);
+                }
+            }
+            if hit.clicked() { self.wireless_focus = Some(device.id.clone()); }
         }
-        if pages>1 {
-            c.text(322.0,178.0,&format!("{} / {pages}",self.wireless_offset+1),9.5,W::Regular,label_secondary,H::Center);
-            for (x,next,text) in [(296.0,false,"‹"),(348.0,true,"›")] {
-                c.text(x,179.0,text,15.0,W::Semibold,label_primary,H::Center);
-                if c.hit(x-12.0,165.0,24.0,20.0,("wireless-page",next)).clicked(){self.wireless_offset=(self.wireless_offset+if next{1}else{pages-1})%pages;}
+
+        if pages > 1 {
+            let py = 171.0_f32;
+            let pcx = crate::app::PW * 0.5;
+            c.fill(pcx - 42.0, py, 84.0, 18.0, 9.0, Color32::from_white_alpha(14));
+            c.stroke(pcx - 42.0, py, 84.0, 18.0, 9.0, 0.7, Color32::from_white_alpha(24));
+            c.centered_text(pcx, py + 9.0, &format!("{} / {pages}", self.wireless_offset + 1), 8.8, W::Semibold, label_primary, H::Center);
+            for (px, next, glyph) in [(pcx - 30.0, false, "‹"), (pcx + 30.0, true, "›")] {
+                c.centered_text(px, py + 8.8, glyph, 13.0, W::Bold, label_primary, H::Center);
+                if c.hit(px - 12.0, py - 1.0, 24.0, 20.0, ("wireless-page", next)).clicked() {
+                    self.wireless_offset = (self.wireless_offset + if next { 1 } else { pages - 1 }) % pages;
+                }
             }
         }
     }
-    /// 详情：环、名称、读数与总览同一顺序，只是放大。有返回入口时标题前带“‹”。
+
+    /// Hero 详情视图：顶部操作条 + 大号发光环卡片 + 进度条 + 状态标签 + 多部件耳机条。
     fn wireless_detail(&mut self,c:&Card,device:&Device,back:bool) {
         let bpal = crate::theme::IslandSurfacePalette::dark();
         let label_primary = if cfg!(test) { theme::WHITE } else { bpal.text_primary };
         let label_muted = if cfg!(test) { theme::DIM } else { bpal.text_muted };
+        let in_merged_battery = self.page == crate::app::BATTERY_PAGE;
+        let left_x = 34.0_f32;
+        let right_x = crate::app::PW - 34.0;
+        let body_w = right_x - left_x;
+        let (proto_txt, proto_col) = protocol_badge(device);
+        let pw = c.text_w(proto_txt, 8.0, W::Bold) + 14.0;
+
+        // 顶部栏 (y = 10..30)；合并电池页内避开居中切换栏 [122..298]
+        let hdr_y = if in_merged_battery { 11.0 } else { 10.0 };
+        let hdr_h = if in_merged_battery { 21.0 } else { 20.0 };
+        let hdr_cy = hdr_y + hdr_h * 0.5;
+        let mut hx = left_x;
         if back {
-            let bx = 38.0;
-            let by = 33.0;
-            let bw = 52.0;
-            let bh = 20.0;
-            let back_hit = c.hit(bx, by, bw, bh, "wireless-back")
-                .on_hover_cursor(eframe::egui::CursorIcon::PointingHand);
-            let hovered = back_hit.hovered();
-            c.fill(
-                bx,
-                by,
-                bw,
-                bh,
-                10.0,
-                if cfg!(test) {
-                    if hovered { Color32::from_white_alpha(30) } else { Color32::from_white_alpha(16) }
-                } else if hovered {
-                    bpal.pill_hover
-                } else {
-                    bpal.pill_bg
-                },
-            );
-            c.stroke(
-                bx,
-                by,
-                bw,
-                bh,
-                10.0,
-                0.8,
-                if cfg!(test) {
-                    Color32::from_white_alpha(if hovered { 48 } else { 26 })
-                } else {
-                    bpal.pill_border
-                },
-            );
-            c.centered_text(bx + bw * 0.5, by + bh * 0.5, "‹ 返回", 10.0, W::Semibold, label_primary, H::Center);
-            let detail_back = c.hit(36.0, 60.0, 346.0, 88.0, "wireless-detail-back")
-                .on_hover_cursor(eframe::egui::CursorIcon::PointingHand);
-            if back_hit.clicked() || detail_back.clicked() { self.wireless_focus = None; }
+            let bw = if in_merged_battery { 48.0 } else { 50.0 };
+            let (bhit, _) = paint::capsule(c, hx, hdr_y, bw, hdr_h, "wireless-back", Color32::from_white_alpha(16), Color32::from_white_alpha(30));
+            c.stroke(hx, hdr_y, bw, hdr_h, hdr_h * 0.5, 0.75, Color32::from_white_alpha(28));
+            c.centered_text(hx + bw * 0.5, hdr_cy, "‹ 返回", 8.8, W::Semibold, label_primary, H::Center);
+            if bhit.on_hover_cursor(eframe::egui::CursorIcon::PointingHand).clicked() {
+                self.wireless_focus = None;
+            }
+            hx += bw + 6.0;
         }
-        let fx=self.wireless_fx.get(&device.id).cloned();let enter=self.wireless_enter(0);
-        let linked=self.wireless_linked(device);
-        let (ring_x, ring_y, ring_r) = if back { (118.0, 109.0, 44.0) } else { (112.0, 100.0, 50.0) };
-        ring(c,ring_x,ring_y,&RingSpec{r:ring_r,w:5.6,icon:if back { 34.0 } else { 38.0 },live:true,enter,hover:false,linked},device,fx.as_ref(),self.t);
-        let x=190.0;
-        c.centered_text(x,66.0,&c.fit(&device.name,15.0,W::Bold,190.0),15.0,W::Bold,label_primary,H::Left);
-        if device.kind==DeviceKind::Receiver24G&&device.reading.is_none() {
-            reading(c,x,101.0,26.0,device,None,self.t,true,1.0,false,true);
-            c.text(x,140.0,RECEIVER_NOTE,10.5,W::Regular,label_muted,H::Left);
+        if !in_merged_battery {
+            c.fill(hx, hdr_y, pw, hdr_h, 10.0, paint::alpha(proto_col, 0.16));
+            c.stroke(hx, hdr_y, pw, hdr_h, 10.0, 0.75, paint::alpha(proto_col, 0.5));
+            c.centered_text(hx + pw * 0.5, hdr_cy, proto_txt, 8.0, W::Bold, proto_col, H::Center);
+        }
+
+        let rf_w = if in_merged_battery { 24.0 } else { 26.0 };
+        let (rf_r, rf_b) = paint::capsule(c, right_x - rf_w, hdr_y, rf_w, hdr_h, "wireless-detail-refresh", Color32::from_white_alpha(14), Color32::from_white_alpha(30));
+        rf_b.centered_text(right_x - rf_w * 0.5, hdr_cy, "↻", 11.0, W::Bold, label_primary, H::Center);
+        if rf_r.on_hover_cursor(eframe::egui::CursorIcon::PointingHand).clicked() {
+            crate::bt::request_peripheral_rescan();
+        }
+
+        if wireless_resident_eligible(device) {
+            let automatic = (!self.settings.bluetooth_resident_custom).then(|| self.wireless_resident());
+            let selected = automatic.as_ref().map_or_else(
+                || self.settings.bluetooth_pinned.contains(&device.id),
+                |devices| devices.iter().any(|d| d.id == device.id),
+            );
+            let on = self.settings.show_bluetooth && selected;
+            let tw_p = if in_merged_battery { 48.0 } else { 74.0 };
+            let tx = right_x - rf_w - if in_merged_battery { 4.0 } else { 6.0 } - tw_p;
+            let pin_hit = c.hit(tx, hdr_y, tw_p, hdr_h, ("wireless-pin", &device.id))
+                .on_hover_cursor(eframe::egui::CursorIcon::PointingHand);
+            c.fill(tx, hdr_y, tw_p, hdr_h, hdr_h * 0.5, if on { paint::alpha(theme::CYAN, 0.24) } else { Color32::from_white_alpha(14) });
+            c.stroke(tx, hdr_y, tw_p, hdr_h, hdr_h * 0.5, 0.75, if on { paint::alpha(theme::CYAN, 0.7) } else { Color32::from_white_alpha(26) });
+            c.circle(if on { tx + 11.0 } else { tx + 8.5 }, hdr_cy, if in_merged_battery { 3.2 } else { 3.8 }, if on { theme::CYAN } else { label_muted });
+            c.centered_text(
+                if in_merged_battery { tx + 31.0 } else { tx + 44.0 },
+                hdr_cy,
+                if in_merged_battery { "常驻" } else { "常驻胶囊" },
+                if in_merged_battery { 8.3 } else { 8.6 },
+                W::Semibold,
+                if on { label_primary } else { label_muted },
+                H::Center,
+            );
+            if pin_hit.clicked() {
+                if let Some(devices) = automatic {
+                    self.settings.bluetooth_resident_custom = true;
+                    self.settings.bluetooth_pinned.clear();
+                    if on {
+                        self.settings.bluetooth_pinned.extend(devices.into_iter().map(|d| d.id));
+                    }
+                }
+                if on {
+                    self.settings.bluetooth_pinned.retain(|id| id != &device.id);
+                } else {
+                    self.settings.show_bluetooth = true;
+                    if !self.settings.bluetooth_pinned.contains(&device.id) {
+                        self.settings.bluetooth_pinned.push(device.id.clone());
+                    }
+                }
+                self.settings.save();
+            }
+        }
+
+        // 主 Hero 玻璃卡片 (y = 36..176)
+        let fx = self.wireless_fx.get(&device.id).cloned();
+        let enter = self.wireless_enter(0);
+        let linked = self.wireless_linked(device);
+        let d_col = color(device, fx.as_ref());
+        let is_low = low(device, fx.as_ref());
+        c.fill(left_x, 36.0, body_w, 138.0, 14.0, Color32::from_white_alpha(13));
+        c.stroke(
+            left_x,
+            36.0,
+            body_w,
+            138.0,
+            14.0,
+            if is_low { 1.1 } else { 0.85 },
+            if is_low { paint::alpha(theme::RED, 0.65) } else { Color32::from_white_alpha(26) },
+        );
+        if in_merged_battery {
+            let pbx = right_x - pw - 10.0;
+            c.fill(pbx, 44.0, pw, 16.0, 8.0, paint::alpha(proto_col, 0.16));
+            c.stroke(pbx, 44.0, pw, 16.0, 8.0, 0.7, paint::alpha(proto_col, 0.5));
+            c.centered_text(pbx + pw * 0.5, 52.0, proto_txt, 7.6, W::Bold, proto_col, H::Center);
+        }
+
+        let rcx = left_x + 64.0;
+        let rcy = 105.0;
+        if device.connected {
+            c.circle(rcx, rcy, 49.0, paint::alpha(d_col, 0.08));
+        }
+        ring(c, rcx, rcy, &RingSpec { r: 42.0, w: 5.2, icon: 30.0, live: true, enter, hover: false, linked }, device, fx.as_ref(), self.t);
+
+        let x = left_x + 126.0;
+        let info_w = body_w - 142.0;
+        let name_w = if in_merged_battery { (info_w - pw - 6.0).max(60.0) } else { info_w };
+        c.centered_text(x, 60.0, &c.fit(&device.name, 14.5, W::Bold, name_w), 14.5, W::Bold, label_primary, H::Left);
+        if device.kind == DeviceKind::Receiver24G && device.reading.is_none() {
+            reading(c, x, 92.0, 23.0, device, None, self.t, true, 1.0, false, true);
+            c.text(x, 128.0, RECEIVER_NOTE, 9.8, W::Regular, label_muted, H::Left);
             return;
         }
-        reading(c,x,101.0,if linked {26.0} else {34.0},device,fx.as_ref(),self.t,true,enter,false,linked);
-        let mut mx=x;
-        match charge_state(device,fx.as_ref()) {
-            Some(true)=>{mx+=c.text(mx,140.0,"充电中",10.5,W::Semibold,color(device,fx.as_ref()),H::Left)+10.0;}
-            None if device.reading.is_some()&&!stale(device)=>{
-                c.text(x,126.0,"充电状态未知",10.5,W::Regular,label_muted,H::Left);
-            }
-            _=>{}
+        reading(c, x, 91.0, if linked { 22.0 } else { 30.0 }, device, fx.as_ref(), self.t, true, enter, false, linked);
+
+        // 圆角进度条
+        let bar_y = 115.0;
+        c.fill(x, bar_y, info_w, 6.0, 3.0, Color32::from_white_alpha(22));
+        if let Some(pct) = device.battery {
+            let ratio = (pct as f32 / 100.0).clamp(0.04, 1.0);
+            c.fill(x, bar_y, info_w * ratio, 6.0, 3.0, d_col);
         }
-        let source=device.reading.as_ref().map_or(if linked {NO_BATTERY_NOTE} else {"正在读取电量"},|r|r.source.label());
-        mx+=c.text(mx,140.0,source,10.5,W::Regular,label_muted,H::Left)+10.0;
-        if let Some(ago)=reading_age(device) {c.text(mx,140.0,&ago,10.5,W::Regular,label_muted,H::Left);}
-        if !wireless_resident_eligible(device) {return;}
-        let automatic=(!self.settings.bluetooth_resident_custom).then(||self.wireless_resident());
-        let selected=automatic.as_ref().map_or_else(
-            ||self.settings.bluetooth_pinned.contains(&device.id),
-            |devices|devices.iter().any(|d|d.id==device.id),
-        );
-        let on=self.settings.show_bluetooth&&selected;
-        let (tx,ty)=(x,158.0);
-        let pin_hit = c.hit(tx - 4.0, ty - 11.0, 96.0, 22.0, ("wireless-pin", &device.id))
-            .on_hover_cursor(eframe::egui::CursorIcon::PointingHand);
-        let track_col = if on {
-            theme::CYAN
-        } else if cfg!(test) {
-            if pin_hit.hovered() {
-                Color32::from_white_alpha(38)
-            } else {
-                Color32::from_white_alpha(24)
+
+        // 状态 chips 或多部件耳机条
+        if !device.parts.is_empty() {
+            let gap = 6.0;
+            let pw3 = (info_w - gap * (device.parts.len() as f32 - 1.0)) / device.parts.len() as f32;
+            for (idx, (lb, val, pchg)) in device.parts.iter().enumerate() {
+                let px = x + idx as f32 * (pw3 + gap);
+                c.fill(px, 130.0, pw3, 28.0, 8.0, Color32::from_white_alpha(15));
+                c.stroke(px, 130.0, pw3, 28.0, 8.0, 0.7, Color32::from_white_alpha(24));
+                let txt = val.map_or("--".to_owned(), |v| format!("{v}%{}", if *pchg { "⚡" } else { "" }));
+                c.centered_text(px + pw3 * 0.5, 138.5, lb, 7.6, W::Regular, label_muted, H::Center);
+                c.centered_text(px + pw3 * 0.5, 150.0, &txt, 9.5, W::Bold, label_primary, H::Center);
             }
-        } else if pin_hit.hovered() {
-            bpal.pill_hover
         } else {
-            bpal.pill_bg
-        };
-        c.fill(tx, ty - 8.0, 28.0, 16.0, 8.0, track_col);
-        c.circle(if on { tx + 20.0 } else { tx + 8.0 }, ty, 6.0, Color32::WHITE);
-        c.centered_text(tx + 35.0, ty, "常驻显示", 10.5, W::Semibold, if on { label_primary } else { label_muted }, H::Left);
-        if pin_hit.clicked() {
-            if let Some(devices)=automatic {
-                self.settings.bluetooth_resident_custom=true;
-                self.settings.bluetooth_pinned.clear();
-                if on {
-                    self.settings.bluetooth_pinned.extend(devices.into_iter().map(|d|d.id));
+            let mut mx = x;
+            let cy_chip = 141.0;
+            if charge_state(device, fx.as_ref()) == Some(true) {
+                let ct = "⚡ 充电中";
+                let cw = c.text_w(ct, 8.6, W::Semibold) + 12.0;
+                c.fill(mx, cy_chip - 9.0, cw, 18.0, 9.0, paint::alpha(d_col, 0.18));
+                c.centered_text(mx + cw * 0.5, cy_chip, ct, 8.6, W::Semibold, d_col, H::Center);
+                mx += cw + 6.0;
+            }
+            let src_s = device.reading.as_ref().map_or(if linked { NO_BATTERY_NOTE } else { "正在读取电量" }, |r| r.source.label());
+            let sw = c.text_w(src_s, 8.6, W::Regular) + 12.0;
+            c.fill(mx, cy_chip - 9.0, sw, 18.0, 9.0, Color32::from_white_alpha(14));
+            c.centered_text(mx + sw * 0.5, cy_chip, src_s, 8.6, W::Regular, label_muted, H::Center);
+            mx += sw + 6.0;
+            if let Some(ago) = reading_age(device) {
+                if mx + 44.0 < left_x + body_w - 8.0 {
+                    c.centered_text(mx, cy_chip, &ago, 8.6, W::Regular, label_muted, H::Left);
                 }
             }
-            if on {
-                self.settings.bluetooth_pinned.retain(|id|id!=&device.id);
-            } else {
-                self.settings.show_bluetooth=true;
-                if !self.settings.bluetooth_pinned.contains(&device.id) {
-                    self.settings.bluetooth_pinned.push(device.id.clone());
-                }
-            }
-            self.settings.save();
         }
     }
 }
@@ -594,7 +829,7 @@ impl App {
             for device in devices {
                 let mut on=self.settings.bluetooth_pinned.contains(&device.id);
                 let label=format!("{} · {}",device.name,battery_label(device));
-                if ui.checkbox(&mut on,label).changed() {
+                if crate::extras::fluent_chip_toggle(ui, &mut on, &label) {
                     if on {self.settings.bluetooth_pinned.push(device.id.clone());} else {self.settings.bluetooth_pinned.retain(|id|id!=&device.id);}
                 }
             }
@@ -1018,8 +1253,8 @@ impl App {
         settings_card(ui, |ui| {
             // 预警阈值
             ui.horizontal(|ui| {
-                ui.label(RichText::new(crate::locale::tx("预警阈值")).size(14.0).strong().color(text_primary));
-                draw_help_badge_i(ui, "设备电量低于此比例时，电量环变为预警色（默认 25%）。");
+                ui.label(RichText::new(crate::locale::tx("预警阈值")).size(14.0).strong().color(text_primary))
+                    .on_hover_text(crate::locale::tx("设备电量低于此比例时，电量环变为预警色（默认 25%）。"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let low = self.settings.device_low_pct;
                     let warn_opts: Vec<(u8, String)> = [20u8, 25, 30, 35, 40, 50]
@@ -1044,8 +1279,8 @@ impl App {
 
             // 告警阈值
             ui.horizontal(|ui| {
-                ui.label(RichText::new(crate::locale::tx("告警阈值")).size(14.0).strong().color(text_primary));
-                draw_help_badge_i(ui, "设备电量低于此比例时，电量环变为告警色并触发低电提醒（默认 15%）。");
+                ui.label(RichText::new(crate::locale::tx("告警阈值")).size(14.0).strong().color(text_primary))
+                    .on_hover_text(crate::locale::tx("设备电量低于此比例时，电量环变为告警色并触发低电提醒（默认 15%）。"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let low_opts: [(u8, &str); 5] = [(5, "5%"), (10, "10%"), (15, "15%"), (20, "20%"), (25, "25%")];
                     let mut val = self.settings.device_low_pct;
@@ -1064,8 +1299,8 @@ impl App {
 
             // 电量时间估计 + 清除历史读数
             ui.horizontal(|ui| {
-                ui.label(RichText::new(crate::locale::tx("电量时间估计")).size(14.0).strong().color(text_primary));
-                draw_help_badge_i(ui, "根据历史电量变化曲线估算设备剩余续航或充满时间。");
+                ui.label(RichText::new(crate::locale::tx("电量时间估计")).size(14.0).strong().color(text_primary))
+                    .on_hover_text(crate::locale::tx("根据历史电量变化曲线估算设备剩余续航或充满时间。"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if switch(ui, &mut self.settings.device_battery_estimates) {
                         dirty = true;
@@ -1089,8 +1324,8 @@ impl App {
         ui.add_space(4.0);
         settings_card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(crate::locale::tx("设备接入时提示")).size(14.0).strong().color(text_primary));
-                draw_help_badge_i(ui, "蓝牙或 2.4GHz 无线外设连接/断开时在灵动岛弹出提示。");
+                ui.label(RichText::new(crate::locale::tx("设备接入时提示")).size(14.0).strong().color(text_primary))
+                    .on_hover_text(crate::locale::tx("蓝牙或 2.4GHz 无线外设连接/断开时在灵动岛弹出提示。"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if switch(ui, &mut self.settings.bluetooth_notifications) {
                         dirty = true;
@@ -1099,8 +1334,8 @@ impl App {
             });
             twinkle_card_break(ui);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(crate::locale::tx("电量提示")).size(14.0).strong().color(text_primary));
-                draw_help_badge_i(ui, "外设开始充电、充满或电量跌破阈值时在灵动岛提醒。");
+                ui.label(RichText::new(crate::locale::tx("电量提示")).size(14.0).strong().color(text_primary))
+                    .on_hover_text(crate::locale::tx("外设开始充电、充满或电量跌破阈值时在灵动岛提醒。"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if switch(ui, &mut self.settings.bluetooth_battery_notifications) {
                         dirty = true;
@@ -1111,7 +1346,18 @@ impl App {
 
         // ── 4. 设备列表表格（图 1 完整列布局） ──────────────────────────────
         ui.add_space(6.0);
-        ui.label(RichText::new(crate::locale::tx("设备")).size(12.0).color(text_secondary));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(crate::locale::tx("设备")).size(12.0).color(text_secondary));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button(crate::locale::tx("↻ 重新扫描 2.4G / 蓝牙"))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    crate::bt::request_peripheral_rescan();
+                }
+            });
+        });
         ui.add_space(4.0);
 
         const COL_SWATCH: f32 = 44.0;
@@ -1202,7 +1448,20 @@ impl App {
                 let warn_pct = self.settings.device_warning_pct;
                 let low_pct = self.settings.device_low_pct;
 
+                let online_24g_names: std::collections::HashSet<(String, u8)> = live_snapshot
+                    .iter()
+                    .filter(|d| !d.id.starts_with("mac:") && d.connected)
+                    .map(|d| (d.name.trim().to_ascii_lowercase(), device_kind_to_u8(d.kind)))
+                    .collect();
+
                 for idx in 0..total_rows {
+                    let pref_ro = &self.settings.device_prefs[idx];
+                    let is_dup_offline_bt = pref_ro.id.starts_with("mac:")
+                        && live_snapshot.iter().all(|d| d.id != pref_ro.id || !d.connected)
+                        && online_24g_names.contains(&(pref_ro.name.trim().to_ascii_lowercase(), pref_ro.kind));
+                    if is_dup_offline_bt {
+                        continue;
+                    }
                     twinkle_card_break(ui);
                     let pref = &mut self.settings.device_prefs[idx];
                     let live = live_snapshot.iter().find(|d| d.id == pref.id);

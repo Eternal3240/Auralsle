@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">灵屿互联</string>
+    <string name="share_label">发送到灵屿电脑</string>
+    <string name="notif_listener_label">灵屿通知与验证码同步</string>
+    <string name="tile_label">灵屿剪贴板</string>
+    <string name="tile_screen_off_label">电脑熄屏</string>
+    <string name="widget_label">灵屿电脑状态</string>
+    <string name="qr_scan_label">扫码连接电脑</string>
+    <string name="fullscreen_tp_label">全屏触控板</string>
+    <string name="remote_screen_label">实景控屏</string>
+    <string name="notif_apps_label">镜像通知应用</string>
+</resources>

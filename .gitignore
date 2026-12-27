@@ -15,3 +15,9 @@
 Thumbs.db
 target/
 *.log
+/gemini-bridge/
+/mobile/ksu-module/
+/mobile/android-app/build/
+*.keystore
+*.jks
+*.idsig

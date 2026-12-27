@@ -748,6 +748,22 @@ pub fn step_all_brightness(delta_pct: i32) {
     send(Cmd::StepAll { delta_pct });
 }
 
+/// 将所有可控屏幕的亮度统一设置为指定百分比（0..=100）。
+pub fn set_all_brightness_pct(pct: u8) {
+    let clamped = f32::from(pct.min(100)) / 100.0;
+    let targets: Vec<(usize, u8, u16)> = snapshot()
+        .into_iter()
+        .filter(|m| m.controllable())
+        .map(|m| {
+            let val = m.value_from_percent(clamped).min(u16::MAX as u32) as u16;
+            (m.slot, m.brightness_vcp, val)
+        })
+        .collect();
+    for (slot, code, val) in targets {
+        set_vcp(slot, code, val);
+    }
+}
+
 /// 全局热键切换所有支持音量控制的显示器静音状态。
 pub fn toggle_all_monitors_mute() {
     send(Cmd::ToggleAllMute);

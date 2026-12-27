@@ -496,10 +496,8 @@ pub(crate) fn show_auralsle_music_tab(
     let ctx = ui.ctx().clone();
     let bg_tint_locked = !app.settings.skin.supports_album_bg_tint();
     match subtab {
-        0 => show_tab_size_layout(ui, app, mcfg),
-        1 => show_tab_interactions(ui, app, mcfg),
-        2 => show_tab_material(ui, mcfg, bg_tint_locked),
-        3 => show_tab_effects_motion(ui, app, mcfg, bg_tint_locked),
+        0 => show_tab_layout_and_look(ui, app, mcfg, bg_tint_locked),
+        1 => show_tab_lyrics_advanced(ui, mcfg),
         _ => show_tab_layout_editor(ui, app, mcfg),
     }
 
@@ -659,6 +657,193 @@ pub(crate) fn show_music_color_source_settings(
     });
 }
 
+fn show_tab_layout_and_look(
+    ui: &mut egui::Ui,
+    app: &mut crate::app::App,
+    mcfg: &mut crate::auralsle_ai_status::config::Config,
+    bg_tint_locked: bool,
+) {
+    show_tab_size_layout(ui, app, mcfg);
+    ui.add_space(6.0);
+    crate::extras::settings_label(ui, "色彩与光效");
+    if bg_tint_locked {
+        crate::extras::settings_status(ui, "「液态玻璃」主题仅保留纯透液态玻璃材质，不支持背景取色；其余主题均支持专辑取色与自定义取色", false);
+    }
+
+    let mut auto_dyn = mcfg.auralsle_expanded_dynamic_color
+        || mcfg.auralsle_capsule_dynamic_color
+        || mcfg.music_living_rim_enabled
+        || mcfg.auralsle_lyric_cover_color;
+    ui.add_enabled_ui(!bg_tint_locked, |ui| {
+        crate::extras::settings_card(ui, |ui| {
+            crate::extras::setting_row(
+                ui,
+                "跟随封面自动取色",
+                "统一控制胶囊、展开卡片、呼吸光边与高亮歌词配色",
+                &mut auto_dyn,
+            );
+            let prev_any = mcfg.auralsle_expanded_dynamic_color
+                || mcfg.auralsle_capsule_dynamic_color
+                || mcfg.music_living_rim_enabled
+                || mcfg.auralsle_lyric_cover_color;
+            if auto_dyn != prev_any {
+                mcfg.auralsle_capsule_dynamic_color = auto_dyn;
+                mcfg.auralsle_expanded_dynamic_color = auto_dyn;
+                mcfg.music_living_rim_enabled = auto_dyn;
+                mcfg.auralsle_lyric_cover_color = auto_dyn;
+                crate::auralsle_ai_status::config::update(|c| {
+                    c.auralsle_capsule_dynamic_color = auto_dyn;
+                    c.auralsle_expanded_dynamic_color = auto_dyn;
+                    c.music_living_rim_enabled = auto_dyn;
+                    c.auralsle_lyric_cover_color = auto_dyn;
+                });
+            }
+            if auto_dyn {
+                crate::extras::twinkle_card_break(ui);
+                crate::extras::settings_control_row_right(ui, "取色来源", |ui| {
+                    let mut src_idx = match mcfg.auralsle_color_source.as_str() {
+                        "System" => 1usize,
+                        "Custom" => 2usize,
+                        _ => 0usize,
+                    };
+                    if crate::extras::settings_segmented(
+                        ui,
+                        &mut src_idx,
+                        &[(0usize, "专辑封面"), (1usize, "系统色"), (2usize, "自定义")],
+                        76.0,
+                    ) {
+                        let s = match src_idx {
+                            1 => "System",
+                            2 => "Custom",
+                            _ => "Content",
+                        };
+                        mcfg.auralsle_color_source = s.to_owned();
+                        crate::auralsle_ai_status::config::update(|c| c.auralsle_color_source = s.to_owned());
+                    }
+                });
+            }
+            crate::extras::twinkle_card_break(ui);
+            crate::extras::settings_control_row_right(ui, "背景质感", |ui| {
+                let mut bg_mode: u8 = if mcfg.salt_flow_bg {
+                    2
+                } else if mcfg.auralsle_cover_overlay {
+                    1
+                } else {
+                    0
+                };
+                if crate::extras::settings_segmented(
+                    ui,
+                    &mut bg_mode,
+                    &[(0u8, "纯净"), (1u8, "磨砂封面"), (2u8, "流光")],
+                    74.0,
+                ) {
+                    let (ov, fl) = match bg_mode {
+                        1 => (true, false),
+                        2 => (false, true),
+                        _ => (false, false),
+                    };
+                    mcfg.auralsle_cover_overlay = ov;
+                    mcfg.salt_flow_bg = fl;
+                    crate::auralsle_ai_status::config::update(|c| {
+                        c.auralsle_cover_overlay = ov;
+                        c.salt_flow_bg = fl;
+                    });
+                }
+            });
+            crate::extras::twinkle_card_break(ui);
+            crate::extras::settings_control_row_right(ui, "音乐外围光晕", |ui| {
+                let mut glow_mode: u8 = if !mcfg.auralsle_music_glow {
+                    0
+                } else if mcfg.auralsle_music_glow_mode == "Rhythm" {
+                    2
+                } else {
+                    1
+                };
+                if crate::extras::settings_segmented(
+                    ui,
+                    &mut glow_mode,
+                    &[(0u8, "关闭"), (1u8, "柔和呼吸"), (2u8, "音乐律动")],
+                    74.0,
+                ) {
+                    let (on, mode) = match glow_mode {
+                        0 => (false, "Breath"),
+                        2 => (true, "Rhythm"),
+                        _ => (true, "Breath"),
+                    };
+                    mcfg.auralsle_music_glow = on;
+                    mcfg.auralsle_music_glow_mode = mode.to_owned();
+                    crate::auralsle_ai_status::config::update(|c| {
+                        c.auralsle_music_glow = on;
+                        c.auralsle_music_glow_mode = mode.to_owned();
+                    });
+                }
+            });
+        });
+        if auto_dyn && mcfg.auralsle_color_source == "Custom" {
+            if color_row_hex(ui, "自选灵动岛动态主色", &mut mcfg.auralsle_dynamic_seed, "#A9E6CD") {
+                let v = mcfg.auralsle_dynamic_seed.clone();
+                crate::auralsle_ai_status::config::update(|c| c.auralsle_dynamic_seed = v);
+            }
+        }
+    });
+
+    if !auto_dyn {
+        if color_row_hex(ui, "展开卡片文字", &mut mcfg.auralsle_text_color, "#F4F6F8") {
+            let v = mcfg.auralsle_text_color.clone();
+            crate::auralsle_ai_status::config::update(|c| c.auralsle_text_color = v);
+        }
+        if color_row_hex(ui, "展开卡片组件", &mut mcfg.auralsle_component_color, "#B1E8D1") {
+            let v = mcfg.auralsle_component_color.clone();
+            crate::auralsle_ai_status::config::update(|c| c.auralsle_component_color = v);
+        }
+        if color_row_hex(ui, "歌词进度高亮", &mut mcfg.auralsle_lyric_progress_color, "#A9E6CD") {
+            let v = mcfg.auralsle_lyric_progress_color.clone();
+            crate::auralsle_ai_status::config::update(|c| c.auralsle_lyric_progress_color = v);
+        }
+    }
+}
+
+fn show_tab_lyrics_advanced(
+    ui: &mut egui::Ui,
+    mcfg: &mut crate::auralsle_ai_status::config::Config,
+) {
+    let mut auto_w = mcfg.auralsle_auto_compact_width;
+    crate::extras::setting_row(ui, "随歌词调整灵动岛宽度", "根据当前歌词和译文自动伸缩；关闭后使用固定宽度", &mut auto_w);
+    if auto_w != mcfg.auralsle_auto_compact_width {
+        mcfg.auralsle_auto_compact_width = auto_w;
+        crate::auralsle_ai_status::config::update(|c| c.auralsle_auto_compact_width = auto_w);
+    }
+
+    let mut c2 = mcfg.auralsle_chinese_two_line;
+    crate::extras::setting_row(ui, "中文双行（下一句提示）", "没有外语翻译时，在第二行柔和预告下一句歌词", &mut c2);
+    if c2 != mcfg.auralsle_chinese_two_line {
+        mcfg.auralsle_chinese_two_line = c2;
+        crate::auralsle_ai_status::config::update(|c| c.auralsle_chinese_two_line = c2);
+    }
+
+    let mut tb = mcfg.auralsle_translation_button;
+    crate::extras::setting_row(ui, "显示译按钮（文A）", "在展开卡片右下角显示翻译语言切换按钮", &mut tb);
+    if tb != mcfg.auralsle_translation_button {
+        mcfg.auralsle_translation_button = tb;
+        crate::auralsle_ai_status::config::update(|c| c.auralsle_translation_button = tb);
+    }
+
+    let mut click_open = mcfg.auralsle_click_open_player;
+    crate::extras::setting_row(ui, "点击封面或歌名打开播放器", "在展开卡片中点击专辑封面或歌曲标题时呼出正在播放的音乐软件窗口", &mut click_open);
+    if click_open != mcfg.auralsle_click_open_player {
+        mcfg.auralsle_click_open_player = click_open;
+        crate::auralsle_ai_status::config::update(|c| c.auralsle_click_open_player = click_open);
+    }
+
+    let mut tip = mcfg.auralsle_hover_tooltip;
+    crate::extras::setting_row(ui, "按钮悬停提示气泡", "悬停音量或翻译按钮时在上方展示操作与百分比提示胶囊", &mut tip);
+    if tip != mcfg.auralsle_hover_tooltip {
+        mcfg.auralsle_hover_tooltip = tip;
+        crate::auralsle_ai_status::config::update(|c| c.auralsle_hover_tooltip = tip);
+    }
+}
+
+#[allow(dead_code)]
 fn show_tab_material(
     ui: &mut egui::Ui,
     mcfg: &mut crate::auralsle_ai_status::config::Config,
@@ -733,6 +918,7 @@ fn show_tab_material(
 
 }
 
+#[allow(dead_code)]
 fn show_tab_interactions(
     ui: &mut egui::Ui,
     app: &mut crate::app::App,
@@ -798,6 +984,7 @@ fn show_tab_interactions(
 
 }
 
+#[allow(dead_code)]
 fn show_tab_effects_motion(
     ui: &mut egui::Ui,
     app: &crate::app::App,
@@ -1354,7 +1541,7 @@ fn show_tab_layout_editor(
                                 let mut vis = ed.draft.modules[idx].visible;
                                 ui.horizontal(|ui| {
                                     ui.set_width(iw);
-                                    if ui.checkbox(&mut vis, crate::locale::tx(kind.label())).changed() {
+                                    if crate::extras::fluent_chip_toggle(ui, &mut vis, kind.label()) {
                                         ed.mutate(|l| l.modules[idx].visible = vis);
                                     }
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

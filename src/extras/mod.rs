@@ -15,6 +15,75 @@ pub(crate) enum AlertSource {
     Plugin { source: String, id: String },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PhoneMirrorChannel {
+    Oppo,
+    Lan,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PhoneMirrorEntry {
+    pub at: f64,
+    pub channel: PhoneMirrorChannel,
+    pub norm_pkg: String,
+    pub norm_full: String,
+    pub norm_body: String,
+    pub code: Option<String>,
+}
+
+fn normalize_mirror_pkg(pkg: &str, app: &str) -> String {
+    let p = pkg.trim().to_ascii_lowercase();
+    let a = app.trim();
+    if p == "com.tencent.mm" || a == "微信" || a == "微信分身" {
+        return "wechat".to_owned();
+    }
+    if matches!(p.as_str(), "com.tencent.mobileqq" | "com.tencent.tim" | "com.tencent.qqlite")
+        || a.eq_ignore_ascii_case("qq")
+        || a == "QQ分身"
+    {
+        return "qq".to_owned();
+    }
+    if !p.is_empty() {
+        p
+    } else {
+        a.to_ascii_lowercase()
+    }
+}
+
+fn is_wechat_or_qq_pkg(norm_pkg: &str) -> bool {
+    matches!(norm_pkg, "wechat" | "qq")
+}
+
+fn strip_unread_prefix(s: &str) -> &str {
+    let trimmed = s.trim_start();
+    for (open, close) in [('[', ']'), ('(', ')'), ('（', '）')] {
+        if let Some(rest) = trimmed.strip_prefix(open) {
+            if let Some((inside, after)) = rest.split_once(close) {
+                if let Some(digits) = inside.trim().strip_suffix('条') {
+                    let d = digits.trim();
+                    if !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()) {
+                        return after.trim_start();
+                    }
+                }
+            }
+        }
+    }
+    trimmed
+}
+
+fn normalize_mirror_text(s: &str) -> String {
+    let stripped = strip_unread_prefix(s);
+    stripped
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !c.is_whitespace()
+                && !matches!(c, ':' | '：' | '-' | '·' | '—' | '[' | ']' | '(' | ')' | '（' | '）')
+        })
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum HealthReminder {Water,Sit}
 impl HealthReminder {
@@ -63,6 +132,13 @@ pub(crate) struct Alert {
     pub revealed_in_capsule: bool,
     pub icon_png: Option<std::sync::Arc<Vec<u8>>>,
     pub dedupe_key: Option<String>,
+    pub action_path: Option<std::path::PathBuf>,
+    /// 免密连接审批弹窗：`(req_id, is_pc_peer)`。
+    pub lan_pair_request: Option<(String, bool)>,
+    /// 灵屿互联手机通知原键（用于 PC 端关闭时同步消除手机通知）。
+    pub mobile_notif_key: Option<String>,
+    /// 灵屿互联手机通知是否支持 `RemoteInput` 快捷回复。
+    pub mobile_can_reply: bool,
 }
 
 /// 解码并按内容哈希缓存手机通知来源 App 的真实图标纹理（标为彩色，避免被浅色皮肤换色层染黑）。
@@ -86,6 +162,32 @@ pub(crate) fn oppo_icon_texture(ctx: &egui::Context, png: &[u8]) -> Option<egui:
     ctx.data_mut(|d| d.insert_temp(cache_id, tex.clone()));
     Some(tex)
 }
+pub(crate) fn middle_ellipsis(s: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max_chars || max_chars < 10 {
+        return s.to_owned();
+    }
+    let tail = 7usize.min(max_chars / 2);
+    let head = max_chars - tail - 1;
+    let mut out: String = chars[..head].iter().collect();
+    out.push('…');
+    out.extend(&chars[chars.len() - tail..]);
+    out
+}
+
+#[cfg(test)]
+mod lan_notice_tests {
+    #[test]
+    fn middle_ellipsis_preserves_file_extension() {
+        let s = "AuraIsle-Setup-v6.0.0-x64.exe";
+        let shortened = super::middle_ellipsis(s, 20);
+        assert!(shortened.ends_with("x64.exe"));
+        assert!(shortened.contains('…'));
+        assert_eq!(shortened.chars().count(), 20);
+        assert_eq!(super::middle_ellipsis("short.png", 20), "short.png");
+    }
+}
+
 impl Alert {
     pub(crate) fn health(&self)->Option<HealthReminder> {
         if self.source!=AlertSource::Internal{return None;}
@@ -429,6 +531,396 @@ impl App {
     ) {
         self.alert_with_duration(title, body, page, system, 0.0);
     }
+
+fn friendly_mobile_app_name(pkg: &str, app: &str) -> String {
+    let p = pkg.trim().to_ascii_lowercase();
+    let mapped = match p.as_str() {
+        "com.android.systemui" | "com.coloros.systemui" | "com.oplus.systemui" | "android" => Some("系统"),
+        "com.tencent.mm" => Some("微信"),
+        "com.tencent.mobileqq" | "com.tencent.tim" | "com.tencent.qqlite" => Some("QQ"),
+        "com.android.mms"
+        | "com.google.android.apps.messaging"
+        | "com.oplus.mms"
+        | "com.coloros.mms" => Some("短信"),
+        "com.android.incallui"
+        | "com.android.dialer"
+        | "com.google.android.dialer"
+        | "com.oplus.dialer" => Some("电话"),
+        "com.alibaba.android.rimet" => Some("钉钉"),
+        "com.ss.android.lark" => Some("飞书"),
+        "com.tencent.wework" => Some("企业微信"),
+        "com.xingin.xhs" => Some("小红书"),
+        "com.sina.weibo" => Some("微博"),
+        "tv.danmaku.bili" => Some("哔哩哔哩"),
+        "com.netease.cloudmusic" => Some("网易云音乐"),
+        "com.tencent.qqmusic" => Some("QQ音乐"),
+        "com.eg.android.alipaygphone" => Some("支付宝"),
+        "com.taobao.taobao" => Some("淘宝"),
+        "com.jingdong.app.mall" => Some("京东"),
+        "com.sankuai.meituan" => Some("美团"),
+        "com.ss.android.ugc.aweme" => Some("抖音"),
+        "com.android.providers.downloads" | "com.coloros.providers.downloads" => Some("下载"),
+        "com.oplus.battery" | "com.coloros.oppoguardelf" => Some("电池"),
+        "com.android.settings" | "com.oplus.settings" => Some("设置"),
+        "com.android.calendar" | "com.coloros.calendar" | "com.oplus.calendar" => Some("日历"),
+        "com.android.deskclock" | "com.coloros.alarmclock" | "com.oplus.alarmclock" => Some("时钟"),
+        "com.tencent.androidqqmail" | "com.netease.mail" | "com.google.android.gm" => Some("邮件"),
+        "org.telegram.messenger" => Some("Telegram"),
+        "com.whatsapp" => Some("WhatsApp"),
+        "com.discord" => Some("Discord"),
+        "com.github.android" => Some("GitHub"),
+        "com.auraisle.companion" => Some("灵屿互联"),
+        _ => None,
+    };
+    if let Some(name) = mapped {
+        return name.to_owned();
+    }
+    let a = app.trim();
+    let looks_like_pkg = !a.is_empty()
+        && a.contains('.')
+        && a.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_');
+    if !a.is_empty() && !looks_like_pkg && !a.eq_ignore_ascii_case(pkg.trim()) {
+        return a.to_owned();
+    }
+    if !p.is_empty() {
+        let seg = p.rsplit('.').next().unwrap_or(p.as_str()).trim();
+        if !seg.is_empty() {
+            let mut chars = seg.chars();
+            if let Some(first) = chars.next() {
+                return format!("{}{}", first.to_ascii_uppercase(), chars.as_str());
+            }
+        }
+    }
+    "手机通知".to_owned()
+}
+
+    fn oppo_wechat_qq_mirror_live(&self) -> bool {
+        if cfg!(test) {
+            return false;
+        }
+        let mcfg = crate::auralsle_ai_status::config::get();
+        crate::oppo_bridge::is_installed()
+            && mcfg.mod_oppo_connect_enabled
+            && mcfg.oppo_notify_mirror_enabled
+            && self.oppo_link.conn == crate::oppo_bridge::Conn::Connected
+            && crate::oppo_notify::status_snapshot().active
+    }
+
+    fn check_and_record_phone_mirror(
+        &mut self,
+        channel: PhoneMirrorChannel,
+        pkg: &str,
+        app: &str,
+        title: &str,
+        body: &str,
+        code: Option<&str>,
+        incoming_icon: Option<&std::sync::Arc<Vec<u8>>>,
+    ) -> bool {
+        let now = self.t;
+        self.phone_mirror_recent
+            .retain(|e| (now - e.at).abs() <= 15.0);
+        let norm_pkg = normalize_mirror_pkg(pkg, app);
+        let clean_title = if title.trim() == app.trim() {
+            ""
+        } else {
+            strip_unread_prefix(title)
+        };
+        let norm_body = normalize_mirror_text(body);
+        let norm_full = normalize_mirror_text(&format!("{clean_title} {body}"));
+        let clean_code = code
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+
+        let is_dup = self.phone_mirror_recent.iter().any(|e| {
+            let max_dt = if e.channel != channel { 15.0 } else { 2.5 };
+            if (now - e.at).abs() > max_dt {
+                return false;
+            }
+            if let (Some(ref c1), Some(ref c2)) = (&e.code, &clean_code) {
+                if c1 == c2 {
+                    return true;
+                }
+            }
+            if e.norm_pkg != norm_pkg {
+                return false;
+            }
+            if !norm_full.is_empty() && e.norm_full == norm_full {
+                return true;
+            }
+            if !norm_body.is_empty() && e.norm_body == norm_body {
+                return true;
+            }
+            let nb_len = norm_body.chars().count();
+            if nb_len >= 2 && e.norm_full.contains(&norm_body) {
+                return true;
+            }
+            let eb_len = e.norm_body.chars().count();
+            if eb_len >= 2 && norm_full.contains(&e.norm_body) {
+                return true;
+            }
+            false
+        });
+
+        if is_dup {
+            if let Some(icon) = incoming_icon {
+                if let Some(ref mut cur) = self.notice {
+                    if cur.icon_png.is_none() {
+                        let same_app = match &cur.source {
+                            AlertSource::Messenger(m) => {
+                                (norm_pkg == "wechat" && *m == crate::app::Messenger::Wechat)
+                                    || (norm_pkg == "qq" && *m == crate::app::Messenger::Qq)
+                            }
+                            AlertSource::External(id) => {
+                                let ext_pkg = id
+                                    .strip_prefix("mobile-mirror:")
+                                    .or_else(|| id.strip_prefix("oppo-mirror:"))
+                                    .unwrap_or("");
+                                normalize_mirror_pkg(ext_pkg, &cur.title) == norm_pkg
+                            }
+                            _ => false,
+                        };
+                        if same_app {
+                            cur.icon_png = Some(icon.clone());
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+
+        self.phone_mirror_recent.push_back(PhoneMirrorEntry {
+            at: now,
+            channel,
+            norm_pkg,
+            norm_full,
+            norm_body,
+            code: clean_code,
+        });
+        while self.phone_mirror_recent.len() > 32 {
+            self.phone_mirror_recent.pop_front();
+        }
+        false
+    }
+
+    pub(crate) fn lan_phone_notify_alert(
+        &mut self,
+        pkg: &str,
+        app: &str,
+        title: &str,
+        body: &str,
+        code: Option<&str>,
+        icon_png: Option<Vec<u8>>,
+        sbn_key: &str,
+        can_reply: bool,
+    ) {
+        if !self.settings.notifications || self.is_dnd_active() {
+            return;
+        }
+        let norm_pkg = normalize_mirror_pkg(pkg, app);
+        if code.map(str::trim).filter(|s| !s.is_empty()).is_none()
+            && is_wechat_or_qq_pkg(&norm_pkg)
+            && self.oppo_wechat_qq_mirror_live()
+        {
+            return;
+        }
+        let friendly = Self::friendly_mobile_app_name(pkg, app);
+        let icon_arc = icon_png.filter(|b| !b.is_empty()).map(std::sync::Arc::new);
+        if self.check_and_record_phone_mirror(
+            PhoneMirrorChannel::Lan,
+            pkg,
+            &friendly,
+            title,
+            body,
+            code,
+            icon_arc.as_ref(),
+        ) {
+            return;
+        }
+        let alert_title = if let Some(c) = code.map(str::trim).filter(|s| !s.is_empty()) {
+            format!("{friendly} · 验证码 {c}")
+        } else {
+            friendly.clone()
+        };
+        let alert_body = match (title.trim().is_empty(), body.trim().is_empty()) {
+            (true, true) => String::new(),
+            (true, false) => body.trim().to_owned(),
+            (false, true) => title.trim().to_owned(),
+            (false, false) => format!("{}: {}", title.trim(), body.trim()),
+        };
+        let ext_key = if !pkg.trim().is_empty() {
+            pkg.trim()
+        } else {
+            friendly.as_str()
+        };
+        let a = Alert {
+            source: AlertSource::External(format!("mobile-mirror:{ext_key}")),
+            title: alert_title,
+            body: middle_ellipsis(&alert_body, 64),
+            full_body: (!alert_body.is_empty()).then_some(alert_body.clone()),
+            page: usize::MAX,
+            at: self.t,
+            duration: 9.0,
+            bluetooth: None,
+            meeting: None,
+            unread: None,
+            oppo_badge: false,
+            verification_code: None,
+            verification_copied: false,
+            expanded_detail: false,
+            detail_copied: false,
+            revealed_in_capsule: false,
+            icon_png: icon_arc,
+            dedupe_key: None,
+            action_path: None,
+            lan_pair_request: None,
+            mobile_notif_key: (!sbn_key.trim().is_empty()).then(|| sbn_key.trim().to_owned()),
+            mobile_can_reply: can_reply && !sbn_key.trim().is_empty(),
+        };
+        self.enqueue_alert(a, false);
+        self.notification_log.push(crate::model::NotificationRecord {
+            app_id: format!("mobile-mirror:{ext_key}"),
+            app_name: friendly,
+            title: if title.trim().is_empty() {
+                "手机通知".to_owned()
+            } else {
+                title.trim().to_owned()
+            },
+            body: alert_body,
+            at: chrono::Utc::now().timestamp(),
+            source_kind: "app".to_owned(),
+            unread: true,
+            toast_id: None,
+            accent_rgb: match norm_pkg.as_str() {
+                "wechat" => Some([7, 193, 96]),
+                "qq" => Some([18, 183, 245]),
+                _ => None,
+            },
+        });
+    }
+
+    pub(crate) fn lan_phone_call_alert(&mut self, caller: &str, detail: &str) {
+        if !self.settings.notifications {
+            return;
+        }
+        let clean_caller = if caller.trim().is_empty() { "未知来电" } else { caller.trim() };
+        let body = if detail.trim().is_empty() {
+            "手机正在来电 · 电脑媒体已自动暂停".to_owned()
+        } else {
+            format!("{} · 电脑媒体已自动暂停", detail.trim())
+        };
+        let a = Alert {
+            source: AlertSource::External("mobile-call:active".to_owned()),
+            title: format!("来电 · {clean_caller}"),
+            body,
+            full_body: None,
+            page: usize::MAX,
+            at: self.t,
+            duration: 30.0,
+            bluetooth: None,
+            meeting: None,
+            unread: None,
+            oppo_badge: false,
+            verification_code: None,
+            verification_copied: false,
+            expanded_detail: false,
+            detail_copied: false,
+            revealed_in_capsule: false,
+            icon_png: None,
+            dedupe_key: Some("mobile-call:active".to_owned()),
+            action_path: None,
+            lan_pair_request: None,
+            mobile_notif_key: None,
+            mobile_can_reply: false,
+        };
+        self.alerts.retain(|old| old.dedupe_key.as_deref() != Some("mobile-call:active"));
+        self.trigger_alert_fx(&a, true);
+        self.notice = Some(a);
+    }
+
+    pub(crate) fn dismiss_phone_call_alert(&mut self) {
+        self.alerts.retain(|old| old.dedupe_key.as_deref() != Some("mobile-call:active"));
+        if self.notice.as_ref().is_some_and(|n| n.dedupe_key.as_deref() == Some("mobile-call:active")) {
+            self.notice = None;
+            self.hud_notice = None;
+            self.notice_general.on_alert_ended();
+        }
+    }
+
+    pub(crate) fn lan_file_alert(
+        &mut self,
+        from_name: &str,
+        file_name: &str,
+        size_str: &str,
+        path: std::path::PathBuf,
+    ) {
+        let short_from = middle_ellipsis(from_name, 14);
+        let short_file = middle_ellipsis(file_name, 22);
+        let a = Alert {
+            source: AlertSource::Internal,
+            title: format!("快传 · {short_from}"),
+            body: format!("{short_file} · {size_str}"),
+            full_body: Some(format!("{file_name}（{size_str}）\n{}", path.display())),
+            page: crate::app::LAN_SHARE_PAGE,
+            at: self.t,
+            duration: 9.0,
+            bluetooth: None,
+            meeting: None,
+            unread: None,
+            oppo_badge: false,
+            verification_code: None,
+            verification_copied: false,
+            expanded_detail: false,
+            detail_copied: false,
+            revealed_in_capsule: false,
+            icon_png: None,
+            dedupe_key: None,
+            action_path: Some(path),
+            lan_pair_request: None,
+            mobile_notif_key: None,
+            mobile_can_reply: false,
+        };
+        self.enqueue_alert(a, false);
+    }
+
+    pub(crate) fn lan_pair_request_alert(
+        &mut self,
+        req_id: String,
+        device_name: &str,
+        remote_ip: &str,
+        is_pc_peer: bool,
+    ) {
+        let short_name = middle_ellipsis(device_name, 16);
+        let a = Alert {
+            source: AlertSource::Internal,
+            title: if is_pc_peer {
+                "电脑请求免密互联".to_owned()
+            } else {
+                "手机请求免密互联".to_owned()
+            },
+            body: format!("{short_name} · {remote_ip}"),
+            full_body: Some(format!("{device_name}（{remote_ip}）请求与本机建立免密快传连接")),
+            page: crate::app::LAN_SHARE_PAGE,
+            at: self.t,
+            duration: 25.0,
+            bluetooth: None,
+            meeting: None,
+            unread: None,
+            oppo_badge: false,
+            verification_code: None,
+            verification_copied: false,
+            expanded_detail: false,
+            detail_copied: false,
+            revealed_in_capsule: false,
+            icon_png: None,
+            dedupe_key: None,
+            action_path: None,
+            lan_pair_request: Some((req_id, is_pc_peer)),
+            mobile_notif_key: None,
+            mobile_can_reply: false,
+        };
+        self.enqueue_alert(a, false);
+    }
     pub(crate) fn alert_with_duration(
         &mut self,
         title: impl Into<String>,
@@ -473,6 +965,7 @@ impl App {
             revealed_in_capsule: false,
             icon_png: None,
             dedupe_key: None,
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
         };
         self.enqueue_alert(a, system);
     }
@@ -503,6 +996,7 @@ impl App {
                 revealed_in_capsule: false,
                 icon_png: None,
                 dedupe_key: None,
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
             },
             false,
         );
@@ -545,6 +1039,7 @@ impl App {
             revealed_in_capsule: false,
             icon_png: None,
             dedupe_key: None,
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
         };
         self.history.push_front(a.clone());
         self.history.truncate(50);
@@ -570,6 +1065,7 @@ impl App {
             revealed_in_capsule: false,
             icon_png: None,
             dedupe_key: None,
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
         }, true);
     }
 
@@ -732,6 +1228,7 @@ impl App {
             revealed_in_capsule: false,
             icon_png: None,
             dedupe_key: None,
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
         };
         self.enqueue_alert(a, false);
     }
@@ -760,6 +1257,7 @@ impl App {
             revealed_in_capsule: false,
             icon_png: None,
             dedupe_key: Some("auraisle.quiet.summary".into()),
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
         };
         self.notice = Some(a);
         self.notification_bell_at = self.t;
@@ -797,6 +1295,7 @@ impl App {
             revealed_in_capsule: false,
             icon_png: None,
             dedupe_key: Some("auraisle.notice.sample".into()),
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
         };
         self.notice = Some(a);
         self.notification_bell_at = self.t;
@@ -1051,7 +1550,7 @@ impl App {
                 accent_rgb: Some([7, 193, 96]),
             });
         }
-        self.enqueue_alert(Alert{source:AlertSource::Messenger(crate::app::Messenger::Wechat),title:"微信".to_owned(),body:body_text,full_body,page:usize::MAX,at:self.t,duration:dur,bluetooth:None,meeting:None,unread:Some(unread),oppo_badge:false,verification_code:None,verification_copied:false,expanded_detail:false,detail_copied:false,revealed_in_capsule:false,icon_png:None,dedupe_key:None},false);
+        self.enqueue_alert(Alert{source:AlertSource::Messenger(crate::app::Messenger::Wechat),title:"微信".to_owned(),body:body_text,full_body,page:usize::MAX,at:self.t,duration:dur,bluetooth:None,meeting:None,unread:Some(unread),oppo_badge:false,verification_code:None,verification_copied:false,expanded_detail:false,detail_copied:false,revealed_in_capsule:false,icon_png:None,dedupe_key:None,action_path:None,lan_pair_request:None,mobile_notif_key:None,mobile_can_reply:false},false);
     }
     pub fn receive_messenger_reminder(&mut self,unread:crate::app::Unread){
         let client=unread.source;
@@ -1085,7 +1584,7 @@ impl App {
                 accent_rgb,
             });
         }
-        self.enqueue_alert(Alert{source:AlertSource::Messenger(client),title:client.name().into(),body:msg_body,full_body:None,page:usize::MAX,at:self.t,duration:dur,bluetooth:None,meeting:None,unread:Some(unread),oppo_badge:false,verification_code:None,verification_copied:false,expanded_detail:false,detail_copied:false,revealed_in_capsule:false,icon_png:None,dedupe_key:None},false);
+        self.enqueue_alert(Alert{source:AlertSource::Messenger(client),title:client.name().into(),body:msg_body,full_body:None,page:usize::MAX,at:self.t,duration:dur,bluetooth:None,meeting:None,unread:Some(unread),oppo_badge:false,verification_code:None,verification_copied:false,expanded_detail:false,detail_copied:false,revealed_in_capsule:false,icon_png:None,dedupe_key:None,action_path:None,lan_pair_request:None,mobile_notif_key:None,mobile_can_reply:false},false);
     }
     pub fn set_messenger_status(&mut self,client:crate::app::Messenger,status:String){self.messenger_statuses.insert(client,status);}
     pub fn messenger_status(&self,client:crate::app::Messenger)->&str{self.messenger_statuses.get(&client).map(String::as_str).unwrap_or("")}
@@ -1148,6 +1647,18 @@ impl App {
             if !self.settings.notifications {
                 return;
             }
+            if self.check_and_record_phone_mirror(
+                PhoneMirrorChannel::Oppo,
+                &n.pkg_name,
+                "微信",
+                &raw_title,
+                &raw_body,
+                None,
+                icon_png.as_ref(),
+            ) {
+                self.track_oppo_active_key(&n.pkg_name, &active_raw_key);
+                return;
+            }
             crate::auralsle_ai_status::aora_face::trigger_mascot_event(20, 6.5);
             let dur = self.preview_duration();
             self.notification_bell_at = self.t;
@@ -1202,6 +1713,7 @@ impl App {
                 revealed_in_capsule: false,
                 icon_png: icon_png.clone(),
                 dedupe_key: Some(dkey.clone()),
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
             };
             self.alerts.retain(|old| old.dedupe_key.as_deref() != Some(dkey.as_str()));
             let mut updated_in_place = false;
@@ -1256,6 +1768,18 @@ impl App {
             // O+ 镜像本身就是通知源，不应依赖 Windows toast 的 read_notifications 开关；
             // 否则关闭系统通知读取后，QQ 镜像会被整类吞掉。
             if !self.settings.notifications {
+                return;
+            }
+            if self.check_and_record_phone_mirror(
+                PhoneMirrorChannel::Oppo,
+                &n.pkg_name,
+                "QQ",
+                &raw_title,
+                &raw_body,
+                None,
+                icon_png.as_ref(),
+            ) {
+                self.track_oppo_active_key(&n.pkg_name, &active_raw_key);
                 return;
             }
             crate::auralsle_ai_status::aora_face::trigger_mascot_event(20, 6.0);
@@ -1314,6 +1838,7 @@ impl App {
                 revealed_in_capsule: false,
                 icon_png: icon_png.clone(),
                 dedupe_key: Some(dkey.clone()),
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
             };
             self.alerts.retain(|old| old.dedupe_key.as_deref() != Some(dkey.as_str()));
             let mut updated_in_place = false;
@@ -1552,7 +2077,7 @@ impl App {
         } else {
             "收到新通知 · 内容已隐藏".into()
         };
-        self.enqueue_alert(Alert{source:AlertSource::External(id.clone()),title:title.clone(),body:body.clone(),full_body:(!banner_body.trim().is_empty()).then(|| banner_body),page:usize::MAX,at:self.t,duration:dur,bluetooth:None,meeting:None,unread,oppo_badge:false,verification_code:None,verification_copied:false,expanded_detail:false,detail_copied:false,revealed_in_capsule:false,icon_png:None,dedupe_key:None},false);
+        self.enqueue_alert(Alert{source:AlertSource::External(id.clone()),title:title.clone(),body:body.clone(),full_body:(!banner_body.trim().is_empty()).then(|| banner_body),page:usize::MAX,at:self.t,duration:dur,bluetooth:None,meeting:None,unread,oppo_badge:false,verification_code:None,verification_copied:false,expanded_detail:false,detail_copied:false,revealed_in_capsule:false,icon_png:None,dedupe_key:None,action_path:None,lan_pair_request:None,mobile_notif_key:None,mobile_can_reply:false},false);
         // 通知历史保留完整正文（仅对验证码脱敏），不受桌面弹窗隐私预览开关遮挡。
         self.notification_log.push(crate::model::NotificationRecord{
             app_id:id,
@@ -1744,6 +2269,7 @@ impl App {
                 revealed_in_capsule: false,
                 icon_png: None,
                 dedupe_key: None,
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
             },
             false,
         );
@@ -1816,6 +2342,7 @@ impl App {
                 revealed_in_capsule: false,
                 icon_png: None,
                 dedupe_key: None,
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
             },
             false,
         );
@@ -1877,6 +2404,7 @@ impl App {
             revealed_in_capsule: false,
             icon_png: None,
             dedupe_key: Some("auralsle.test.reveal".to_owned()),
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
         };
         self.trigger_alert_fx(&sample_alert, true);
         self.notice = Some(sample_alert);
@@ -1887,7 +2415,7 @@ impl App {
         let source=if unread.source.adapter().capture==crate::messenger::Capture::Taskbar{AlertSource::Messenger(unread.source)}else{AlertSource::External(unread.source.adapter().notification_id.into())};
         let dur = self.preview_duration();
         let oppo_badge = !cfg!(test) && unread.pid == 0 && self.has_oppo_messenger(unread.source);
-        let rev_alert = Alert{source,title:unread.source.name().into(),body:body.into(),full_body:None,page:usize::MAX,at:self.t,duration:dur,bluetooth:None,meeting:None,unread:Some(unread),oppo_badge,verification_code:None,verification_copied:false,expanded_detail:false,detail_copied:false,revealed_in_capsule:false,icon_png:None,dedupe_key:None};
+        let rev_alert = Alert{source,title:unread.source.name().into(),body:body.into(),full_body:None,page:usize::MAX,at:self.t,duration:dur,bluetooth:None,meeting:None,unread:Some(unread),oppo_badge,verification_code:None,verification_copied:false,expanded_detail:false,detail_copied:false,revealed_in_capsule:false,icon_png:None,dedupe_key:None,action_path:None,lan_pair_request:None,mobile_notif_key:None,mobile_can_reply:false};
         self.trigger_alert_fx(&rev_alert, true);
         self.notice=Some(rev_alert);
         self.notification_bell_at=self.t;self.notification_bell_until=self.t+dur;
@@ -2315,6 +2843,7 @@ impl App {
             lines += (units / 26.0).ceil().max(1.0) as usize;
         }
         (64.0 + (lines.max(2) as f32) * 16.5).clamp(112.0, 196.0)
+            + if a.mobile_can_reply && a.mobile_notif_key.is_some() { 34.0 } else { 0.0 }
     }
 
     fn alert_oppo_pkg(a: &Alert) -> Option<String> {
@@ -2372,6 +2901,9 @@ impl App {
         reset_wechat_fingerprint_lock();
         if let Some(pkg) = Self::alert_oppo_pkg(a) {
             self.dismiss_oppo_orb(&pkg);
+        }
+        if let Some(ref key) = a.mobile_notif_key {
+            crate::lan_share::queue_phone_command("dismiss_notif", key);
         }
         if let Some(source) = a.messenger() {
             if a.oppo_badge || source.adapter().dismiss_unread {
@@ -2442,7 +2974,7 @@ impl App {
             } else {
                 a.icon_png
                     .as_deref()
-                    .filter(|_| oppo_pkg.is_some() || !crate::icons::is_excluded_oppo_app(ext_id, clean_title))
+                    .filter(|_| oppo_pkg.is_some() || ext_id.starts_with("mobile-mirror:") || !crate::icons::is_excluded_oppo_app(ext_id, clean_title))
                     .map(Vec::as_slice)
                     .or(cached_png.as_deref())
                     .and_then(|png| oppo_icon_texture(nc.ui.ctx(), png))
@@ -2622,7 +3154,8 @@ impl App {
 
         nc.seg((14.0, 42.0), (346.0, 42.0), 0.7, Color32::from_white_alpha(22));
 
-        let body_h = (card_h - 57.0).max(52.0);
+        let can_reply_mobile = a.mobile_can_reply && a.mobile_notif_key.is_some();
+        let body_h = (card_h - if can_reply_mobile { 91.0 } else { 57.0 }).max(52.0);
         let body_rect = nc.rect(14.0, 47.0, 332.0, body_h);
         let mut content = egui::Ui::new(
             nc.ui.ctx().clone(),
@@ -2659,6 +3192,56 @@ impl App {
                     .wrap(),
                 );
             });
+        if can_reply_mobile {
+            if let Some(ref notif_key) = a.mobile_notif_key {
+                let draft_id = egui::Id::new(("mobile-reply-draft", notif_key.as_str()));
+                let mut draft = nc.ui.ctx().data(|d| d.get_temp::<String>(draft_id).unwrap_or_default());
+                let reply_rect = nc.rect(14.0, card_h - 36.0, 332.0, 26.0);
+                let mut r_ui = egui::Ui::new(
+                    nc.ui.ctx().clone(),
+                    egui::Id::new(("mobile-reply-ui", notif_key.as_str(), nc.live)),
+                    egui::UiBuilder::new()
+                        .max_rect(reply_rect)
+                        .layer_id(nc.painter.layer_id())
+                        .style(nc.ui.style().clone()),
+                );
+                r_ui.set_clip_rect(reply_rect.intersect(nc.painter.clip_rect()));
+                r_ui.set_opacity(nc.painter.opacity());
+                if !nc.live {
+                    r_ui.disable();
+                }
+                let mut send_now = false;
+                r_ui.horizontal(|ui| {
+                    let resp = ui.add_sized(
+                        [268.0 * nc.s, 22.0 * nc.s],
+                        egui::TextEdit::singleline(&mut draft)
+                            .hint_text(crate::locale::tx("输入回复…"))
+                            .font(nc.font(10.8, W::Regular)),
+                    );
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        send_now = true;
+                    }
+                    let btn = egui::Button::new(
+                        egui::RichText::new(crate::locale::tx("回复"))
+                            .font(nc.font(10.5, W::Semibold))
+                            .color(Color32::WHITE),
+                    )
+                    .fill(Color32::from_rgb(16, 185, 129))
+                    .corner_radius(egui::CornerRadius::same(6));
+                    if ui.add_sized([52.0 * nc.s, 22.0 * nc.s], btn).clicked() {
+                        send_now = true;
+                    }
+                });
+                if send_now && !draft.trim().is_empty() {
+                    let payload = serde_json::json!({ "key": notif_key, "text": draft.trim() }).to_string();
+                    crate::lan_share::queue_phone_command("reply_notif", &payload);
+                    nc.ui.ctx().data_mut(|d| d.remove::<String>(draft_id));
+                    self.dismiss_expanded_notice(a);
+                } else {
+                    nc.ui.ctx().data_mut(|d| d.insert_temp(draft_id, draft));
+                }
+            }
+        }
     }
 
     fn detail_from_alert(&self, a: &Alert, fallback_app: &str, source_tag: Option<(&'static str, bool)>) -> crate::app::MsgDetail {
@@ -2929,7 +3512,7 @@ impl App {
             } else {
                 a.icon_png
                     .as_deref()
-                    .filter(|_| oppo_pkg.is_some() || !crate::icons::is_excluded_oppo_app(ext_id, &clean_t))
+                    .filter(|_| oppo_pkg.is_some() || ext_id.starts_with("mobile-mirror:") || !crate::icons::is_excluded_oppo_app(ext_id, &clean_t))
                     .map(Vec::as_slice)
                     .or(cached_png.as_deref())
                     .and_then(|png| oppo_icon_texture(nc.ui.ctx(), png))
@@ -2986,6 +3569,9 @@ impl App {
                 reset_wechat_fingerprint_lock();
                 if let Some(ref pkg) = oppo_pkg {
                     self.dismiss_oppo_orb(pkg);
+                }
+                if let Some(ref key) = a.mobile_notif_key {
+                    crate::lan_share::queue_phone_command("dismiss_notif", key);
                 }
                 self.notice = None;
                 self.notification_bell_until = 0.0;
@@ -3082,7 +3668,9 @@ impl App {
             let is_sit=a.health()==Some(HealthReminder::Sit);let is_water=a.health()==Some(HealthReminder::Water);let is_focus=a.page==1;let is_power=a.title=="电量偏低";
             let shift_x = if is_sit || is_water { 3.0 } else { 3.5 };
             let nc = nc.shifted(shift_x, 0.0);
-            notice_icon(&nc,22.0,22.0,a);
+            if a.page != crate::app::LAN_SHARE_PAGE {
+                notice_icon(&nc,22.0,22.0,a);
+            }
             if is_sit || is_water {
                 let max = 125.0;
                 nc.centered_text(43.0,14.0,&nc.fit(&a.title,11.0,W::Semibold,max),11.0,W::Semibold,theme::WHITE,H::Left);
@@ -3095,16 +3683,79 @@ impl App {
                     if notice_button(&nc,250.0,12.0,68.0,"喝一口","water-confirm"){self.notice=None;self.drink_water();self.notice_general.on_alert_ended();}
                 }
             } else {
-                if !is_focus && !is_power {
+                let is_lan = a.page == crate::app::LAN_SHARE_PAGE;
+                let pair_req = a.lan_pair_request.clone();
+                if is_lan {
+                    let is_hf = a.title.starts_with("✋");
+                    let bg = if pair_req.is_some() {
+                        Color32::from_rgb(14, 165, 233)
+                    } else if is_hf {
+                        Color32::from_rgb(245, 158, 11)
+                    } else {
+                        Color32::from_rgb(16, 185, 129)
+                    };
+                    let glyph = if pair_req.is_some() {
+                        "⇄"
+                    } else if is_hf {
+                        "✋"
+                    } else {
+                        "↓"
+                    };
+                    nc.circle(22.0, 22.0, 12.0, bg);
+                    nc.centered_text(22.0, 22.0, glyph, if is_hf { 11.5 } else { 13.0 }, W::Bold, Color32::WHITE, H::Center);
+                } else if !is_focus && !is_power {
                     nc.circle(31.0, 14.0, 2.6, Color32::from_rgb(255, 72, 72));
                 }
-                let show_summary = cfg!(test) || self.notice_general.cfg.strip_summary;
+                let show_summary = cfg!(test) || is_lan || self.notice_general.cfg.strip_summary;
                 nc.centered_text(44.0, if show_summary { 14.0 } else { 22.0 }, &nc.fit(&a.title,11.0,W::Semibold,154.0),11.0,W::Semibold,theme::WHITE,H::Left);
                 if show_summary {
                     nc.centered_text(44.0,30.0,&nc.fit(&a.body,10.5,W::Regular,154.0),10.5,W::Regular,theme::GRAY,H::Left);
                 }
-                let label=if is_focus{"开始"}else if is_power{"知道了"}else{"查看"};
+                if let Some((req_id, is_pc_peer)) = pair_req {
+                    if notice_button(&nc, 206.0, 12.0, 52.0, "同意", "notice-pair-approve") {
+                        crate::lan_share::approve_pair_request(&req_id, is_pc_peer);
+                        self.notice = None;
+                        self.notification_bell_until = 0.0;
+                        self.notice_general.on_alert_ended();
+                        return;
+                    }
+                    if notice_button(&nc, 265.0, 12.0, 52.0, "拒绝", "notice-pair-reject") {
+                        crate::lan_share::reject_pair_request(&req_id, is_pc_peer);
+                        self.notice = None;
+                        self.notification_bell_until = 0.0;
+                        self.notice_general.on_alert_ended();
+                        return;
+                    }
+                    return;
+                }
+                if is_lan && a.action_path.is_some() {
+                    if let Some(ap) = a.action_path.clone() {
+                        if nc.hit(42.0, 4.0, 156.0, 36.0, "notice-lan-folder")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            let dir = ap.parent().unwrap_or(ap.as_path());
+                            crate::lan_share::open_folder_or_file(dir);
+                            self.notice = None;
+                            self.notification_bell_until = 0.0;
+                            self.notice_general.on_alert_ended();
+                            return;
+                        }
+                    }
+                }
+                let label=if is_focus{"开始"}else if is_power{"知道了"}else if is_lan && a.action_path.is_some(){"打开"}else{"查看"};
                 if notice_button(&nc,206.0,12.0,52.0,label,"notice-action"){
+                    if is_lan {
+                        if let Some(ap) = a.action_path.clone() {
+                            crate::lan_share::open_folder_or_file(&ap);
+                        } else {
+                            self.show_page(crate::app::LAN_SHARE_PAGE);
+                        }
+                        self.notice = None;
+                        self.notification_bell_until = 0.0;
+                        self.notice_general.on_alert_ended();
+                        return;
+                    }
                     if is_power {
                         self.notice=None;self.notification_bell_until=0.0;
                         return;
@@ -4298,6 +4949,7 @@ mod tests {
         assert_eq!(page_jump_target(13), (20, Some(1)));
         assert_eq!(page_jump_target(14), (20, Some(0)));
         assert_eq!(page_jump_target(crate::app::BATTERY_PAGE), (13, Some(1)));
+        assert_eq!(page_jump_target(crate::app::LAN_SHARE_PAGE), (20, Some(2)));
     }
 
     #[test]
@@ -5747,13 +6399,19 @@ const SETTINGS_SEARCH_ENTRIES: &[(&str, &str, usize, Option<usize>, &str)] = &[
     ("日程 课表同步 日历订阅 ICS", "日程来源与每日提醒规则", 8, None, "通知与提醒 · 日程"),
     ("通知历史 历史记录 软件分组 清空", "按软件分类查看历史通知详情", 16, None, "通知与提醒 · 通知历史"),
     ("AI 额度 Claude Gemini Antigravity DeepSeek Codex 豆包", "多平台大模型用量余额与状态监控", 11, None, "功能 · AI 额度"),
-    ("Agent 工具 钩子 审批 提问 提示样式", "编程助手实时状态联动与命令审批", 12, None, "功能 · Agent"),
-    ("课程表 导入 Excel xlsx 课程岛", "高校作息时间、周次与课程卡片样式", 14, None, "通知与提醒 · 课程表"),
+    ("Agent 工具 钩子 审批 提问 提示样式 前台自动关闭", "编程助手实时状态联动与命令审批", 12, None, "功能 · Agent"),
+    ("课程表 周课表 总览 导入 Excel xlsx", "周视图总览、单屏自适应与点击编辑", 14, Some(0), "通知与提醒 · 课程表 · 周课表总览"),
+    ("今日课表 明日预告", "按时间轴查看今明两日课程安排", 14, Some(1), "通知与提醒 · 课程表 · 今日与明日"),
+    ("作息时间表 预设 课程管理 ICS 导出", "13 节作息预设、Excel 导入与手工增删", 14, Some(2), "通知与提醒 · 课程表 · 课程与作息"),
+    ("课程岛 灵动模板 网格外观 卡片配色 拖拽", "1:1 预览舞台、4 款课程岛样式与拖拽布局", 14, Some(3), "通知与提醒 · 课程表 · 网格外观"),
+    ("音乐布局编辑器 进度条风格 游标 按钮主题", "音乐岛 400×H 网格拖拽与 8 种进度条", 1, Some(4), "外观与内容 · 音乐与歌词 · 布局编辑器"),
+    ("岛仔 AI 伙伴 Claude Ollama", "AI 伙伴造型、动作表情与双仔互动", 17, Some(2), "外观与内容 · 岛仔 · AI 伙伴"),
     ("插件 系统监控 系统性能 CPU GPU 内存 网速 温度", "插件中心与硬件监控卡片定制", 13, Some(0), "功能 · 系统性能"),
     ("天气 城市 街道定位 和风 Open-Meteo", "实况天气岛样式、多日预报与数据源", 18, None, "功能 · 天气"),
     ("翻译 快捷键 引擎 冻结岛体", "双击 Ctrl 快捷翻译与大模型翻译引擎", 19, None, "功能 · 翻译"),
     ("显示器 亮度 DDC CI 外接屏 笔记本背光", "多屏亮度调节、时间调光规则", 20, Some(0), "功能 · 显示器"),
     ("无线外设 蓝牙 2.4GHz 设备胶囊 低电告警", "鼠标键盘耳机手柄电量与 4 套胶囊 UI", 20, Some(1), "功能 · 无线外设"),
+    ("局域网快传 手机传文件 剪贴板共享 扫码 二维码 快捷指令 防火墙 扫描局域网 跨屏传送门", "同局域网 PC 与手机文件互传、防火墙放行、主动扫描与剪贴板同步", 20, Some(2), "功能 · 局域网快传"),
     ("笔记本电池 内置电池 续航 充电曲线 健康度 满电隐藏 电量图标样式 收起时显示本机电量", "收起态百分比/剩余时间、电量图标、容量健康与 24h 曲线", 13, Some(1), "功能 · 系统性能 · 笔记本电池"),
     ("关于 版本 检查更新 数据目录 致谢开源", "版本信息、自动更新与开源致谢", 9, None, "其他 · 关于"),
     #[cfg(feature="sdk-js")]
@@ -7039,6 +7697,7 @@ mod universal_reveal_and_oppo_orb_tests {
             revealed_in_capsule: false,
             icon_png: None,
             dedupe_key: None,
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
         });
 
         app.dismiss_oppo_orb("com.ss.android.ugc.aweme");
@@ -7163,6 +7822,7 @@ mod universal_reveal_and_oppo_orb_tests {
             revealed_in_capsule: false,
             icon_png: None,
             dedupe_key: Some("key:0|com.max.xiaoheihe|-28933|null|10410".into()),
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
         });
 
         app.dismiss_oppo_mirrored_notification("0|com.tencent.mm|-100|null|10682", None, "com.tencent.mm");
@@ -7209,6 +7869,7 @@ mod universal_reveal_and_oppo_orb_tests {
             revealed_in_capsule: false,
             icon_png: None,
             dedupe_key: None,
+            action_path: None, lan_pair_request: None, mobile_notif_key: None, mobile_can_reply: false,
         });
         app.notification_log.push(crate::model::NotificationRecord {
             app_id: "QQ".into(),
@@ -7235,6 +7896,64 @@ mod universal_reveal_and_oppo_orb_tests {
         assert_eq!(app.notification_log.items.len(), 1, "闪动兜底后紧接着的 Toast 应原地替换");
         assert_eq!(app.notification_log.items[0].body, "今晚八点开会");
         assert_eq!(app.pending_messengers, vec![u]);
+    }
+
+    #[test]
+    fn test_phone_mirror_cross_channel_dedup_lan_and_oppo() {
+        let _g = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = crate::auralsle_ai_status::config::get();
+        crate::auralsle_ai_status::config::update(|c| {
+            c.mod_oppo_connect_enabled = true;
+            c.oppo_notify_mirror_enabled = true;
+            c.oppo_wechat_dedup = false;
+        });
+        let ctx = eframe::egui::Context::default();
+        let mut app = App::new(&ctx, crate::app::Options { fetch_lyrics: false, pet_idle: 1e9 });
+        app.notification_log.items.clear();
+        app.settings.notifications = true;
+        app.settings.notification_preview = true;
+
+        // 1) LAN WeChat first, then OPPO WeChat with "[2条]" prefix -> suppressed
+        app.t = 10.0;
+        app.lan_phone_notify_alert("com.tencent.mm", "微信", "张三", "晚上吃什么", None, None, "", false);
+        assert_eq!(app.notification_log.items.len(), 1);
+        assert_eq!(app.alerts.len() + usize::from(app.notice.is_some()), 1);
+
+        let mut wx_oppo = crate::oppo_notify::Notification::default();
+        wx_oppo.pkg_name = "com.tencent.mm".into();
+        wx_oppo.key = "0|com.tencent.mm|101|null|10001".into();
+        wx_oppo.contracted_child.contracted_title = "[2条] 张三".into();
+        wx_oppo.contracted_child.contracted_content = "晚上吃什么".into();
+        app.t = 10.4;
+        app.receive_oppo_mirrored_notification(wx_oppo.clone(), false, None);
+        assert_eq!(app.notification_log.items.len(), 1, "LAN -> OPPO 同条微信应去重");
+        assert_eq!(app.alerts.len() + usize::from(app.notice.is_some()), 1);
+
+        // 2) OPPO QQ first, then LAN QQ -> suppressed
+        let mut qq_oppo = crate::oppo_notify::Notification::default();
+        qq_oppo.pkg_name = "com.tencent.mobileqq".into();
+        qq_oppo.key = "0|com.tencent.mobileqq|202|null|10002".into();
+        qq_oppo.contracted_child.contracted_title = "李四".into();
+        qq_oppo.contracted_child.contracted_content = "开会了".into();
+        app.t = 20.0;
+        app.receive_oppo_mirrored_notification(qq_oppo, false, None);
+        assert_eq!(app.notification_log.items.len(), 2);
+
+        app.t = 20.5;
+        app.lan_phone_notify_alert("com.tencent.mobileqq", "QQ", "李四", "开会了", None, None, "", false);
+        assert_eq!(app.notification_log.items.len(), 2, "OPPO -> LAN 同条 QQ 应去重");
+
+        // 3) Distinct message from same app -> admitted
+        app.t = 21.0;
+        app.lan_phone_notify_alert("com.tencent.mobileqq", "QQ", "李四", "下楼拿快递", None, None, "", false);
+        assert_eq!(app.notification_log.items.len(), 3, "不同正文应正常上岛");
+
+        // 4) Same message after >15s window -> admitted again
+        app.t = 37.0;
+        app.receive_oppo_mirrored_notification(wx_oppo, false, None);
+        assert_eq!(app.notification_log.items.len(), 4, "超出 15s 去重窗口应允许再次提示");
+
+        crate::auralsle_ai_status::config::update(|c| *c = prev);
     }
 }
 

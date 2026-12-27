@@ -1989,9 +1989,9 @@ impl App {
 
                     // 底栏：监控与常驻岛上开关 + 刷新 / 重新连接 + 右侧更新时间
                     ui.horizontal_wrapped(|ui|{
-                        ui.checkbox(&mut a.enabled,crate::locale::tx("启用监控"));
+                        crate::extras::fluent_chip_toggle(ui, &mut a.enabled, "启用监控");
                         ui.add_space(4.0);
-                        ui.checkbox(&mut a.pinned,crate::locale::tx("常驻岛上"));
+                        crate::extras::fluent_chip_toggle(ui, &mut a.pinned, "常驻岛上");
                         ui.add_space(6.0);
                         if ui.add_enabled(!self.quota.busy.contains(&a.id),egui::Button::new(crate::locale::tx(if error.is_some(){"🔄 重试"}else{"🔄 刷新"})).corner_radius(6.0)).clicked(){
                             self.pending.push(Cmd::QuotaRefresh);

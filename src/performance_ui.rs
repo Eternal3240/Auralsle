@@ -2198,7 +2198,7 @@ impl App {
                     (
                         Color32::from_rgb(74, 210, 130),
                         if status.helper_active {
-                            "PawnIO 免管理员后台服务已就绪 · 正在采集 CPU 温度、功耗与核心电压"
+                            "PawnIO 免管理员后台服务已就绪（含电池模式） · 正在采集 CPU 温度、功耗与核心电压"
                         } else {
                             "PawnIO 驱动已就绪 · 正在采集 CPU 温度、功耗与核心电压"
                         },
@@ -2301,7 +2301,14 @@ impl App {
                             }
                         }
                         4 => {
-                            if crate::settings_theme::settings_button(ui, "一键配置免管理员后台采集（仅需授权一次）").clicked() {
+                            if status.helper_task_installed && status.helper_task_needs_upgrade {
+                                ui.label(
+                                    egui::RichText::new("检测到旧版后台任务在笔记本电池模式下会被系统暂停，授权升级一次即可永久免管理员采集。")
+                                        .size(11.5)
+                                        .color(Color32::from_rgb(245, 166, 35)),
+                                );
+                            }
+                            if crate::settings_theme::settings_button(ui, "自动配置免管理员后台采集（支持电池模式）").clicked() {
                                 if !self.settings.performance_temperature {
                                     self.settings.performance_temperature = true;
                                     self.settings.save();
@@ -2311,7 +2318,7 @@ impl App {
                                         ui.data_mut(|d| {
                                             d.insert_temp(
                                                 fb_id,
-                                                "已请求授权注册开机后台采集服务；点击「是」后将自动采集，之后无需再以管理员身份启动。".to_owned(),
+                                                "已请求授权注册开机后台采集服务（支持电池模式）；点击「是」后将自动采集并写入注册表状态，之后无需再以管理员身份启动。".to_owned(),
                                             );
                                         });
                                     }
@@ -2351,6 +2358,75 @@ impl App {
                 ctx.request_repaint_of(egui::ViewportId::ROOT);
             }
         });
+        if !cfg!(test) {
+            let mut mcfg_amb = crate::auralsle_ai_status::config::get();
+            let prev_amb = (
+                mcfg_amb.ambient_border_mode,
+                mcfg_amb.ambient_source,
+                mcfg_amb.ambient_intensity,
+                mcfg_amb.openrgb_enabled,
+                mcfg_amb.openrgb_host.clone(),
+                mcfg_amb.openrgb_port,
+            );
+            settings_label(ui, "实时硬件热力边框与 OpenRGB 联动");
+            settings_card(ui, |ui| {
+                crate::extras::settings_control_row_right(ui, "氛围灯带范围", |ui| {
+                    crate::extras::settings_segmented(
+                        ui,
+                        &mut mcfg_amb.ambient_border_mode,
+                        &[(0u8, "关闭"), (1u8, "胶囊外环"), (2u8, "整屏超薄灯带")],
+                        96.0,
+                    );
+                });
+                ui.separator();
+                crate::extras::settings_control_row_right(ui, "光色联动来源", |ui| {
+                    crate::extras::settings_segmented(
+                        ui,
+                        &mut mcfg_amb.ambient_source,
+                        &[(0u8, "硬件热力"), (1u8, "AI 状态"), (2u8, "音乐主色")],
+                        84.0,
+                    );
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(crate::locale::tx("灯带强度")).size(12.5));
+                    ui.add(egui::Slider::new(&mut mcfg_amb.ambient_intensity, 10..=100).suffix("%"));
+                });
+                ui.separator();
+                setting_row(
+                    ui,
+                    "同步至 OpenRGB 物理灯带",
+                    "后台低频连接本机 OpenRGB SDK（全屏/离电自动休眠）",
+                    &mut mcfg_amb.openrgb_enabled,
+                );
+                if mcfg_amb.openrgb_enabled {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_sized([150.0, 24.0], egui::TextEdit::singleline(&mut mcfg_amb.openrgb_host).hint_text("127.0.0.1"));
+                        ui.add(egui::DragValue::new(&mut mcfg_amb.openrgb_port).range(1..=65535).prefix("端口:"));
+                        ui.label(egui::RichText::new(crate::ambient_rgb::openrgb_status_text()).size(11.0).color(Color32::from_gray(160)));
+                    });
+                }
+            });
+            if (
+                mcfg_amb.ambient_border_mode,
+                mcfg_amb.ambient_source,
+                mcfg_amb.ambient_intensity,
+                mcfg_amb.openrgb_enabled,
+                mcfg_amb.openrgb_host.clone(),
+                mcfg_amb.openrgb_port,
+            ) != prev_amb
+            {
+                let next = mcfg_amb;
+                crate::auralsle_ai_status::config::update(|c| {
+                    c.ambient_border_mode = next.ambient_border_mode;
+                    c.ambient_source = next.ambient_source;
+                    c.ambient_intensity = next.ambient_intensity;
+                    c.openrgb_enabled = next.openrgb_enabled;
+                    c.openrgb_host = next.openrgb_host;
+                    c.openrgb_port = next.openrgb_port;
+                });
+            }
+        }
         settings_label(ui, "常驻显示");
         settings_card(ui, |ui| {
             setting_row(ui, "显示在岛上", "点击指标可展开系统性能", &mut self.settings.show_performance);

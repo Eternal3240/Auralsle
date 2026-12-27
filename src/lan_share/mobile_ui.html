@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a84ff">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>灵屿快传 · AuraIsle PWA 2.0</title>
+<style>
+:root{--bg:#f2f4f8;--card:#ffffff;--ctrl:#e9edf4;--ink:#161a22;--dim:#5d6676;--accent:#0a84ff;--ok:#10b981;--warn:#f59e0b;--err:#ef4444;--bd:rgba(20,30,50,.09);--shadow:0 8px 28px rgba(15,23,42,.06)}
+@media(prefers-color-scheme:dark){:root{--bg:#181a1f;--card:#23262d;--ctrl:#2e333c;--ink:#f4f6fa;--dim:#9aa3b2;--accent:#3b9cff;--ok:#34d399;--warn:#fbbf24;--err:#f87171;--bd:rgba(255,255,255,.09);--shadow:0 10px 30px rgba(0,0,0,.35)}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;line-height:1.45}
+.wrap{max-width:560px;margin:0 auto;padding:14px 14px 48px}
+.hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding:4px 2px}
+.brand{display:flex;align-items:center;gap:10px}
+.logo{width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,#0a84ff,#5ac8fa);display:grid;place-items:center;color:#fff;font-weight:700;font-size:15px}
+.title{font-size:17px;font-weight:700}
+.sub{font-size:12px;color:var(--dim)}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:var(--card);border:1px solid var(--bd);font-size:12px;font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--warn)}
+.dot.ok{background:var(--ok)}.dot.err{background:var(--err)}
+.tabs{display:flex;gap:6px;background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:4px;margin-bottom:12px}
+.tab{flex:1;border:none;background:transparent;color:var(--dim);padding:8px 6px;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer}
+.tab.active{background:var(--accent);color:#fff}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:18px;padding:15px;margin-bottom:12px;box-shadow:var(--shadow)}
+.card h2{margin:0 0 10px;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:space-between}
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:22px 14px;border:1.6px dashed rgba(10,132,255,.45);border-radius:14px;background:rgba(10,132,255,.06);cursor:pointer;text-align:center}
+.drop strong{font-size:15px;color:var(--accent)}.drop span{font-size:12px;color:var(--dim)}
+input[type=file]{display:none}
+.prog-list{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.prog{background:var(--ctrl);border-radius:12px;padding:9px 11px;font-size:12px}
+.prog-top{display:flex;justify-content:space-between;gap:8px;margin-bottom:5px;white-space:nowrap}
+.prog-name{overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.bar{height:5px;border-radius:999px;background:rgba(128,140,160,.24);overflow:hidden}.bar>i{display:block;height:100%;background:var(--accent);width:0}
+textarea{width:100%;min-height:80px;resize:vertical;border-radius:12px;border:1px solid var(--bd);background:var(--ctrl);color:var(--ink);padding:10px 12px;font-size:14px;font-family:inherit;outline:none}
+.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+button,.btn{appearance:none;border:none;border-radius:12px;padding:10px 14px;font-size:13.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none}
+.primary{background:var(--accent);color:#fff;flex:1}.ghost{background:var(--ctrl);color:var(--ink)}.danger{background:var(--err);color:#fff}.okbtn{background:var(--ok);color:#fff;flex:1}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{background:var(--ctrl);border-radius:13px;padding:11px}
+.stat-k{font-size:11.5px;color:var(--dim)}.stat-v{font-size:20px;font-weight:700;margin-top:2px}
+.list{display:flex;flex-direction:column;gap:8px}
+.item{background:var(--ctrl);border-radius:13px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.item-col{min-width:0;flex:1}
+.item-title{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item-clip{font-size:13px;white-space:pre-wrap;word-break:break-word;max-height:110px;overflow:hidden}
+.item-meta{font-size:11px;color:var(--dim);margin-top:2px}
+.clip-img{width:100%;max-height:200px;object-fit:contain;border-radius:10px;margin-top:6px}
+.empty{font-size:12.5px;color:var(--dim);text-align:center;padding:12px 4px}
+.auth-box{max-width:360px;margin:14vh auto 0;text-align:center}
+.pin-input{width:100%;text-align:center;font-size:28px;letter-spacing:10px;padding:12px;border-radius:14px;border:1px solid var(--bd);background:var(--ctrl);color:var(--ink);font-weight:700;margin:14px 0 12px;outline:none}
+.bedside{position:fixed;inset:0;background:#000;color:#d6e4f0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:80}
+.bed-time{font-size:68px;font-weight:200;letter-spacing:2px;font-variant-numeric:tabular-nums}
+.bed-meta{font-size:15px;color:#8fa3b8}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:rgba(20,24,32,.92);color:#fff;padding:9px 16px;border-radius:999px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:all .2s;z-index:99}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="authView" class="card auth-box hidden">
+    <div class="logo" style="margin:0 auto 10px;width:44px;height:44px;font-size:18px">屿</div>
+    <h2 style="justify-content:center;font-size:18px;margin-bottom:4px">连接灵屿 AuraIsle</h2>
+    <div class="sub">输入电脑上「局域网快传」显示的 6 位配对码</div>
+    <input id="pinInput" class="pin-input" type="tel" maxlength="6" inputmode="numeric" placeholder="000000">
+    <button id="pinBtn" class="primary" style="width:100%">验证并连接</button>
+    <div id="authErr" class="sub" style="color:var(--err);margin-top:8px"></div>
+  </div>
+
+  <div id="appView" class="hidden">
+    <div class="hdr">
+      <div class="brand">
+        <div class="logo">屿</div>
+        <div><div class="title">灵屿 AuraIsle</div><div id="devSub" class="sub">局域网直连</div></div>
+      </div>
+      <div class="badge"><span id="connDot" class="dot"></span><span id="connText">连接中</span></div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" data-tab="share">快传与剪贴板</button>
+      <button class="tab" data-tab="remote">遥控与审批</button>
+      <button class="tab" data-tab="bed">床头时钟</button>
+    </div>
+
+    <div id="tabShare">
+      <div class="card">
+        <h2>发送文件到电脑 <span class="sub">自动进置物架</span></h2>
+        <label class="drop" for="filePick"><strong>选择文件 / 相册图片视频</strong><span>支持多选 · 局域网原画高速直传</span></label>
+        <input id="filePick" type="file" multiple>
+        <div id="progList" class="prog-list"></div>
+      </div>
+      <div class="card">
+        <h2>发送剪贴板到电脑 <span class="sub">文本 ≤ 64KB · 图片 ≤ 5MB</span></h2>
+        <textarea id="clipText" placeholder="在此输入或粘贴文字，一键同步至电脑剪贴板…"></textarea>
+        <div class="row">
+          <button id="sendTextBtn" class="primary">发送文字</button>
+          <label class="btn ghost" for="imgClipPick">发图片</label>
+          <input id="imgClipPick" type="file" accept="image/png,image/jpeg,image/webp">
+        </div>
+      </div>
+      <div class="card">
+        <h2>电脑剪贴板（实时）<span id="clipCount" class="sub"></span></h2>
+        <div id="clipList" class="list"><div class="empty">暂无同步记录</div></div>
+      </div>
+      <div class="card">
+        <h2>电脑发来的文件 <span id="outboxCount" class="sub"></span></h2>
+        <div id="outboxList" class="list"><div class="empty">拖文件到电脑「局域网快传」页即可在此下载</div></div>
+      </div>
+    </div>
+
+    <div id="tabRemote" class="hidden">
+      <div class="card">
+        <h2>设备实时遥测 <span id="trustBadge" class="sub">访客模式</span></h2>
+        <div class="grid2">
+          <div class="stat"><div class="stat-k">CPU 温度</div><div id="mCpuT" class="stat-v">—</div></div>
+          <div class="stat"><div class="stat-k">CPU 占用</div><div id="mCpuP" class="stat-v">—</div></div>
+          <div class="stat"><div class="stat-k">整机功耗</div><div id="mPwr" class="stat-v">—</div></div>
+          <div class="stat"><div class="stat-k">电量</div><div id="mBat" class="stat-v">—</div></div>
+        </div>
+        <div id="trustReqBox" class="row" style="margin-top:12px">
+          <button id="reqTrustBtn" class="ghost" style="width:100%">申请将此手机设为信任设备（免限控）</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>媒体控制 <span id="mMedia" class="sub">未播放</span></h2>
+        <div class="row">
+          <button class="ghost" data-media="prev" style="flex:1">上一首</button>
+          <button class="primary" data-media="play_pause">播放 / 暂停</button>
+          <button class="ghost" data-media="next" style="flex:1">下一首</button>
+        </div>
+        <div class="row">
+          <button class="ghost" data-media="vol_down" style="flex:1">音量 −</button>
+          <button class="ghost" data-media="mute" style="flex:1">静音</button>
+          <button class="ghost" data-media="vol_up" style="flex:1">音量 +</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>AI 权限远程审批 <span id="askCnt" class="sub"></span></h2>
+        <div id="askList" class="list"><div class="empty">当前没有等待审批的 AI 任务</div></div>
+      </div>
+      <div class="card">
+        <h2>电源控制 <span id="pwrHint" class="sub">需信任设备</span></h2>
+        <div class="row">
+          <button class="ghost" data-pwr="screen_off" style="flex:1">熄屏</button>
+          <button class="ghost" data-pwr="lock" style="flex:1">锁屏</button>
+          <button class="danger" data-pwr="sleep" style="flex:1">休眠</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="bedView" class="bedside hidden">
+  <div id="bedClock" class="bed-time">00:00</div>
+  <div id="bedMeta" class="bed-meta">CPU — · 电量 —</div>
+  <button id="bedExit" class="ghost">退出床头时钟</button>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+(() => {
+  const qs = new URLSearchParams(location.search);
+  const KEY = 'auraisle_lan_token';
+  let token = qs.get('t') || localStorage.getItem(KEY) || '';
+  if (qs.get('t')) { localStorage.setItem(KEY, qs.get('t')); history.replaceState(null, '', location.pathname); }
+  let es = null, toastTimer = null, remoteTimer = null, clockTimer = null;
+  const $ = id => document.getElementById(id);
+  const fmtSize = b => b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(2) + ' MB';
+  const showToast = msg => { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2200); };
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const copyText = async text => {
+    try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); showToast('已复制'); return; } } catch (_) {}
+    const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); showToast('已复制'); } catch (_) { showToast('请长按手动复制'); } ta.remove();
+  };
+
+  document.querySelectorAll('.tab').forEach(btn => btn.onclick = () => {
+    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const tab = btn.dataset.tab;
+    $('tabShare').classList.toggle('hidden', tab !== 'share');
+    $('tabRemote').classList.toggle('hidden', tab !== 'remote');
+    $('bedView').classList.toggle('hidden', tab !== 'bed');
+    if (tab === 'remote' || tab === 'bed') pollRemote();
+  });
+  $('bedExit').onclick = () => {
+    $('bedView').classList.add('hidden');
+    document.querySelector('.tab[data-tab="share"]').click();
+  };
+  const tickClock = () => {
+    const d = new Date();
+    $('bedClock').textContent = String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+  };
+  clockTimer = setInterval(tickClock, 1000); tickClock();
+
+  const authHeaders = extra => Object.assign({}, token ? {'X-Aura-Token': token} : {}, extra || {});
+  const exchangeSession = async (bootstrapToken, pin) => {
+    try {
+      const body = pin ? {pin, device_name:'Web PWA'} : {token: bootstrapToken, device_name:'Web PWA'};
+      const r = await fetch('/api/mobile/session/exchange', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+      if (!r.ok) return null;
+      const d = await r.json();
+      if (d && d.ok && d.session_token) {
+        token = d.session_token;
+        localStorage.setItem(KEY, token);
+        return d;
+      }
+    } catch (_) {}
+    return null;
+  };
+  const pollRemote = async () => {
+    if (!token) return;
+    try {
+      const r = await fetch('/api/mobile/remote/status', {headers: authHeaders()});
+      if (!r.ok) return;
+      const d = await r.json();
+      $('mCpuT').textContent = d.cpu_temp != null ? d.cpu_temp.toFixed(0) + '°C' : '—';
+      $('mCpuP').textContent = d.cpu_pct != null ? d.cpu_pct.toFixed(0) + '%' : '—';
+      $('mPwr').textContent = d.power_w != null ? d.power_w.toFixed(1) + 'W' : '—';
+      $('mBat').textContent = d.battery_pct != null ? d.battery_pct + '%' + (d.charging ? '⚡' : '') : '—';
+      $('bedMeta').textContent = 'CPU ' + $('mCpuT').textContent + ' · 功耗 ' + $('mPwr').textContent + ' · 电量 ' + $('mBat').textContent;
+      $('mMedia').textContent = d.media_title ? d.media_title : '未播放';
+      $('trustBadge').textContent = d.is_trusted ? '已信任设备' : '访客模式';
+      $('trustReqBox').classList.toggle('hidden', !!d.is_trusted);
+      $('pwrHint').textContent = d.can_power_control ? '可直接控制' : '需在电脑设为信任设备';
+      const asks = d.pending_asks || [];
+      $('askCnt').textContent = asks.length ? asks.length + ' 条' : '';
+      if (!asks.length) {
+        $('askList').innerHTML = '<div class="empty">当前没有等待审批的 AI 任务</div>';
+      } else {
+        $('askList').innerHTML = '';
+        asks.forEach(a => {
+          const el = document.createElement('div'); el.className = 'item'; el.style.flexDirection = 'column'; el.style.alignItems = 'stretch';
+          el.innerHTML = '<div class="item-title">' + esc(a.tool + ' · ' + a.title) + '</div><div class="item-meta">' + esc(a.body || '') + '</div>';
+          const row = document.createElement('div'); row.className = 'row';
+          const ok = document.createElement('button'); ok.className = 'okbtn'; ok.textContent = '允许';
+          ok.onclick = () => sendAiAsk(a.id, 'allow');
+          const no = document.createElement('button'); no.className = 'danger'; no.textContent = '拒绝';
+          no.onclick = () => sendAiAsk(a.id, 'deny');
+          row.appendChild(ok); row.appendChild(no); el.appendChild(row); $('askList').appendChild(el);
+        });
+      }
+    } catch (_) {}
+  };
+  const sendAiAsk = async (id, action) => {
+    const r = await fetch('/api/mobile/remote/ai-ask', {
+      method:'POST', headers: authHeaders({'Content-Type':'application/json'}), body:JSON.stringify({id, action})
+    });
+    showToast(r.ok ? (action === 'allow' ? '已远程允许' : '已远程拒绝') : '操作失败');
+    setTimeout(pollRemote, 300);
+  };
+  document.querySelectorAll('[data-media]').forEach(b => b.onclick = async () => {
+    const r = await fetch('/api/mobile/remote/media', {
+      method:'POST', headers: authHeaders({'Content-Type':'application/json'}), body:JSON.stringify({action:b.dataset.media})
+    });
+    showToast(r.ok ? '已发送媒体指令' : '失败 ' + r.status);
+  });
+  document.querySelectorAll('[data-pwr]').forEach(b => b.onclick = async () => {
+    const label = {screen_off:'熄屏', lock:'锁屏', sleep:'休眠'}[b.dataset.pwr];
+    if (!confirm('确认远程执行「' + label + '」吗？')) return;
+    const r = await fetch('/api/mobile/remote/power', {
+      method:'POST', headers: authHeaders({'Content-Type':'application/json'}), body:JSON.stringify({action:b.dataset.pwr})
+    });
+    if (r.status === 403) showToast('请在电脑「设备→局域网快传」中信任此手机');
+    else showToast(r.ok ? '已执行：' + label : '操作失败');
+  });
+  $('reqTrustBtn').onclick = async () => {
+    const name = prompt('给这台手机起个名字：', '我的手机') || '我的手机';
+    const r = await fetch('/api/mobile/trust/request', {
+      method:'POST', headers: authHeaders({'Content-Type':'application/json'}), body:JSON.stringify({name})
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.request_id) { showToast('请求失败'); return; }
+    showToast('已发送申请，请在电脑点击「允许信任」');
+    const pt = setInterval(async () => {
+      const pr = await fetch('/api/mobile/trust/poll?id=' + encodeURIComponent(d.request_id), {headers: authHeaders()});
+      const pd = await pr.json().catch(() => ({}));
+      if (pd.status === 'approved' && pd.token) {
+        clearInterval(pt);
+        await exchangeSession(pd.token, null);
+        showToast('已获得信任设备权限'); pollRemote();
+      } else if (pd.status === 'rejected' || pd.status === 'missing') {
+        clearInterval(pt); showToast('电脑端已拒绝申请');
+      }
+    }, 1500);
+  };
+
+  const renderState = st => {
+    if (!st) return;
+    $('devSub').textContent = (st.device_name || 'AuraIsle') + ' · ' + (st.os || 'Desktop');
+    const clips = st.clipboard || [];
+    $('clipCount').textContent = clips.length ? clips.length + ' 条' : '';
+    $('clipList').innerHTML = clips.length ? '' : '<div class="empty">电脑复制文字或图片后会自动出现在这里</div>';
+    clips.forEach(c => {
+      const div = document.createElement('div'); div.className = 'item';
+      const col = document.createElement('div'); col.className = 'item-col';
+      if (c.kind === 'image') {
+        col.innerHTML = '<div class="item-title">' + esc(c.text || '图片') + '</div><div class="item-meta">' + esc(c.at||'') + ' · ' + esc(c.from||'') + '</div><img class="clip-img" src="/api/mobile/clip-image/' + encodeURIComponent(c.id) + '">';
+        div.appendChild(col);
+        const a = document.createElement('a'); a.className = 'btn ghost'; a.href = '/api/mobile/clip-image/' + encodeURIComponent(c.id); a.download = 'clip-' + c.id + '.png'; a.textContent = '存图'; div.appendChild(a);
+      } else {
+        col.innerHTML = '<div class="item-clip">' + esc(c.text || '') + '</div><div class="item-meta">' + esc(c.at||'') + ' · ' + esc(c.from||'') + '</div>';
+        div.appendChild(col);
+        const b = document.createElement('button'); b.className = 'ghost'; b.textContent = '复制'; b.onclick = () => copyText(c.text || ''); div.appendChild(b);
+      }
+      $('clipList').appendChild(div);
+    });
+    const outbox = st.outbox || [];
+    $('outboxCount').textContent = outbox.length ? outbox.length + ' 项' : '';
+    $('outboxList').innerHTML = outbox.length ? '' : '<div class="empty">拖文件到电脑「局域网快传」页即可在此下载</div>';
+    outbox.forEach(f => {
+      const div = document.createElement('div'); div.className = 'item';
+      div.innerHTML = '<div class="item-col"><div class="item-title">' + esc(f.name) + '</div><div class="item-meta">' + fmtSize(f.size||0) + ' · ' + esc(f.at||'') + '</div></div><a class="btn primary" style="flex:0 0 auto" href="/api/mobile/download/' + encodeURIComponent(f.id) + '" download="' + esc(f.name) + '">下载</a>';
+      $('outboxList').appendChild(div);
+    });
+  };
+  const showAuth = err => { $('appView').classList.add('hidden'); $('authView').classList.remove('hidden'); $('authErr').textContent = err || ''; if (es) { es.close(); es = null; } };
+  const setStatus = (m, t) => { $('connDot').className = 'dot ' + (m === 'ok' ? 'ok' : m === 'err' ? 'err' : ''); $('connText').textContent = t; };
+  const connect = async () => {
+    if (!token) { showAuth(''); return; }
+    try {
+      await exchangeSession(token, null);
+      const r = await fetch('/api/mobile/state', {headers: authHeaders()});
+      if (r.status === 401) { localStorage.removeItem(KEY); token = ''; showAuth('凭证已失效，请输入配对码'); return; }
+      const st = await r.json();
+      $('authView').classList.add('hidden'); $('appView').classList.remove('hidden');
+      renderState(st); setStatus('ok', '已连接');
+      if (es) es.close();
+      es = new EventSource('/api/mobile/events');
+      es.onopen = () => setStatus('ok', '已连接');
+      es.addEventListener('state', ev => { try { renderState(JSON.parse(ev.data)); } catch (_) {} });
+      es.onerror = () => setStatus('err', '重连中');
+      clearInterval(remoteTimer); remoteTimer = setInterval(pollRemote, 3000);
+    } catch (_) { setStatus('err', '未连接'); setTimeout(connect, 2500); }
+  };
+  $('pinBtn').onclick = async () => {
+    const pin = $('pinInput').value.trim();
+    if (!/^\d{6}$/.test(pin)) { $('authErr').textContent = '请输入 6 位数字配对码'; return; }
+    const ex = await exchangeSession(null, pin);
+    if (ex && ex.ok) { connect(); return; }
+    const r = await fetch('/api/mobile/auth', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({pin}) });
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 429) { $('authErr').textContent = '尝试过多，请 1 分钟后再试'; return; }
+    if (!r.ok || !d.token) { $('authErr').textContent = '配对码不正确'; return; }
+    token = d.token; localStorage.setItem(KEY, token); connect();
+  };
+  const uploadFile = file => new Promise(resolve => {
+    const row = document.createElement('div'); row.className = 'prog';
+    row.innerHTML = '<div class="prog-top"><span class="prog-name">' + esc(file.name) + '</span><span class="pct">0%</span></div><div class="bar"><i></i></div>';
+    $('progList').prepend(row);
+    const bar = row.querySelector('i'), pct = row.querySelector('.pct');
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/mobile/upload?name=' + encodeURIComponent(file.name));
+    if (token) xhr.setRequestHeader('X-Aura-Token', token);
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    xhr.upload.onprogress = e => { if (!e.lengthComputable) return; const p = Math.round(e.loaded * 100 / Math.max(e.total, 1)); bar.style.width = p + '%'; pct.textContent = p + '%'; };
+    xhr.onload = () => { bar.style.width = '100%'; bar.style.background = xhr.status < 300 ? 'var(--ok)' : 'var(--err)'; pct.textContent = xhr.status < 300 ? '已完成' : '失败'; resolve(); };
+    xhr.onerror = () => { bar.style.background = 'var(--err)'; pct.textContent = '中断'; resolve(); };
+    xhr.send(file);
+  });
+  $('filePick').onchange = async e => { const files = Array.from(e.target.files || []); e.target.value = ''; for (const f of files) await uploadFile(f); if (files.length) showToast('已发送 ' + files.length + ' 个文件'); };
+  $('sendTextBtn').onclick = async () => {
+    const text = $('clipText').value; if (!text.trim()) return;
+    const r = await fetch('/api/mobile/clipboard', { method:'POST', headers: authHeaders({'Content-Type':'text/plain; charset=utf-8'}), body:text });
+    if (r.ok) { $('clipText').value = ''; showToast('已同步到电脑剪贴板'); }
+  };
+  $('imgClipPick').onchange = async e => {
+    const f = (e.target.files || [])[0]; e.target.value = ''; if (!f) return;
+    const r = await fetch('/api/mobile/clipboard', { method:'POST', headers: authHeaders({'Content-Type':f.type||'image/png'}), body:f });
+    showToast(r.ok ? '图片已同步' : '发送失败');
+  };
+  connect();
+})();
+</script>
+</body>
+</html>

@@ -325,6 +325,7 @@ impl App {
             BATTERY_PAGE => "app:render_page_15_battery",
             DAOZAI_HOUSE_PAGE => "app:render_page_16_daozai_house",
             TIME_ISLAND_PAGE => "app:render_page_17_time_island",
+            LAN_SHARE_PAGE => "app:render_page_18_lan_share",
             _ => "app:render_page_other",
         });
         #[cfg(all(windows, feature="sdk-js"))]
@@ -500,6 +501,7 @@ impl App {
             CALENDAR_PAGE => self.page_calendar(c,env),
             DAOZAI_HOUSE_PAGE => self.page_daozai_house(c),
             TIME_ISLAND_PAGE => self.page_time_island(c, c, env, cmds),
+            LAN_SHARE_PAGE => crate::lan_share::ui::draw_lan_share_page(self, c, env, cmds),
             _ => self.page_settings(c),
         }
     }
@@ -608,16 +610,12 @@ impl App {
             let days_txt = format!("{} {}", mcfg.mascot_companion_days.max(1), crate::locale::tx("天"));
             c.text(rx + rw, bar_y + 18.0, &days_txt, 8.6, theme::W::Semibold, theme::GRAY, paint::H::Right);
 
-            // 实时对话气泡条
+            // 实时状态提示条（已取消文字气泡提醒）
             let bub_y = sy + 44.0;
             let bub_h = 22.0;
             c.fill(rx, bub_y, rw, bub_h, 8.0, Color32::from_white_alpha(14));
             c.stroke(rx, bub_y, rw, bub_h, 8.0, 0.7, Color32::from_white_alpha(22));
-            let bub_text = self
-                .pet_interact
-                .active_bubble(self.t)
-                .map(|b| b.text.clone())
-                .unwrap_or_else(|| crate::locale::tx("点点我，或者选个小动作一起玩~"));
+            let bub_text = crate::locale::tx("点点我，或者选个小动作一起玩~");
             c.centered_text(rx + 8.0, bub_y + bub_h * 0.5, &bub_text, 9.0, theme::W::Regular, theme::WHITE, paint::H::Left);
 
             // 2x3 快捷互动按钮网格：摸摸头 / 一键投喂 / 夸夸 / 哄睡·叫醒 / 抽签 / 换表情

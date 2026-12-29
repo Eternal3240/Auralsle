@@ -1387,6 +1387,8 @@ pub struct App {
     pub temp_avoid_active: bool,
     pub fullscreen_avoid_active: bool,
     pub fullscreen_avoid_dismissed: bool,
+    primary_fullscreen_minimal_active: bool,
+    primary_avoid_window: Option<isize>,
     opened_by_click_at: f64,
     pending_single_click_expand: Option<PendingClickExpand>,
     last_capsule_click: Option<(f64, Pos2)>,
@@ -1783,6 +1785,8 @@ impl App {
             temp_avoid_active: false,
             fullscreen_avoid_active: false,
             fullscreen_avoid_dismissed: false,
+            primary_fullscreen_minimal_active: false,
+            primary_avoid_window: None,
             opened_by_click_at: -10.0,
             pending_single_click_expand: None,
             last_capsule_click: None,
@@ -4577,6 +4581,7 @@ impl App {
             && self.fullscreen_avoid_active
             && !self.fullscreen_avoid_dismissed
             && !self.temp_avoid_active
+            && !self.primary_fullscreen_minimal_active
             && !crate::auralsle_ai_status::config::get().temp_avoid_fullscreen
     }
     pub(crate) fn is_auto_mini_active(&self) -> bool {
@@ -4585,25 +4590,74 @@ impl App {
     pub(crate) fn temp_avoid_show_time_enabled(&self)->bool {
         if cfg!(test) { true } else { crate::auralsle_ai_status::config::get().temp_avoid_show_time }
     }
+    /// 返回岛体是否应完全隐藏。前台采样负责即时响应，后台列表覆盖焦点在副屏的场景。
+    pub fn sync_fullscreen(
+        &mut self,
+        monitors: &[crate::display_layout::Bounds],
+        foreground: Option<crate::display_layout::Fullscreen>,
+        primary_window: Option<isize>,
+        temp_avoid_fullscreen: bool,
+    ) -> bool {
+        use crate::display_layout::{hide_for_fullscreen_monitors, selected};
+        let covered = |bounds| {
+            hide_for_fullscreen_monitors(true, monitors, bounds)
+                || foreground.is_some_and(|f| Some(f.monitor) == bounds)
+        };
+        // 只看系统主屏，不随岛体的停靠屏幕变化。开启时优先于隐藏、游戏防误触及岛仔扒边。
+        let primary_mini = self.settings.primary_fullscreen_minimal
+            && (primary_window.is_some() || covered(self.displays.iter().find(|d| d.primary).map(|d| d.bounds)));
+        let island = selected(&self.displays, &self.settings.display_id).map(|d| d.bounds);
+        let on_island = covered(island);
+        let guard = !primary_mini && self.settings.fullscreen_game_guard
+            && foreground.is_some_and(|f| f.game && Some(f.monitor) == island);
+        let avoid = primary_mini || (on_island && !guard
+            && (temp_avoid_fullscreen || (self.settings.pet && self.settings.hide_fullscreen)));
+        self.set_fullscreen_avoid(avoid, primary_mini, primary_window);
+        guard || (on_island && self.settings.hide_fullscreen && !self.dragging_position()
+            && !self.is_temp_avoiding() && !self.fullscreen_avoid_dismissed)
+    }
+
     pub fn sync_fullscreen_avoid(&mut self, fs_on_island: bool, cfg_fs_avoid: bool) {
-        let want_fs = fs_on_island && cfg_fs_avoid;
-        if want_fs && !self.fullscreen_avoid_active {
-            if self.hold_open {
-                self.fullscreen_avoid_dismissed = true;
-            } else {
-                self.open = false;
-                self.hover_open_area = None;
-                self.minimal_stage1 = false;
-                self.hover_lock = true;
-                self.hover_since = None;
-                self.leave_since = None;
-                self.forced_open_until = 0.0;
-                self.fullscreen_avoid_dismissed = false;
-            }
-        } else if !want_fs {
+        self.set_fullscreen_avoid(fs_on_island && cfg_fs_avoid, false, None);
+    }
+
+    fn set_fullscreen_avoid(&mut self, active: bool, primary_mini: bool, window: Option<isize>) {
+        // 双击恢复只对当前窗口有效。焦点切到副屏不会更换主屏窗口。
+        let window = if primary_mini { window } else { None };
+        let switched = matches!((self.primary_avoid_window, window), (Some(a), Some(b)) if a != b);
+        let entering = active && (!self.fullscreen_avoid_active
+            || self.primary_fullscreen_minimal_active != primary_mini || switched);
+        self.primary_avoid_window = window;
+        self.fullscreen_avoid_active = active;
+        self.primary_fullscreen_minimal_active = primary_mini;
+        if !active {
             self.fullscreen_avoid_dismissed = false;
+        } else if entering {
+            self.fullscreen_avoid_dismissed = self.hold_open && !primary_mini;
+            if !self.fullscreen_avoid_dismissed {
+                self.collapse_for_avoidance();
+            }
         }
-        self.fullscreen_avoid_active = want_fs;
+    }
+
+    fn collapse_for_avoidance(&mut self) {
+        self.pending_single_click_expand = None;
+        self.last_capsule_click = None;
+        self.open = false;
+        self.hover_open_area = None;
+        self.minimal_stage1 = false;
+        self.hover_lock = true;
+        self.hover_since = None;
+        self.leave_since = None;
+        self.forced_open_until = 0.0;
+        self.page_switch_grace_until = 0.0;
+        self.long_to_short_latched = false;
+        self.latched_long_h = 0.0;
+        let (bw, bh) = self.base_size();
+        self.w.tune(CLOSE.0, CLOSE.1);
+        self.h.tune(CLOSE.0, CLOSE.1);
+        self.w.target = bw;
+        self.h.target = bh;
     }
     #[allow(dead_code)]
     pub(crate) fn hidden_display_mode(&self) -> u8 {
@@ -7585,21 +7639,7 @@ impl App {
                     self.temp_avoid_active = !self.temp_avoid_active;
                     self.fullscreen_avoid_dismissed = false;
                 }
-                self.open = false;
-                self.hover_open_area = None;
-                self.minimal_stage1 = false;
-                self.hover_lock = true;
-                self.hover_since = None;
-                self.leave_since = None;
-                self.forced_open_until = 0.0;
-                self.page_switch_grace_until = 0.0;
-                self.long_to_short_latched = false;
-                self.latched_long_h = 0.0;
-                let (bw, bh) = self.base_size();
-                self.w.tune(CLOSE.0, CLOSE.1);
-                self.h.tune(CLOSE.0, CLOSE.1);
-                self.w.target = bw;
-                self.h.target = bh;
+                self.collapse_for_avoidance();
             }
         } else if primary_clicked && !self.open && inside_all && allow_dbl_region {
             if let Some(cp) = click_pt {

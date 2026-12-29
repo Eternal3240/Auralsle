@@ -4803,6 +4803,8 @@ impl App {
                             settings_status(ui, &tier_txt, false);
                         });
                         settings_card(ui, |ui| {
+                            setting_row(ui, "主屏最大化或全屏时自动简化", "主屏窗口最大化或全屏时，优先缩为双击时的极简胶囊。还原或最小化后恢复。", &mut self.settings.primary_fullscreen_minimal);
+                            twinkle_card_break(ui);
                             setting_row(ui, "全屏时隐藏", "游戏、视频或演示全屏时自动隐藏", &mut self.settings.hide_fullscreen);
                             twinkle_card_break(ui);
                             setting_row(ui, "游戏全屏防误触", "识别到同屏全屏游戏时收起灵屿，鼠标经过也不会展开", &mut self.settings.fullscreen_game_guard);

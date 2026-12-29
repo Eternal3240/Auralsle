@@ -408,6 +408,8 @@
   "兔子": "Bunny",
   "入耳耳机": "Earbuds",
   "全屏时临时避让": "Shrink instead of hiding in fullscreen",
+  "主屏最大化或全屏时自动简化": "Compact on maximize or fullscreen (primary display)",
+  "主屏窗口最大化或全屏时，优先缩为双击时的极简胶囊。还原或最小化后恢复。": "Use the double-click pill when a window is maximized or fullscreen on the primary display. Restore when it leaves either mode or is minimized.",
   "全屏时隐藏": "Hide in fullscreen",
   "全部": "All",
   "全部 100%": "All 100%",

@@ -45,6 +45,7 @@ pub struct Observation {
     pub system: Snapshot,
     pub input: Option<crate::input::State>,
     pub fullscreen_monitors: Vec<crate::display_layout::Bounds>,
+    pub primary_window: Option<isize>,
     #[cfg(feature="sdk-js")]
     pub plugin_input_state: crate::input::PluginInputState,
 }
@@ -53,7 +54,7 @@ pub struct Observation {
 pub fn observe(ctx:eframe::egui::Context,initial:Snapshot,input:Option<crate::input::State>)->Receiver<Observation> {
     let(tx,rx)=mpsc::sync_channel(1);
     std::thread::Builder::new().name("auralsle-system".into()).spawn(move||{
-        let mut current=Observation{system:initial,input,fullscreen_monitors:Vec::new(),
+        let mut current=Observation{system:initial,input,fullscreen_monitors:Vec::new(),primary_window:None,
             #[cfg(feature="sdk-js")] plugin_input_state:Default::default()};
         let mut delivered=None;
         let mut last_fullscreen = None;
@@ -73,7 +74,9 @@ pub fn observe(ctx:eframe::egui::Context,initial:Snapshot,input:Option<crate::in
                 ctx.request_repaint();
             }
             if sampled.ready(std::time::Duration::from_millis(500)){
-                current.system=Snapshot::read();current.fullscreen_monitors=fullscreen_monitors();sampled=crate::poll_clock::PollClock::now();
+                current.system=Snapshot::read();
+                (current.fullscreen_monitors, current.primary_window) = window_coverage();
+                sampled=crate::poll_clock::PollClock::now();
             }
             #[cfg(feature="sdk-js")]
             {
@@ -379,7 +382,7 @@ unsafe fn is_cloaked(hwnd: HWND) -> bool {
     cloaked != 0
 }
 
-unsafe fn covering_monitor(hwnd: HWND) -> Option<crate::display_layout::Bounds> {
+unsafe fn visible_window_geometry(hwnd: HWND) -> Option<(RECT, MONITORINFO)> {
     if !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || is_cloaked(hwnd) {
         return None;
     }
@@ -394,6 +397,20 @@ unsafe fn covering_monitor(hwnd: HWND) -> Option<crate::display_layout::Bounds> 
     if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
         return None;
     }
+    Some((r, info))
+}
+
+fn monitor_bounds(info: &MONITORINFO) -> crate::display_layout::Bounds {
+    let r = info.rcMonitor;
+    crate::display_layout::Bounds { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+}
+
+unsafe fn covering_monitor(hwnd: HWND) -> Option<crate::display_layout::Bounds> {
+    let (r, info) = visible_window_geometry(hwnd)?;
+    covers_screen(hwnd, r, &info).then(|| monitor_bounds(&info))
+}
+
+unsafe fn covers_screen(hwnd: HWND, r: RECT, info: &MONITORINFO) -> bool {
     let covers = r.left <= info.rcMonitor.left
         && r.top <= info.rcMonitor.top
         && r.right >= info.rcMonitor.right
@@ -404,9 +421,9 @@ unsafe fn covering_monitor(hwnd: HWND) -> Option<crate::display_layout::Bounds> 
     if covers && IsZoomed(hwnd).as_bool() && !client_covers(hwnd, &info.rcMonitor) {
         #[cfg(not(test))]
         log_maximized_exclusion(hwnd, r, info.rcMonitor);
-        return None;
+        return false;
     }
-    covers.then_some(crate::display_layout::Bounds { left: info.rcMonitor.left, top: info.rcMonitor.top, right: info.rcMonitor.right, bottom: info.rcMonitor.bottom })
+    covers
 }
 
 /// 客户区（不含标题栏和边框）是否盖满整块屏幕。
@@ -555,71 +572,164 @@ unsafe fn fullscreen_for_window(hwnd: HWND, last: &mut Option<FullscreenWindow>)
 /// 按 Z 序自顶向下枚举所有可见顶层窗口，收集被顶层真实全屏窗口遮挡的屏幕区域：
 /// - 在同一块屏幕上，若全屏窗口位于普通非置顶应用窗口之后（用户已 Alt+Tab 切到桌面/普通应用），不隐藏该屏；
 /// - 若用户焦点切到弹窗、任务栏或其他显示器，本屏全屏窗口仍处于顶层 Z 序，则保持隐藏不闪烁；
-/// - 通过 `DWMWA_CLOAKED` 排除虚拟桌面/UWP 挂起窗，并通过 `covering_monitor` 保留普通最大化窗口豁免。
+/// - 通过 `DWMWA_CLOAKED` 排除虚拟桌面/UWP 挂起窗，并通过 `covers_screen` 保留普通最大化窗口豁免。
 pub fn fullscreen_monitors() -> Vec<crate::display_layout::Bounds> {
-    use windows::Win32::Foundation::{BOOL, LPARAM};
-    struct Search {
-        monitors: Vec<crate::display_layout::Bounds>,
-        seen_normal_on: Vec<crate::display_layout::Bounds>,
-    }
-    unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> BOOL {
-        let search = &mut *(param.0 as *mut Search);
-        if is_shell_surface(hwnd) {
-            return BOOL(1);
-        }
-        let mut pid = 0u32;
+    window_coverage().0
+}
+
+// 识别带自绘边框的最大化窗口。四边都须贴近工作区，允许外框超出少量阴影，
+// 对留在工作区内的空隙采用更严格的限制，避免将贴靠和普通大窗口误判为最大化。
+fn primary_maximized(info: &MONITORINFO, rect: RECT, zoomed: bool) -> bool {
+    if info.dwFlags & MONITORINFOF_PRIMARY == 0 { return false; }
+    if zoomed { return true; }
+    let work = info.rcWork;
+    let inset = |outer: i32, inner: i32| (-24..=4).contains(&outer.saturating_sub(inner));
+    inset(rect.left, work.left) && inset(rect.top, work.top)
+        && inset(work.right, rect.right) && inset(work.bottom, rect.bottom)
+}
+
+// 全屏隐藏沿用原有的前后遮挡规则。主屏简化独立检查所有未最小化的应用，
+// 即使一个普通窗口挡在它上面，也要等最后一个最大化或全屏窗口退出后再恢复。
+#[derive(Default)]
+struct WindowSearch {
+    monitors: Vec<crate::display_layout::Bounds>,
+    seen_normal_on: Vec<crate::display_layout::Bounds>,
+    primary_window: Option<isize>,
+    foreground: HWND,
+    own_pid: u32,
+    settings: isize,
+}
+
+impl WindowSearch {
+    unsafe fn inspect(&mut self, hwnd: HWND) {
+        if is_shell_surface(hwnd) { return; }
+        let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid != 0 && pid == GetCurrentProcessId() {
-            return BOOL(1);
-        }
-        if !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || is_cloaked(hwnd) {
-            return BOOL(1);
-        }
-        if let Some(bounds) = covering_monitor(hwnd) {
-            if !search.seen_normal_on.contains(&bounds) && !search.monitors.contains(&bounds) {
-                search.monitors.push(bounds);
-            }
-            return BOOL(1);
-        }
-        let info = foreground_info(hwnd);
+        let own = pid == self.own_pid;
+        // 设置窗口参与简化；岛体自身、宠物、透明画布等不能触发自己。
+        if own && hwnd.0 as isize != self.settings { return; }
+        let Some((rect, mi)) = visible_window_geometry(hwnd) else { return; };
+        let b = monitor_bounds(&mi);
+        let check_hide = !own && !self.seen_normal_on.contains(&b) && !self.monitors.contains(&b);
+        let check_primary = self.primary_window.is_none() && mi.dwFlags & MONITORINFOF_PRIMARY != 0;
+        if !check_hide && !check_primary { return; }
+
+        let fullscreen = covers_screen(hwnd, rect, &mi);
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        if info.app_window && (ex & WS_EX_TOPMOST.0) == 0 {
-            let mut r = RECT::default();
-            if GetWindowRect(hwnd, &mut r).is_ok() && (r.right - r.left) >= 200 && (r.bottom - r.top) >= 120 {
-                let mut mi = MONITORINFO {
-                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-                    ..Default::default()
-                };
-                if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
-                    let b = crate::display_layout::Bounds {
-                        left: mi.rcMonitor.left,
-                        top: mi.rcMonitor.top,
-                        right: mi.rcMonitor.right,
-                        bottom: mi.rcMonitor.bottom,
-                    };
-                    if !search.seen_normal_on.contains(&b) {
-                        search.seen_normal_on.push(b);
-                    }
-                }
+        let large = rect.right - rect.left >= 200 && rect.bottom - rect.top >= 120;
+        if check_primary && large {
+            // 不用 GW_OWNER 排除旧式多文档软件的主窗。工具层和不可激活的浮层
+            // 可能覆盖整屏，只承认前台窗口、独立应用窗或有最大化按钮的实体窗口。
+            let app = own || hwnd == self.foreground || ex & WS_EX_APPWINDOW.0 != 0
+                || (ex & WS_EX_TOOLWINDOW.0 == 0 && (ex & WS_EX_NOACTIVATE.0 == 0
+                    || GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_MAXIMIZEBOX.0 != 0));
+            if app && (fullscreen || primary_maximized(&mi, rect, IsZoomed(hwnd).as_bool())) {
+                self.primary_window = Some(hwnd.0 as isize);
             }
         }
+        if check_hide {
+            if fullscreen {
+                self.monitors.push(b);
+            } else if large && ex & WS_EX_TOPMOST.0 == 0 && foreground_info(hwnd).app_window {
+                self.seen_normal_on.push(b);
+            }
+        }
+    }
+}
+
+fn window_coverage() -> (Vec<crate::display_layout::Bounds>, Option<isize>) {
+    use windows::Win32::Foundation::{BOOL, LPARAM};
+    unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> BOOL {
+        let search = &mut *(param.0 as *mut WindowSearch);
+        search.inspect(hwnd);
         BOOL(1)
     }
-    let mut search = Search {
-        monitors: Vec::new(),
-        seen_normal_on: Vec::new(),
+    let mut search = WindowSearch {
+        foreground: unsafe { GetForegroundWindow() },
+        own_pid: unsafe { GetCurrentProcessId() },
+        settings: crate::extras::active_settings_hwnd(),
+        ..Default::default()
     };
     unsafe {
-        let _ = EnumWindows(Some(visit), LPARAM((&mut search as *mut Search) as isize));
+        let _ = EnumWindows(Some(visit), LPARAM((&mut search as *mut WindowSearch) as isize));
     }
-    search.monitors
+    (search.monitors, search.primary_window)
 }
+
 
 #[cfg(test)]
 mod fullscreen_follow_tests {
     use super::*;
 
     const MAX: Foreground = Foreground { hwnd: 100, pid: 7, root_owner: 100, app_window: true };
+
+    #[test]
+    fn primary_maximized_finds_owned_main_behind_normal_and_only_own_settings() {
+        use windows::Win32::Foundation::COLORREF;
+        unsafe {
+            let create = |owner: HWND, style| {
+                let h = CreateWindowExW(
+                    WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                    windows::core::w!("STATIC"), windows::core::w!(""),
+                    style, 0, 0, 360, 240, owner, None, None, None,
+                ).unwrap();
+                SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA).unwrap();
+                h
+            };
+            let owner = create(HWND::default(), WS_POPUP);
+            let normal = create(HWND::default(), WS_OVERLAPPEDWINDOW);
+            let main = create(owner, WS_OVERLAPPEDWINDOW | WS_MAXIMIZE);
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            assert!(GetMonitorInfoW(MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool());
+            let work = mi.rcWork;
+            let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED;
+            SetWindowPos(normal, HWND_BOTTOM, 25, 25, 360, 240, flags).unwrap();
+            SetWindowPos(main, HWND_BOTTOM, work.left, work.top, work.right-work.left, work.bottom-work.top, flags).unwrap();
+            assert!(IsZoomed(main).as_bool() && !foreground_info(main).app_window);
+            let sample = |own_pid, settings| {
+                let mut search = WindowSearch { own_pid, settings, foreground: normal, ..Default::default() };
+                search.inspect(normal);
+                search.inspect(main);
+                assert!(search.monitors.is_empty(), "普通最大化不触发全屏隐藏");
+                search.primary_window
+            };
+            let id = main.0 as isize;
+            let own_pid = GetCurrentProcessId();
+            let owned = sample(0, 0);
+            let canvas = sample(own_pid, 0);
+            let settings = sample(own_pid, id);
+            let _ = ShowWindow(main, SW_SHOWMINNOACTIVE);
+            let minimized = sample(0, 0);
+            DestroyWindow(main).unwrap();
+            DestroyWindow(normal).unwrap();
+            DestroyWindow(owner).unwrap();
+            assert_eq!(owned, Some(id), "被普通窗口挡住的多文档主窗口也能触发");
+            assert_eq!(canvas, None, "不允许岛体画布触发自身");
+            assert_eq!(settings, Some(id), "同进程的设置窗口也能触发");
+            assert_eq!(minimized, None, "最小化后停止触发");
+        }
+    }
+
+
+    #[test]
+    fn primary_maximized_accepts_office_work_area_but_not_half_screen_or_secondary() {
+        let mut info = MONITORINFO {
+            rcMonitor: RECT { left: 0, top: 0, right: 1920, bottom: 1080 },
+            rcWork: RECT { left: 0, top: 0, right: 1920, bottom: 1032 },
+            dwFlags: MONITORINFOF_PRIMARY,
+            ..Default::default()
+        };
+        let frame = RECT { left: -8, top: -8, right: 1928, bottom: 1040 };
+        assert!(primary_maximized(&info, frame, true));
+        assert!(primary_maximized(&info, frame, false), "自绘阴影超出工作区也应简化");
+        assert!(!primary_maximized(&info, RECT { left: 20, ..info.rcWork }, false));
+        assert!(primary_maximized(&info, info.rcWork, false), "自绘窗口铺满工作区");
+        assert!(!primary_maximized(&info, RECT { right: 960, ..info.rcWork }, false));
+        assert!(!primary_maximized(&info, RECT { top: 120, ..info.rcWork }, false));
+        info.dwFlags = 0;
+        assert!(!primary_maximized(&info, frame, true));
+        assert!(!primary_maximized(&info, info.rcWork, false));
+    }
 
     #[test]
     fn fullscreen_game_hints_distinguish_borderless_games_from_video_and_editors() {

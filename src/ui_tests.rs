@@ -9574,13 +9574,130 @@ fn fullscreen_preferences_round_trip_independently() {
         let mut settings = crate::model::Settings::load();
         assert_eq!(settings.hide_fullscreen, hide);
         assert!(settings.fullscreen_game_guard);
+        assert!(!settings.primary_fullscreen_minimal, "旧版配置默认不改变全屏行为");
         for guard in [false, true] {
             settings.fullscreen_game_guard = guard;
-            settings.save();
-            let saved = crate::model::Settings::load();
-            assert_eq!((saved.hide_fullscreen, saved.fullscreen_game_guard), (hide, guard));
+            for mini in [true, false] {
+                settings.primary_fullscreen_minimal = mini;
+                settings.save();
+                let saved = crate::model::Settings::load();
+                assert_eq!((saved.hide_fullscreen, saved.fullscreen_game_guard), (hide, guard));
+                assert_eq!(saved.primary_fullscreen_minimal, mini);
+            }
         }
     }
+}
+
+#[test]
+fn primary_fullscreen_uses_system_primary_and_keeps_the_manual_choice() {
+    use crate::display_layout::{Bounds, Display, Fullscreen};
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    let main = Bounds { left: 0, top: 0, right: 1920, bottom: 1080 };
+    let other = Bounds { left: -2560, top: -200, right: 0, bottom: 1240 };
+    let display = |id: &str, bounds, primary| Display {
+        id: id.into(), label: id.into(), bounds, work: bounds, auto_bottom: 0,
+        primary, dpi: 96, refresh_millihertz: 60_000,
+    };
+    h.app.displays = vec![display("other", other, false), display("main", main, true)];
+    h.app.settings.primary_fullscreen_minimal = true;
+    h.app.settings.hide_fullscreen = false;
+    h.app.settings.minimal = false;
+    let video = Some(Fullscreen { monitor: main, game: false });
+    let secondary = Some(Fullscreen { monitor: other, game: false });
+    assert!(!h.app.sync_fullscreen(&[other], secondary, None, false));
+    assert!(!h.app.effective_minimal(), "仅副屏全屏不触发主屏开关");
+
+    h.app.settings.display_id = "other".into();
+    h.app.open = true;
+    assert!(!h.app.sync_fullscreen(&[], video, None, false));
+    assert!(h.app.is_temp_avoiding() && !h.app.open);
+    let auto_size = h.app.base_size();
+    assert!(!h.app.sync_fullscreen(&[main], secondary, None, false));
+    assert!(h.app.is_temp_avoiding(), "焦点移至副屏时主屏视频仍在播放");
+    assert!(!h.app.sync_fullscreen(&[], None, None, false));
+    assert!(!h.app.effective_minimal());
+    h.app.temp_avoid_active = true;
+    assert_eq!(auto_size, h.app.base_size(), "自动与手动避让采用同一胶囊尺寸");
+    h.app.sync_fullscreen(&[main], None, None, false);
+    h.app.sync_fullscreen(&[], None, None, false);
+    assert!(h.app.temp_avoid_active, "退出全屏保留之前手动双击的简化状态");
+    assert!(!h.app.settings.minimal);
+}
+
+#[test]
+fn primary_maximized_uses_double_click_while_preserving_fullscreen_settings() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.minimal = false;
+    h.app.settings.hide_fullscreen = true;
+    h.app.settings.fullscreen_game_guard = true;
+    h.app.settings.pet = true;
+    h.app.settings.primary_fullscreen_minimal = false;
+    assert!(!h.app.sync_fullscreen(&[], None, Some(100), true));
+    assert!(!h.app.is_temp_avoiding(), "仅最大化不能触发全屏时隐藏或避让");
+
+    h.app.settings.primary_fullscreen_minimal = true;
+    h.app.open = true;
+    assert!(!h.app.sync_fullscreen(&[], None, Some(100), false));
+    assert!(h.app.is_temp_avoiding() && !h.app.open);
+    let size = h.app.base_size();
+    let p = Pos2::new(WIN_W / 2.0, 10.0);
+    h.click(p);
+    h.hover(p, 0.22);
+    h.click(p);
+    assert!(!h.app.sync_fullscreen(&[], None, Some(100), false));
+    assert!(!h.app.is_temp_avoiding(), "手动双击恢复后，本次最大化不反复收起");
+    assert!(!h.app.sync_fullscreen(&[], None, Some(200), false));
+    assert!(h.app.is_temp_avoiding(), "切换到另一个最大化窗口时重新简化");
+    h.app.sync_fullscreen(&[], None, None, false);
+    h.app.sync_fullscreen(&[], None, Some(100), false);
+    assert!(h.app.is_temp_avoiding(), "再次最大化仍能简化");
+    h.app.sync_fullscreen(&[], None, None, false);
+    assert!(!h.app.effective_minimal(), "还原或最小化后退出自动简化");
+
+    h.app.temp_avoid_active = true;
+    assert_eq!(size, h.app.base_size(), "最大化采用双击同款胶囊");
+    h.app.sync_fullscreen(&[], None, Some(100), false);
+    h.app.settings.primary_fullscreen_minimal = false;
+    h.app.sync_fullscreen(&[], None, Some(100), false);
+    assert!(h.app.temp_avoid_active && !h.app.fullscreen_avoid_active);
+    assert!(h.app.settings.hide_fullscreen && h.app.settings.fullscreen_game_guard);
+}
+
+#[test]
+fn primary_fullscreen_overrides_hide_and_game_guard_until_disabled() {
+    use crate::display_layout::{Bounds, Display, Fullscreen};
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    let bounds = Bounds { left: 0, top: 0, right: 1920, bottom: 1080 };
+    h.app.displays = vec![Display {
+        id: "main".into(), label: String::new(), bounds, work: bounds, auto_bottom: 0,
+        primary: true, dpi: 96, refresh_millihertz: 60_000,
+    }];
+    let game = Some(Fullscreen { monitor: bounds, game: true });
+    h.app.settings.hide_fullscreen = true;
+    h.app.settings.fullscreen_game_guard = true;
+    h.app.settings.pet = true;
+    assert!(h.app.sync_fullscreen(&[], game, None, false));
+    h.app.settings.primary_fullscreen_minimal = true;
+    assert!(!h.app.sync_fullscreen(&[], game, None, false));
+    assert!(h.app.is_temp_avoiding() && !h.app.temp_avoid_active);
+    let p = Pos2::new(WIN_W / 2.0, 10.0);
+    h.hover(p, 0.8);
+    assert!(!h.app.open);
+    h.click(p);
+    h.hover(p, 0.22);
+    h.click(p);
+    assert!(!h.app.sync_fullscreen(&[bounds], game, None, false));
+    assert!(!h.app.is_temp_avoiding(), "双击恢复在本次全屏中持续有效");
+    h.app.sync_fullscreen(&[], None, None, false);
+    assert!(!h.app.sync_fullscreen(&[], game, None, false));
+    assert!(h.app.is_temp_avoiding());
+    h.app.settings.primary_fullscreen_minimal = false;
+    assert!(h.app.sync_fullscreen(&[], game, None, false));
+    assert!(!h.app.is_temp_avoiding());
+    assert!(h.app.settings.hide_fullscreen && h.app.settings.fullscreen_game_guard);
 }
 
 #[test]

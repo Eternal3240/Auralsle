@@ -49,6 +49,8 @@ struct Shell {
     #[cfg(windows)]
     system_rx: std::sync::mpsc::Receiver<auralsle::system::Observation>,
     fullscreen: Vec<auralsle::display_layout::Bounds>,
+    #[cfg(windows)]
+    primary_window: Option<isize>,
     input_state:auralsle::input::Monitor,
     #[cfg(windows)]
     input_keys:Option<auralsle::input::Shortcuts>,
@@ -541,6 +543,7 @@ impl Shell {
             #[cfg(windows)] system_ready:false,
             #[cfg(windows)] system_rx,
             fullscreen:Vec::new(),
+            #[cfg(windows)] primary_window:None,
             input_state:auralsle::input::Monitor::new(initial_input),
             #[cfg(windows)] input_keys:auralsle::input::Shortcuts::start(),
             #[cfg(windows)] incoming,
@@ -939,25 +942,14 @@ impl eframe::App for Shell {
                 self.system_state=new;
                 self.system_ready=true;
                 self.fullscreen=observation.fullscreen_monitors;
+                self.primary_window=observation.primary_window;
             }
-            let island_bounds = auralsle::display_layout::selected(&self.app.displays, &self.app.settings.display_id).map(|d| d.bounds);
-            let active_fullscreen = auralsle::system::fullscreen(foreground_changed);
-            let game_guard_hide = self.app.settings.fullscreen_game_guard
-                && active_fullscreen.is_some_and(|active| active.game && Some(active.monitor) == island_bounds);
-            let fg_hides_island = active_fullscreen.is_some_and(|active| {
-                active.hides_island(&self.app.settings, island_bounds, self.app.dragging_position())
-            });
-            let fs_on_island = auralsle::display_layout::hide_for_fullscreen_monitors(true, &self.fullscreen, island_bounds)
-                || active_fullscreen.is_some_and(|active| Some(active.monitor) == island_bounds);
-            let temp_avoid_cfg = auralsle::auralsle_ai_status::config::get();
-            let fs_peek_enabled = temp_avoid_cfg.temp_avoid_fullscreen
-                || (self.app.settings.pet && self.app.settings.hide_fullscreen);
-            self.app.sync_fullscreen_avoid(fs_on_island && !game_guard_hide, fs_peek_enabled);
-            let keep_visible_temp_avoid = fs_on_island && !game_guard_hide && (self.app.is_temp_avoiding() || self.app.fullscreen_avoid_dismissed);
-            self.hidden = game_guard_hide || (!keep_visible_temp_avoid
-                && ((!self.app.dragging_position()
-                    && auralsle::display_layout::hide_for_fullscreen_monitors(self.app.settings.hide_fullscreen, &self.fullscreen, island_bounds))
-                    || fg_hides_island));
+            self.hidden = self.app.sync_fullscreen(
+                &self.fullscreen,
+                auralsle::system::fullscreen(foreground_changed),
+                self.primary_window,
+                auralsle::auralsle_ai_status::config::get().temp_avoid_fullscreen,
+            );
             {
                 let dt = ctx.input(|i| i.stable_dt).min(0.05);
                 let target = if self.hidden { 0.0 } else { 1.0 };

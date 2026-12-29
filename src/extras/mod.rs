@@ -6378,6 +6378,7 @@ const SETTINGS_SEARCH_ENTRIES: &[(&str, &str, usize, Option<usize>, &str)] = &[
     ("开机启动", "登录 Windows 时自动打开灵屿 AuraIsle", 0, Some(0), "常规 · 启动与性能"),
     ("设置主题 跟随系统 浅色 深色", "明暗配色主题", 0, Some(0), "常规 · 启动与性能"),
     ("Direct3D 12 兼容渲染 硬件渲染后端", "GPU 图形加速接口与显卡驱动详情", 0, Some(0), "常规 · 启动与性能"),
+    ("主屏最大化或全屏时自动简化 主显示器 极简胶囊 双击 全屏避让", "主屏最大化或全屏时自动简化", 0, Some(0), "常规 · 启动与性能"),
     ("全屏时隐藏 游戏全屏防误触 截图 录屏 系统托盘 隐藏图标 鼠标穿透 快捷键 硬件渲染 Direct3D 12", "全屏隐藏、防误触、托盘图标与截图隐私保护", 0, Some(0), "常规 · 启动与性能"),
     ("全局快捷键 命令面板 Spotlight Alt+Space Alt+T 划词翻译", "全局划词翻译与快捷命令面板热键", 0, Some(0), "常规 · 启动与性能"),
     ("岛体风格 外观 毛玻璃 悬浮云 液态玻璃", "主岛与设备卡片皮肤材质、模糊", 0, Some(1), "常规 · 岛体外观"),
@@ -6439,10 +6440,15 @@ static SETTINGS_SIZING_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomi
 #[cfg(windows)]
 static SETTINGS_ACTIVE_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
+#[cfg(windows)]
+pub(crate) fn active_settings_hwnd() -> isize {
+    SETTINGS_ACTIVE_HWND.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// 返回当前可见设置窗口的外框物理像素矩形 `[left, top, right, bottom]`，供更新弹窗居中对齐使用。
 #[cfg(windows)]
 pub(crate) fn active_settings_outer_rect() -> Option<[i32; 4]> {
-    let raw = SETTINGS_ACTIVE_HWND.load(std::sync::atomic::Ordering::Acquire);
+    let raw = active_settings_hwnd();
     if raw == 0 {
         return None;
     }

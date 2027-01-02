@@ -21,7 +21,7 @@ import moe.shizuku.server.IShizukuServiceConnection;
 public final class ShizukuClient {
     public static final String MANAGER_PKG = "moe.shizuku.privileged.api";
     private static final int SERVER_API_VERSION = 13;
-    private static final int USER_SERVICE_VERSION = 603;
+    private static final int USER_SERVICE_VERSION = 604;
 
     public interface StatusListener {
         void onChanged();

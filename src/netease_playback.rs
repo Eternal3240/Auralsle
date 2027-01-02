@@ -40,7 +40,7 @@ fn cover_url(value:&str)->Option<String>{
     let mut url=url::Url::parse(value).ok()?;
     let host=url.host_str()?;
     if !matches!(url.scheme(),"http"|"https") || !(host=="music.126.net" || host.ends_with(".music.126.net")){return None;}
-    url.set_scheme("https").ok()?;url.set_query(Some("param=256y256"));url.set_fragment(None);
+    url.set_scheme("https").ok()?;url.set_query(Some("param=1000y1000"));url.set_fragment(None);
     Some(url.into())
 }
 
@@ -202,7 +202,7 @@ fn detail_response_fills_metadata_only_for_the_same_song(){
         "album":{"name":"张学友4合1珍藏集","picUrl":"https://p2.music.126.net/a8p2P1JofrH7C23LLtF_Yw==/109951169235647752.jpg"},"duration":253533}]});
     let (media,cover)=detail_from(&body,1316574753).unwrap();
     assert_eq!((media.title.as_str(),media.artist.as_str(),media.album.as_str()),("等你等到我心痛","张学友","张学友4合1珍藏集"));
-    assert!((media.duration-253.533).abs()<1e-6);assert!(cover.ends_with("?param=256y256"),"封面按缩略图尺寸请求");
+    assert!((media.duration-253.533).abs()<1e-6);assert!(cover.ends_with("?param=1000y1000"),"封面按高清尺寸请求");
     assert!(detail_from(&body,1).is_none(),"返回的不是这首歌时不能套用");
     assert!(detail_from(&serde_json::json!({"code":-460,"songs":[]}),1316574753).is_none());
 }
@@ -292,7 +292,7 @@ fn cover_failure_can_retry_without_a_minute_of_blank_artwork(){
 pub(super) fn fetch_cover(url:&str)->Option<Arc<eframe::egui::ColorImage>>{
     let url=cover_url(url)?;
     let response=ureq::AgentBuilder::new().timeout(Duration::from_secs(5)).redirects(0).build().get(&url).call().ok()?;
-    let limit=2*1024*1024;let mut bytes=Vec::new();
+    let limit=4*1024*1024;let mut bytes=Vec::new();
     response.into_reader().take(limit+1).read_to_end(&mut bytes).ok()?;
     if bytes.len()>limit as usize{return None;}
     super::decode_artwork(&bytes).map(Arc::new)
@@ -541,7 +541,7 @@ mod tests{
         let mut state=Playback::default();
         let data=serde_json::json!({"id":123,"name":"歌曲","artists":[{"name":"歌手"}],"album":{"name":"专辑","picUrl":"http://p3.music.126.net/cover.jpg"}});
         state.line(&event(7,1000,&format!("\"playOneTrackInPlayingList\",{data}")),7,10000);
-        assert_eq!(state.artwork_url,"https://p3.music.126.net/cover.jpg?param=256y256");
+        assert_eq!(state.artwork_url,"https://p3.music.126.net/cover.jpg?param=1000y1000");
         state.line(&event(7,2000,"\"native播放资源load完成\",{\"songId\":\"456\"}"),7,10000);
         assert!(state.artwork_url.is_empty());
         for url in ["file:///cover.jpg","https://music.126.net.evil.test/cover.jpg","https://example.com/cover.jpg"]{assert!(cover_url(url).is_none());}
@@ -613,7 +613,7 @@ mod tests{
         std::fs::write(queue.join("playingList"),data.to_string()).unwrap();let path=dir.join("cloudmusic.elog");
         std::fs::write(&path,encode(&(event(9,1000,"\"native播放资源load完成\",{\"songId\":\"123\"}")+&event(9,1100,"\"setPlayingPosition\",80")))).unwrap();
         let mut reader=Reader::default();let media=reader.read(&path,Some(9),2100).unwrap();assert_eq!(media.title,"续播歌曲");assert_eq!(media.position,80.0);
-        assert_eq!(reader.playback.artwork_url,"https://p1.music.126.net/resume.jpg?param=256y256");
+        assert_eq!(reader.playback.artwork_url,"https://p1.music.126.net/resume.jpg?param=1000y1000");
         std::fs::remove_file(path).unwrap();std::fs::remove_file(queue.join("playingList")).unwrap();std::fs::remove_dir(&queue).unwrap();std::fs::remove_dir(dir.join("webdata")).unwrap();std::fs::remove_dir(dir).unwrap();
     }
     struct QueueFixture {root:std::path::PathBuf,path:std::path::PathBuf}
@@ -719,7 +719,7 @@ mod tests{
         files.queue("playingList","list",serde_json::json!([{"id":123,"name":"已有歌名和封面","duration":240000}]));
         let mut reader=Reader::default();let media=reader.read(&files.path,Some(9),2000).unwrap();
         assert_eq!(media.duration,240.0);assert_eq!(media.artist,"已有歌手");assert_eq!(media.album,"已有专辑");
-        assert_eq!(reader.playback.artwork_url,"https://p1.music.126.net/test.jpg?param=256y256");
+        assert_eq!(reader.playback.artwork_url,"https://p1.music.126.net/test.jpg?param=1000y1000");
     }
     /// 旧读法：整份解析后取第一首 ID 匹配的歌，用于新旧结果对比。
     fn whole_file(raw:&[u8],key:&str,id:u64)->Option<(NowPlaying,String)>{

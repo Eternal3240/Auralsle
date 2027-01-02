@@ -19,10 +19,10 @@ public class ScreenOffTileService extends TileService {
             return;
         }
         new Thread(() -> {
-            boolean ok = AuraClient.postPower(prefs, "screen_off");
+            boolean ok = AuraClient.postPower(prefs, "hangup_toggle");
             main.post(() -> Toast.makeText(
                     getApplicationContext(),
-                    ok ? "已熄灭电脑屏幕 ✓" : "操作被拒绝（请先在 App 申请信任设备）",
+                    ok ? "已切换电脑纯黑息屏（不锁屏·任务不停）" : "操作被拒绝（请先在 App 申请信任设备）",
                     Toast.LENGTH_SHORT
             ).show());
         }).start();

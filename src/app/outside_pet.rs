@@ -14,6 +14,8 @@ impl App {
         actual_course_rect: Option<Rect>,
         outside_badge: Option<Rect>,
         left_time_cap: Option<Rect>,
+        notice_rect: Option<Rect>,
+        satellite_rect: Option<Rect>,
         _env: &Env,
     ) {
         let cfg = crate::auralsle_ai_status::config::get();
@@ -401,7 +403,12 @@ impl App {
         let left_course = actual_course_rect.filter(|r| r.center().x < panel.center().x);
         let right_course = actual_course_rect.filter(|r| r.center().x > panel.center().x);
         let left_busy = left_course.is_some() || left_pill.is_some() || left_time_cap.is_some();
-        let right_busy = outside_badge.is_some() || self.oppo_orb_rect.is_some() || right_pill.is_some() || right_course.is_some();
+        let right_busy = outside_badge.is_some()
+            || self.oppo_orb_rect.is_some()
+            || right_pill.is_some()
+            || right_course.is_some()
+            || notice_rect.is_some()
+            || satellite_rect.is_some();
         let mut left_edge_anchor = panel.left();
         for r in [left_time_cap, left_pill, left_course].into_iter().flatten() {
             left_edge_anchor = left_edge_anchor.min(r.left());
@@ -413,7 +420,7 @@ impl App {
                 right_edge_anchor = right_edge_anchor.max(orb_r.right());
             }
         }
-        for r in [self.oppo_orb_rect, right_pill, right_course].into_iter().flatten() {
+        for r in [notice_rect, satellite_rect, self.oppo_orb_rect, right_pill, right_course].into_iter().flatten() {
             right_edge_anchor = right_edge_anchor.max(r.right());
         }
         let left_room = left_edge_anchor - pet_canvas.left() >= 46.0;
@@ -722,9 +729,18 @@ impl App {
             let idle_bob = (tf * 2.4).sin() * 1.4;
             (0.0, idle_bob * u)
         } else if dancing {
-            let beat = (tf * 4.2).sin().abs().powf(1.55) * 0.68 + (tf * 8.4 + 0.65).sin().abs() * 0.32;
-            let hop = beat * if compact_outside_mode { 5.8 } else { 8.5 };
-            let sway_x = (tf * 3.1).sin() * if compact_outside_mode { 4.2 } else { 5.2 };
+            let (live_peak, live_bass) = crate::lan_share::live_music_beat_energy(true);
+            let beat = if live_peak > 0.015 || live_bass > 0.015 {
+                let raw = (live_bass * 0.72 + live_peak * 0.28).clamp(0.0, 1.0);
+                let atk = if raw > self.pet_interact.audio_beat_smooth { 0.45 } else { 0.14 };
+                self.pet_interact.audio_beat_smooth += (raw - self.pet_interact.audio_beat_smooth) * atk;
+                (self.pet_interact.audio_beat_smooth * 1.15).clamp(0.08, 1.0)
+            } else {
+                self.pet_interact.audio_beat_smooth *= 0.88;
+                (tf * 4.2).sin().abs().powf(1.55) * 0.68 + (tf * 8.4 + 0.65).sin().abs() * 0.32
+            };
+            let hop = beat * if compact_outside_mode { 6.6 } else { 9.8 };
+            let sway_x = (tf * 3.1).sin() * if compact_outside_mode { 4.2 } else { 5.4 } * (0.65 + beat * 0.45);
             (sway_x * u, -hop * u)
         } else if !self.current_power_budget(_env, free_drag_active || tour_outside_active || self.open).allow_idle_roam {
             (0.0, 0.0)
@@ -758,7 +774,8 @@ impl App {
         if main_in_floating_vp {
             self.outside_pet_rect = None;
             self.outside_pet_bubble_rect = None;
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(32));
+            let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
         } else {
         // 多显示器岛仔跨屏巡逻感知 + 轻柔鼠标引力（不干扰自由拖拽）
         if !cfg!(test) && !self.pet_interact.dragging && self.pet_interact.dragged_pos.is_none() {
@@ -931,39 +948,57 @@ impl App {
                 roam_facing = if ai_pos[0] >= cur_x { 1.0 } else { -1.0 };
                 cur_x = lerp(cur_x, visit_x, gather_blend);
                 cur_y = lerp(cur_y, visit_y, gather_blend).clamp(min_pet_y, win.bottom() - 22.0);
-                // 石头剪刀布惩罚阶段（rp >= 0.54）：岛仔本体同步做出前冲敲锤/开心蹦跳（赢家）或后仰哆嗦/晕眩晃动（输家）的真实肢体互动
+                // 石头剪刀布惩罚阶段（rp >= 0.54）：按实际双仔间距区分「近距离贴身 6 式」与「远距离隔空/自罚 6 式」
                 if seg_s == 34.0 {
                     let rps_rp = ((idle_cycle_gather - 34.0) / 7.0).clamp(0.0, 1.0);
                     if rps_rp >= 0.54 {
                         let pp = ((rps_rp - 0.54) / 0.46).clamp(0.0, 1.0);
-                        let round_idx = ((self.t / 84.0) as usize) % 6;
+                        let round_idx = ((self.t / 84.0) as usize) % 12;
                         let a_wins = round_idx % 2 == 0;
-                        let penalty_kind = round_idx % 3;
+                        let penalty_kind = (round_idx / 2) % 6;
+                        let pair_dist = (ai_pos[0] - cur_x).abs();
+                        let is_close = pair_dist <= 96.0 && (ai_pos[1] - cur_y).abs() <= 36.0;
                         let dir_to_ai = if ai_pos[0] >= cur_x { 1.0_f32 } else { -1.0_f32 };
                         if a_wins {
-                            match penalty_kind {
-                                0 => {
-                                    // 赢家前冲挥锤敲击后回弹
-                                    let lunge = if pp < 0.32 { smoothstep(0.0, 0.32, pp) } else { 1.0 - smoothstep(0.32, 0.72, pp) };
-                                    cur_x = (cur_x + dir_to_ai * 11.0 * lunge).clamp(pet_left_bound, pet_right_bound);
-                                    cur_y = (cur_y - 3.6 * lunge).clamp(min_pet_y, win.bottom() - 22.0);
+                            if is_close {
+                                match penalty_kind {
+                                    0 => {
+                                        // 近身软锤：前冲挥锤敲击后回弹
+                                        let lunge = if pp < 0.32 { smoothstep(0.0, 0.32, pp) } else { 1.0 - smoothstep(0.32, 0.72, pp) };
+                                        cur_x = (cur_x + dir_to_ai * 11.0 * lunge).clamp(pet_left_bound, pet_right_bound);
+                                        cur_y = (cur_y - 3.6 * lunge).clamp(min_pet_y, win.bottom() - 22.0);
+                                    }
+                                    1 | 2 | 4 => {
+                                        // 弹脑门 / 贴纸条 / 递酸柠檬：轻探身 + 小跳
+                                        let nudge = (pp * std::f32::consts::PI).sin();
+                                        cur_x = (cur_x + dir_to_ai * 7.2 * nudge).clamp(pet_left_bound, pet_right_bound);
+                                        cur_y = (cur_y - (tf * 14.0).sin().abs() * 3.8 * nudge).clamp(min_pet_y, win.bottom() - 22.0);
+                                    }
+                                    3 => {
+                                        // 挠痒痒：贴近高频轻抖
+                                        let env = (pp * std::f32::consts::PI).sin();
+                                        cur_x = (cur_x + dir_to_ai * 8.5 * env + (tf * 26.0).sin() * 1.4 * env).clamp(pet_left_bound, pet_right_bound);
+                                    }
+                                    _ => {
+                                        // 撒彩带：原地开心连跳庆祝
+                                        let env = (pp * std::f32::consts::PI).sin();
+                                        cur_y = (cur_y - (tf * 12.5).sin().abs() * 5.2 * env).clamp(min_pet_y, win.bottom() - 22.0);
+                                    }
                                 }
-                                1 => {
-                                    // 赢家得意贴近轻戳 + 欢快小跳
-                                    let nudge = (pp * std::f32::consts::PI).sin();
-                                    cur_x = (cur_x + dir_to_ai * 7.5 * nudge).clamp(pet_left_bound, pet_right_bound);
-                                    cur_y = (cur_y - (tf * 14.0).sin().abs() * 4.2 * nudge).clamp(min_pet_y, win.bottom() - 22.0);
-                                }
-                                _ => {
-                                    // 赢家原地开心连跳庆祝
+                            } else {
+                                // 远距离绝不跨岛前冲：原地抛雪球后坐或得意鼓掌小跳
+                                if penalty_kind == 0 {
+                                    let wind = if pp < 0.22 { -smoothstep(0.0, 0.22, pp) } else { (1.0 - smoothstep(0.22, 0.55, pp)) * 0.6 };
+                                    cur_x = (cur_x + dir_to_ai * 3.5 * wind).clamp(pet_left_bound, pet_right_bound);
+                                } else {
                                     let env = (pp * std::f32::consts::PI).sin();
-                                    cur_y = (cur_y - (tf * 12.5).sin().abs() * 5.2 * env).clamp(min_pet_y, win.bottom() - 22.0);
+                                    cur_y = (cur_y - (tf * 11.5).sin().abs() * 4.4 * env).clamp(min_pet_y, win.bottom() - 22.0);
                                 }
                             }
-                        } else {
+                        } else if is_close {
                             match penalty_kind {
                                 0 => {
-                                    // 输家被敲瞬间压扁后仰 + 哆嗦回弹
+                                    // 软锤命中：压扁后仰 + 哆嗦回弹
                                     if pp >= 0.24 {
                                         let hit_t = ((pp - 0.24) / 0.76).clamp(0.0, 1.0);
                                         let recoil = (1.0 - hit_t).powf(1.4);
@@ -972,18 +1007,68 @@ impl App {
                                         cur_y = (cur_y + 3.8 * recoil).clamp(min_pet_y, win.bottom() - 22.0);
                                     }
                                 }
-                                1 => {
-                                    // 输家委屈后退缩起 + 左右轻颤
+                                1 | 4 => {
+                                    // 弹脑门 / 吃酸柠檬：委屈后退缩起 + 左右哆嗦
                                     let shrink = (pp * std::f32::consts::PI).sin();
-                                    let shiver = (tf * 26.0).sin() * 2.0 * shrink;
-                                    cur_x = (cur_x - dir_to_ai * 6.0 * shrink + shiver).clamp(pet_left_bound, pet_right_bound);
+                                    let shiver = (tf * 30.0).sin() * 2.0 * shrink;
+                                    cur_x = (cur_x - dir_to_ai * 5.2 * shrink + shiver).clamp(pet_left_bound, pet_right_bound);
                                     cur_y = (cur_y + 2.6 * shrink).clamp(min_pet_y, win.bottom() - 22.0);
                                 }
+                                2 => {
+                                    // 被贴纸条：原地害羞小晃
+                                    let env = (pp * std::f32::consts::PI).sin();
+                                    cur_x = (cur_x + (tf * 10.0).sin() * 2.6 * env).clamp(pet_left_bound, pet_right_bound);
+                                }
+                                3 => {
+                                    // 被挠痒痒：笑得左右打滚乱跳
+                                    let env = (pp * std::f32::consts::PI).sin();
+                                    cur_x = (cur_x + (tf * 24.0).sin() * 4.5 * env).clamp(pet_left_bound, pet_right_bound);
+                                    cur_y = (cur_y - (tf * 18.0).sin().abs() * 3.0 * env).clamp(min_pet_y, win.bottom() - 22.0);
+                                }
                                 _ => {
-                                    // 输家头晕原地画 8 字摇晃
+                                    // 晕眩转圈：原地画 8 字摇晃
                                     let env = (pp * std::f32::consts::PI).sin();
                                     cur_x = (cur_x + (tf * 14.0).sin() * 4.2 * env).clamp(pet_left_bound, pet_right_bound);
                                     cur_y = (cur_y + (tf * 28.0).sin() * 1.6 * env).clamp(min_pet_y, win.bottom() - 22.0);
+                                }
+                            }
+                        } else {
+                            // 远距离自罚/远程惩罚动作（符合空间逻辑）
+                            match penalty_kind {
+                                0 => {
+                                    // 被隔空抛来的雪球砸中后仰一哆嗦
+                                    if pp >= 0.42 {
+                                        let hit_t = ((pp - 0.42) / 0.58).clamp(0.0, 1.0);
+                                        let recoil = (1.0 - hit_t).powf(1.5);
+                                        cur_x = (cur_x + (tf * 32.0).sin() * 2.0 * recoil).clamp(pet_left_bound, pet_right_bound);
+                                        cur_y = (cur_y + 3.2 * recoil).clamp(min_pet_y, win.bottom() - 22.0);
+                                    }
+                                }
+                                1 => {
+                                    // 头顶小乌云：缩身瑟瑟发抖
+                                    let env = (pp * std::f32::consts::PI).sin();
+                                    cur_x = (cur_x + (tf * 22.0).sin() * 1.3 * env).clamp(pet_left_bound, pet_right_bound);
+                                    cur_y = (cur_y + 2.2 * env).clamp(min_pet_y, win.bottom() - 22.0);
+                                }
+                                2 => {
+                                    // 罚站举小木牌：乖乖原地立正微抖
+                                    let env = (pp * std::f32::consts::PI).sin();
+                                    cur_x = (cur_x + (tf * 8.0).sin() * 0.9 * env).clamp(pet_left_bound, pet_right_bound);
+                                }
+                                3 => {
+                                    // 原地深蹲/俯卧撑：有节奏上下起蹲
+                                    let squat = ((pp * std::f32::consts::PI * 6.0).sin().abs()) * 4.4;
+                                    cur_y = (cur_y + squat).clamp(min_pet_y, win.bottom() - 22.0);
+                                }
+                                4 => {
+                                    // 头顶平衡小橘子：左右轻晃找平衡
+                                    let env = (pp * std::f32::consts::PI).sin();
+                                    cur_x = (cur_x + (tf * 7.5).sin() * 3.2 * env).clamp(pet_left_bound, pet_right_bound);
+                                }
+                                _ => {
+                                    // 害羞套纸袋：轻幅左右摇摆
+                                    let env = (pp * std::f32::consts::PI).sin();
+                                    cur_x = (cur_x + (tf * 9.0).sin() * 2.2 * env).clamp(pet_left_bound, pet_right_bound);
                                 }
                             }
                         }
@@ -1116,9 +1201,178 @@ impl App {
                 ring_r,
                 egui::Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), ring_a)),
             );
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+            let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
+        }
+        // 跨设备旅居中：显示低存在感可点击回归胶囊（无白描边、无阴影、精确避让卫星环与 AI 仔）
+        let mut daozai_traveling_hide = false;
+        if self.pet_interact.pet_traveling_to_phone {
+            daozai_traveling_hide = true;
+            let (bg_c, _, hov_c, txt_c) = self.pet_menu_theme_colors();
+            let tr_label = "🧳 旅居中";
+            let tr_font = theme::font(9.2, theme::W::Semibold);
+            let tr_tw = ui.painter().layout_no_wrap(tr_label.to_owned(), tr_font.clone(), txt_c).size().x;
+            let pw = (tr_tw + 16.0).clamp(58.0, 90.0);
+            let ph = 20.0_f32;
+            let mut tr_cx = cur_x;
+            let tr_cy = cur_y + 1.0;
+            // 主动避让面板、通知悬浮球、卫星环（如 25m 专注环）以及 AI 仔
+            let min_gap = 8.0_f32;
+            let mut obs: Vec<Rect> = vec![panel];
+            if let Some(sat) = satellite_rect { obs.push(sat); }
+            if let Some(nr) = notice_rect { obs.push(nr); }
+            for fo in &float_orb_obs { obs.push(*fo); }
+            if let Some(ap) = self.pet_interact.ai_buddy_pos {
+                obs.push(Rect::from_center_size(Pos2::new(ap[0], ap[1]), Vec2::new(34.0, 34.0)));
+            }
+            for o in &obs {
+                let candidate = Rect::from_center_size(Pos2::new(tr_cx, tr_cy), Vec2::new(pw, ph));
+                if candidate.intersects(o.expand(min_gap - 1.0)) {
+                    let push_r = o.right() + min_gap + pw * 0.5;
+                    let push_l = o.left() - min_gap - pw * 0.5;
+                    let can_r = push_r + pw * 0.5 <= win.right() - 6.0;
+                    let can_l = push_l - pw * 0.5 >= win.left() + 6.0;
+                    if cur_x >= panel.center().x {
+                        if can_r { tr_cx = push_r; } else if can_l { tr_cx = push_l; }
+                    } else if can_l {
+                        tr_cx = push_l;
+                    } else if can_r {
+                        tr_cx = push_r;
+                    }
+                }
+            }
+            tr_cx = tr_cx.clamp(win.left() + pw * 0.5 + 6.0, (win.right() - pw * 0.5 - 6.0).max(win.left() + pw * 0.5 + 6.0));
+            let pill_r = Rect::from_center_size(Pos2::new(tr_cx, tr_cy), Vec2::new(pw, ph));
+            let p_tr = ui.painter().with_clip_rect(pet_canvas.expand(24.0));
+            let resp = ui.interact(pill_r, egui::Id::new("daozai-travel-return-pill"), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let fill = Color32::from_rgba_unmultiplied(bg_c.r(), bg_c.g(), bg_c.b(), bg_c.a().max(236));
+            let hov_fill = Color32::from_rgba_unmultiplied(
+                hov_c.r().saturating_add(16),
+                hov_c.g().saturating_add(16),
+                hov_c.b().saturating_add(16),
+                fill.a(),
+            );
+            p_tr.rect_filled(pill_r, 10.0, if resp.hovered() { hov_fill } else { fill });
+            let feather = 1.0 / ui.ctx().pixels_per_point().max(1.0);
+            self.paint_card_body_themed(&p_tr, pill_r, 10.0, feather, 0.72, win, false, false);
+            p_tr.text(pill_r.center(), egui::Align2::CENTER_CENTER, tr_label, tr_font, txt_c);
+            self.pet_bubble_glass_rects.push((pill_r, 10.0));
+            if resp.clicked() {
+                self.pet_interact.pet_traveling_to_phone = false;
+                self.pet_interact.pet_travel_anim_t = self.t;
+                let _ = self.pet_interact.record_interaction(3);
+                self.pet.react(PetState::Happy);
+                self.pet.expressions.play(crate::pet_expressions::Expression::Delighted);
+            }
+            self.outside_pet_rect = Some(pill_r);
+        }
+        // 庆祝彩屑 + 报错安慰扳手微剧场（已按要求移除音乐外围蓝色脉冲圈，保留弹跳与音符；旅居中严禁绘制岛仔道具与鱼竿）
+        if !daozai_traveling_hide {
+            let p_fx = ui.painter().with_clip_rect(pet_canvas.expand(44.0));
+            if self.t < self.pet_interact.ai_buddy_celebrate_until && alpha > 0.1 {
+                let colors = [
+                    Color32::from_rgb(245, 158, 11),
+                    Color32::from_rgb(56, 189, 248),
+                    Color32::from_rgb(52, 211, 153),
+                    Color32::from_rgb(244, 114, 182),
+                ];
+                for i in 0..6 {
+                    let ph = (tf * 3.1 + i as f32 * 0.7).fract();
+                    let cx_i = cur_x + ((i as f32 - 2.5) * 9.5) + (tf * 4.0 + i as f32).sin() * 3.5;
+                    let cy_i = cur_y - body_r - 2.0 - ph * 16.0;
+                    p_fx.circle_filled(Pos2::new(cx_i, cy_i), 1.7, Color32::from_rgba_unmultiplied(colors[i % 4].r(), colors[i % 4].g(), colors[i % 4].b(), ((1.0 - ph) * 235.0 * alpha) as u8));
+                }
+            }
+            if self.t < self.pet_interact.ai_comfort_until && alpha > 0.1 {
+                let wx = cur_x + if cur_x >= panel.center().x { -body_r - 7.0 } else { body_r + 7.0 };
+                let wy = cur_y - 3.0 + (tf * 6.0).sin() * 1.8;
+                p_fx.text(Pos2::new(wx, wy), egui::Align2::CENTER_CENTER, "🔧", egui::FontId::proportional(9.5), Color32::from_rgba_unmultiplied(248, 250, 252, (230.0 * alpha) as u8));
+            }
+            // 专注垂钓鱼竿与浮标 + 完成时跃出彩色小鱼
+            if self.pomo.running && self.pomo.phase == Phase::Focus && !self.pet_interact.dragging && alpha > 0.15 {
+                let dir = if cur_x >= panel.center().x { -1.0_f32 } else { 1.0_f32 };
+                let rod_base = Pos2::new(cur_x + dir * (body_r * 0.7), cur_y + 1.5);
+                let rod_tip = Pos2::new(rod_base.x + dir * 16.0, rod_base.y - 9.0);
+                let near_done = (self.pomo.remaining / self.phase_secs(Phase::Focus).max(1.0)) < 0.1;
+                let bob = (tf * if near_done { 9.5 } else { 2.6 }).sin() * if near_done { 2.8 } else { 1.2 };
+                let bob_pos = Pos2::new(rod_tip.x + dir * 2.0, rod_tip.y + 14.0 + bob);
+                p_fx.line_segment([rod_base, rod_tip], egui::Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(203, 213, 225, (210.0 * alpha) as u8)));
+                p_fx.line_segment([rod_tip, bob_pos], egui::Stroke::new(0.7_f32, Color32::from_rgba_unmultiplied(148, 163, 184, (170.0 * alpha) as u8)));
+                p_fx.circle_filled(bob_pos, 2.0, Color32::from_rgba_unmultiplied(248, 113, 113, (230.0 * alpha) as u8));
+            }
+            if self.t < self.pet_interact.fish_catch_until && alpha > 0.1 {
+                let prog = (1.0 - (self.pet_interact.fish_catch_until - self.t) as f32 / 5.5).clamp(0.0, 1.0);
+                let arc_y = (prog * std::f32::consts::PI).sin() * 22.0;
+                let fx = cur_x + (prog - 0.5) * 26.0;
+                let fy = cur_y - body_r - 2.0 - arc_y;
+                let fish_col = match self.pet_interact.fish_last_species % 6 {
+                    0 => Color32::from_rgb(249, 115, 22),
+                    1 => Color32::from_rgb(167, 139, 250),
+                    2 => Color32::from_rgb(56, 189, 248),
+                    3 => Color32::from_rgb(250, 204, 21),
+                    4 => Color32::from_rgb(96, 165, 250),
+                    _ => Color32::from_rgb(244, 114, 182),
+                };
+                p_fx.circle_filled(Pos2::new(fx, fy), 4.0, fish_col);
+                p_fx.line_segment([Pos2::new(fx - 3.5, fy), Pos2::new(fx - 7.0, fy - 2.6)], egui::Stroke::new(1.5_f32, fish_col));
+                p_fx.line_segment([Pos2::new(fx - 3.5, fy), Pos2::new(fx - 7.0, fy + 2.6)], egui::Stroke::new(1.5_f32, fish_col));
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+            }
+            // 胶囊弹球小游戏（鼠标靠近弹球作为球拍反弹计分）
+            if self.pet_interact.pong_active {
+                let dt_p = ui.ctx().input(|i| i.stable_dt).clamp(0.004, 0.033);
+                let mut bx = self.pet_interact.pong_ball[0] + self.pet_interact.pong_vel[0] * dt_p;
+                let mut by = self.pet_interact.pong_ball[1] + self.pet_interact.pong_vel[1] * dt_p;
+                let mut vx = self.pet_interact.pong_vel[0];
+                let mut vy = self.pet_interact.pong_vel[1];
+                let top_b = (panel.top() - 8.0).max(min_pet_y - 10.0);
+                let bot_b = (panel.bottom() + 18.0).min(win.bottom() - 10.0);
+                if by <= top_b { by = top_b; vy = vy.abs(); }
+                if by >= bot_b { by = bot_b; vy = -vy.abs(); }
+                if bx <= pet_left_bound { bx = pet_left_bound; vx = vx.abs(); }
+                if bx >= pet_right_bound { bx = pet_right_bound; vx = -vx.abs(); }
+                if Pos2::new(bx, by).distance(Pos2::new(cur_x, cur_y)) < body_r + 6.0 && (self.t - self.pet_interact.pong_last_hit_t) > 0.16 {
+                    vx = if bx >= cur_x { vx.abs().max(125.0) } else { -vx.abs().max(125.0) };
+                    self.pet_interact.pong_last_hit_t = self.t;
+                    self.pet.react(PetState::Happy);
+                }
+                if let Some(ap) = self.pet_interact.ai_buddy_pos {
+                    if Pos2::new(bx, by).distance(Pos2::new(ap[0], ap[1])) < 20.0 && (self.t - self.pet_interact.pong_last_hit_t) > 0.16 {
+                        vx = if bx >= ap[0] { vx.abs().max(125.0) } else { -vx.abs().max(125.0) };
+                        self.pet_interact.pong_last_hit_t = self.t;
+                        self.pet_interact.ai_buddy_wave_until = self.t + 0.5;
+                    }
+                }
+                if let Some(cpos) = _env.cursor {
+                    if Pos2::new(bx, by).distance(cpos) < 24.0 && (self.t - self.pet_interact.pong_last_hit_t) > 0.16 {
+                        vx = if bx >= cpos.x { (vx.abs() * 1.04).min(240.0) } else { -(vx.abs() * 1.04).min(240.0) };
+                        vy = ((by - cpos.y) * 3.5).clamp(-135.0, 135.0);
+                        self.pet_interact.pong_last_hit_t = self.t;
+                        self.pet_interact.pong_score = self.pet_interact.pong_score.saturating_add(1);
+                        let sc_now = self.pet_interact.pong_score;
+                        crate::auralsle_ai_status::config::update(|c| {
+                            if sc_now > c.pet_pong_best_score {
+                                c.pet_pong_best_score = sc_now;
+                            }
+                        });
+                        p_fx.circle_stroke(Pos2::new(bx, by), 10.0, egui::Stroke::new(1.5_f32, crate::auralsle_ai_status::plugins::active_accent_color()));
+                    }
+                }
+                self.pet_interact.pong_ball = [bx, by];
+                self.pet_interact.pong_vel = [vx, vy];
+                let acc = crate::auralsle_ai_status::plugins::active_accent_color();
+                p_fx.circle_filled(Pos2::new(bx - vx * 0.018, by - vy * 0.018), 3.0, Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 100));
+                p_fx.circle_filled(Pos2::new(bx, by), 5.0, acc);
+                let sp_r = Rect::from_center_size(Pos2::new(cur_x, cur_y - body_r - 12.0), Vec2::new(28.0, 15.0));
+                let (bg_c, _, _, txt_c) = self.pet_menu_theme_colors();
+                p_fx.rect_filled(sp_r, 7.5, bg_c);
+                p_fx.text(sp_r.center(), egui::Align2::CENTER_CENTER, format!("{}", self.pet_interact.pong_score), egui::FontId::proportional(9.2), txt_c);
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(8));
+            }
         }
 
+        if !daozai_traveling_hide {
         let mut pet_card = Card::new(ui, Pos2::new(cur_x - 36.0, cur_y - 36.0), pet_canvas.expand(40.0)).faded(alpha);
         pet_card.live = u > 0.55;
         let hit_pad = ((self.guide_scale_smooth - 1.0) * 14.0).max(0.0);
@@ -1616,7 +1870,8 @@ impl App {
             self.pet_interact.record_interaction(2);
             self.toggle_island_daozai_house(ui.ctx(), false);
         } else if self.pet_interact.pending_double_click_at.is_some() {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(32));
+            let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
         }
 
         // 点击岛外岛仔：三击缓慢走回原位 / 原地转圈彩蛋；双击延迟 280ms 切换岛仔小屋；单击互动
@@ -1649,7 +1904,8 @@ impl App {
                 crate::pet_interact::PetClickOutcome::PendingDouble => {
                     self.pet.react(PetState::Happy);
                     self.pet.expressions.play(crate::pet_expressions::Expression::Blush);
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(32));
+                    let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
                 }
                 crate::pet_interact::PetClickOutcome::Single => {
                     if self.pet_interact.mic_active_calm {
@@ -1719,9 +1975,10 @@ impl App {
         }
         if self.pet_interact.menu_open && u > 0.55 {
             let sleep_lbl = if self.pet_interact.forced_sleep { "叫醒" } else { "哄睡" };
-            let items = [("饼干", 3u8), ("暖茶", 4u8), ("流星", 5u8), ("夸夸", 0u8), (sleep_lbl, 1u8), ("归位", 6u8), ("小屋", 7u8)];
-            let item_w = 36.0_f32;
-            let gap = 4.0_f32;
+            let pong_lbl = if self.pet_interact.pong_active { "停球" } else { "弹球" };
+            let items = [("饼干", 3u8), ("暖茶", 4u8), ("流星", 5u8), (pong_lbl, 8u8), ("夸夸", 0u8), (sleep_lbl, 1u8), ("出差", 9u8), ("归位", 6u8), ("小屋", 7u8)];
+            let item_w = 34.0_f32;
+            let gap = 3.0_f32;
             let total_w = items.len() as f32 * item_w + (items.len() - 1) as f32 * gap + 12.0;
             let mh = 24.0_f32;
             let mx0 = (cur_x - total_w * 0.5).clamp(pet_canvas.left() + 6.0, (pet_canvas.right() - total_w - 6.0).max(pet_canvas.left() + 6.0));
@@ -1809,6 +2066,17 @@ impl App {
                         }
                         7 => {
                             self.open_island_daozai_house(ui.ctx(), true);
+                        }
+                        8 => {
+                            if self.pet_interact.pong_active {
+                                let _ = self.pet_interact.stop_pong();
+                            } else {
+                                self.pet_interact.start_pong(cur_x + 28.0, cur_y - 10.0, self.t);
+                            }
+                        }
+                        9 => {
+                            self.pet_interact.pet_traveling_to_phone = true;
+                            self.pet_interact.pet_travel_anim_t = self.t;
                         }
                         _ => {
                             self.pet_interact.forced_sleep = false;
@@ -1956,6 +2224,7 @@ impl App {
                 }
             }
         }
+        } // end if !daozai_traveling_hide
         } // end if !main_in_floating_vp
 
         // 独立 AI 仔 × 岛仔互动系统（参考 PlayPets / Shimeji2 / VSCode-Pets / Pixel-Pet）：
@@ -2200,8 +2469,8 @@ impl App {
                 let left_space = (panel.left() - 22.0) - (ai_canvas.left() + 22.0);
                 let main_is_right = cur_x >= panel.center().x;
 
-                let mut right_obs_all: Vec<Rect> = Vec::with_capacity(8);
-                for r in [self.oppo_orb_rect, right_pill, right_course, outside_badge].into_iter().flatten() {
+                let mut right_obs_all: Vec<Rect> = Vec::with_capacity(10);
+                for r in [notice_rect, satellite_rect, self.oppo_orb_rect, right_pill, right_course, outside_badge].into_iter().flatten() {
                     right_obs_all.push(r);
                 }
                 if let Some(br) = outside_badge {
@@ -2420,6 +2689,8 @@ impl App {
                     && anchor[0] < panel.right() + 22.0;
                 if ai_walking_across || ai_mid_glide {
                     ui.ctx().request_repaint();
+                } else if self.pet_interact.ai_buddy_returning_home {
+                    self.pet_interact.ai_buddy_returning_home = false;
                 }
                 self.pet_interact.ai_buddy_pos = Some(anchor);
                 for slot in self.pet_interact.ai_buddy_peer_pos.iter_mut().skip(entries.len()) {
@@ -2692,7 +2963,8 @@ impl App {
                             ring_r * buddy_card.s,
                             egui::Stroke::new(1.8_f32, Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), ring_a)),
                         );
-                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                        let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
                     }
                     buddy_card.live = u > 0.55;
                     let ai_hit_pad = ((self.guide_scale_smooth - 1.0) * 14.0).max(0.0);
@@ -2726,7 +2998,7 @@ impl App {
                             crate::auralsle_ai_status::config::update(|c| c.ai_buddy_offset_xy = Some(off));
                         }
                         self.pet_interact.show_bubble(
-                            crate::locale::tx("AI 仔就位！位置已记住，右键可随时归位~"),
+                            crate::locale::tx("AI 仔就位！三击或右键可随时归位~"),
                             crate::pet_interact::BubbleAction::None,
                             2.8,
                             self.t,
@@ -2872,38 +3144,65 @@ impl App {
                     {
                         self.pet_interact.ai_comfort_target_pos = Some([bx, by]);
                     }
-                    if buddy_hit.double_clicked() {
+                    if let Some(summary) = self.pet_interact.take_ready_ai_buddy_double_click(self.t) {
                         let target = if cfg.ai_island_scheme == 2 { 6 } else { 8 };
                         if self.is_page_currently_visible(target) {
                             self.show_page(target);
                         }
-                        let summary = if !entry.step_text.trim().is_empty() {
-                            format!("{} 最新进展：{}", entry.tool_name, entry.step_text.trim())
-                        } else {
-                            format!("{} 当前{}，已为你打开状态总览 ✨", entry.tool_name, if entry.is_working { "工作中" } else { "待命中" })
-                        };
-                        self.pet_interact.show_bubble(summary, crate::pet_interact::BubbleAction::None, 4.0, self.t);
-                    } else if buddy_hit.clicked() {
-                        self.pet_interact.record_interaction(1);
-                        self.pet.react(PetState::Happy);
-                        self.pet_interact.ai_buddy_wave_until = self.t + 2.2;
-                        let focused_win = if entry.is_working || matches!(entry.mood, ClawdMood::Alert) {
-                            crate::agent::focus::focus_agent_window(
-                                &entry.harness,
-                                entry.pid,
-                                &entry.project,
-                                entry.cwd.as_deref(),
-                            )
-                        } else {
-                            false
-                        };
-                        if !focused_win && ai_working_now {
-                            let target = if cfg.ai_island_scheme == 2 { 6 } else { 8 };
-                            if self.is_page_currently_visible(target) {
-                                self.show_page(target);
-                            }
+                        if !summary.is_empty() {
+                            self.pet_interact.show_bubble(summary, crate::pet_interact::BubbleAction::None, 4.0, self.t);
                         }
-                        let msg = if focused_win {
+                    }
+                    if self.pet_interact.ai_buddy_pending_double_click_at.is_some() {
+                        let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
+                    }
+                    if buddy_hit.clicked() {
+                        let is_displaced = self.pet_interact.ai_buddy_dragged_pos.is_some()
+                            || self.pet_interact.ai_buddy_preferred_right.is_some();
+                        let click_kind = if k == 0 && !self.pet_interact.ai_buddy_dragging {
+                            self.pet_interact.register_ai_buddy_click(self.t, is_displaced)
+                        } else {
+                            1
+                        };
+                        if click_kind == 3 {
+                            self.pet_interact.ai_buddy_dragged_pos = None;
+                            self.pet_interact.ai_buddy_preferred_right = None;
+                            self.pet_interact.ai_buddy_returning_home = true;
+                            crate::auralsle_ai_status::config::update(|c| c.ai_buddy_offset_xy = None);
+                            ui.ctx().request_repaint();
+                        } else if click_kind == 2 {
+                            let summary = if !entry.step_text.trim().is_empty() {
+                                format!("{} 最新进展：{}", entry.tool_name, entry.step_text.trim())
+                            } else {
+                                format!("{} 当前{}，已为你打开状态总览 ✨", entry.tool_name, if entry.is_working { "工作中" } else { "待命中" })
+                            };
+                            self.pet_interact.ai_buddy_pending_double_click_summary = Some(summary);
+                            let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
+                        } else {
+                            self.pet_interact.record_interaction(1);
+                            self.pet.react(PetState::Happy);
+                            self.pet_interact.ai_buddy_wave_until = self.t + 2.2;
+                            let focused_win = if !is_displaced
+                                && (entry.is_working || matches!(entry.mood, ClawdMood::Alert))
+                            {
+                                crate::agent::focus::focus_agent_window(
+                                    &entry.harness,
+                                    entry.pid,
+                                    &entry.project,
+                                    entry.cwd.as_deref(),
+                                )
+                            } else {
+                                false
+                            };
+                            if !focused_win && ai_working_now && !is_displaced {
+                                let target = if cfg.ai_island_scheme == 2 { 6 } else { 8 };
+                                if self.is_page_currently_visible(target) {
+                                    self.show_page(target);
+                                }
+                            }
+                            let msg = if focused_win {
                             if matches!(entry.mood, ClawdMood::Alert) {
                                 format!("已一键切回 {} 窗口，直接审批吧 ⚡", entry.tool_name)
                             } else {
@@ -2917,6 +3216,7 @@ impl App {
                             format!("AI 仔 {}：在工位待命中，拖文件给我可直接生成提示词~", entry.tool_name)
                         };
                         self.pet_interact.show_bubble(msg, crate::pet_interact::BubbleAction::None, 3.6, self.t);
+                        }
                     }
                     let buddy_col = ai_buddy_extras::resolve_ai_buddy_color_for_cfg(entry.shape, cfg.ai_buddy_color_idx);
                     let ai_workflow_busy = k == 0 && crate::ai_workflow::is_busy();
@@ -2991,10 +3291,18 @@ impl App {
                     } else {
                         tf + k as f32 * 0.45
                     };
+                    let music_act_ai = if concert_cheer {
+                        Some(aora_face::music_action_index(tf + k as f32 * 0.15, true))
+                    } else {
+                        None
+                    };
+                    let (amx, amy) = music_act_ai
+                        .map(|a| aora_face::music_action_motion(a, tf + k as f32 * 0.45, buddy_r))
+                        .unwrap_or((0.0, 0.0));
                     aora_face::draw_ai_agent_mascot(
                         &buddy_card,
-                        32.0,
-                        32.0,
+                        32.0 + amx,
+                        32.0 + amy,
                         buddy_r,
                         entry.shape,
                         draw_mood,
@@ -3004,13 +3312,14 @@ impl App {
                         None,
                         eff_working || celebrating || greeting_wave || cheering || waving_back || concert_cheer,
                     );
-                    if concert_cheer {
-                        // 听歌反差感：空闲 AI 仔拿霓虹荧光棒应援，一来任务瞬间收起切回搬砖
-                        aora_face::draw_ai_concert_lightsticks(
+                    if let Some(mact) = music_act_ai {
+                        // 听歌轮换 6 款动作（与岛仔错拍/合拍演出），一来任务瞬间收起切回搬砖
+                        aora_face::draw_music_action_fx(
                             &buddy_card,
-                            32.0,
-                            32.0,
+                            32.0 + amx,
+                            32.0 + amy,
                             buddy_r,
+                            mact,
                             tf + k as f32 * 0.45,
                         );
                     } else if eff_working || matches!(draw_mood, ClawdMood::Alert | ClawdMood::Dizzy | ClawdMood::Thinking | ClawdMood::Juggling) {
@@ -3300,15 +3609,16 @@ impl App {
                 // 闲置互动新剧场：猜拳 / 下午茶碰杯 / 同步伸懒腰 / 共看流星
                 if rps_game {
                     let rp = ((cycle - 34.0) / 7.0).clamp(0.0, 1.0);
-                    let round_idx = ((self.t / 84.0) as usize) % 6;
-                    // 0 = ✊ 石头, 1 = ✌️ 剪刀, 2 = ✋ 布；6 轮交替胜负，双仔轮流赢与受罚
-                    let (kind_a, kind_b, a_wins) = match round_idx {
-                        0 => (0u8, 1u8, true),
-                        1 => (1u8, 0u8, false),
-                        2 => (2u8, 0u8, true),
-                        3 => (0u8, 2u8, false),
-                        4 => (1u8, 2u8, true),
-                        _ => (2u8, 1u8, false),
+                    let round_idx = ((self.t / 84.0) as usize) % 12;
+                    let a_wins = round_idx % 2 == 0;
+                    // 0 = ✊ 石头, 1 = ✌️ 剪刀, 2 = ✋ 布；12 轮交替胜负，双仔轮流赢与体验全部 6 种惩罚
+                    let (kind_a, kind_b) = match round_idx % 6 {
+                        0 => (0u8, 1u8),
+                        1 => (1u8, 0u8),
+                        2 => (2u8, 0u8),
+                        3 => (0u8, 2u8),
+                        4 => (1u8, 2u8),
+                        _ => (2u8, 1u8),
                     };
                     let show_a = if rp < 0.30 { 0u8 } else { kind_a };
                     let show_b = if rp < 0.30 { 0u8 } else { kind_b };
@@ -3381,101 +3691,235 @@ impl App {
                             p_fx.line_segment([Pos2::new(sx, sy - 2.6), Pos2::new(sx, sy + 2.6)], egui::Stroke::new(1.1_f32, scol));
                         }
 
-                        let penalty_kind = round_idx % 3;
+                        let pair_dist = (win_p.x - lose_p.x).abs();
+                        let is_close = pair_dist <= 96.0 && (win_p.y - lose_p.y).abs() <= 36.0;
+                        let penalty_kind = (round_idx / 2) % 6;
                         let ly = (lose_p.y - body_r - 2.5).max(win.top() + 7.0);
-                        match penalty_kind {
-                            0 => {
-                                // 惩罚 1：赢家举起玩具充气软锤挥向输家脑门 + 敲中瞬间漫画撞击星芒与小红肿包
-                                let hand = Pos2::new(win_p.x + w_dir * (body_r * 0.72), win_p.y + 1.0);
-                                let impact_t = if pp < 0.24 {
-                                    smoothstep(0.0, 0.24, pp)
-                                } else if pp < 0.48 {
-                                    1.0 - smoothstep(0.24, 0.48, pp) * 0.35
-                                } else {
-                                    0.65 * (1.0 - smoothstep(0.48, 1.0, pp))
-                                };
-                                // 锤头从赢家斜上方高高举起，弧线砸落到输家头顶
-                                let raised = Pos2::new(hand.x - w_dir * 4.0, (win_p.y - body_r - 9.0).max(win.top() + 5.0));
-                                let target = Pos2::new(lose_p.x - w_dir * 2.0, (ly + 2.5).max(win.top() + 6.0));
-                                let head_pos = Pos2::new(
-                                    lerp(raised.x, target.x, impact_t),
-                                    lerp(raised.y, target.y, impact_t) - (impact_t * std::f32::consts::PI).sin() * 5.0,
-                                );
-                                p_fx.line_segment(
-                                    [hand, head_pos],
-                                    egui::Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(250, 204, 21, pa)),
-                                );
-                                p_fx.rect_filled(
-                                    Rect::from_center_size(head_pos, Vec2::new(8.2, 5.2)),
-                                    1.8,
-                                    Color32::from_rgba_unmultiplied(239, 68, 68, pa),
-                                );
-                                p_fx.rect_filled(
-                                    Rect::from_center_size(head_pos, Vec2::new(2.4, 5.4)),
-                                    0.8,
-                                    Color32::from_rgba_unmultiplied(253, 224, 71, pa),
-                                );
-                                // 敲中瞬间的放射状撞击火花 + 鼓起的小红肿包
-                                if pp >= 0.22 && pp <= 0.56 {
-                                    let burst = ((pp - 0.22) / 0.34).clamp(0.0, 1.0);
-                                    let ba = ((1.0 - burst) * pa as f32) as u8;
-                                    let bcol = Color32::from_rgba_unmultiplied(254, 240, 138, ba);
-                                    for ray in 0..5 {
-                                        let ang = -std::f32::consts::PI * 0.9 + ray as f32 * 0.45;
-                                        let r0 = 3.0 + burst * 2.5;
-                                        let r1 = 6.5 + burst * 5.5;
-                                        p_fx.line_segment(
-                                            [
-                                                Pos2::new(target.x + ang.cos() * r0, target.y + ang.sin() * r0),
-                                                Pos2::new(target.x + ang.cos() * r1, target.y + ang.sin() * r1),
-                                            ],
-                                            egui::Stroke::new(1.3_f32, bcol),
-                                        );
+                        let green = Color32::from_rgba_unmultiplied(74, 222, 128, pa);
+                        let cream = Color32::from_rgba_unmultiplied(254, 243, 199, pa);
+                        let red = Color32::from_rgba_unmultiplied(239, 68, 68, pa);
+                        let kraft = Color32::from_rgba_unmultiplied(196, 154, 108, pa);
+                        let kraft_dark = Color32::from_rgba_unmultiplied(120, 82, 48, pa);
+                        if is_close {
+                            // ── 近距离贴身互动惩罚（6 种，绝不跨岛拉长道具） ──
+                            match penalty_kind {
+                                0 => {
+                                    // 惩罚 1：充气玩具软锤轻敲 + 撞击星芒与小红肿包
+                                    let hand = Pos2::new(win_p.x + w_dir * (body_r * 0.72), win_p.y + 1.0);
+                                    let impact_t = if pp < 0.24 {
+                                        smoothstep(0.0, 0.24, pp)
+                                    } else if pp < 0.48 {
+                                        1.0 - smoothstep(0.24, 0.48, pp) * 0.35
+                                    } else {
+                                        0.65 * (1.0 - smoothstep(0.48, 1.0, pp))
+                                    };
+                                    let raised = Pos2::new(hand.x - w_dir * 4.0, (win_p.y - body_r - 9.0).max(win.top() + 5.0));
+                                    let target = Pos2::new(lose_p.x - w_dir * 2.0, (ly + 2.5).max(win.top() + 6.0));
+                                    let head_pos = Pos2::new(
+                                        lerp(raised.x, target.x, impact_t),
+                                        lerp(raised.y, target.y, impact_t) - (impact_t * std::f32::consts::PI).sin() * 5.0,
+                                    );
+                                    p_fx.line_segment([hand, head_pos], egui::Stroke::new(2.0_f32, gold));
+                                    p_fx.rect_filled(Rect::from_center_size(head_pos, Vec2::new(8.2, 5.2)), 1.8, red);
+                                    p_fx.rect_filled(Rect::from_center_size(head_pos, Vec2::new(2.4, 5.4)), 0.8, gold);
+                                    if pp >= 0.22 && pp <= 0.56 {
+                                        let burst = ((pp - 0.22) / 0.34).clamp(0.0, 1.0);
+                                        let ba = ((1.0 - burst) * pa as f32) as u8;
+                                        let bcol = Color32::from_rgba_unmultiplied(254, 240, 138, ba);
+                                        for ray in 0..5 {
+                                            let ang = -std::f32::consts::PI * 0.9 + ray as f32 * 0.45;
+                                            let r0 = 3.0 + burst * 2.5;
+                                            let r1 = 6.5 + burst * 5.5;
+                                            p_fx.line_segment(
+                                                [Pos2::new(target.x + ang.cos() * r0, target.y + ang.sin() * r0),
+                                                 Pos2::new(target.x + ang.cos() * r1, target.y + ang.sin() * r1)],
+                                                egui::Stroke::new(1.3_f32, bcol),
+                                            );
+                                        }
+                                    }
+                                    if pp >= 0.26 {
+                                        let bump_r = 2.6 + (tf * 14.0).sin().abs() * 0.65;
+                                        p_fx.circle_filled(Pos2::new(lose_p.x, ly + 1.5), bump_r, Color32::from_rgba_unmultiplied(251, 113, 133, pa));
+                                        p_fx.circle_filled(Pos2::new(lose_p.x - 5.5, ly - 1.0), 1.5, gold);
+                                        p_fx.circle_filled(Pos2::new(lose_p.x + 5.5, ly - 1.5), 1.3, gold);
                                     }
                                 }
-                                if pp >= 0.26 {
-                                    let bump_r = 2.6 + (tf * 14.0).sin().abs() * 0.65;
-                                    p_fx.circle_filled(Pos2::new(lose_p.x, ly + 1.5), bump_r, Color32::from_rgba_unmultiplied(251, 113, 133, pa));
-                                    p_fx.circle_filled(Pos2::new(lose_p.x - 5.5, ly - 1.0), 1.5, gold);
-                                    p_fx.circle_filled(Pos2::new(lose_p.x + 5.5, ly - 1.5), 1.3, gold);
+                                1 => {
+                                    // 惩罚 2：俏皮弹脑门 + 委屈黑线与蓝色大汗滴
+                                    let poke_t = (pp * std::f32::consts::PI).sin();
+                                    let from_p = Pos2::new(win_p.x + w_dir * (body_r * 0.8), win_p.y - 2.0);
+                                    let to_p = Pos2::new(lose_p.x - w_dir * (body_r * 0.6), lose_p.y - 4.0);
+                                    let mid_p = Pos2::new(lerp(from_p.x, to_p.x, poke_t), lerp(from_p.y, to_p.y, poke_t) - poke_t * 3.0);
+                                    p_fx.circle_filled(mid_p, 2.2, pink);
+                                    p_fx.circle_stroke(mid_p, 3.6 + poke_t * 2.0, egui::Stroke::new(0.9_f32, Color32::from_rgba_unmultiplied(244, 114, 182, pa / 2)));
+                                    let gloom = Color32::from_rgba_unmultiplied(148, 163, 184, pa);
+                                    for lx in [-4.5_f32, 0.0, 4.5] {
+                                        p_fx.line_segment([Pos2::new(lose_p.x + lx, ly - 3.0), Pos2::new(lose_p.x + lx, ly + 3.2)], egui::Stroke::new(1.25_f32, gloom));
+                                    }
+                                    let drop_y = (lose_p.y - 6.0 + pp * 9.0).min(win.bottom() - 8.0);
+                                    let drop_x = lose_p.x + w_dir * (body_r + 3.0);
+                                    p_fx.circle_filled(Pos2::new(drop_x, drop_y), 2.3, sky);
+                                    p_fx.circle_filled(Pos2::new(drop_x - 0.6, drop_y - 0.7), 0.75, Color32::from_rgba_unmultiplied(240, 249, 255, pa));
+                                }
+                                2 => {
+                                    // 惩罚 3：额头贴「×」搞笑小便签纸条 + 微晃
+                                    let note_y = (lose_p.y - body_r * 0.45).max(win.top() + 8.0);
+                                    let note_x = lose_p.x + (tf * 10.0).sin() * 1.2;
+                                    let nr = Rect::from_center_size(Pos2::new(note_x, note_y), Vec2::new(9.5, 11.0));
+                                    p_fx.rect_filled(nr, 1.4, cream);
+                                    p_fx.rect_filled(Rect::from_min_size(nr.min, Vec2::new(9.5, 2.2)), 0.8, red);
+                                    p_fx.line_segment([Pos2::new(note_x - 2.3, note_y - 0.8), Pos2::new(note_x + 2.3, note_y + 3.6)], egui::Stroke::new(1.2_f32, red));
+                                    p_fx.line_segment([Pos2::new(note_x + 2.3, note_y - 0.8), Pos2::new(note_x - 2.3, note_y + 3.6)], egui::Stroke::new(1.2_f32, red));
+                                }
+                                3 => {
+                                    // 惩罚 4：伸爪挠痒痒波纹 + 笑出粉色小音点
+                                    let mx = (win_p.x + lose_p.x) * 0.5;
+                                    let my = (win_p.y + lose_p.y) * 0.5;
+                                    for i in 0..3 {
+                                        let wy = my - 4.0 + i as f32 * 4.0 + (tf * 26.0 + i as f32).sin() * 1.4;
+                                        p_fx.line_segment([Pos2::new(mx - 3.5, wy), Pos2::new(mx + 3.5, wy - 1.5)], egui::Stroke::new(1.2_f32, pink));
+                                    }
+                                    for k in 0..3 {
+                                        let lift = ((tf * 3.0 + k as f32 * 0.33) % 1.0) * 10.0;
+                                        let lx = lose_p.x + (k as f32 - 1.0) * 6.5;
+                                        p_fx.circle_filled(Pos2::new(lx, (ly - lift).max(win.top() + 5.0)), 1.6, pink);
+                                    }
+                                }
+                                4 => {
+                                    // 惩罚 5：递酸柠檬 + 酸爽波纹
+                                    let lemon_t = smoothstep(0.0, 0.35, pp);
+                                    let lmx = lerp(win_p.x + w_dir * (body_r + 2.0), lose_p.x - w_dir * (body_r + 2.0), lemon_t);
+                                    let lmy = lerp(win_p.y, lose_p.y - 1.0, lemon_t);
+                                    p_fx.add(egui::epaint::EllipseShape::filled(Pos2::new(lmx, lmy), Vec2::new(4.2, 3.1), gold));
+                                    p_fx.circle_filled(Pos2::new(lmx + w_dir * 2.2, lmy - 3.0), 1.4, green);
+                                    if pp >= 0.35 {
+                                        for k in 0..2 {
+                                            let sx = lose_p.x + (if k == 0 { -1.0 } else { 1.0 }) * (body_r + 4.0);
+                                            let sy = lose_p.y - 3.0 + (tf * 22.0 + k as f32).sin() * 2.5;
+                                            p_fx.circle_stroke(Pos2::new(sx, sy), 2.2, egui::Stroke::new(1.0_f32, gold));
+                                        }
+                                    }
+                                }
+                                _ => {
+                                    // 惩罚 6：赢家撒彩色礼花庆祝 + 输家晕乎乎头顶 3 颗金星转圈
+                                    for ci in 0..4 {
+                                        let ang = -std::f32::consts::PI * 0.85 + ci as f32 * 0.55;
+                                        let dist = 7.0 + pp * 10.0;
+                                        let cx_p = win_p.x + ang.cos() * dist;
+                                        let cy_p = (win_p.y - 6.0 + ang.sin() * dist + pp * 4.0).clamp(win.top() + 5.0, win.bottom() - 6.0);
+                                        let ccol = match ci % 3 { 0 => gold, 1 => pink, _ => sky };
+                                        p_fx.circle_filled(Pos2::new(cx_p, cy_p), 1.6, ccol);
+                                    }
+                                    for si in 0..3 {
+                                        let ang = tf * 7.5 + si as f32 * (std::f32::consts::TAU / 3.0);
+                                        let sx = lose_p.x + ang.cos() * 8.5;
+                                        let sy = (ly + ang.sin() * 2.6).max(win.top() + 5.0);
+                                        p_fx.circle_filled(Pos2::new(sx, sy), 2.0, gold);
+                                        p_fx.circle_filled(Pos2::new(sx, sy), 0.9, Color32::from_rgba_unmultiplied(255, 255, 255, pa));
+                                    }
                                 }
                             }
-                            1 => {
-                                // 惩罚 2：赢家贴近俏皮弹脑门弧线 + 输家委屈缩起冒黑线与蓝色大汗滴
-                                let poke_t = (pp * std::f32::consts::PI).sin();
-                                let from_p = Pos2::new(win_p.x + w_dir * (body_r * 0.8), win_p.y - 2.0);
-                                let to_p = Pos2::new(lose_p.x - w_dir * (body_r * 0.6), lose_p.y - 4.0);
-                                let mid_p = Pos2::new(lerp(from_p.x, to_p.x, poke_t), lerp(from_p.y, to_p.y, poke_t) - poke_t * 3.0);
-                                p_fx.circle_filled(mid_p, 2.2, pink);
-                                p_fx.circle_stroke(mid_p, 3.6 + poke_t * 2.0, egui::Stroke::new(0.9_f32, Color32::from_rgba_unmultiplied(244, 114, 182, pa / 2)));
-                                let gloom = Color32::from_rgba_unmultiplied(148, 163, 184, pa);
-                                for lx in [-4.5_f32, 0.0, 4.5] {
-                                    p_fx.line_segment(
-                                        [Pos2::new(lose_p.x + lx, ly - 3.0), Pos2::new(lose_p.x + lx, ly + 3.2)],
-                                        egui::Stroke::new(1.25_f32, gloom),
-                                    );
+                        } else {
+                            // ── 远距离隔空/自罚惩罚（6 种，绝不违背空间逻辑画跨岛木棍） ──
+                            match penalty_kind {
+                                0 => {
+                                    // 远程 1：隔空高弧抛小雪球（飞越岛体顶部）命中起小红肿包
+                                    let fly = (pp / 0.45).clamp(0.0, 1.0);
+                                    if pp < 0.52 {
+                                        let start = Pos2::new(win_p.x + w_dir * 4.0, (win_p.y - body_r).max(win.top() + 8.0));
+                                        let end = Pos2::new(lose_p.x, (ly + 3.0).max(win.top() + 8.0));
+                                        let arc_h = (win_p.y - win.top() - 8.0).clamp(14.0, 32.0);
+                                        let bx = lerp(start.x, end.x, fly);
+                                        let by = (lerp(start.y, end.y, fly) - (fly * std::f32::consts::PI).sin() * arc_h).max(win.top() + 4.0);
+                                        for tr in 1..=3 {
+                                            let tfly = (fly - tr as f32 * 0.08).max(0.0);
+                                            let tx = lerp(start.x, end.x, tfly);
+                                            let ty = (lerp(start.y, end.y, tfly) - (tfly * std::f32::consts::PI).sin() * arc_h).max(win.top() + 4.0);
+                                            p_fx.circle_filled(Pos2::new(tx, ty), 1.4 - tr as f32 * 0.25, Color32::from_rgba_unmultiplied(226, 232, 240, pa / (tr as u8 + 1)));
+                                        }
+                                        p_fx.circle_filled(Pos2::new(bx, by), 3.3, Color32::from_rgba_unmultiplied(248, 250, 252, pa));
+                                    }
+                                    if pp >= 0.42 {
+                                        let burst = ((pp - 0.42) / 0.30).clamp(0.0, 1.0);
+                                        if burst < 1.0 {
+                                            for ray in 0..5 {
+                                                let ang = ray as f32 * (std::f32::consts::TAU / 5.0) + 0.3;
+                                                p_fx.circle_filled(
+                                                    Pos2::new(lose_p.x + ang.cos() * (3.0 + burst * 8.0), (ly + 2.0 + ang.sin() * (2.5 + burst * 6.0)).max(win.top() + 5.0)),
+                                                    1.4,
+                                                    Color32::from_rgba_unmultiplied(241, 245, 249, ((1.0 - burst) * pa as f32) as u8),
+                                                );
+                                            }
+                                        }
+                                        p_fx.circle_filled(Pos2::new(lose_p.x, ly + 1.5), 2.5, Color32::from_rgba_unmultiplied(251, 113, 133, pa));
+                                    }
                                 }
-                                let drop_y = (lose_p.y - 6.0 + pp * 9.0).min(win.bottom() - 8.0);
-                                let drop_x = lose_p.x + w_dir * (body_r + 3.0);
-                                p_fx.circle_filled(Pos2::new(drop_x, drop_y), 2.3, sky);
-                                p_fx.circle_filled(Pos2::new(drop_x - 0.6, drop_y - 0.7), 0.75, Color32::from_rgba_unmultiplied(240, 249, 255, pa));
-                            }
-                            _ => {
-                                // 惩罚 3：赢家撒彩色礼花庆祝 + 输家晕乎乎原地摇晃头顶 3 颗金星转圈
-                                for ci in 0..4 {
-                                    let ang = -std::f32::consts::PI * 0.85 + ci as f32 * 0.55;
-                                    let dist = 7.0 + pp * 10.0;
-                                    let cx_p = win_p.x + ang.cos() * dist;
-                                    let cy_p = (win_p.y - 6.0 + ang.sin() * dist + pp * 4.0).clamp(win.top() + 5.0, win.bottom() - 6.0);
-                                    let ccol = match ci % 3 { 0 => gold, 1 => pink, _ => sky };
-                                    p_fx.circle_filled(Pos2::new(cx_p, cy_p), 1.6, ccol);
+                                1 => {
+                                    // 远程 2：输家头顶专属小乌云 + 小雨丝 + 迷你闪电
+                                    let cy_c = (ly - 5.5).max(win.top() + 5.5);
+                                    let cloud = Color32::from_rgba_unmultiplied(100, 116, 139, pa);
+                                    p_fx.circle_filled(Pos2::new(lose_p.x - 4.5, cy_c + 1.0), 4.0, cloud);
+                                    p_fx.circle_filled(Pos2::new(lose_p.x + 4.5, cy_c + 1.0), 3.6, cloud);
+                                    p_fx.circle_filled(Pos2::new(lose_p.x, cy_c - 1.0), 4.6, cloud);
+                                    for rx in [-4.0_f32, 0.0, 4.0] {
+                                        let fall = ((tf * 5.0 + rx * 0.15) % 1.0) * 6.0;
+                                        p_fx.line_segment(
+                                            [Pos2::new(lose_p.x + rx, cy_c + 3.5 + fall), Pos2::new(lose_p.x + rx - 1.0, cy_c + 6.5 + fall)],
+                                            egui::Stroke::new(1.1_f32, sky),
+                                        );
+                                    }
+                                    if (tf * 6.0).sin() > 0.65 {
+                                        p_fx.line_segment([Pos2::new(lose_p.x + 1.0, cy_c + 2.5), Pos2::new(lose_p.x - 1.5, cy_c + 6.5)], egui::Stroke::new(1.4_f32, gold));
+                                        p_fx.line_segment([Pos2::new(lose_p.x - 1.5, cy_c + 6.5), Pos2::new(lose_p.x + 1.0, cy_c + 6.5)], egui::Stroke::new(1.4_f32, gold));
+                                        p_fx.line_segment([Pos2::new(lose_p.x + 1.0, cy_c + 6.5), Pos2::new(lose_p.x - 0.8, cy_c + 10.0)], egui::Stroke::new(1.4_f32, gold));
+                                    }
                                 }
-                                for si in 0..3 {
-                                    let ang = tf * 7.5 + si as f32 * (std::f32::consts::TAU / 3.0);
-                                    let sx = lose_p.x + ang.cos() * 8.5;
-                                    let sy = (ly + ang.sin() * 2.6).max(win.top() + 5.0);
-                                    p_fx.circle_filled(Pos2::new(sx, sy), 2.0, gold);
-                                    p_fx.circle_filled(Pos2::new(sx, sy), 0.9, Color32::from_rgba_unmultiplied(255, 255, 255, pa));
+                                2 => {
+                                    // 远程 3：输家原地罚站高举迷你木牌（红叉 ×）+ 委屈汗滴
+                                    let sy_p = (ly - 4.0).max(win.top() + 7.0);
+                                    let board = Rect::from_center_size(Pos2::new(lose_p.x, sy_p), Vec2::new(13.0, 9.5));
+                                    p_fx.line_segment([Pos2::new(lose_p.x, sy_p + 4.5), Pos2::new(lose_p.x, lose_p.y - body_r + 2.0)], egui::Stroke::new(1.5_f32, kraft_dark));
+                                    p_fx.rect_filled(board, 1.8, cream);
+                                    p_fx.rect_stroke(board, 1.8, egui::Stroke::new(1.0_f32, kraft_dark), egui::StrokeKind::Outside);
+                                    p_fx.line_segment([Pos2::new(lose_p.x - 2.8, sy_p - 2.3), Pos2::new(lose_p.x + 2.8, sy_p + 2.3)], egui::Stroke::new(1.4_f32, red));
+                                    p_fx.line_segment([Pos2::new(lose_p.x + 2.8, sy_p - 2.3), Pos2::new(lose_p.x - 2.8, sy_p + 2.3)], egui::Stroke::new(1.4_f32, red));
+                                    p_fx.circle_filled(Pos2::new(lose_p.x + body_r + 3.0, lose_p.y - 4.0 + pp * 5.0), 2.0, sky);
+                                }
+                                3 => {
+                                    // 远程 4：输家原地深蹲汗珠飞溅 + 赢家对面挥星计数
+                                    for side in [-1.0_f32, 1.0] {
+                                        let sp = (tf * 3.8 + if side > 0.0 { 0.4 } else { 0.0 }) % 1.0;
+                                        let dx = lose_p.x + side * (body_r + 2.5 + sp * 5.0);
+                                        let dy = (lose_p.y - 4.0 - (sp * std::f32::consts::PI).sin() * 5.0).max(win.top() + 5.0);
+                                        p_fx.circle_filled(Pos2::new(dx, dy), 1.8, sky);
+                                    }
+                                    for ci in 0..2 {
+                                        let sp = (tf * 3.0 + ci as f32 * 0.5) % 1.0;
+                                        let cx_p = win_p.x + (ci as f32 - 0.5) * 14.0;
+                                        let cy_p = (win_p.y - body_r - sp * 7.0).max(win.top() + 5.0);
+                                        p_fx.circle_filled(Pos2::new(cx_p, cy_p), 1.5, gold);
+                                    }
+                                }
+                                4 => {
+                                    // 远程 5：输家头顶晃晃悠悠平衡一颗小橘子 + 紧张小汗滴
+                                    let ox = lose_p.x + (tf * 7.5).sin() * 2.2;
+                                    let oy = (ly - 1.5).max(win.top() + 5.5);
+                                    p_fx.circle_filled(Pos2::new(ox, oy), 3.6, Color32::from_rgba_unmultiplied(249, 115, 22, pa));
+                                    p_fx.circle_filled(Pos2::new(ox - 1.0, oy - 1.1), 1.0, Color32::from_rgba_unmultiplied(254, 215, 170, pa));
+                                    p_fx.circle_filled(Pos2::new(ox + 0.8, oy - 3.6), 1.3, green);
+                                    p_fx.circle_filled(Pos2::new(lose_p.x - body_r - 2.5, lose_p.y - 2.0 + pp * 4.5), 1.7, sky);
+                                }
+                                _ => {
+                                    // 远程 6：输家害羞套上牛皮纸小袋子（带圆眼小孔）
+                                    let bag_w = (body_r * 1.9).clamp(15.0, 22.0);
+                                    let bag_h = (body_r * 1.55).clamp(13.0, 19.0);
+                                    let bx = lose_p.x + (tf * 9.0).sin() * 1.0;
+                                    let by = (lose_p.y - 2.0).max(win.top() + bag_h * 0.5 + 2.0);
+                                    let bag = Rect::from_center_size(Pos2::new(bx, by), Vec2::new(bag_w, bag_h));
+                                    p_fx.rect_filled(bag, 2.0, kraft);
+                                    p_fx.rect_stroke(bag, 2.0, egui::Stroke::new(0.9_f32, kraft_dark), egui::StrokeKind::Inside);
+                                    p_fx.circle_filled(Pos2::new(bx - 3.0, by - 0.5), 1.5, Color32::from_rgba_unmultiplied(30, 22, 16, pa));
+                                    p_fx.circle_filled(Pos2::new(bx + 3.0, by - 0.5), 1.5, Color32::from_rgba_unmultiplied(30, 22, 16, pa));
                                 }
                             }
                         }
@@ -3641,105 +4085,6 @@ impl App {
                 }
             }
         }
-        // 剪贴板时间/链接/报错智能胶囊（复制后轻柔浮现 7.5 秒，一键执行，零打断）
-        if !cfg!(test)
-            && !self.open
-            && alpha > 0.35
-            && self.pet_interact.clip_smart_kind != 0
-            && self.t < self.pet_interact.clip_smart_until
-        {
-            let kind = self.pet_interact.clip_smart_kind;
-            let (label, accent_c) = match kind {
-                1 => ("🔗 打开刚复制的链接", Color32::from_rgb(56, 189, 248)),
-                2 => ("📅 一键转为待办", Color32::from_rgb(52, 211, 153)),
-                4 => ("🌐 点我快捷翻译", Color32::from_rgb(52, 211, 153)),
-                5 => ("🧠 点我代码解释", Color32::from_rgb(251, 191, 36)),
-                _ => ("🛠 丢给 AI 排查报错", Color32::from_rgb(251, 191, 36)),
-            };
-            let pw = 148.0_f32;
-            let ph = 24.0_f32;
-            let px0 = (panel.center().x - pw * 0.5).clamp(win.left() + 8.0, (win.right() - pw - 8.0).max(win.left() + 8.0));
-            let py0 = (panel.bottom() + 8.0).min(win.bottom() - ph - 4.0);
-            let pill_rect = Rect::from_min_size(Pos2::new(px0, py0), Vec2::new(pw, ph));
-            self.outside_pet_bubble_rect = Some(match self.outside_pet_bubble_rect {
-                Some(r) => r.union(pill_rect.expand(4.0)),
-                None => pill_rect.expand(4.0),
-            });
-            let p_sp = ui.painter().with_clip_rect(win.expand(40.0));
-            let feather = 1.0 / ui.ctx().pixels_per_point().max(1.0);
-            p_sp.rect_filled(pill_rect.translate(Vec2::new(0.0, 2.0)).expand(1.0), 12.0, Color32::from_black_alpha((46.0 * alpha) as u8));
-            self.paint_card_body_themed(&p_sp, pill_rect, 12.0, feather, alpha, win, false, false);
-            p_sp.rect_stroke(pill_rect.shrink(0.5), 11.5, egui::Stroke::new(0.95_f32, Color32::from_rgba_unmultiplied(accent_c.r(), accent_c.g(), accent_c.b(), (150.0 * alpha) as u8)), egui::StrokeKind::Inside);
-            let mut spcard = Card::new(ui, pill_rect.min, win.expand(40.0)).faded(alpha);
-            spcard.live = true;
-            let act_hit = spcard
-                .hit(0.0, 0.0, pw - 22.0, ph, "clip-smart-pill-act")
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            let close_hit = spcard
-                .hit(pw - 22.0, 0.0, 22.0, ph, "clip-smart-pill-close")
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            let ink = self.skin_palette().map_or(theme::WHITE, |p| Color32::from_rgb(p.ink[0], p.ink[1], p.ink[2]));
-            p_sp.text(Pos2::new(px0 + 10.0, py0 + ph * 0.5), egui::Align2::LEFT_CENTER, label, theme::font(9.2, theme::W::Semibold), ink);
-            p_sp.text(Pos2::new(px0 + pw - 11.0, py0 + ph * 0.5), egui::Align2::CENTER_CENTER, "×", theme::font(10.0, theme::W::Bold), ink.gamma_multiply(0.65));
-            if close_hit.clicked() {
-                self.pet_interact.clip_smart_until = 0.0;
-                self.pet_interact.clip_smart_kind = 0;
-            } else if act_hit.clicked() {
-                let txt = self.pet_interact.clip_smart_text.clone();
-                self.pet_interact.clip_smart_until = 0.0;
-                self.pet_interact.clip_smart_kind = 0;
-                match kind {
-                    1 => {
-                        let url = txt.split_whitespace().next().unwrap_or(&txt).to_owned();
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        self.pet.react(PetState::Happy);
-                    }
-                    2 => {
-                        let summary: String = txt.lines().next().unwrap_or(&txt).trim().chars().take(48).collect();
-                        if !summary.is_empty() {
-                            self.todo_first = 0;
-                            self.todos.items.insert(0, model::TodoItem::new(summary.clone()));
-                            self.todos.save();
-                            self.pet.react(PetState::Happy);
-                            self.pet_interact.show_bubble(
-                                format!("已一键加入待办：{}", summary),
-                                crate::pet_interact::BubbleAction::None,
-                                3.6,
-                                self.t,
-                            );
-                        }
-                    }
-                    4 => {
-                        self.open_translate_with_text(txt, crate::translation::chat::TranslationMode::Translate);
-                        self.pet.react(PetState::Happy);
-                    }
-                    5 => {
-                        self.open_translate_with_text(txt, crate::translation::chat::TranslationMode::ExplainCode);
-                        self.pet.react(PetState::Happy);
-                    }
-                    _ => {
-                        let prompt = format!("请帮我分析并修复下面这段报错：\n```\n{}\n```", txt);
-                        ui.ctx().copy_text(prompt);
-                        let mut focused_ai = false;
-                        if let Some(first) = crate::auralsle_ai_status::aora_face::active_ai_buddy_entries(&cfg).first() {
-                            focused_ai = crate::agent::focus::focus_agent_window(
-                                &first.harness,
-                                first.pid,
-                                &first.project,
-                                first.cwd.as_deref(),
-                            );
-                        }
-                        self.pet.react(PetState::Happy);
-                        let msg = if focused_ai {
-                            "报错排查提示词已复制并切回 AI 窗口，Ctrl+V 即可发送 ⚡"
-                        } else {
-                            "报错排查提示词已复制到剪贴板，Ctrl+V 发给 AI 吧 ⚡"
-                        };
-                        self.pet_interact.show_bubble(crate::locale::tx(msg), crate::pet_interact::BubbleAction::None, 3.8, self.t);
-                    }
-                }
-            }
-        }
         // 多显示器跨屏巡逻轻胶囊：在副屏停留 >= 1.2 秒后锁存 5 秒（光标回主屏点击期间不消失）
         if !cfg!(test) && alpha > 0.35 {
             if let Some((target_id, offer_dir, expires_at)) = self.pet_interact.cross_screen_offer.clone() {
@@ -3795,7 +4140,199 @@ impl App {
                 || tour_outside_active,
         );
         if let Some(ms) = pet_budget.ambient_repaint_ms {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(ms.max(45)));
+            let fps_120 = crate::auralsle_ai_status::config::get().fps_120;
+            let min_ms = if self.pet_interact.forced_sleep || self.pet.state == PetState::Sleeping {
+                100
+            } else if fps_120 {
+                8
+            } else {
+                16
+            };
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(ms.max(min_ms)));
+        }
+    }
+
+    /// 剪贴板时间/链接/报错/万能秒算/跨端 URL 智能胶囊（Foreground 独立层、明确「打开」按钮、高不透明主题底、零白边、零阴影）。
+    pub(crate) fn draw_clip_smart_pill(&mut self, ui: &egui::Ui, win: Rect, panel: Rect) {
+        if self.pet_interact.clip_smart_kind == 0 || self.t >= self.pet_interact.clip_smart_until {
+            return;
+        }
+        // 折叠态已由顶部「跨端链接卫星岛」直观呈现，避免下方再出现重复胶囊
+        if self.pet_interact.clip_smart_kind == 7 && !self.open && !self.side() && self.satellite_rect.is_some() {
+            return;
+        }
+        let kind = self.pet_interact.clip_smart_kind;
+        let is_url_kind = matches!(kind, 1 | 7);
+        let (raw_label, swatch_rgb): (String, Option<[u8; 3]>) = match kind {
+            1 | 7 if !self.pet_interact.clip_smart_label.is_empty() => {
+                (self.pet_interact.clip_smart_label.clone(), None)
+            }
+            1 => ("🔗 打开刚复制的链接".to_owned(), None),
+            2 => ("📅 一键转为待办".to_owned(), None),
+            4 => ("🌐 点我快捷翻译".to_owned(), None),
+            5 => ("🧠 点我代码解释".to_owned(), None),
+            6 => (self.pet_interact.clip_smart_label.clone(), self.pet_interact.clip_smart_color),
+            7 => ("🔗 跨端链接接力".to_owned(), None),
+            _ => ("🛠 丢给 AI 排查报错".to_owned(), None),
+        };
+        let (bg_c, _, hov_c, ink) = self.pet_menu_theme_colors();
+        let acc = crate::auralsle_ai_status::plugins::active_accent_color();
+        let font_id = theme::font(9.6, theme::W::Semibold);
+        let left_pad = if swatch_rgb.is_some() { 24.0 } else { 12.0 };
+        let open_w = if is_url_kind { 40.0_f32 } else { 0.0_f32 };
+        let close_w = 24.0_f32;
+        let max_pill_w = (win.width() - 24.0).clamp(180.0, 340.0);
+        let max_text_w = (max_pill_w - left_pad - open_w - close_w - 10.0).max(60.0);
+        let mut label = raw_label.clone();
+        let mut text_w = ui.painter().layout_no_wrap(label.clone(), font_id.clone(), ink).size().x;
+        if text_w > max_text_w {
+            let mut chars: Vec<char> = raw_label.chars().collect();
+            while !chars.is_empty() {
+                chars.pop();
+                let cand = format!("{}…", chars.iter().collect::<String>());
+                let w = ui.painter().layout_no_wrap(cand.clone(), font_id.clone(), ink).size().x;
+                if w <= max_text_w {
+                    label = cand;
+                    text_w = w;
+                    break;
+                }
+            }
+        }
+        let ph = 28.0_f32;
+        let pw = (left_pad + text_w + 10.0 + open_w + close_w).clamp(112.0, max_pill_w);
+        let px0 = (panel.center().x - pw * 0.5).clamp(win.left() + 8.0, (win.right() - pw - 8.0).max(win.left() + 8.0));
+        let py0 = if self.settings.dock == model::Dock::Bottom {
+            (panel.top().min(win.bottom() - 10.0) - ph - 8.0).max(win.top() + 4.0)
+        } else {
+            (panel.bottom().max(win.top() + 10.0) + 8.0).min(win.bottom() - ph - 4.0)
+        };
+        let pill_rect = Rect::from_min_size(Pos2::new(px0, py0), Vec2::new(pw, ph));
+        let rad = ph * 0.5;
+        self.clip_smart_pill_rect = Some(pill_rect);
+        self.pet_bubble_glass_rects.push((pill_rect, rad));
+
+        let solid_base = Color32::from_rgba_unmultiplied(bg_c.r(), bg_c.g(), bg_c.b(), bg_c.a().max(246));
+        let p_sp = ui.painter().with_clip_rect(pill_rect.expand(4.0));
+        let feather = 1.0 / ui.ctx().pixels_per_point().max(1.0);
+        // 直接绘制于主 ui.painter() 并由 keep_colors 保护（对齐 toast_layer，避免独立 Area 被材质/裁剪层遮挡），零白边、零阴影
+        shape::fill_pill(&p_sp, pill_rect, rad, solid_base, feather);
+        let act_r = Rect::from_min_size(pill_rect.min, Vec2::new(pw - close_w, ph));
+        let close_r = Rect::from_min_size(Pos2::new(pill_rect.left() + pw - close_w, pill_rect.top()), Vec2::new(close_w, ph));
+        let act_hit = ui
+            .interact(act_r, egui::Id::new("clip-smart-pill-act"), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let close_hit = ui
+            .interact(close_r, egui::Id::new("clip-smart-pill-close"), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if act_hit.hovered() && !is_url_kind {
+            shape::fill_pill(&p_sp, act_r, rad, hov_c.gamma_multiply(0.55), feather);
+        }
+        if is_url_kind {
+            let ob_r = Rect::from_min_size(
+                Pos2::new(pill_rect.right() - close_w - open_w + 2.0, pill_rect.top() + 4.0),
+                Vec2::new(open_w - 4.0, ph - 8.0),
+            );
+            let ob_fill = if act_hit.hovered() {
+                Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 240)
+            } else {
+                Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 210)
+            };
+            shape::fill_pill(&p_sp, ob_r, (ph - 8.0) * 0.5, ob_fill, feather);
+            p_sp.text(ob_r.center(), egui::Align2::CENTER_CENTER, "打开", theme::font(9.2, theme::W::Bold), Color32::WHITE);
+        }
+        if close_hit.hovered() {
+            p_sp.circle_filled(Pos2::new(pill_rect.left() + pw - 12.0, pill_rect.top() + ph * 0.5), 8.0, hov_c);
+        }
+        let tx_x = if let Some([r, g, b]) = swatch_rgb {
+            p_sp.circle_filled(Pos2::new(pill_rect.left() + 13.0, pill_rect.top() + ph * 0.5), 5.0, Color32::from_rgb(r, g, b));
+            pill_rect.left() + left_pad
+        } else {
+            pill_rect.left() + left_pad
+        };
+        p_sp.text(Pos2::new(tx_x, pill_rect.top() + ph * 0.5), egui::Align2::LEFT_CENTER, &label, font_id, ink);
+        p_sp.text(
+            Pos2::new(pill_rect.left() + pw - 12.0, pill_rect.top() + ph * 0.5 - 0.5),
+            egui::Align2::CENTER_CENTER,
+            "×",
+            theme::font(10.5, theme::W::Bold),
+            ink.gamma_multiply(if close_hit.hovered() { 0.95 } else { 0.62 }),
+        );
+        let close_clicked = close_hit.clicked();
+        let act_clicked = act_hit.clicked();
+        if close_clicked {
+            self.pet_interact.clip_smart_until = 0.0;
+            self.pet_interact.clip_smart_kind = 0;
+        } else if act_clicked {
+            let txt = self.pet_interact.clip_smart_text.clone();
+            self.pet_interact.clip_smart_until = 0.0;
+            self.pet_interact.clip_smart_kind = 0;
+            match kind {
+                1 | 7 => {
+                    let url = crate::clipboard::extract_first_url(&txt)
+                        .unwrap_or_else(|| txt.split_whitespace().next().unwrap_or(&txt).to_owned());
+                    #[cfg(windows)]
+                    unsafe {
+                        use windows::core::{w, PCWSTR};
+                        use windows::Win32::UI::Shell::ShellExecuteW;
+                        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+                        let mut wide: Vec<u16> = url.encode_utf16().collect();
+                        wide.push(0);
+                        let _ = ShellExecuteW(None, w!("open"), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+                    }
+                    #[cfg(not(windows))]
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                    self.pet.react(PetState::Happy);
+                }
+                6 => {
+                    ui.ctx().copy_text(txt);
+                    self.say("已复制换算结果");
+                    self.pet.react(PetState::Happy);
+                }
+                2 => {
+                    let summary: String = txt.lines().next().unwrap_or(&txt).trim().chars().take(48).collect();
+                    if !summary.is_empty() {
+                        self.todo_first = 0;
+                        self.todos.items.insert(0, model::TodoItem::new(summary.clone()));
+                        self.todos.save();
+                        self.pet.react(PetState::Happy);
+                        self.pet_interact.show_bubble(
+                            format!("已一键加入待办：{}", summary),
+                            crate::pet_interact::BubbleAction::None,
+                            3.6,
+                            self.t,
+                        );
+                    }
+                }
+                4 => {
+                    self.open_translate_with_text(txt, crate::translation::chat::TranslationMode::Translate);
+                    self.pet.react(PetState::Happy);
+                }
+                5 => {
+                    self.open_translate_with_text(txt, crate::translation::chat::TranslationMode::ExplainCode);
+                    self.pet.react(PetState::Happy);
+                }
+                _ => {
+                    let cfg = crate::auralsle_ai_status::config::get();
+                    let prompt = format!("请帮我分析并修复下面这段报错：\n```\n{}\n```", txt);
+                    ui.ctx().copy_text(prompt);
+                    let mut focused_ai = false;
+                    if let Some(first) = crate::auralsle_ai_status::aora_face::active_ai_buddy_entries(&cfg).first() {
+                        focused_ai = crate::agent::focus::focus_agent_window(
+                            &first.harness,
+                            first.pid,
+                            &first.project,
+                            first.cwd.as_deref(),
+                        );
+                    }
+                    self.pet.react(PetState::Happy);
+                    let msg = if focused_ai {
+                        "报错排查提示词已复制并切回 AI 窗口，Ctrl+V 即可发送 ⚡"
+                    } else {
+                        "报错排查提示词已复制到剪贴板，Ctrl+V 发给 AI 吧 ⚡"
+                    };
+                    self.pet_interact.show_bubble(crate::locale::tx(msg), crate::pet_interact::BubbleAction::None, 3.8, self.t);
+                }
+            }
         }
     }
 

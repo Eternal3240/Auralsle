@@ -25,6 +25,7 @@ impl App {
             if glass_ctrl {
                 c.material_circle_with_role(&settings, gx, gy, 11.0, crate::material::ControlRole::Gear);
             }
+            let gear_from = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
             let gear_scale = self.glass_control_scale(&settings, press);
             if self.page == 0 && !cfg!(test) {
                 let dcfg = crate::auralsle_ai_status::config::get();
@@ -34,10 +35,17 @@ impl App {
                 }
                 paint::gear(&c.scaled(gx, gy, gear_scale), gx, gy, paint::mix(pal.accent, theme::WHITE, hover * 0.45));
             } else {
-                if !glass_ctrl {
-                    c.circle(gx, gy, 11.0, Color32::from_white_alpha((hover*28.0) as u8));
+                let theme_acc = self.header_control_accent();
+                let light_skin = self.skin_palette().is_some_and(|p| crate::skin_paint::light_paper(&p));
+                let (gear_bg, gear_fg, _) = Self::header_btn_colors(theme_acc, light_skin, hover, press, 0.0);
+                if !glass_ctrl || press > 0.01 {
+                    c.circle(gx, gy, 11.0, gear_bg);
                 }
-                paint::gear(&c.scaled(gx, gy, gear_scale), gx, gy, paint::mix(theme::GRAY,theme::WHITE,hover));
+                paint::gear(&c.scaled(gx, gy, gear_scale), gx, gy, gear_fg);
+            }
+            let gear_to = crate::skin_paint::shape_count(c.ui.ctx(), c.painter.layer_id());
+            if gear_to > gear_from {
+                self.panel_keep_ranges.push((gear_from, gear_to));
             }
             if settings.clicked(){
                 if self.page >= BUILTIN_PAGE_COUNT {

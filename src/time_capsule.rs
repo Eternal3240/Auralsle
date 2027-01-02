@@ -23,6 +23,10 @@ pub struct DailyCapsuleStats {
     pub peak_power_w: Option<f32>,
     pub songs: Vec<(String, u32)>,
     pub classes_count: u32,
+    pub ai_tokens_total: u64,
+    pub energy_wh: f32,
+    pub fish_caught: u32,
+    pub pong_best: u32,
 }
 
 static CAPSULE_STATE: OnceLock<Mutex<DailyCapsuleStats>> = OnceLock::new();
@@ -165,6 +169,32 @@ pub fn sync_daily_totals(
         }
         if classes_count != st.classes_count {
             st.classes_count = classes_count;
+            changed = true;
+        }
+        if changed {
+            save_stats(st);
+        }
+    });
+}
+
+/// Time Capsule 2.0 扩展指标同步（AI Token、累计耗电 Wh、专注钓鱼数、弹球最高分）。
+pub fn sync_digest_extras(ai_tokens_total: u64, energy_wh_delta: f32, fish_caught: u32, pong_best: u32) {
+    with_store(|st| {
+        let mut changed = false;
+        if ai_tokens_total > st.ai_tokens_total {
+            st.ai_tokens_total = ai_tokens_total;
+            changed = true;
+        }
+        if energy_wh_delta.is_finite() && energy_wh_delta > 0.0 {
+            st.energy_wh = (st.energy_wh + energy_wh_delta).min(99999.0);
+            changed = true;
+        }
+        if fish_caught > st.fish_caught {
+            st.fish_caught = fish_caught;
+            changed = true;
+        }
+        if pong_best > st.pong_best {
+            st.pong_best = pong_best;
             changed = true;
         }
         if changed {
@@ -357,6 +387,11 @@ pub fn export_capsule_png(stats: &DailyCapsuleStats, dest_path: &Path) -> Result
             draw_text(&mut img, "AuraIsle Capsule", 112.0, 132.0, 62.0, [24, 30, 42]);
             draw_text(&mut img, &stats.date, 472.0, 158.0, 34.0, [88, 96, 112]);
             draw_text(&mut img, "Daily Receipt", 112.0, 818.0, 42.0, [48, 56, 72]);
+            let extra = format!(
+                "{:.1}Wh  |  {} Fish  |  Pong {}",
+                stats.energy_wh, stats.fish_caught, stats.pong_best
+            );
+            draw_text(&mut img, &extra, 340.0, 818.0, 26.0, [96, 106, 122]);
         }
     }
 
@@ -578,6 +613,32 @@ pub fn draw_capsule_window(ctx: &egui::Context, dark: bool) {
                                         });
 
                                     ui.add_space(10.0);
+                                    // 每日精粹（Time Capsule 2.0 扩展指标：零白边主题条）
+                                    egui::Frame::NONE
+                                        .fill(strip_bg)
+                                        .corner_radius(CornerRadius::same(10))
+                                        .inner_margin(Margin::symmetric(12, 8))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.horizontal(|ui| {
+                                                ui.label(RichText::new(crate::locale::tx("每日精粹")).size(11.0).strong().color(muted));
+                                                let tok_txt = if stats.ai_tokens_total >= 1000 {
+                                                    format!("{:.1}k", stats.ai_tokens_total as f64 / 1000.0)
+                                                } else {
+                                                    stats.ai_tokens_total.to_string()
+                                                };
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "Tokens {tok_txt} · 耗电 {:.1} Wh · 钓鱼 {} 条 · 弹球最高 {} 分",
+                                                        stats.energy_wh, stats.fish_caught, stats.pong_best
+                                                    ))
+                                                    .size(11.0)
+                                                    .color(ink),
+                                                );
+                                            });
+                                        });
+
+                                    ui.add_space(8.0);
                                     // 近 7 日累计摘要条
                                     egui::Frame::NONE
                                         .fill(strip_bg)
@@ -683,6 +744,10 @@ mod tests {
             peak_power_w: Some(46.2),
             songs: vec![("晴天".to_owned(), 3)],
             classes_count: 4,
+            ai_tokens_total: 12500,
+            energy_wh: 42.5,
+            fish_caught: 6,
+            pong_best: 19,
         };
         let json = serde_json::to_string(&stats).unwrap();
         let parsed: DailyCapsuleStats = serde_json::from_str(&json).unwrap();
@@ -714,5 +779,22 @@ mod tests {
         };
         let (f, a, w) = weekly_summary_from_snapshots(&[mk(60, 2, 1200), mk(90, 4, 1800)]);
         assert_eq!((f, a, w), (150, 6, 1500));
+    }
+
+    #[test]
+    fn digest_extras_update_and_accumulate() {
+        with_store(|st| {
+            st.ai_tokens_total = 0;
+            st.energy_wh = 0.0;
+            st.fish_caught = 0;
+            st.pong_best = 0;
+        });
+        sync_digest_extras(1200, 0.5, 3, 12);
+        sync_digest_extras(800, 0.25, 2, 18);
+        let sn = snapshot_today();
+        assert_eq!(sn.ai_tokens_total, 1200);
+        assert!((sn.energy_wh - 0.75).abs() < 1e-4);
+        assert_eq!(sn.fish_caught, 3);
+        assert_eq!(sn.pong_best, 18);
     }
 }

@@ -3,6 +3,7 @@ package com.auraisle.companion;
 import android.animation.LayoutTransition;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -30,6 +31,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.os.PowerManager;
 import android.provider.MediaStore;
 import android.provider.Settings;
@@ -43,6 +45,8 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.Button;
 import android.widget.EditText;
@@ -76,8 +80,9 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static final int TAB_CONNECT = 0;
     private static final int TAB_SHARE = 1;
     private static final int TAB_ISLAND = 2;
-    private static final int TAB_REMOTE = 3;
-    private static final int TAB_COUNT = 4;
+    private static final int TAB_AUDIO = 3;
+    private static final int TAB_REMOTE = 4;
+    private static final int TAB_COUNT = 5;
 
     private static final int REQ_PICK_FILES = 2001;
     private static final int REQ_SHIZUKU_PERM = 2002;
@@ -86,6 +91,9 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static final int REQ_CAMERA_CAPTURE = 2005;
     private static final int REQ_MEDIA_PERM = 2006;
     private static final int REQ_QR_TYPE_TO_PC = 2007;
+    private static final int REQ_AUDIO_PROJ = 2008;
+    private static final int REQ_AUDIO_MIC = 2009;
+    private static final int REQ_AUDIO_ALIGN = 2010;
     private static final PathInterpolator EASE_OUT_EXPO = new PathInterpolator(0.18f, 0.9f, 0.2f, 1f);
 
     private boolean isDark = true;
@@ -103,13 +111,16 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
 
         static void setupEdgeToEdge(Window w, boolean lightBars) {
-            w.setDecorFitsSystemWindows(false);
-            WindowInsetsController ctrl = w.getInsetsController();
-            if (ctrl != null) {
-                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                ctrl.setSystemBarsAppearance(lightBars ? mask : 0, mask);
-            }
+            try {
+                if (w.peekDecorView() == null) w.getDecorView();
+                w.setDecorFitsSystemWindows(false);
+                WindowInsetsController ctrl = w.getInsetsController();
+                if (ctrl != null) {
+                    int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    ctrl.setSystemBarsAppearance(lightBars ? mask : 0, mask);
+                }
+            } catch (Throwable ignored) {}
         }
     }
 
@@ -130,7 +141,10 @@ public class MainActivity extends Activity implements SensorEventListener {
     private SpringPagerLayout pager;
     private DraggableGlassDockView dockWrap;
     private final ScrollView[] tabScrolls = new ScrollView[TAB_COUNT];
+    private TextView activePcChip;
     private TextView statusBadge;
+    private final java.util.Set<String> selectedSharePcKeys = new java.util.LinkedHashSet<>();
+    private Button shareTargetBtn;
 
     // 摇一摇隔空击掌传感器
     private SensorManager accelMgr;
@@ -140,7 +154,12 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private boolean autoScannedOnce = false;
     private boolean scanning = false;
-    private boolean roamAttempted = false;
+    private long lastRoamAtMs = 0L;
+    private boolean pcScreenLocked = false;
+    private boolean pcHangupActive = false;
+    private boolean pcUnlockHelperReady = false;
+    private LinearLayout pcLockBanner;
+    private View pwrHangupTile, pwrUnlockTile;
     private volatile boolean trustRequestBusy = false;
     private volatile boolean pairingBusy = false;
     private volatile AtomicBoolean activeUploadCancel;
@@ -153,6 +172,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private TextView pairedTitleTv, pairedSubTv;
     private Button connectTrustBtn;
     private LinearLayout savedPcsCard, savedPcsBox;
+    private TextView savedPcsCountTv;
     private TextView scanSummaryTv;
     private LinearLayout scanSkeletonBox, epermDiagBox;
     private TextView epermDiagTv;
@@ -181,16 +201,19 @@ public class MainActivity extends Activity implements SensorEventListener {
     // Living Island Tab
     private LinearLayout islandEmptyCard, islandContentWrap;
     private PetMoodOrbView petOrb;
-    private TextView petStateBadge, petStatsBadge;
-    private Button petSleepBtn;
+    private TextView petStateBadge, petStatsBadge, petGameBadge;
+    private Button petSleepBtn, petTravelBtn;
     private boolean currentPetSleeping = false;
+    private boolean currentPetOnPhone = false;
     private TextView pomoTimeTv, pomoPhaseTv;
     private MetricProgressView pomoBar;
-    private Button pomoToggleBtn;
+    private Button pomoToggleBtn, pomoStopBtn;
     private TextView waterValTv;
     private MetricProgressView waterBar;
     private LinearLayout todoListBox;
 
+    // Audio Tab
+    private LinearLayout audioEmptyCard, audioContentWrap;
     // Remote Tab
     private LinearLayout remoteEmptyCard, remoteContentWrap;
     private TextView telTitleTv, pcTrustBadge;
@@ -201,12 +224,8 @@ public class MainActivity extends Activity implements SensorEventListener {
     private TextView mCpuVal, mCpuSub, mRamVal, mRamSub, mGpuVal, mGpuSub, mBatVal, mBatSub;
     private MetricProgressView pCpu, pRam, pGpu, pBat;
     private TextView pcNetTv;
-    private ImageView mediaCoverIv;
-    private FrameLayout mediaCoverWrap;
-    private String lastCoverHash = "";
-    private TextView mediaTrackTv, mediaArtistTv, mediaLyricTv;
-    private ImageView playPauseIconIv;
-    private RelativeCapsuleSliderView volSlider, brightSlider;
+    private LinearLayout brightCard;
+    private RelativeCapsuleSliderView brightSlider;
     private long lastVolSendAt = 0L;
     private long lastBrightSendAt = 0L;
     private Runnable pendingVolRunnable;
@@ -214,11 +233,66 @@ public class MainActivity extends Activity implements SensorEventListener {
     private LinearLayout macroPresetRow, macroKeysRow;
     private Button trustBtn;
     private TextView aiHeaderBadge;
-    private LinearLayout aiConflictBox, aiFleetBox, askListBox;
+    private Button aiDoneAlarmBtn, aiQuotaRefreshBtn;
+    private EditText activeAiPromptEt;
+    private static final int REQ_AI_VOICE = 7801;
+    private LinearLayout aiConflictBox, aiFleetBox, aiQuotaBox, askListBox;
+    private String lastQuotasSig = "";
+    private boolean aiQuotasExpanded = false;
     private TextView aiConflictTv;
     private TouchpadView touchpadView;
     private LinearLayout inlineTouchpadBody;
     private Switch inlineTouchpadSwitch;
+    private TextView audioBadgeTv, audioOffsetTv, audioStatsTv, audioSyncedHeaderTv, audioMediaDiagTv, audioAlignResultTv;
+    private TextView audioHeaderTitleTv;
+    private TextView audioSongTitleTv, audioSongSubTv, audioSongLyricTv, audioSongLyricSubTv;
+    private FrameLayout audioHeroWrap, audioSongPlayWrap;
+    private MusicIslandBgView audioIslandBg;
+    private SaltVectorIconView audioSongPrevIv, audioSongPlayIv, audioSongNextIv;
+    private Button audioMixerBtn;
+    private MusicIslandWaveProgressView audioWaveProgress;
+    private RelativeCapsuleSliderView audioPcVolSlider, audioLocalVolSlider;
+    private boolean audioPcMutedNow = false;
+    private int audioPcVolPct = 50;
+    private long pcVolDraggingUntilMs = 0L;
+    private android.widget.ImageView audioSongCoverIv;
+    private LinearLayout audioSongBox;
+    private LinearLayout audioAdvBody;
+    private TextView audioAdvSummaryTv;
+    private boolean audioAdvExpanded = false;
+    private TextView auraToastTv;
+    private TextView clipBgStatusTv;
+    private FrameLayout.LayoutParams auraToastLp;
+    private final Runnable hideAuraToastTask = () -> {
+        if (auraToastTv != null) {
+            auraToastTv.animate().alpha(0f).translationY(-dp(10)).setDuration(180)
+                    .withEndAction(() -> auraToastTv.setVisibility(View.GONE)).start();
+        }
+    };
+    private LinearLayout audioSyncedListBox;
+    private Button audioListenBtn, audioShareBtn, audioCodecF32Btn, audioCodecPcmBtn, audioCodecAdpcmBtn;
+    private Button audioBuf35Btn, audioBuf55Btn, audioBuf90Btn, audioCalPulseBtn, audioAutoAlignBtn;
+    private Button audioFecBtn, audioSrcAppBtn, audioSysFxBtn;
+    private long lastValidSongSeenMs = 0L;
+    private TextView audioProfileTv;
+    private Button[] audioRoleBtns = new Button[SoundProcessor.ROLE_MAX + 1];
+    private Button[] audioEqBtns = new Button[6];
+    private android.widget.SeekBar audioOffsetSeek;
+    private String lastAudioSongCoverHash = "";
+    private volatile String loadingAudioSongCoverHash = "";
+    private String lastAudioSongTrackKey = "";
+    private boolean audioMusicStyled = false;
+    private MusicThemeExtractor.Palette audioCurPalette = MusicThemeExtractor.defaultPalette();
+    private boolean lastCalPulseActive = false;
+    private long audioVolDraggingUntilMs = 0L;
+    private long roleTapHoldUntilMs = 0L;
+    private long lastVolPostMs = 0L;
+    private JSONArray lastSyncedAudioDevices;
+    private String lastAudioDevicesSig = "";
+    private boolean lastAudioAnyActive = false;
+    private boolean lastPcAudioOffer = false;
+    private int pendingAudioShareMode = 0; // 1 = system, 2 = mic
+    private String[] pendingAudioPcKeys = new String[0];
     private JSONObject lastRemoteJson;
 
     private String lastPeersSig = "";
@@ -237,6 +311,12 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private Runnable pollTick;
     private boolean tickActive = false;
+    private boolean activityResumed = false;
+    private FrameLayout rootFrame;
+    private LinearLayout urlBannerView;
+    private TextView urlBannerText;
+    private Button urlBannerActionBtn;
+    private Runnable dismissUrlBannerTask;
 
     private final ShizukuClient.StatusListener shizukuListener = () -> main.post(() -> {
         if (ShizukuClient.isRunning() && ShizukuClient.hasPermission()) {
@@ -256,6 +336,58 @@ public class MainActivity extends Activity implements SensorEventListener {
                 lastReceivedSig = null;
                 refreshStateAsync();
                 refreshReceivedFilesUi();
+            } else if (AuraForegroundService.ACTION_LINKS_CHANGED.equals(act)) {
+                int cnt = AuraForegroundService.getConnectedPcCount();
+                statusBadge.setText(formatStatusBadge(cnt > 0, false));
+                statusBadge.setTextColor(cnt > 0 ? cGreen : (prefs.hasConnection() ? cAmber : cDim));
+                lastSavedPcsSig = "";
+                refreshPairedBanner();
+                refreshSavedPcsUi();
+            } else if (AudioSyncService.ACTION_AUDIO_STATE.equals(act)
+                    || AudioShareCaptureService.ACTION_UPLINK_STATE.equals(act)) {
+                updateSongCardFromJson(AuraForegroundService.getActiveRemoteMedia(prefs), lastPcAudioOffer);
+                refreshAudioSyncUi();
+            } else if (AudioShareCaptureService.ACTION_ROOT_CAPTURE_FALLBACK.equals(act)) {
+                String[] fbKeys = intent.getStringArrayExtra(AudioShareCaptureService.EXTRA_PC_KEYS);
+                pendingAudioPcKeys = fbKeys == null ? new String[0] : fbKeys;
+                pendingAudioShareMode = 1;
+                toast("Root 免弹窗内录不可用，已切换系统授权");
+                if (Build.VERSION.SDK_INT >= 29) {
+                    try {
+                        android.media.projection.MediaProjectionManager mpm =
+                                (android.media.projection.MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+                        if (mpm != null) startActivityForResult(mpm.createScreenCaptureIntent(), REQ_AUDIO_PROJ);
+                    } catch (Throwable e) {
+                        pendingAudioShareMode = 0;
+                        toast("无法拉起系统音频捕获：" + e.getMessage());
+                    }
+                }
+            } else if (AuraForegroundService.ACTION_URL_HANDOFF.equals(act)) {
+                String url = intent.getStringExtra(AuraForegroundService.EXTRA_URL);
+                String from = intent.getStringExtra(AuraForegroundService.EXTRA_FROM);
+                boolean autoOpen = intent.getBooleanExtra(AuraForegroundService.EXTRA_AUTO_OPEN, false);
+                if (url != null && !url.isEmpty()) {
+                    if (autoOpen && activityResumed) {
+                        try {
+                            Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                            view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(view);
+                        } catch (Throwable ignored) {}
+                    }
+                    String host = url;
+                    try {
+                        String h = Uri.parse(url).getHost();
+                        if (h != null && !h.isEmpty()) host = h;
+                    } catch (Throwable ignored) {}
+                    String label = "继续在手机打开 · " + (from != null && !from.isEmpty() ? from : "电脑") + " (" + host + ")";
+                    showUrlHandoffBanner(label, "打开", () -> {
+                        try {
+                            Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                            view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(view);
+                        } catch (Throwable ignored) {}
+                    });
+                }
             } else if (AuraForegroundService.ACTION_TRANSFER_PROGRESS.equals(act)) {
                 boolean active = intent.getBooleanExtra("active", false);
                 String name = intent.getStringExtra("name");
@@ -298,10 +430,10 @@ public class MainActivity extends Activity implements SensorEventListener {
             cCyan = Color.parseColor("#7DD3FC");
             cInk = Color.parseColor("#F3F6FB");
             cDim = Color.parseColor("#8F9EB2");
-            cTopTintStart = Color.parseColor("#DA090C12");
-            cTopTintEnd = Color.parseColor("#5A090C12");
-            cDockTintTop = Color.parseColor("#442C3546");
-            cDockTintBot = Color.parseColor("#5411161F");
+            cTopTintStart = Color.parseColor("#BA090C12");
+            cTopTintEnd = Color.parseColor("#3E090C12");
+            cDockTintTop = Color.parseColor("#6A1F2735");
+            cDockTintBot = Color.parseColor("#8210151E");
             cDockRimTop = Color.parseColor("#6AFFFFFF");
             cDockRimBot = Color.parseColor("#1CFFFFFF");
             cPillTop = Color.parseColor("#44FFFFFF");
@@ -326,8 +458,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             cCyan = Color.parseColor("#0284C7");
             cInk = Color.parseColor("#0F172A");
             cDim = Color.parseColor("#64748B");
-            cTopTintStart = Color.parseColor("#E2EDF1F7");
-            cTopTintEnd = Color.parseColor("#5CEDF1F7");
+            cTopTintStart = Color.parseColor("#CAEDF1F7");
+            cTopTintEnd = Color.parseColor("#44EDF1F7");
             cDockTintTop = Color.parseColor("#66FFFFFF");
             cDockTintBot = Color.parseColor("#4CE4EBF5");
             cDockRimTop = Color.parseColor("#EEFFFFFF");
@@ -414,6 +546,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (i == TAB_CONNECT) buildConnectTab(box);
             else if (i == TAB_SHARE) buildShareTab(box);
             else if (i == TAB_ISLAND) buildIslandTab(box);
+            else if (i == TAB_AUDIO) buildAudioTab(box);
             else buildRemoteTab(box);
         }
         blurTarget.addView(pager, new FrameLayout.LayoutParams(
@@ -438,37 +571,55 @@ public class MainActivity extends Activity implements SensorEventListener {
         final LinearLayout headerBar = new LinearLayout(this);
         headerBar.setOrientation(LinearLayout.HORIZONTAL);
         headerBar.setGravity(Gravity.CENTER_VERTICAL);
-        headerBar.setPadding(dp(20), dp(12), dp(16), dp(8));
+        headerBar.setPadding(dp(16), dp(12), dp(14), dp(8));
 
-        TextView title = label("灵屿互联", 21f, cInk, true);
-        headerBar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView themeBtn = label(themeModeLabel(prefs.getThemeMode()), 11.5f, cInk, true);
-        themeBtn.setBackground(roundStroke(isDark ? Color.parseColor("#66242C3B") : Color.parseColor("#AAFFFFFF"), 14, cDockRimTop));
-        themeBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
-        themeBtn.setOnClickListener(v -> cycleThemeMode());
-        attachPressScale(themeBtn);
-        LinearLayout.LayoutParams thLp = new LinearLayout.LayoutParams(
+        // 标题永不折行：固定 WRAP_CONTENT + singleLine
+        TextView title = label("灵屿互联", 18.5f, cInk, true);
+        title.setSingleLine(true);
+        title.setMaxLines(1);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        thLp.rightMargin = dp(8);
-        headerBar.addView(themeBtn, thLp);
+        titleLp.rightMargin = dp(8);
+        headerBar.addView(title, titleLp);
 
-        statusBadge = label(formatStatusBadge(prefs.hasConnection(), false), 11.5f, prefs.hasConnection() ? cGreen : cDim, true);
-        statusBadge.setBackground(roundStroke(isDark ? Color.parseColor("#66242C3B") : Color.parseColor("#AAFFFFFF"), 14, cDockRimTop));
-        statusBadge.setPadding(dp(10), dp(5), dp(10), dp(5));
+        LinearLayout rightChips = new LinearLayout(this);
+        rightChips.setOrientation(LinearLayout.HORIZONTAL);
+        rightChips.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+
+        activePcChip = label(formatActivePcChipLabel(), 10.5f, cAccentText, true);
+        activePcChip.setSingleLine(true);
+        activePcChip.setEllipsize(TextUtils.TruncateAt.END);
+        activePcChip.setMaxWidth(dp(152));
+        activePcChip.setBackground(round(isDark ? Color.argb(0x66, 0x1F, 0x29, 0x3B) : Color.argb(0xCC, 0xFF, 0xFF, 0xFF), 14));
+        activePcChip.setPadding(dp(9), dp(4), dp(9), dp(4));
+        activePcChip.setVisibility(prefs.getSavedPcs().isEmpty() ? View.GONE : View.VISIBLE);
+        activePcChip.setOnClickListener(v -> showActivePcPickerDialog());
+        attachPressScale(activePcChip);
+        LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        pcLp.rightMargin = dp(6);
+        rightChips.addView(activePcChip, pcLp);
+
+        statusBadge = label(formatStatusBadge(prefs.hasConnection(), false), 10.5f, prefs.hasConnection() ? cGreen : cDim, true);
+        statusBadge.setSingleLine(true);
+        statusBadge.setBackground(round(isDark ? Color.argb(0x66, 0x1F, 0x29, 0x3B) : Color.argb(0xCC, 0xFF, 0xFF, 0xFF), 14));
+        statusBadge.setPadding(dp(8), dp(4), dp(8), dp(4));
         statusBadge.setOnClickListener(v -> showQuickSwitcherDialog());
         attachPressScale(statusBadge);
-        headerBar.addView(statusBadge);
+        rightChips.addView(statusBadge);
+
+        headerBar.addView(rightChips, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         topBarWrap.addView(headerBar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
         ));
 
-        // 3) Liquid Glass 2.0 光学折射可拖动悬浮玻璃底栏（4 Tab：连接 · 快传 · 灵岛 · 遥控）
+        // 3) Liquid Glass 2.0 光学折射可拖动悬浮玻璃底栏（5 Tab：连接 · 快传 · 灵岛 · 音频 · 遥控）
         dockWrap = new DraggableGlassDockView(
                 this,
-                dp(30),
+                dp(27),
                 dp(28),
                 cDockTintTop,
                 cDockTintBot,
@@ -481,20 +632,20 @@ public class MainActivity extends Activity implements SensorEventListener {
                 cDim,
                 cAccent,
                 isDark,
-                new String[]{"连接", "快传", "灵岛", "遥控"},
-                new int[]{R.drawable.ic_tab_connect, R.drawable.ic_tab_share, R.drawable.ic_tab_island, R.drawable.ic_tab_remote}
+                new String[]{"连接", "快传", "灵岛", "音频", "遥控"},
+                new int[]{R.drawable.ic_tab_connect, R.drawable.ic_tab_share, R.drawable.ic_tab_island, R.drawable.ic_tab_audio, R.drawable.ic_tab_remote}
         );
         dockWrap.setBlurTarget(blurTarget);
         dockWrap.setOnDockListener(new DraggableGlassDockView.OnDockListener() {
             @Override
             public void onDockScrub(float pagePos) {
-                pager.scrubToPosition(pagePos);
+                // 底栏拖动不强行绑定页面滚动：页面保持静止，松手后才平稳切页
                 blurTarget.invalidateWithConsumers();
             }
 
             @Override
             public void onDockRelease(int targetIndex, float pageVelocity) {
-                pager.settleFromScrub(targetIndex, pageVelocity);
+                pager.setCurrentPage(targetIndex, true);
                 blurTarget.invalidateWithConsumers();
             }
 
@@ -508,18 +659,22 @@ public class MainActivity extends Activity implements SensorEventListener {
         pager.setOnPageListener(new SpringPagerLayout.OnPageListener() {
             @Override
             public void onScroll(float pagePos) {
-                dockWrap.setVisualPosition(pagePos);
+                if (!dockWrap.isDragging()) {
+                    dockWrap.setVisualPosition(pagePos);
+                }
                 blurTarget.invalidateWithConsumers();
             }
 
             @Override
             public void onPageSelected(int index) {
+                pager.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 dockWrap.pulseTabIcon(index);
                 onTabActivated(index);
             }
         });
 
         final FrameLayout frame = new FrameLayout(this);
+        this.rootFrame = frame;
         frame.setClipChildren(false);
         frame.setClipToPadding(false);
         frame.setBackgroundColor(cBg);
@@ -532,9 +687,26 @@ public class MainActivity extends Activity implements SensorEventListener {
         );
         frame.addView(topBarWrap, topBarLp);
 
-        int dockW = Math.min(dp(336), Math.max(dp(260), getResources().getDisplayMetrics().widthPixels - dp(28)));
+        auraToastTv = label("", 12f, cInk, true);
+        auraToastTv.setBackground(round(isDark ? 0xF0182233 : 0xF5FFFFFF, 18));
+        auraToastTv.setPadding(dp(16), dp(9), dp(16), dp(9));
+        auraToastTv.setMaxLines(2);
+        auraToastTv.setEllipsize(TextUtils.TruncateAt.END);
+        auraToastTv.setGravity(Gravity.CENTER);
+        auraToastTv.setVisibility(View.GONE);
+        auraToastTv.setAlpha(0f);
+        auraToastLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL
+        );
+        auraToastLp.topMargin = dp(68);
+        auraToastLp.leftMargin = dp(20);
+        auraToastLp.rightMargin = dp(20);
+        frame.addView(auraToastTv, auraToastLp);
+
+        int dockW = Math.min(dp(286), Math.max(dp(248), getResources().getDisplayMetrics().widthPixels - dp(64)));
         final FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
-                dockW, dp(60), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
+                dockW, dp(54), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
         );
         dockLp.bottomMargin = dp(18);
         frame.addView(dockWrap, dockLp);
@@ -553,12 +725,16 @@ public class MainActivity extends Activity implements SensorEventListener {
                 if (topInset != lastTopInset || bottomInset != lastBottomInset) {
                     lastTopInset = topInset;
                     lastBottomInset = bottomInset;
-                    topBarLp.height = topInset + dp(70);
+                    topBarLp.height = topInset + dp(60);
                     topBarWrap.requestLayout();
-                    headerBar.setPadding(dp(20), topInset + dp(8), dp(16), dp(6));
+                    headerBar.setPadding(dp(20), topInset + dp(6), dp(16), dp(6));
+                    if (auraToastLp != null) {
+                        auraToastLp.topMargin = topInset + dp(64);
+                        if (auraToastTv != null) auraToastTv.requestLayout();
+                    }
                     dockLp.bottomMargin = bottomInset + dp(16);
                     dockWrap.requestLayout();
-                    int scrollTop = topInset + dp(62);
+                    int scrollTop = topInset + dp(66);
                     int scrollBottom = bottomInset + dp(102);
                     for (ScrollView sv : tabScrolls) {
                         sv.setPadding(dp(14), scrollTop, dp(14), scrollBottom);
@@ -582,6 +758,11 @@ public class MainActivity extends Activity implements SensorEventListener {
             IntentFilter f = new IntentFilter();
             f.addAction(AuraForegroundService.ACTION_FILES_UPDATED);
             f.addAction(AuraForegroundService.ACTION_TRANSFER_PROGRESS);
+            f.addAction(AuraForegroundService.ACTION_LINKS_CHANGED);
+            f.addAction(AuraForegroundService.ACTION_URL_HANDOFF);
+            f.addAction(AudioSyncService.ACTION_AUDIO_STATE);
+            f.addAction(AudioShareCaptureService.ACTION_UPLINK_STATE);
+            f.addAction(AudioShareCaptureService.ACTION_ROOT_CAPTURE_FALLBACK);
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(filesReceiver, f, Context.RECEIVER_NOT_EXPORTED);
             else registerReceiver(filesReceiver, f);
         } catch (Throwable ignored) {}
@@ -598,7 +779,10 @@ public class MainActivity extends Activity implements SensorEventListener {
                     if (prefs.hasConnection()) {
                         int p = pager.getCurrentPage();
                         if (p == TAB_SHARE) refreshStateAsync();
-                        else if (p == TAB_ISLAND || p == TAB_REMOTE) refreshRemoteAsync();
+                        else if (p == TAB_ISLAND || p == TAB_REMOTE || p == TAB_AUDIO) refreshRemoteAsync();
+                        if (p == TAB_AUDIO || AudioSyncService.getLiveState().active || AudioShareCaptureService.getLiveState().active) {
+                            refreshAudioStatusAsync();
+                        }
                     }
                 } catch (Throwable ignored) {}
                 main.postDelayed(this, 2500);
@@ -611,7 +795,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             prefs.setLastTab(-1);
             initialTab = restoreTab;
         } else {
-            initialTab = prefs.hasConnection() ? TAB_ISLAND : TAB_CONNECT;
+            initialTab = TAB_CONNECT;
         }
         pager.setCurrentPage(initialTab, false);
         updateEmptyStates();
@@ -624,10 +808,298 @@ public class MainActivity extends Activity implements SensorEventListener {
         autoSeamlessConnectAsync();
     }
 
+    private String formatActivePcChipLabel() {
+        String nm = prefs.getPcName();
+        if (nm == null || nm.trim().isEmpty()) nm = "电脑";
+        nm = nm.trim();
+        if (nm.length() > 11) nm = nm.substring(0, 11) + "…";
+        return nm + " ▾";
+    }
+
+    private void refreshActivePcChip() {
+        if (activePcChip == null) return;
+        java.util.List<Prefs.SavedPc> pcs = prefs.getSavedPcs();
+        activePcChip.setVisibility(pcs.isEmpty() ? View.GONE : View.VISIBLE);
+        activePcChip.setText(formatActivePcChipLabel());
+    }
+
+    private interface PcPickCallback {
+        void onPick(Prefs.SavedPc pc);
+    }
+
+    private void presentThemedSheet(final Dialog dlg, final View sheetBody) {
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dlg.setCanceledOnTouchOutside(true);
+        Window win = dlg.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            win.setDimAmount(0.52f);
+            win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            win.setNavigationBarColor(Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= 30) {
+                win.setDecorFitsSystemWindows(false);
+            }
+            win.getDecorView().setPadding(0, 0, 0, 0);
+        }
+        FrameLayout outer = new FrameLayout(this);
+        outer.setPadding(dp(12), dp(12), dp(12), dp(14) + lastBottomInset);
+        outer.addView(sheetBody, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        dlg.setContentView(outer, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        dlg.show();
+        if (win != null) {
+            win.getDecorView().setPadding(0, 0, 0, 0);
+            WindowManager.LayoutParams lp = win.getAttributes();
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            lp.gravity = Gravity.BOTTOM;
+            win.setAttributes(lp);
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        sheetBody.setTranslationY(dp(36));
+        sheetBody.setAlpha(0f);
+        sheetBody.animate().translationY(0f).alpha(1f).setDuration(200L)
+                .setInterpolator(new DecelerateInterpolator()).start();
+    }
+
+    private LinearLayout newThemedSheetBody(String titleText, String subtitleText, final Dialog dlg) {
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(dp(18), dp(10), dp(18), dp(18));
+        sheet.setBackground(round(cCard, 24));
+
+        View handle = new View(this);
+        handle.setBackground(round(Color.argb(isDark ? 68 : 44, Color.red(cDim), Color.green(cDim), Color.blue(cDim)), 4));
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(36), dp(4));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = dp(12);
+        sheet.addView(handle, hLp);
+
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.addView(label(titleText, 17f, cInk, true));
+        if (subtitleText != null && !subtitleText.isEmpty()) {
+            TextView sub = label(subtitleText, 12f, cDim, false);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            subLp.topMargin = dp(2);
+            titleCol.addView(sub, subLp);
+        }
+        hdr.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView closeBtn = label("×", 20f, cDim, true);
+        closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setBackground(round(cCtrl, 16));
+        closeBtn.setOnClickListener(v -> dlg.dismiss());
+        attachPressScale(closeBtn);
+        hdr.addView(closeBtn, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        LinearLayout.LayoutParams hdrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        hdrLp.bottomMargin = dp(14);
+        sheet.addView(hdr, hdrLp);
+        return sheet;
+    }
+
+    private void showPcCardPickerDialog(String titleText, String subtitleText,
+                                        final java.util.List<Prefs.SavedPc> pcs,
+                                        String currentKey, String activeBadge,
+                                        final PcPickCallback cb) {
+        final Dialog dlg = new Dialog(this);
+        LinearLayout sheet = newThemedSheetBody(titleText, subtitleText, dlg);
+
+        ScrollView scroller = new ScrollView(this);
+        scroller.setVerticalScrollBarEnabled(false);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int activeFill = Color.argb(isDark ? 42 : 28, Color.red(cAccent), Color.green(cAccent), Color.blue(cAccent));
+        for (int i = 0; i < pcs.size(); i++) {
+            final Prefs.SavedPc pc = pcs.get(i);
+            boolean cur = currentKey != null && currentKey.equals(pc.stableKey());
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(12), dp(12), dp(12));
+            row.setBackground(round(cur ? activeFill : cCtrl, 16));
+
+            FrameLayout badge = new FrameLayout(this);
+            badge.setBackground(round(cur ? cAccent : (isDark ? Color.parseColor("#2A3344") : Color.parseColor("#E6ECF5")), 14));
+            SaltVectorIconView ico = new SaltVectorIconView(this, SaltVectorIconView.KIND_LAPTOP, cur ? Color.WHITE : cInk);
+            ico.setPadding(dp(11), dp(11), dp(11), dp(11));
+            badge.addView(ico, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            View dot = new View(this);
+            dot.setBackground(roundStroke(cur || pc.syncEnabled ? cGreen : cDim, 6, cCard));
+            FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(11), dp(11), Gravity.BOTTOM | Gravity.END);
+            dotLp.rightMargin = dp(1);
+            dotLp.bottomMargin = dp(1);
+            badge.addView(dot, dotLp);
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+            bLp.rightMargin = dp(12);
+            row.addView(badge, bLp);
+
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            TextView nmTv = label(pc.name, 14.5f, cInk, true);
+            nmTv.setSingleLine(true);
+            nmTv.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(nmTv);
+
+            String meta = pc.host + ":" + pc.port + (pc.syncEnabled ? " · 实时同步" : " · 已信任");
+            TextView metaTv = label(meta, 11.5f, cDim, false);
+            metaTv.setTypeface(Typeface.MONOSPACE);
+            metaTv.setSingleLine(true);
+            metaTv.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            mLp.topMargin = dp(2);
+            info.addView(metaTv, mLp);
+            row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView pill = label(cur ? activeBadge : "切换", 11f, cur ? contrastOn(cAccent) : cInk, true);
+            pill.setPadding(dp(10), dp(5), dp(10), dp(5));
+            pill.setBackground(round(cur ? cAccent : (isDark ? Color.parseColor("#334155") : Color.parseColor("#DDE4F0")), 12));
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            pLp.leftMargin = dp(8);
+            row.addView(pill, pLp);
+
+            row.setOnClickListener(v -> {
+                dlg.dismiss();
+                if (cb != null) cb.onPick(pc);
+            });
+            attachPressScale(row);
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            if (i > 0) rLp.topMargin = dp(8);
+            list.addView(row, rLp);
+        }
+        scroller.addView(list);
+        int maxH = dp(Math.min(360, pcs.size() * 78));
+        sheet.addView(scroller, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
+        presentThemedSheet(dlg, sheet);
+    }
+
+    private void showActivePcPickerDialog() {
+        java.util.List<Prefs.SavedPc> pcs = prefs.getSavedPcs();
+        if (pcs.isEmpty()) { toast("暂无已配对电脑"); return; }
+        String activeKey = AuraClient.Endpoint.fromPrefs(prefs).key;
+        showPcCardPickerDialog(
+                "切换控制电脑",
+                "共 " + pcs.size() + " 台已配对 · 点选设为当前主控",
+                pcs,
+                activeKey,
+                "主控中",
+                pick -> {
+                    prefs.switchToSavedPc(pick);
+                    lastAsksSig = "";
+                    lastTodosSig = "";
+                    lastFleetSig = "";
+                    firstRemoteLoaded = false;
+                    refreshActivePcChip();
+                    refreshPairedBanner();
+                    refreshSavedPcsUi();
+                    updateShareTargetButtonText();
+                    if (statusBadge != null) {
+                        statusBadge.setText(formatStatusBadge(true, false));
+                        statusBadge.setTextColor(cGreen);
+                    }
+                    refreshStateAsync();
+                    refreshRemoteAsync();
+                    toast("已切换目标：" + pick.name);
+                }
+        );
+    }
+
+    private java.util.List<AuraClient.Endpoint> resolveShareTargets() {
+        java.util.List<AuraClient.Endpoint> out = new ArrayList<>();
+        java.util.List<Prefs.SavedPc> saved = prefs.getSavedPcs();
+        if (!selectedSharePcKeys.isEmpty()) {
+            for (Prefs.SavedPc pc : saved) {
+                if (selectedSharePcKeys.contains(pc.stableKey())) {
+                    AuraClient.Endpoint ep = AuraClient.Endpoint.fromSavedPc(prefs, pc);
+                    if (ep.hasConnection()) out.add(ep);
+                }
+            }
+        }
+        if (out.isEmpty()) {
+            AuraClient.Endpoint def = AuraClient.Endpoint.fromPrefs(prefs);
+            if (def.hasConnection()) out.add(def);
+        }
+        return out;
+    }
+
+    private void updateShareTargetButtonText() {
+        if (shareTargetBtn == null) return;
+        java.util.List<Prefs.SavedPc> pcs = prefs.getSavedPcs();
+        if (pcs.size() <= 1 || selectedSharePcKeys.isEmpty()) {
+            String nm = prefs.getPcName().trim();
+            if (nm.isEmpty()) nm = "当前电脑";
+            shareTargetBtn.setText("目标：" + nm + (pcs.size() > 1 ? " ▾" : ""));
+        } else {
+            shareTargetBtn.setText("目标：已选 " + selectedSharePcKeys.size() + " 台电脑 ▾");
+        }
+    }
+
+    private void showShareTargetsDialog() {
+        java.util.List<Prefs.SavedPc> pcs = prefs.getSavedPcs();
+        if (pcs.size() <= 1) { toast("仅有一台已配对电脑"); return; }
+        String[] names = new String[pcs.size()];
+        boolean[] checked = new boolean[pcs.size()];
+        String curHost = prefs.getHost();
+        int curPort = prefs.getPort();
+        for (int i = 0; i < pcs.size(); i++) {
+            Prefs.SavedPc p = pcs.get(i);
+            names[i] = p.name + " (" + p.host + ")";
+            checked[i] = selectedSharePcKeys.isEmpty()
+                    ? (curHost.equals(p.host) && curPort == p.port)
+                    : selectedSharePcKeys.contains(p.stableKey());
+        }
+        new AlertDialog.Builder(this, dialogTheme())
+                .setTitle("选择文件/文字发送目标（可多选）")
+                .setMultiChoiceItems(names, checked, (d, which, isChecked) -> checked[which] = isChecked)
+                .setNeutralButton("全选所有电脑", (d, w) -> {
+                    selectedSharePcKeys.clear();
+                    for (Prefs.SavedPc p : pcs) selectedSharePcKeys.add(p.stableKey());
+                    updateShareTargetButtonText();
+                })
+                .setPositiveButton("确定", (d, w) -> {
+                    selectedSharePcKeys.clear();
+                    for (int i = 0; i < pcs.size(); i++) {
+                        if (checked[i]) selectedSharePcKeys.add(pcs.get(i).stableKey());
+                    }
+                    updateShareTargetButtonText();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private String formatStatusBadge(boolean connected, boolean offline) {
         if (!prefs.hasConnection()) return "○ 未连接";
-        if (offline) return "○ 离线";
-        return (prefs.isE2eeEnabled() ? "🔒 " : "● ") + (connected ? "已连接" : "已配置");
+        int cnt = AuraForegroundService.getConnectedPcCount();
+        if (cnt >= 2) {
+            return "● 已连" + cnt + "台";
+        }
+        if (offline && cnt == 0) return "○ 离线";
+        boolean live = connected || cnt > 0;
+        return (live ? "● 已连接" : "● 已配置");
+    }
+
+    /** 自动根据背景亮度选择高对比文字色（防止浅色动态主题强调色配白字难以辨认）。 */
+    private int contrastOn(int bg) {
+        int r = Color.red(bg), g = Color.green(bg), b = Color.blue(bg);
+        double lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        return lum > 158.0 ? 0xFF0F172A : Color.WHITE;
     }
 
     private LayoutTransition makeSmoothTransition() {
@@ -669,7 +1141,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             box.addView(secTv);
             if (!prefs.getPcMac().isEmpty()) {
                 box.addView(space(8));
-                Button wolBtn = actionBtn("⚡ 局域网唤醒当前电脑 (WoL)", cCtrl, cCyan);
+                Button wolBtn = actionBtn("局域网唤醒当前电脑 (WoL)", cCtrl, cCyan);
                 wolBtn.setOnClickListener(v -> triggerWol(prefs.getPcMac(), prefs.getHost(), prefs.getPcName()));
                 box.addView(wolBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
             }
@@ -721,6 +1193,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (shareContentWrap != null) shareContentWrap.setVisibility(connected ? View.VISIBLE : View.GONE);
         if (islandEmptyCard != null) islandEmptyCard.setVisibility(connected ? View.GONE : View.VISIBLE);
         if (islandContentWrap != null) islandContentWrap.setVisibility(connected ? View.VISIBLE : View.GONE);
+        if (audioEmptyCard != null) audioEmptyCard.setVisibility(connected ? View.GONE : View.VISIBLE);
+        if (audioContentWrap != null) audioContentWrap.setVisibility(connected ? View.VISIBLE : View.GONE);
         if (remoteEmptyCard != null) remoteEmptyCard.setVisibility(connected ? View.GONE : View.VISIBLE);
         if (remoteContentWrap != null) remoteContentWrap.setVisibility(connected ? View.VISIBLE : View.GONE);
     }
@@ -738,6 +1212,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         } else if (idx == TAB_SHARE) {
             refreshReceivedFilesUi();
             if (prefs.hasConnection()) refreshStateAsync();
+        } else if (idx == TAB_AUDIO) {
+            refreshAudioSyncUi();
+            renderSyncedAudioDevices(lastSyncedAudioDevices);
+            if (prefs.hasConnection()) {
+                refreshAudioStatusAsync();
+                refreshRemoteAsync();
+            }
         } else {
             if (prefs.hasConnection()) refreshRemoteAsync();
         }
@@ -864,11 +1345,107 @@ public class MainActivity extends Activity implements SensorEventListener {
         } catch (Throwable ignored) {}
     }
 
+    private void showUrlHandoffBanner(String text, String actionLabel, final Runnable onAction) {
+        if (rootFrame == null) return;
+        main.post(() -> {
+            if (urlBannerView == null) {
+                LinearLayout bar = new LinearLayout(this);
+                bar.setOrientation(LinearLayout.HORIZONTAL);
+                bar.setGravity(Gravity.CENTER_VERTICAL);
+                bar.setPadding(dp(12), dp(8), dp(8), dp(8));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(isDark ? Color.argb(242, 22, 30, 44) : Color.argb(246, 255, 255, 255));
+                bg.setCornerRadius(dp(18));
+                bar.setBackground(bg);
+                bar.setElevation(0f);
+
+                TextView tv = new TextView(this);
+                tv.setTextColor(cInk);
+                tv.setTextSize(12f);
+                tv.setSingleLine(true);
+                tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                tlp.rightMargin = dp(8);
+                bar.addView(tv, tlp);
+
+                Button actBtn = new Button(this);
+                actBtn.setAllCaps(false);
+                actBtn.setTextSize(11.5f);
+                actBtn.setTextColor(Color.WHITE);
+                actBtn.setPadding(dp(10), 0, dp(10), 0);
+                actBtn.setMinHeight(0);
+                actBtn.setMinimumHeight(0);
+                actBtn.setMinWidth(0);
+                actBtn.setMinimumWidth(0);
+                actBtn.setElevation(0f);
+                actBtn.setStateListAnimator(null);
+                GradientDrawable abg = new GradientDrawable();
+                abg.setColor(cAccent);
+                abg.setCornerRadius(dp(12));
+                actBtn.setBackground(abg);
+                bar.addView(actBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)));
+
+                TextView closeTv = new TextView(this);
+                closeTv.setText("×");
+                closeTv.setTextSize(16f);
+                closeTv.setTextColor(cDim);
+                closeTv.setGravity(Gravity.CENTER);
+                closeTv.setOnClickListener(v -> hideUrlHandoffBanner());
+                bar.addView(closeTv, new LinearLayout.LayoutParams(dp(28), dp(28)));
+
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
+                );
+                lp.leftMargin = dp(14);
+                lp.rightMargin = dp(14);
+                lp.topMargin = Math.max(dp(10), lastTopInset) + dp(60);
+                rootFrame.addView(bar, lp);
+                urlBannerView = bar;
+                urlBannerText = tv;
+                urlBannerActionBtn = actBtn;
+            } else {
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) urlBannerView.getLayoutParams();
+                if (lp != null) {
+                    lp.topMargin = Math.max(dp(10), lastTopInset) + dp(60);
+                    urlBannerView.setLayoutParams(lp);
+                }
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(isDark ? Color.argb(242, 22, 30, 44) : Color.argb(246, 255, 255, 255));
+                bg.setCornerRadius(dp(18));
+                urlBannerView.setBackground(bg);
+                urlBannerText.setTextColor(cInk);
+            }
+            urlBannerText.setText(text);
+            urlBannerActionBtn.setText(actionLabel);
+            urlBannerActionBtn.setOnClickListener(v -> {
+                hideUrlHandoffBanner();
+                if (onAction != null) onAction.run();
+            });
+            urlBannerView.setVisibility(View.VISIBLE);
+            urlBannerView.bringToFront();
+            if (dismissUrlBannerTask != null) main.removeCallbacks(dismissUrlBannerTask);
+            dismissUrlBannerTask = this::hideUrlHandoffBanner;
+            main.postDelayed(dismissUrlBannerTask, 12_000L);
+        });
+    }
+
+    private void hideUrlHandoffBanner() {
+        if (dismissUrlBannerTask != null) {
+            main.removeCallbacks(dismissUrlBannerTask);
+            dismissUrlBannerTask = null;
+        }
+        if (urlBannerView != null) {
+            urlBannerView.setVisibility(View.GONE);
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        activityResumed = true;
         ShizukuClient.requestBinder(this);
         if (dockWrap != null) dockWrap.setSensorActive(true);
+        if (audioIslandBg != null) audioIslandBg.setHostVisible(true);
         syncShakeSensor(true);
         if (touchpadView != null) {
             touchpadView.setSensitivity(prefs.getTouchpadSensitivity());
@@ -876,6 +1453,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
         if (prefs.isServiceEnabled() && prefs.hasConnection() && !AuraForegroundService.isRunning()) {
             try { AuraForegroundService.start(this); } catch (Throwable ignored) {}
+        }
+        if (prefs.isBidirectionalClip() && prefs.hasConnection()) {
+            try {
+                startService(new Intent(this, AuraForegroundService.class).setAction(AuraForegroundService.ACTION_PUSH_CLIP));
+            } catch (Throwable ignored) {}
         }
         if (!tickActive && pollTick != null) {
             tickActive = true;
@@ -888,10 +1470,30 @@ public class MainActivity extends Activity implements SensorEventListener {
         refreshPrivilegeAsync(false);
         applyExcludeFromRecents(prefs.isHideFromRecents());
         refreshNotifAppsCountLabel();
-        if (normalKeepAliveTv != null) normalKeepAliveTv.setText(KeepAliveHelper.summaryLine(this));
+        refreshAudioSyncUi();
+        if (normalKeepAliveTv != null) {
+            final String baseLine = KeepAliveHelper.summaryLine(this);
+            normalKeepAliveTv.setText(baseLine);
+            if (PrivilegeManager.hasCachedPrivilege()) {
+                new Thread(() -> {
+                    final String rootLine = PrivilegeManager.readKeepAliveDiagSummary(this);
+                    main.post(() -> {
+                        if (normalKeepAliveTv != null) normalKeepAliveTv.setText(baseLine + "\n" + rootLine);
+                    });
+                }, "aura-ka-diag").start();
+            }
+        }
         if (prefs.hasConnection()) {
+            if (AuraForegroundService.getConnectedPcCount() == 0) {
+                try { AuraForegroundService.start(this); } catch (Throwable ignored) {}
+                tryAutoRoamIfOffline();
+            }
             int p = pager.getCurrentPage();
             if (p == TAB_SHARE) refreshStateAsync();
+            else if (p == TAB_AUDIO) {
+                refreshAudioStatusAsync();
+                refreshRemoteAsync();
+            }
             else if (p == TAB_ISLAND || p == TAB_REMOTE) refreshRemoteAsync();
         } else if (!prefs.getSavedPcs().isEmpty()) {
             autoSeamlessConnectAsync();
@@ -901,17 +1503,63 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && prefs != null && prefs.hasConnection() && prefs.isBidirectionalClip()) {
+        if (hasFocus && prefs != null && prefs.isBidirectionalClip()) {
+            final java.util.List<Prefs.SavedPc> targets = prefs.getSyncEnabledPcs();
+            if (targets.isEmpty()) return;
             try {
                 ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                 if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null && cm.getPrimaryClip().getItemCount() > 0) {
-                    CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+                    ClipData.Item item = cm.getPrimaryClip().getItemAt(0);
+                    Uri uri = item.getUri();
+                    if (uri != null) {
+                        boolean isImg = cm.getPrimaryClip().getDescription() != null
+                                && cm.getPrimaryClip().getDescription().hasMimeType("image/*");
+                        if (!isImg) {
+                            String mime = getContentResolver().getType(uri);
+                            isImg = mime != null && mime.startsWith("image/");
+                        }
+                        if (isImg) {
+                            final String uKey = uri.toString();
+                            if (!uKey.equals(lastFocusedClip)) {
+                                lastFocusedClip = uKey;
+                                final Uri fUri = uri;
+                                new Thread(() -> {
+                                    AuraClient.EncodedImage enc = AuraClient.prepareClipboardImage(getContentResolver(), fUri);
+                                    if (enc == null) return;
+                                    for (Prefs.SavedPc pc : targets) {
+                                        AuraClient.Endpoint ep = AuraClient.Endpoint.fromSavedPc(prefs, pc);
+                                        AuraClient.postClipboardRawBytes(prefs, ep, enc.bytes, enc.mime);
+                                    }
+                                }, "aura-focus-clip-img").start();
+                            }
+                            return;
+                        }
+                    }
+                    CharSequence cs = item.coerceToText(this);
                     if (cs != null && cs.length() > 0) {
                         final String txt = cs.toString();
                         if (!txt.equals(lastFocusedClip)) {
                             lastFocusedClip = txt;
                             AuraForegroundService.noteRemoteOrLocalClip(txt);
-                            new Thread(() -> AuraClient.postClipboardText(prefs, txt), "aura-focus-clip").start();
+                            final String foundUrl = AuraForegroundService.extractFirstUrl(txt);
+                            new Thread(() -> {
+                                for (Prefs.SavedPc pc : targets) {
+                                    AuraClient.Endpoint ep = AuraClient.Endpoint.fromSavedPc(prefs, pc);
+                                    AuraClient.postClipboardText(prefs, ep, txt);
+                                }
+                            }, "aura-focus-clip").start();
+                            if (foundUrl != null) {
+                                showUrlHandoffBanner("发现链接，点此立即在电脑打开", "打开", () -> {
+                                    new Thread(() -> {
+                                        boolean ok = AuraClient.postOpenUrlOnPc(prefs, foundUrl);
+                                        if (!ok && AuraClient.roamByDeviceId(getApplicationContext(), prefs)) {
+                                            ok = AuraClient.postOpenUrlOnPc(prefs, foundUrl);
+                                        }
+                                        final boolean fOk = ok;
+                                        main.post(() -> toast(fOk ? "已在电脑浏览器打开链接" : "发送链接失败"));
+                                    }, "aura-open-url-pc").start();
+                                });
+                            }
                         }
                     }
                 }
@@ -921,8 +1569,10 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     @Override
     protected void onPause() {
+        activityResumed = false;
         tickActive = false;
         if (dockWrap != null) dockWrap.setSensorActive(false);
+        if (audioIslandBg != null) audioIslandBg.setHostVisible(false);
         syncShakeSensor(false);
         if (pollTick != null) main.removeCallbacks(pollTick);
         super.onPause();
@@ -932,6 +1582,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     protected void onDestroy() {
         tickActive = false;
         if (dockWrap != null) dockWrap.setSensorActive(false);
+        if (audioIslandBg != null) audioIslandBg.setHostVisible(false);
         syncShakeSensor(false);
         try { unregisterReceiver(filesReceiver); } catch (Throwable ignored) {}
         ShizukuClient.removeListener(shizukuListener);
@@ -957,10 +1608,12 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
         pairedBannerCard.setVisibility(View.VISIBLE);
         boolean tr = prefs.isTrusted();
+        int connCnt = AuraForegroundService.getConnectedPcCount();
         pairedTitleTv.setText(prefs.getPcName() + (tr ? " · 已信任设备" : " · 访客权限"));
         pairedTitleTv.setTextColor(tr ? cGreen : cInk);
         String enc = prefs.isE2eeEnabled() ? " · AES-256 加密" : "";
-        pairedSubTv.setText(prefs.getHost() + ":" + prefs.getPort() + enc + (tr ? " · 已解锁电源与看屏" : " · 申请信任解锁电源/看屏"));
+        String multi = connCnt >= 2 ? (" · 已同时连接 " + connCnt + " 台") : "";
+        pairedSubTv.setText(prefs.getHost() + ":" + prefs.getPort() + enc + multi + (tr ? " · 主控就绪" : " · 申请信任解锁电源/看屏"));
         connectTrustBtn.setVisibility(tr ? View.GONE : View.VISIBLE);
     }
 
@@ -971,25 +1624,164 @@ public class MainActivity extends Activity implements SensorEventListener {
             savedPcsCard.setVisibility(View.GONE);
             return;
         }
+        int onlineCount = 0;
         StringBuilder sig = new StringBuilder();
-        sig.append(prefs.getHost()).append(':').append(prefs.getPort()).append('#');
-        for (Prefs.SavedPc p : list) sig.append(p.host).append(':').append(p.port).append('|').append(p.macAddr).append(';');
+        sig.append(prefs.getHost()).append(':').append(prefs.getPort()).append('#').append(isDark ? 'D' : 'L').append('#');
+        for (Prefs.SavedPc p : list) {
+            boolean online = AuraForegroundService.isPcConnected(p.stableKey());
+            if (online) onlineCount++;
+            sig.append(p.stableKey()).append('|').append(p.host).append(':').append(p.port)
+                    .append('|').append(p.macAddr).append('|').append(p.trusted ? 'T' : 'G')
+                    .append('|').append(p.syncEnabled ? 'S' : 'P')
+                    .append('|').append(online ? 'O' : 'X').append(';');
+        }
+        if (savedPcsCountTv != null) {
+            if (onlineCount >= 2) {
+                savedPcsCountTv.setText("已同时连接 " + onlineCount + " 台");
+                savedPcsCountTv.setTextColor(cGreen);
+                savedPcsCountTv.setBackground(roundStroke(Color.argb(isDark ? 38 : 26, 16, 185, 129), 10, Color.argb(120, 16, 185, 129)));
+                savedPcsCountTv.setVisibility(View.VISIBLE);
+            } else if (onlineCount == 1) {
+                savedPcsCountTv.setText("在线 1/" + list.size());
+                savedPcsCountTv.setTextColor(cDim);
+                savedPcsCountTv.setBackground(round(cCtrl, 10));
+                savedPcsCountTv.setVisibility(View.VISIBLE);
+            } else {
+                savedPcsCountTv.setText("共 " + list.size() + " 台");
+                savedPcsCountTv.setTextColor(cDim);
+                savedPcsCountTv.setBackground(round(cCtrl, 10));
+                savedPcsCountTv.setVisibility(View.VISIBLE);
+            }
+        }
         if (sig.toString().equals(lastSavedPcsSig)) return;
         lastSavedPcsSig = sig.toString();
 
         savedPcsCard.setVisibility(View.VISIBLE);
         savedPcsBox.removeAllViews();
-        for (final Prefs.SavedPc pc : list) {
-            boolean cur = pc.host.equals(prefs.getHost()) && pc.port == prefs.getPort();
-            savedPcsBox.addView(space(6));
-            LinearLayout row = new LinearLayout(this);
-            Button b = actionBtn(
-                    (cur ? "● 当前 · " : "切换 · ") + pc.name + " (" + pc.host + ")",
-                    cur ? cAccent : cCtrl,
-                    cur ? Color.WHITE : cInk
-            );
-            b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            b.setOnClickListener(v -> {
+        for (int idx = 0; idx < list.size(); idx++) {
+            final Prefs.SavedPc pc = list.get(idx);
+            final boolean cur = pc.host.equals(prefs.getHost()) && pc.port == prefs.getPort();
+            final boolean online = AuraForegroundService.isPcConnected(pc.stableKey());
+            if (idx > 0) savedPcsBox.addView(space(8));
+
+            LinearLayout itemCard = new LinearLayout(this);
+            itemCard.setOrientation(LinearLayout.HORIZONTAL);
+            itemCard.setGravity(Gravity.CENTER_VERTICAL);
+            itemCard.setPadding(dp(11), dp(10), dp(10), dp(10));
+            itemCard.setBackground(round(cur ? cAccentSoft : cCtrl, 14));
+            attachPressScale(itemCard);
+
+            // 左侧状态徽章：电脑图标 + 在线指示点
+            FrameLayout badgeWrap = new FrameLayout(this);
+            LinearLayout.LayoutParams bwLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            badgeWrap.setBackground(round(cur ? cCard : cBg, 11));
+            ImageView pcIc = new ImageView(this);
+            pcIc.setImageResource(R.drawable.ic_shield);
+            pcIc.setColorFilter(cur ? cAccentText : (online ? cGreen : cDim));
+            FrameLayout.LayoutParams icLp = new FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER);
+            badgeWrap.addView(pcIc, icLp);
+            View dot = new View(this);
+            int dotCol = !pc.syncEnabled ? cDim : (online ? cGreen : cAmber);
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(dotCol);
+            dotBg.setStroke(dp(1), cur ? cAccentSoft : cCtrl);
+            dot.setBackground(dotBg);
+            FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(9), dp(9), Gravity.BOTTOM | Gravity.END);
+            dotLp.setMargins(0, 0, dp(2), dp(2));
+            badgeWrap.addView(dot, dotLp);
+            itemCard.addView(badgeWrap, bwLp);
+
+            // 中部双行信息：电脑名 + 状态标签 / IP:端口 + 权限 + 互联状态
+            LinearLayout meta = new LinearLayout(this);
+            meta.setOrientation(LinearLayout.VERTICAL);
+            meta.setPadding(dp(10), 0, dp(8), 0);
+
+            LinearLayout titleRow = new LinearLayout(this);
+            titleRow.setOrientation(LinearLayout.HORIZONTAL);
+            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView nameTv = label(pc.name, 13.5f, cInk, true);
+            nameTv.setSingleLine(true);
+            nameTv.setEllipsize(TextUtils.TruncateAt.END);
+            titleRow.addView(nameTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView tagTv = new TextView(this);
+            tagTv.setTextSize(9.5f);
+            tagTv.setTypeface(Typeface.DEFAULT_BOLD);
+            tagTv.setSingleLine(true);
+            tagTv.setPadding(dp(6), dp(2), dp(6), dp(2));
+            if (cur) {
+                tagTv.setText("主控");
+                tagTv.setTextColor(contrastOn(cAccent));
+                tagTv.setBackground(round(cAccent, 7));
+            } else if (!pc.syncEnabled) {
+                tagTv.setText("已暂停");
+                tagTv.setTextColor(cDim);
+                tagTv.setBackground(round(cCard, 7));
+            } else if (online) {
+                tagTv.setText("同步中");
+                tagTv.setTextColor(cGreen);
+                tagTv.setBackground(round(Color.argb(isDark ? 42 : 28, 16, 185, 129), 7));
+            } else {
+                tagTv.setText("待连接");
+                tagTv.setTextColor(cAmber);
+                tagTv.setBackground(round(Color.argb(isDark ? 36 : 24, 245, 158, 11), 7));
+            }
+            LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tagLp.leftMargin = dp(6);
+            titleRow.addView(tagTv, tagLp);
+            meta.addView(titleRow);
+            meta.addView(space(3));
+
+            String permTxt = pc.trusted ? "已信任" : "访客";
+            String linkTxt = !pc.syncEnabled ? "同步已暂停" : (online ? "实时互联" : "离线等待");
+            TextView subTv = label(pc.host + ":" + pc.port + " · " + permTxt + " · " + linkTxt, 10.8f, cDim, false);
+            subTv.setSingleLine(true);
+            subTv.setEllipsize(TextUtils.TruncateAt.END);
+            meta.addView(subTv);
+            itemCard.addView(meta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            // 右侧操作区：多机同步开关胶囊 + (离线且有MAC时)唤醒图标
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView syncPill = new TextView(this);
+            syncPill.setText(pc.syncEnabled ? "同步" : "暂停");
+            syncPill.setTextSize(10.5f);
+            syncPill.setTypeface(Typeface.DEFAULT_BOLD);
+            syncPill.setSingleLine(true);
+            syncPill.setGravity(Gravity.CENTER);
+            syncPill.setPadding(dp(8), dp(5), dp(8), dp(5));
+            if (pc.syncEnabled) {
+                syncPill.setTextColor(cGreen);
+                syncPill.setBackground(round(Color.argb(isDark ? 34 : 22, 16, 185, 129), 10));
+            } else {
+                syncPill.setTextColor(cDim);
+                syncPill.setBackground(round(cCard, 10));
+            }
+            syncPill.setOnClickListener(v -> {
+                boolean next = !pc.syncEnabled;
+                prefs.setSavedPcSyncEnabled(pc.host, pc.port, next);
+                lastSavedPcsSig = "";
+                notifyServiceSyncSettings();
+                refreshSavedPcsUi();
+                toast((next ? "已恢复同步 · " : "已暂停同步 · ") + pc.name);
+            });
+            actions.addView(syncPill);
+
+            if (!online && !pc.macAddr.isEmpty()) {
+                actions.addView(hspace(5));
+                SaltVectorIconView wolPill = new SaltVectorIconView(this, SaltVectorIconView.KIND_BOLT, cCyan);
+                wolPill.setPadding(dp(7), dp(7), dp(7), dp(7));
+                wolPill.setBackground(round(cCard, 10));
+                wolPill.setOnClickListener(v -> triggerWol(pc.macAddr, pc.host, pc.name));
+                actions.addView(wolPill, new LinearLayout.LayoutParams(dp(28), dp(28)));
+            }
+            itemCard.addView(actions);
+
+            // 点击切换主控电脑（不中断其他已开启同步电脑的后台连接）
+            itemCard.setOnClickListener(v -> {
                 if (cur) return;
                 prefs.switchToSavedPc(pc);
                 hostEt.setText(pc.host);
@@ -998,44 +1790,63 @@ public class MainActivity extends Activity implements SensorEventListener {
                 firstRemoteLoaded = false;
                 refreshSavedPcsUi();
                 refreshPairedBanner();
-                toast("已切换到 " + pc.name);
-                try { AuraForegroundService.start(this); } catch (Throwable ignored) {}
+                toast("已切换主控为 " + pc.name + "（多机继续保持同步）");
+                notifyServiceSyncSettings();
                 refreshRemoteAsync();
             });
-            b.setOnLongClickListener(v -> {
+            itemCard.setOnLongClickListener(v -> {
+                final java.util.List<String> opts = new ArrayList<>();
+                if (!cur) opts.add("设为主控电脑");
+                opts.add(pc.syncEnabled ? "暂停此电脑同步" : "恢复此电脑同步");
+                if (!pc.macAddr.isEmpty()) opts.add("局域网唤醒 (WoL)");
+                opts.add("移除此电脑");
                 new AlertDialog.Builder(this, dialogTheme())
-                        .setTitle("移除已保存电脑")
-                        .setMessage("确认移除 " + pc.name + " (" + pc.host + ")？")
-                        .setPositiveButton("移除", (d, w) -> {
-                            prefs.removeSavedPc(pc.host, pc.port);
-                            lastSavedPcsSig = "";
-                            refreshSavedPcsUi();
+                        .setTitle(pc.name + " (" + pc.host + ")")
+                        .setItems(opts.toArray(new String[0]), (d, which) -> {
+                            String pick = opts.get(which);
+                            if ("设为主控电脑".equals(pick)) {
+                                prefs.switchToSavedPc(pc);
+                                hostEt.setText(pc.host);
+                                portEt.setText(String.valueOf(pc.port));
+                                lastSavedPcsSig = "";
+                                firstRemoteLoaded = false;
+                                refreshSavedPcsUi();
+                                refreshPairedBanner();
+                                notifyServiceSyncSettings();
+                                refreshRemoteAsync();
+                            } else if ("暂停此电脑同步".equals(pick) || "恢复此电脑同步".equals(pick)) {
+                                prefs.setSavedPcSyncEnabled(pc.host, pc.port, !pc.syncEnabled);
+                                lastSavedPcsSig = "";
+                                notifyServiceSyncSettings();
+                                refreshSavedPcsUi();
+                            } else if (pick.startsWith("局域网唤醒")) {
+                                triggerWol(pc.macAddr, pc.host, pc.name);
+                            } else if ("移除此电脑".equals(pick)) {
+                                prefs.removeSavedPc(pc.host, pc.port);
+                                lastSavedPcsSig = "";
+                                notifyServiceSyncSettings();
+                                refreshSavedPcsUi();
+                            }
                         })
-                        .setNegativeButton("取消", null)
                         .show();
                 return true;
             });
-            row.addView(b, new LinearLayout.LayoutParams(0, dp(40), 1f));
-            if (!pc.macAddr.isEmpty()) {
-                row.addView(hspace(6));
-                Button wb = miniIconBtn("⚡唤醒", cCtrl, cCyan);
-                wb.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
-                wb.setOnClickListener(v -> triggerWol(pc.macAddr, pc.host, pc.name));
-                row.addView(wb);
-            }
-            savedPcsBox.addView(row);
+
+            savedPcsBox.addView(itemCard, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
     }
 
     private void tryAutoRoamIfOffline() {
-        if (roamAttempted) return;
-        roamAttempted = true;
+        long now = System.currentTimeMillis();
+        if (now - lastRoamAtMs < 6000L) return;
+        lastRoamAtMs = now;
         new Thread(() -> {
-            if (AuraClient.roamByDeviceId(this, prefs)) {
+            if (AuraClient.roamByDeviceIdFast(this, prefs)) {
                 main.post(() -> {
                     lastSavedPcsSig = "";
                     refreshSavedPcsUi();
                     refreshPairedBanner();
+                    notifyServiceSyncSettings();
                     toast("已自动重连至 " + prefs.getPcName() + " (" + prefs.getHost() + ")");
                     refreshRemoteAsync();
                 });
@@ -1049,6 +1860,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                         lastSavedPcsSig = "";
                         refreshSavedPcsUi();
                         refreshPairedBanner();
+                        notifyServiceSyncSettings();
                         toast("已自动漫游至：" + found.name);
                         refreshRemoteAsync();
                     });
@@ -1270,7 +2082,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         prefs.setServiceEnabled(true);
         prefs.upsertSavedPc(name, host, port, token, trusted, deviceId, fingerprint, prefs.getPcMac());
         lastSavedPcsSig = "";
-        roamAttempted = false;
+        lastRoamAtMs = 0L;
         try { AuraForegroundService.start(this); } catch (Throwable ignored) {}
         statusBadge.setText(formatStatusBadge(true, false));
         statusBadge.setTextColor(cGreen);
@@ -1534,7 +2346,18 @@ public class MainActivity extends Activity implements SensorEventListener {
         box.addView(space(10));
 
         savedPcsCard = card();
-        savedPcsCard.addView(label("已配对电脑", 14.5f, cInk, true));
+        LinearLayout savedHeader = new LinearLayout(this);
+        savedHeader.setOrientation(LinearLayout.HORIZONTAL);
+        savedHeader.setGravity(Gravity.CENTER_VERTICAL);
+        savedHeader.addView(label("已配对电脑", 14.5f, cInk, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        savedPcsCountTv = new TextView(this);
+        savedPcsCountTv.setTextSize(10.5f);
+        savedPcsCountTv.setTypeface(Typeface.DEFAULT_BOLD);
+        savedPcsCountTv.setPadding(dp(8), dp(3), dp(8), dp(3));
+        savedPcsCountTv.setVisibility(View.GONE);
+        savedHeader.addView(savedPcsCountTv);
+        savedPcsCard.addView(savedHeader);
+        savedPcsCard.addView(space(9));
         savedPcsBox = new LinearLayout(this);
         savedPcsBox.setOrientation(LinearLayout.VERTICAL);
         savedPcsCard.addView(savedPcsBox);
@@ -1674,7 +2497,19 @@ public class MainActivity extends Activity implements SensorEventListener {
             main.post(() -> {
                 if (msg != null) {
                     toast(msg);
+                    if (prefs.isServiceEnabled() && prefs.hasConnection()) {
+                        try { AuraForegroundService.start(this); } catch (Throwable ignored) {}
+                    }
                     refreshPrivilegeAsync(false);
+                    if (normalKeepAliveTv != null) {
+                        final String baseLine = KeepAliveHelper.summaryLine(this);
+                        new Thread(() -> {
+                            final String rootLine = PrivilegeManager.readKeepAliveDiagSummary(this);
+                            main.post(() -> {
+                                if (normalKeepAliveTv != null) normalKeepAliveTv.setText(baseLine + "\n" + rootLine);
+                            });
+                        }, "aura-ka-diag").start();
+                    }
                 } else {
                     requestBatteryOptimizationFallback();
                     try { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); } catch (Throwable ignored) {}
@@ -1717,6 +2552,28 @@ public class MainActivity extends Activity implements SensorEventListener {
             statusBadge.setText(formatStatusBadge(prefs.hasConnection(), false));
             refreshPairedBanner();
         }));
+        LinearLayout themeSegRow = new LinearLayout(this);
+        themeSegRow.setOrientation(LinearLayout.HORIZONTAL);
+        themeSegRow.setGravity(Gravity.CENTER_VERTICAL);
+        themeSegRow.setPadding(0, dp(4), 0, dp(4));
+        themeSegRow.addView(label("外观模式", 13f, cInk, false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        String[] tmLabels = new String[]{"自动", "浅色", "深色"};
+        int curTm = prefs.getThemeMode();
+        for (int tm = 0; tm < 3; tm++) {
+            final int tmIdx = tm;
+            boolean sel = (tm == curTm);
+            Button tb = miniIconBtn(tmLabels[tm], sel ? cAccentSoft : cCtrl, sel ? cAccentText : cDim);
+            tb.setOnClickListener(v -> {
+                if (prefs.getThemeMode() == tmIdx) return;
+                prefs.setThemeMode(tmIdx);
+                prefs.setLastTab(pager != null ? pager.getCurrentPage() : TAB_CONNECT);
+                recreate();
+            });
+            themeSegRow.addView(tb, new LinearLayout.LayoutParams(dp(48), dp(28)));
+            if (tm < 2) themeSegRow.addView(hspace(4));
+        }
+        svcCard.addView(themeSegRow);
         if (Build.VERSION.SDK_INT >= 31) {
             svcCard.addView(toggleRow("跟随壁纸动态取色", prefs.isDynamicColor(), checked -> {
                 prefs.setDynamicColor(checked);
@@ -1773,6 +2630,19 @@ public class MainActivity extends Activity implements SensorEventListener {
                 toast("已授权相册并开启截屏秒推 ✓");
             } else {
                 toast("请授予「全部允许」照片权限，否则无法监听新截屏");
+            }
+        } else if (requestCode == REQ_AUDIO_MIC) {
+            if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                launchPendingAudioShare();
+            } else {
+                pendingAudioShareMode = 0;
+                toast("需要麦克风权限才能采集音频");
+            }
+        } else if (requestCode == REQ_AUDIO_ALIGN) {
+            if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                runMobileAcousticAutoAlign();
+            } else {
+                toast("需要麦克风权限才能执行声学自动对齐");
             }
         }
     }
@@ -1865,7 +2735,14 @@ public class MainActivity extends Activity implements SensorEventListener {
         shareContentWrap.addView(space(10));
 
         LinearLayout upCard = card();
-        upCard.addView(label("文件直传与扫码直输", 15, cInk, true));
+        LinearLayout upHdr = new LinearLayout(this);
+        upHdr.setGravity(Gravity.CENTER_VERTICAL);
+        upHdr.addView(label("文件直传与扫码直输", 15, cInk, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        shareTargetBtn = miniIconBtn("目标：当前电脑", cAccentSoft, cAccentText);
+        shareTargetBtn.setOnClickListener(v -> showShareTargetsDialog());
+        upHdr.addView(shareTargetBtn);
+        upCard.addView(upHdr);
+        updateShareTargetButtonText();
         upCard.addView(space(8));
         LinearLayout pickRow = new LinearLayout(this);
         View pickBtn = iconActionBtn(R.drawable.ic_share_file, "发文件", cAccent, Color.WHITE, Color.WHITE);
@@ -1911,11 +2788,16 @@ public class MainActivity extends Activity implements SensorEventListener {
             String t = clipEt.getText().toString();
             if (t.isEmpty()) return;
             AuraForegroundService.noteRemoteOrLocalClip(t);
+            final java.util.List<AuraClient.Endpoint> targets = resolveShareTargets();
             new Thread(() -> {
-                boolean ok = AuraClient.postClipboardText(prefs, t);
+                int okCnt = 0;
+                for (AuraClient.Endpoint ep : targets) {
+                    if (AuraClient.postClipboardText(prefs, ep, t)) okCnt++;
+                }
+                final int fo = okCnt, ft = targets.size();
                 main.post(() -> {
-                    toast(ok ? "已同步到电脑 ✓" : "发送失败");
-                    if (ok) { clipEt.setText(""); refreshStateAsync(); }
+                    toast(fo > 0 ? ("已同步至 " + fo + "/" + ft + " 台电脑 ✓") : "发送失败");
+                    if (fo > 0) { clipEt.setText(""); refreshStateAsync(); }
                 });
             }).start();
         });
@@ -1945,9 +2827,14 @@ public class MainActivity extends Activity implements SensorEventListener {
                 toast("请先输入或复制 http(s):// 开头的网页链接");
                 return;
             }
+            final java.util.List<AuraClient.Endpoint> targets = resolveShareTargets();
             new Thread(() -> {
-                boolean ok = AuraClient.postOpenUrlOnPc(prefs, url);
-                main.post(() -> toast(ok ? "已在电脑浏览器打开 ✓" : "打开失败，请检查连接"));
+                int okCnt = 0;
+                for (AuraClient.Endpoint ep : targets) {
+                    if (AuraClient.postOpenUrlOnPc(prefs, ep, url)) okCnt++;
+                }
+                final int fo = okCnt, ft = targets.size();
+                main.post(() -> toast(fo > 0 ? ("已在 " + fo + "/" + ft + " 台电脑打开 ✓") : "打开失败，请检查连接"));
             }).start();
         });
         row.addView(sendClip, new LinearLayout.LayoutParams(0, dp(40), 0.9f));
@@ -1960,7 +2847,15 @@ public class MainActivity extends Activity implements SensorEventListener {
         clipCard.addView(toggleRow("双向剪贴板实时同步", prefs.isBidirectionalClip(), checked -> {
             prefs.setBidirectionalClip(checked);
             prefs.setAutoCopyClip(checked);
+            try {
+                startService(new Intent(this, AuraForegroundService.class).setAction(AuraForegroundService.ACTION_SYNC_SETTINGS));
+            } catch (Throwable ignored) {}
+            updateClipBgStatusLabel();
         }));
+        clipBgStatusTv = label("", 11.2f, cDim, false);
+        clipBgStatusTv.setPadding(dp(2), dp(2), dp(2), 0);
+        clipCard.addView(clipBgStatusTv);
+        updateClipBgStatusLabel();
         shareContentWrap.addView(clipCard);
         shareContentWrap.addView(space(10));
 
@@ -2092,7 +2987,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         petTitleCol.addView(petStatsBadge);
         petHdr.addView(petTitleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         petStateBadge = label("清醒", 11f, cCyan, true);
-        petStateBadge.setBackground(roundStroke(cCtrl, 10, cCtrlStroke));
+        petStateBadge.setBackground(round(cCtrl, 10));
         petStateBadge.setPadding(dp(9), dp(4), dp(9), dp(4));
         petHdr.addView(petStateBadge);
         petCard.addView(petHdr);
@@ -2100,7 +2995,19 @@ public class MainActivity extends Activity implements SensorEventListener {
         petOrb = new PetMoodOrbView(this, isDark);
         petOrb.setOnPetInteractListener(this::sendPetAction);
         petOrb.setOnAiBuddyTapListener(() -> pager.setCurrentPage(TAB_REMOTE, true));
+        petOrb.setOnShakeReturnListener(() -> {
+            currentPetOnPhone = false;
+            petOrb.setVisitingHere(false);
+            if (petTravelBtn != null) petTravelBtn.setText("接岛仔来手机");
+            sendPetAction("return_from_phone");
+            toast("摇一摇已送岛仔回电脑（亲密度 +3）");
+        });
         petCard.addView(petOrb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190)));
+
+        petGameBadge = label("钓鱼 0 条 (图鉴 0/6) · 弹球最高 0 分", 11f, cCyan, false);
+        petGameBadge.setGravity(Gravity.CENTER);
+        petCard.addView(petGameBadge);
+        petCard.addView(space(4));
 
         TextView tipTv = label("揉揉头呼噜 · 拖着甩一甩 · 轻点/双击/长按 · 摇一摇击掌", 11f, cDim, false);
         tipTv.setGravity(Gravity.CENTER);
@@ -2131,7 +3038,20 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         Button sayBtn = actionBtn("给桌面岛仔发气泡传话…", cAccentSoft, cAccentText);
         sayBtn.setOnClickListener(v -> openPetSayDialog());
-        petCard.addView(sayBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
+        petTravelBtn = actionBtn("接岛仔来手机", cCtrl, cInk);
+        petTravelBtn.setOnClickListener(v -> {
+            boolean goPhone = !currentPetOnPhone;
+            currentPetOnPhone = goPhone;
+            petOrb.setVisitingHere(goPhone);
+            petTravelBtn.setText(goPhone ? "送岛仔回电脑" : "接岛仔来手机");
+            sendPetAction(goPhone ? "travel_to_phone" : "return_from_phone");
+            toast(goPhone ? "岛仔已来手机串门（摇一摇送回）" : "岛仔已回到电脑");
+        });
+        LinearLayout petBottomRow = new LinearLayout(this);
+        petBottomRow.addView(sayBtn, new LinearLayout.LayoutParams(0, dp(38), 1.2f));
+        petBottomRow.addView(hspace(6));
+        petBottomRow.addView(petTravelBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
+        petCard.addView(petBottomRow);
         islandContentWrap.addView(petCard);
         islandContentWrap.addView(space(10));
 
@@ -2155,13 +3075,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         LinearLayout pomoBtns = new LinearLayout(this);
         pomoToggleBtn = actionBtn("开始专注", cAccent, Color.WHITE);
         pomoToggleBtn.setOnClickListener(v -> sendPomoAction("toggle"));
-        Button pomoReset = actionBtn("重置", cCtrl, cInk);
-        pomoReset.setOnClickListener(v -> sendPomoAction("reset"));
+        pomoStopBtn = actionBtn("停止", cCtrl, cInk);
+        pomoStopBtn.setOnClickListener(v -> sendPomoAction("stop"));
         Button pomoSwitch = actionBtn("切阶段", cCtrl, cInk);
         pomoSwitch.setOnClickListener(v -> sendPomoAction("switch_phase"));
         pomoBtns.addView(pomoToggleBtn, new LinearLayout.LayoutParams(0, dp(40), 1.3f));
         pomoBtns.addView(hspace(6));
-        pomoBtns.addView(pomoReset, new LinearLayout.LayoutParams(0, dp(40), 0.85f));
+        pomoBtns.addView(pomoStopBtn, new LinearLayout.LayoutParams(0, dp(40), 0.85f));
         pomoBtns.addView(hspace(6));
         pomoBtns.addView(pomoSwitch, new LinearLayout.LayoutParams(0, dp(40), 0.9f));
         pomoCard.addView(pomoBtns);
@@ -2232,7 +3152,19 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void sendPomoAction(final String action) {
         new Thread(() -> {
             boolean ok = AuraClient.postPomo(prefs, action);
-            if (ok) main.postDelayed(this::refreshRemoteAsync, 300);
+            if (!ok && AuraClient.roamByDeviceId(getApplicationContext(), prefs)) {
+                ok = AuraClient.postPomo(prefs, action);
+            }
+            final boolean fOk = ok;
+            main.post(() -> {
+                if (!fOk) {
+                    toast("操作失败，请检查电脑连接");
+                } else {
+                    if ("stop".equals(action)) toast("已停止专注计时");
+                    main.postDelayed(this::refreshRemoteAsync, 150L);
+                    main.postDelayed(this::refreshRemoteAsync, 450L);
+                }
+            });
         }, "aura-pomo").start();
     }
 
@@ -2306,7 +3238,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             receivedListBox.addView(space(8));
             LinearLayout cardItem = new LinearLayout(this);
             cardItem.setOrientation(LinearLayout.VERTICAL);
-            cardItem.setBackground(roundStroke(cCtrl, 14, cCtrlStroke));
+            cardItem.setBackground(round(cCtrl, 14));
             cardItem.setPadding(dp(11), dp(11), dp(11), dp(11));
 
             LinearLayout topRow = new LinearLayout(this);
@@ -2487,7 +3419,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private View buildMetricTile(TextView valTv, TextView subTv, MetricProgressView bar, String labelTxt) {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
-        tile.setBackground(roundStroke(cCtrl, 14, cCtrlStroke));
+        tile.setBackground(round(cCtrl, 14));
         tile.setPadding(dp(12), dp(10), dp(12), dp(10));
         valTv.setFontFeatureSettings("tnum");
         tile.addView(label(labelTxt, 11f, cDim, true));
@@ -2504,6 +3436,451 @@ public class MainActivity extends Activity implements SensorEventListener {
         SkeletonView sv = new SkeletonView(this, isDark, 10);
         sv.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp)));
         return sv;
+    }
+
+    private void openAiSupervisorDialog(String tool, String project, int pid, String state, String step) {
+        final Dialog dlg = new Dialog(this);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dlg.setCanceledOnTouchOutside(true);
+        Window win = dlg.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            win.setDimAmount(0.56f);
+            win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        }
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(cCard, 22));
+        card.setPadding(dp(20), dp(18), dp(20), dp(18));
+
+        // 顶部标题行 + 中文状态胶囊 + 纯矢量关闭键
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        TextView titleTv = label(tool + (project.isEmpty() ? "" : (" · " + project)), 16.5f, cInk, true);
+        titleTv.setSingleLine(true);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
+        titleCol.addView(titleTv);
+
+        String stLower = (state == null ? "" : state.trim()).toLowerCase(Locale.US);
+        String stLabel;
+        int stColor;
+        if (stLower.isEmpty() || stLower.contains("work") || stLower.contains("run") || stLower.contains("busy")) {
+            stLabel = "运行中";
+            stColor = cCyan;
+        } else if (stLower.contains("approv") || stLower.contains("perm") || stLower.contains("block") || stLower.contains("pending")) {
+            stLabel = "待审批";
+            stColor = cAmber;
+        } else if (stLower.contains("wait") || stLower.contains("idle") || stLower.contains("input")) {
+            stLabel = "等待输入";
+            stColor = cAmber;
+        } else if (stLower.contains("done") || stLower.contains("finish") || stLower.contains("complet")) {
+            stLabel = "已完成";
+            stColor = cGreen;
+        } else {
+            stLabel = state.trim();
+            stColor = cCyan;
+        }
+        LinearLayout statusRow = new LinearLayout(this);
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView statusChip = label(stLabel, 10.5f, stColor, true);
+        statusChip.setSingleLine(true);
+        statusChip.setIncludeFontPadding(false);
+        statusChip.setGravity(Gravity.CENTER);
+        statusChip.setBackground(round(Color.argb(38, Color.red(stColor), Color.green(stColor), Color.blue(stColor)), 9));
+        statusChip.setPadding(dp(8), dp(3), dp(8), dp(3));
+        statusRow.addView(statusChip);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srLp.topMargin = dp(5);
+        titleCol.addView(statusRow, srLp);
+        hdr.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        FrameLayout closeWrap = new FrameLayout(this);
+        closeWrap.setBackground(round(cCtrl, 16));
+        SaltVectorIconView closeX = new SaltVectorIconView(this, SaltVectorIconView.KIND_X, cDim);
+        closeX.setPadding(dp(9), dp(9), dp(9), dp(9));
+        closeWrap.addView(closeX, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        closeWrap.setOnClickListener(v -> dlg.dismiss());
+        LinearLayout.LayoutParams cxLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        cxLp.leftMargin = dp(10);
+        hdr.addView(closeWrap, cxLp);
+        card.addView(hdr);
+
+        // 上下文摘要盒
+        if (step != null && !step.trim().isEmpty()) {
+            LinearLayout ctxBox = new LinearLayout(this);
+            ctxBox.setOrientation(LinearLayout.VERTICAL);
+            ctxBox.setBackground(round(cCtrl, 12));
+            ctxBox.setPadding(dp(12), dp(9), dp(12), dp(9));
+            TextView ctxTv = label(step.trim(), 12f, cDim, false);
+            ctxTv.setMaxLines(3);
+            ctxTv.setEllipsize(TextUtils.TruncateAt.END);
+            ctxTv.setLineSpacing(dp(2), 1f);
+            ctxBox.addView(ctxTv);
+            LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cbLp.topMargin = dp(12);
+            card.addView(ctxBox, cbLp);
+        }
+
+        // 多行追问输入框（无描边、随主题底色）
+        final EditText et = edit("", "输入追问指令发给该 AI 窗口…",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        et.setBackground(round(cCtrl, 12));
+        et.setTextColor(cInk);
+        et.setHintTextColor(cDim);
+        et.setPadding(dp(12), dp(10), dp(12), dp(10));
+        et.setMinLines(2);
+        et.setMaxLines(4);
+        et.setGravity(Gravity.TOP | Gravity.START);
+        activeAiPromptEt = et;
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        etLp.topMargin = dp(10);
+        card.addView(et, etLp);
+
+        // 纯矢量语音胶囊 + 主题 Switch
+        LinearLayout optRow = new LinearLayout(this);
+        optRow.setOrientation(LinearLayout.HORIZONTAL);
+        optRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout voicePill = new LinearLayout(this);
+        voicePill.setOrientation(LinearLayout.HORIZONTAL);
+        voicePill.setGravity(Gravity.CENTER_VERTICAL);
+        voicePill.setBackground(round(cCtrl, 11));
+        voicePill.setPadding(dp(10), dp(7), dp(12), dp(7));
+        SaltVectorIconView micIc = new SaltVectorIconView(this, SaltVectorIconView.KIND_MIC, cInk);
+        voicePill.addView(micIc, new LinearLayout.LayoutParams(dp(15), dp(15)));
+        voicePill.addView(hspace(5));
+        TextView voiceTv = label("语音输入", 12f, cInk, true);
+        voiceTv.setIncludeFontPadding(false);
+        voicePill.addView(voiceTv);
+        voicePill.setOnClickListener(v -> {
+            try {
+                Intent vi = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                vi.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                vi.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "说出要发给 " + tool + " 的指令");
+                startActivityForResult(vi, REQ_AI_VOICE);
+            } catch (Throwable e) {
+                toast("当前设备暂未安装系统语音识别服务");
+            }
+        });
+        optRow.addView(voicePill);
+        optRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView enterLbl = label("自动回车提交", 12f, cDim, false);
+        optRow.addView(enterLbl);
+        optRow.addView(hspace(6));
+        final Switch enterSw = new Switch(this);
+        enterSw.setChecked(false);
+        styleSwitch(enterSw);
+        optRow.addView(enterSw);
+        LinearLayout.LayoutParams opLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        opLp.topMargin = dp(12);
+        card.addView(optRow, opLp);
+
+        // 等宽胶囊操作栏：取消 / 发送追问
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button cancelBtn = actionBtn("取消", cCtrl, cInk);
+        cancelBtn.setBackground(round(cCtrl, 12));
+        cancelBtn.setOnClickListener(v -> dlg.dismiss());
+        Button sendBtn = actionBtn("发送追问", cAccent, contrastOn(cAccent));
+        sendBtn.setBackground(round(cAccent, 12));
+        sendBtn.setOnClickListener(v -> {
+            final String p = et.getText().toString().trim();
+            final boolean autoE = enterSw.isChecked();
+            if (p.isEmpty()) {
+                toast("请先输入追问内容");
+                return;
+            }
+            dlg.dismiss();
+            new Thread(() -> {
+                boolean ok = AuraClient.postAiPrompt(prefs, tool, project, pid, p, autoE);
+                main.post(() -> toast(ok ? "已发送到电脑 " + tool + " 窗口" : "需要信任设备或连接电脑"));
+            }, "aura-ai-prompt").start();
+        });
+        btnRow.addView(cancelBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        btnRow.addView(hspace(10));
+        btnRow.addView(sendBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brLp.topMargin = dp(16);
+        card.addView(btnRow, brLp);
+
+        FrameLayout outer = new FrameLayout(this);
+        outer.setPadding(dp(20), dp(20), dp(20), dp(20));
+        outer.addView(card, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dlg.setContentView(outer, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dlg.setOnDismissListener(d -> {
+            if (activeAiPromptEt == et) activeAiPromptEt = null;
+        });
+        dlg.show();
+        if (win != null) {
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            win.setGravity(Gravity.CENTER);
+        }
+        card.setScaleX(0.94f);
+        card.setScaleY(0.94f);
+        card.setAlpha(0f);
+        card.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(180L)
+                .setInterpolator(new DecelerateInterpolator()).start();
+    }
+
+    private void openSnippetVaultDialog() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(10), dp(16), dp(10));
+        box.addView(label("正在同步电脑常用片段…", 12f, cDim, false));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        new AlertDialog.Builder(this, dialogTheme())
+                .setTitle("快捷片段库")
+                .setView(sv)
+                .setPositiveButton("新建片段", (d, w) -> openAddSnippetDialog())
+                .setNegativeButton("关闭", null)
+                .show();
+        new Thread(() -> {
+            try {
+                final JSONArray arr = AuraClient.fetchSnippets(prefs);
+                main.post(() -> {
+                    box.removeAllViews();
+                    if (arr.length() == 0) {
+                        box.addView(label("暂无片段，点击右下角「新建片段」添加（支持 {date} / {time} / {clipboard}）", 12f, cDim, false));
+                        return;
+                    }
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject s = arr.optJSONObject(i);
+                        if (s == null) continue;
+                        final String sid = s.optString("id", "");
+                        final String title = s.optString("title", "片段");
+                        final String body = s.optString("body", "");
+                        LinearLayout row = new LinearLayout(this);
+                        row.setOrientation(LinearLayout.VERTICAL);
+                        row.setBackground(round(cCtrl, 12));
+                        row.setPadding(dp(12), dp(9), dp(12), dp(9));
+                        row.addView(label(title, 13f, cInk, true));
+                        TextView sub = label(body.length() > 64 ? body.substring(0, 64) + "…" : body, 11f, cDim, false);
+                        row.addView(sub);
+                        row.setOnClickListener(v -> {
+                            new Thread(() -> {
+                                try {
+                                    JSONObject p = new JSONObject();
+                                    p.put("action", "paste");
+                                    p.put("id", sid);
+                                    boolean ok = AuraClient.postSnippetAction(prefs, p);
+                                    main.post(() -> toast(ok ? "已在电脑展开并粘贴：" + title : "发送失败"));
+                                } catch (Throwable ignored) {}
+                            }, "aura-snip-p").start();
+                        });
+                        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        rlp.bottomMargin = dp(7);
+                        box.addView(row, rlp);
+                    }
+                });
+            } catch (Throwable e) {
+                main.post(() -> {
+                    box.removeAllViews();
+                    box.addView(label("加载失败：" + e.getMessage(), 12f, cDim, false));
+                });
+            }
+        }, "aura-snip-l").start();
+    }
+
+    private void openAddSnippetDialog() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(16), dp(10), dp(16), dp(6));
+        EditText titleEt = edit("", "标题（如：日报模板）", InputType.TYPE_CLASS_TEXT);
+        EditText trigEt = edit("", "短码（可选，如：rb）", InputType.TYPE_CLASS_TEXT);
+        EditText bodyEt = edit("", "内容（支持 {date} {time} {clipboard}）", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        form.addView(titleEt);
+        form.addView(space(6));
+        form.addView(trigEt);
+        form.addView(space(6));
+        form.addView(bodyEt);
+        new AlertDialog.Builder(this, dialogTheme())
+                .setTitle("新建片段")
+                .setView(form)
+                .setPositiveButton("保存", (d, w) -> {
+                    final String t = titleEt.getText().toString().trim();
+                    final String tr = trigEt.getText().toString().trim();
+                    final String b = bodyEt.getText().toString().trim();
+                    if (t.isEmpty() || b.isEmpty()) return;
+                    new Thread(() -> {
+                        try {
+                            JSONObject p = new JSONObject();
+                            p.put("action", "add");
+                            p.put("title", t);
+                            p.put("trigger", tr);
+                            p.put("body", b);
+                            boolean ok = AuraClient.postSnippetAction(prefs, p);
+                            main.post(() -> toast(ok ? "已保存片段：" + t : "保存失败"));
+                        } catch (Throwable ignored) {}
+                    }, "aura-snip-add").start();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void openWatcherDialog() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(10), dp(16), dp(10));
+        final TextView stateTv = label("正在读取屏幕哨兵状态…", 12.5f, cInk, true);
+        final ImageView snapIv = new ImageView(this);
+        snapIv.setAdjustViewBounds(true);
+        snapIv.setVisibility(View.GONE);
+        box.addView(stateTv);
+        box.addView(space(8));
+        LinearLayout btns = new LinearLayout(this);
+        Button stillBtn = miniIconBtn("静止10秒提醒", cAccentSoft, cAccentText);
+        Button chgBtn = miniIconBtn("画面变化提醒", cCtrl, cInk);
+        Button stopBtn = miniIconBtn("停止监测", cCtrl, cDim);
+        stillBtn.setOnClickListener(v -> sendWatcherCmd("start", "still", 10, stateTv));
+        chgBtn.setOnClickListener(v -> sendWatcherCmd("start", "change", 10, stateTv));
+        stopBtn.setOnClickListener(v -> sendWatcherCmd("stop", "still", 10, stateTv));
+        btns.addView(stillBtn, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        btns.addView(hspace(5));
+        btns.addView(chgBtn, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        btns.addView(hspace(5));
+        btns.addView(stopBtn, new LinearLayout.LayoutParams(0, dp(34), 0.85f));
+        box.addView(btns);
+        box.addView(space(8));
+        box.addView(snapIv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this, dialogTheme())
+                .setTitle("👁 屏幕/窗口哨兵")
+                .setView(box)
+                .setNegativeButton("关闭", null)
+                .show();
+        new Thread(() -> {
+            try {
+                final JSONObject st = AuraClient.fetchWatcherStatus(prefs);
+                final JSONObject w = st.optJSONObject("watcher");
+                final boolean hasSnap = st.optBoolean("has_snapshot", false);
+                final Bitmap bmp = hasSnap ? AuraClient.fetchWatcherSnapshot(prefs) : null;
+                main.post(() -> {
+                    if (w != null) {
+                        String msg = w.optString("message", "未启动");
+                        boolean act = w.optBoolean("active", false);
+                        stateTv.setText((act ? "● 运行中：" : "○ 状态：") + (msg.isEmpty() ? "未启动" : msg));
+                    }
+                    if (bmp != null) {
+                        snapIv.setImageBitmap(bmp);
+                        snapIv.setVisibility(View.VISIBLE);
+                    }
+                });
+            } catch (Throwable e) {
+                main.post(() -> stateTv.setText("读取失败：" + e.getMessage()));
+            }
+        }, "aura-watch-l").start();
+    }
+
+    private void sendWatcherCmd(String action, String mode, int secs, TextView stateTv) {
+        new Thread(() -> {
+            try {
+                JSONObject p = new JSONObject();
+                p.put("action", action);
+                p.put("mode", mode);
+                p.put("still_secs", secs);
+                final JSONObject res = AuraClient.postWatcher(prefs, p);
+                final JSONObject w = res.optJSONObject("watcher");
+                main.post(() -> {
+                    String msg = w != null ? w.optString("message", "已更新") : "已更新";
+                    stateTv.setText("✓ " + msg);
+                });
+            } catch (Throwable e) {
+                main.post(() -> stateTv.setText("操作失败：" + e.getMessage()));
+            }
+        }, "aura-watch-c").start();
+    }
+
+    private void openAppMixerDialog() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(10), dp(18), dp(10));
+        final TextView loadingTv = label("正在读取电脑应用音频会话…", 12.5f, cDim, false);
+        box.addView(loadingTv);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        final AlertDialog dlg = new AlertDialog.Builder(this, dialogTheme())
+                .setTitle("应用独立混音器")
+                .setView(sv)
+                .setNegativeButton("关闭", null)
+                .create();
+        dlg.show();
+        new Thread(() -> {
+            try {
+                final JSONArray apps = AuraClient.fetchAppMixer(prefs);
+                main.post(() -> {
+                    box.removeAllViews();
+                    if (apps.length() == 0) {
+                        box.addView(label("当前无活跃应用音频会话", 12.5f, cDim, false));
+                        return;
+                    }
+                    for (int i = 0; i < apps.length(); i++) {
+                        JSONObject a = apps.optJSONObject(i);
+                        if (a == null) continue;
+                        final int pid = a.optInt("pid", 0);
+                        String nm = a.optString("name", "应用");
+                        final int initVol = Math.max(0, Math.min(100, a.optInt("volume_pct", 100)));
+                        final boolean[] mutedState = new boolean[]{a.optBoolean("muted", false)};
+
+                        LinearLayout row = new LinearLayout(this);
+                        row.setOrientation(LinearLayout.VERTICAL);
+                        row.setBackground(round(cCtrl, 12));
+                        row.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+                        LinearLayout hdr = new LinearLayout(this);
+                        hdr.setGravity(Gravity.CENTER_VERTICAL);
+                        hdr.addView(label(nm, 13f, cInk, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                        final TextView pctTv = label(initVol + "%", 11.5f, mutedState[0] ? cDim : cAccentText, true);
+                        hdr.addView(pctTv);
+                        hdr.addView(hspace(8));
+                        final Button muteBtn = miniIconBtn(mutedState[0] ? "已静音" : "静音", mutedState[0] ? cAccentSoft : cCard, mutedState[0] ? cAccentText : cInk);
+                        muteBtn.setOnClickListener(v -> {
+                            mutedState[0] = !mutedState[0];
+                            muteBtn.setText(mutedState[0] ? "已静音" : "静音");
+                            muteBtn.setBackground(round(mutedState[0] ? cAccentSoft : cCard, 9));
+                            pctTv.setTextColor(mutedState[0] ? cDim : cAccentText);
+                            final boolean m = mutedState[0];
+                            new Thread(() -> AuraClient.postAppMixerVolume(prefs, pid, null, m), "aura-mix-m").start();
+                        });
+                        hdr.addView(muteBtn);
+                        row.addView(hdr);
+
+                        android.widget.SeekBar sb = new android.widget.SeekBar(this);
+                        sb.setMax(100);
+                        sb.setProgress(initVol);
+                        sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                            @Override public void onProgressChanged(android.widget.SeekBar s, int p, boolean fromUser) {
+                                pctTv.setText(p + "%");
+                            }
+                            @Override public void onStartTrackingTouch(android.widget.SeekBar s) {}
+                            @Override public void onStopTrackingTouch(android.widget.SeekBar s) {
+                                final int p = s.getProgress();
+                                new Thread(() -> AuraClient.postAppMixerVolume(prefs, pid, p, null), "aura-mix-v").start();
+                            }
+                        });
+                        row.addView(sb);
+                        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        rlp.bottomMargin = dp(8);
+                        box.addView(row, rlp);
+                    }
+                });
+            } catch (Throwable e) {
+                main.post(() -> {
+                    box.removeAllViews();
+                    box.addView(label("读取失败：" + e.getMessage(), 12f, cDim, false));
+                });
+            }
+        }, "aura-mix-load").start();
     }
 
     private void openPetSayDialog() {
@@ -2555,7 +3932,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private View buildMiniMetricTile(TextView valTv, TextView subTv, MetricProgressView bar, String labelTxt) {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
-        tile.setBackground(roundStroke(cCtrl, 12, cCtrlStroke));
+        tile.setBackground(round(cCtrl, 12));
         tile.setPadding(dp(8), dp(8), dp(8), dp(8));
         valTv.setFontFeatureSettings("tnum");
         valTv.setSingleLine(true);
@@ -2582,6 +3959,549 @@ public class MainActivity extends Activity implements SensorEventListener {
         }, "aura-m-clk").start();
     }
 
+    /** BRAND NEW: Page 4 — Dedicated Audio Sync & Spatial Sound Tab (4 clean borderless Material You cards). */
+    private void buildAudioTab(LinearLayout box) {
+        audioEmptyCard = buildEmptyStateCard("音频同步等待连接电脑", "连接后可低延迟收听电脑原声、广播手机音频、自动对齐声学延迟与独立调节声场");
+        box.addView(audioEmptyCard);
+
+        audioContentWrap = new LinearLayout(this);
+        audioContentWrap.setOrientation(LinearLayout.VERTICAL);
+        audioContentWrap.setLayoutTransition(makeSmoothTransition());
+        box.addView(audioContentWrap);
+
+        // Card 1: 播控与主开关（移植 PC 音乐岛动态流光配色与无边框毛玻璃美学）
+        audioHeroWrap = new FrameLayout(this);
+        audioHeroWrap.setBackground(round(cCard, 22));
+        audioHeroWrap.setClipToOutline(true);
+        audioIslandBg = new MusicIslandBgView(this);
+        audioIslandBg.setIdleColor(cCard);
+        audioHeroWrap.addView(audioIslandBg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout heroCard = new LinearLayout(this);
+        heroCard.setOrientation(LinearLayout.VERTICAL);
+        heroCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+        audioHeroWrap.addView(heroCard, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout audHdr = new LinearLayout(this);
+        audHdr.setGravity(Gravity.CENTER_VERTICAL);
+        audioHeaderTitleTv = label("音频同步", 16f, cInk, true);
+        audHdr.addView(audioHeaderTitleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        audioMixerBtn = miniIconBtn("混音", cAccentSoft, cAccentText);
+        audioMixerBtn.setPadding(dp(10), 0, dp(10), 0);
+        audioMixerBtn.setGravity(Gravity.CENTER);
+        audioMixerBtn.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)));
+        audioMixerBtn.setOnClickListener(v -> openAppMixerDialog());
+        audHdr.addView(audioMixerBtn);
+        audHdr.addView(hspace(6));
+        audioBadgeTv = label("待机", 11f, cDim, true);
+        audioBadgeTv.setSingleLine(true);
+        audioBadgeTv.setIncludeFontPadding(false);
+        audioBadgeTv.setGravity(Gravity.CENTER);
+        audioBadgeTv.setBackground(round(cCtrl, 9));
+        audioBadgeTv.setPadding(dp(10), 0, dp(10), 0);
+        audioBadgeTv.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)));
+        audHdr.addView(audioBadgeTv);
+        heroCard.addView(audHdr);
+
+        // 图3 → 图4 统一 PC 音乐岛播放块（无内框、左大图 + 右双行高亮歌词 + 动态波浪进度 + 极简矢量播控）
+        audioSongBox = new LinearLayout(this);
+        audioSongBox.setOrientation(LinearLayout.VERTICAL);
+        audioSongBox.setPadding(0, dp(4), 0, dp(2));
+        audioSongBox.setVisibility(View.GONE);
+
+        LinearLayout songMainRow = new LinearLayout(this);
+        songMainRow.setOrientation(LinearLayout.HORIZONTAL);
+        songMainRow.setGravity(Gravity.CENTER_VERTICAL);
+        songMainRow.setOnClickListener(v -> {
+            Intent it = new Intent(this, MusicPlayerActivity.class);
+            AuraClient.Endpoint aep = AuraForegroundService.resolveActiveMediaEndpoint(prefs);
+            if (aep != null && aep.key != null && !aep.key.isEmpty()) {
+                it.putExtra(AudioSyncService.EXTRA_PC_KEY, aep.key);
+            }
+            startActivity(it);
+        });
+
+        audioSongCoverIv = new android.widget.ImageView(this);
+        audioSongCoverIv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        audioSongCoverIv.setBackground(round(0x20FFFFFF, 14));
+        audioSongCoverIv.setClipToOutline(true);
+        songMainRow.addView(audioSongCoverIv, new LinearLayout.LayoutParams(dp(68), dp(68)));
+        songMainRow.addView(hspace(14));
+
+        LinearLayout sCol = new LinearLayout(this);
+        sCol.setOrientation(LinearLayout.VERTICAL);
+        audioSongTitleTv = label("", 16.5f, Color.WHITE, true);
+        audioSongTitleTv.setSingleLine(true);
+        audioSongTitleTv.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+        audioSongTitleTv.setSelected(true);
+        audioSongSubTv = label("", 12.2f, 0xB8FFFFFF, false);
+        audioSongSubTv.setSingleLine(true);
+        audioSongSubTv.setEllipsize(TextUtils.TruncateAt.END);
+        audioSongLyricTv = label("", 14.0f, audioCurPalette.accent, true);
+        audioSongLyricTv.setSingleLine(true);
+        audioSongLyricTv.setEllipsize(TextUtils.TruncateAt.END);
+        audioSongLyricSubTv = label("", 11.8f, 0x98FFFFFF, false);
+        audioSongLyricSubTv.setSingleLine(true);
+        audioSongLyricSubTv.setEllipsize(TextUtils.TruncateAt.END);
+        audioSongLyricSubTv.setVisibility(View.GONE);
+        sCol.addView(audioSongTitleTv);
+        sCol.addView(audioSongSubTv);
+        LinearLayout.LayoutParams al1Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        al1Lp.topMargin = dp(4);
+        sCol.addView(audioSongLyricTv, al1Lp);
+        LinearLayout.LayoutParams al2Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        al2Lp.topMargin = dp(1);
+        sCol.addView(audioSongLyricSubTv, al2Lp);
+        songMainRow.addView(sCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        audioSongBox.addView(songMainRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        audioWaveProgress = new MusicIslandWaveProgressView(this);
+        audioWaveProgress.setAccentColor(audioCurPalette.accent);
+        audioWaveProgress.setOnSeekListener(posMs -> {
+            AuraClient.Endpoint aep = AuraForegroundService.resolveActiveMediaEndpoint(prefs);
+            if (aep != null && aep.hasConnection()) {
+                new Thread(() -> AuraClient.postMediaSeek(prefs, aep, posMs), "aura-aud-seek").start();
+            }
+        });
+        LinearLayout.LayoutParams awLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        awLp.topMargin = dp(10);
+        audioSongBox.addView(audioWaveProgress, awLp);
+
+        LinearLayout audTransRow = new LinearLayout(this);
+        audTransRow.setOrientation(LinearLayout.HORIZONTAL);
+        audTransRow.setGravity(Gravity.CENTER_VERTICAL);
+        audTransRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        audioSongPrevIv = new SaltVectorIconView(this, SaltVectorIconView.KIND_PREV, 0xECFFFFFF);
+        audioSongPrevIv.setPadding(dp(10), dp(10), dp(10), dp(10));
+        audioSongPrevIv.setOnClickListener(v -> new Thread(() -> AuraClient.postMedia(prefs, AuraForegroundService.resolveActiveMediaEndpoint(prefs), "prev"), "aura-aud-prev").start());
+
+        audioSongPlayWrap = new FrameLayout(this);
+        audioSongPlayIv = new SaltVectorIconView(this, SaltVectorIconView.KIND_PLAY, cInk);
+        audioSongPlayIv.setPadding(dp(9), dp(9), dp(9), dp(9));
+        audioSongPlayWrap.addView(audioSongPlayIv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        audioSongPlayWrap.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            new Thread(() -> AuraClient.postMedia(prefs, AuraForegroundService.resolveActiveMediaEndpoint(prefs), "play_pause"), "aura-aud-play").start();
+        });
+        attachPressScale(audioSongPlayWrap);
+
+        audioSongNextIv = new SaltVectorIconView(this, SaltVectorIconView.KIND_NEXT, 0xECFFFFFF);
+        audioSongNextIv.setPadding(dp(10), dp(10), dp(10), dp(10));
+        audioSongNextIv.setOnClickListener(v -> new Thread(() -> AuraClient.postMedia(prefs, AuraForegroundService.resolveActiveMediaEndpoint(prefs), "next"), "aura-aud-next").start());
+
+        audTransRow.addView(audioSongPrevIv, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        audTransRow.addView(hspace(18));
+        audTransRow.addView(audioSongPlayWrap, new LinearLayout.LayoutParams(dp(50), dp(50)));
+        audTransRow.addView(hspace(18));
+        audTransRow.addView(audioSongNextIv, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        audTransRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trLp.topMargin = dp(4);
+        audioSongBox.addView(audTransRow, trLp);
+
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbLp.topMargin = dp(10);
+        heroCard.addView(audioSongBox, sbLp);
+
+        heroCard.addView(space(10));
+        audioPcVolSlider = new RelativeCapsuleSliderView(this);
+        audioPcVolSlider.configureColors(cAccent, cCtrl, Color.TRANSPARENT, cInk, cDim);
+        audioPcVolSlider.setMaxValue(100);
+        audioPcVolSlider.setTitle("电脑音量");
+        audioPcVolSlider.setMuted(audioPcMutedNow);
+        audioPcVolSlider.setIconResource(audioPcMutedNow ? R.drawable.ic_mute : R.drawable.ic_volume, audioPcMutedNow ? cRed : cInk);
+        audioPcVolSlider.setValue(audioPcVolPct);
+        audioPcVolSlider.setOnIconClickListener(() -> sendMedia("mute"));
+        audioPcVolSlider.setOnSlideListener(new RelativeCapsuleSliderView.OnSlideListener() {
+            @Override
+            public void onChange(int val, boolean fromUser) {
+                if (!fromUser) return;
+                pcVolDraggingUntilMs = SystemClock.elapsedRealtime() + 5000L;
+                audioPcVolPct = val;
+                if (val > 0 && audioPcMutedNow) {
+                    audioPcMutedNow = false;
+                    audioPcVolSlider.setMuted(false);
+                    audioPcVolSlider.setIconResource(R.drawable.ic_volume, audioMusicStyled ? audioCurPalette.text : cInk);
+                }
+                long now = System.currentTimeMillis();
+                if (now - lastVolSendAt >= 90L) {
+                    lastVolSendAt = now;
+                    final int sendP = val;
+                    new Thread(() -> AuraClient.postVolume(prefs, sendP), "aura-vol").start();
+                } else {
+                    if (pendingVolRunnable != null) main.removeCallbacks(pendingVolRunnable);
+                    final int sendP = val;
+                    pendingVolRunnable = () -> new Thread(() -> AuraClient.postVolume(prefs, sendP), "aura-vol-d").start();
+                    main.postDelayed(pendingVolRunnable, 95L);
+                }
+            }
+
+            @Override
+            public void onCommit(int val) {
+                pcVolDraggingUntilMs = 0L;
+                audioPcVolPct = val;
+                if (pendingVolRunnable != null) main.removeCallbacks(pendingVolRunnable);
+                final int sendP = val;
+                new Thread(() -> AuraClient.postVolume(prefs, sendP), "aura-vol-end").start();
+            }
+        });
+        heroCard.addView(audioPcVolSlider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+
+        heroCard.addView(space(8));
+        audioLocalVolSlider = new RelativeCapsuleSliderView(this);
+        boolean initLocalMuted = prefs.isDeviceAudioMuted("local");
+        audioLocalVolSlider.configureColors(cAccent, cCtrl, Color.TRANSPARENT, cInk, cDim);
+        audioLocalVolSlider.setMaxValue(150);
+        audioLocalVolSlider.setTitle("本机音量");
+        audioLocalVolSlider.setMuted(initLocalMuted);
+        audioLocalVolSlider.setIconResource(initLocalMuted ? R.drawable.ic_mute : R.drawable.ic_volume, initLocalMuted ? cRed : cInk);
+        audioLocalVolSlider.setValue(prefs.getDeviceAudioVolume("local"));
+        audioLocalVolSlider.setOnIconClickListener(() -> {
+            boolean nm = !prefs.isDeviceAudioMuted("local");
+            prefs.setDeviceAudioMuted("local", nm);
+            AudioSyncService.setGainLive(this, prefs.getDeviceAudioVolume("local"), nm);
+            refreshAudioSyncUi();
+        });
+        audioLocalVolSlider.setOnSlideListener(new RelativeCapsuleSliderView.OnSlideListener() {
+            @Override
+            public void onChange(int val, boolean fromUser) {
+                if (!fromUser) return;
+                audioVolDraggingUntilMs = SystemClock.elapsedRealtime() + 5000L;
+                if (val > 0 && prefs.isDeviceAudioMuted("local")) {
+                    prefs.setDeviceAudioMuted("local", false);
+                    audioLocalVolSlider.setMuted(false);
+                    audioLocalVolSlider.setIconResource(R.drawable.ic_volume, audioMusicStyled ? audioCurPalette.text : cInk);
+                }
+                prefs.setDeviceAudioVolume("local", val);
+                AudioSyncService.setGainLive(MainActivity.this, val, prefs.isDeviceAudioMuted("local"));
+            }
+
+            @Override
+            public void onCommit(int val) {
+                audioVolDraggingUntilMs = 0L;
+                AudioSyncService.setGainLive(MainActivity.this, val, prefs.isDeviceAudioMuted("local"));
+            }
+        });
+        heroCard.addView(audioLocalVolSlider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+
+        // 双主按钮移到卡片最底部（符合图3优化要求）
+        heroCard.addView(space(12));
+        LinearLayout audActionRow = new LinearLayout(this);
+        audioListenBtn = actionBtn("收听电脑音频", cAccent, Color.WHITE);
+        audioListenBtn.setTextSize(13f);
+        audioListenBtn.setOnClickListener(v -> onToggleAudioListen());
+        audioShareBtn = actionBtn("广播手机音频", cCtrl, cInk);
+        audioShareBtn.setTextSize(13f);
+        audioShareBtn.setOnClickListener(v -> onToggleAudioShare());
+        audActionRow.addView(audioListenBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        audActionRow.addView(hspace(8));
+        audActionRow.addView(audioShareBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        heroCard.addView(audActionRow);
+
+        audioContentWrap.addView(audioHeroWrap);
+        audioContentWrap.addView(space(10));
+
+        // Card 2: 声场与音质
+        LinearLayout fxCard = card();
+        LinearLayout fxHdr = new LinearLayout(this);
+        fxHdr.setGravity(Gravity.CENTER_VERTICAL);
+        fxHdr.addView(label("声场与音质", 15f, cInk, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        audioFecBtn = miniIconBtn("FEC", prefs.isAudioFecEnabled() ? cAccentSoft : cCtrl, prefs.isAudioFecEnabled() ? cAccentText : cDim);
+        audioFecBtn.setOnClickListener(v -> {
+            boolean next = !prefs.isAudioFecEnabled();
+            prefs.setAudioFecEnabled(next);
+            refreshAudioSyncUi();
+            if (prefs.hasConnection()) {
+                new Thread(() -> {
+                    try {
+                        JSONObject body = new JSONObject();
+                        body.put("action", "set_fec");
+                        body.put("enabled", next);
+                        AuraClient.postAudioRoute(prefs, AuraClient.Endpoint.fromPrefs(prefs), body);
+                    } catch (Throwable ignored) {}
+                }, "aura-aud-fec").start();
+            }
+            toast(next ? "已开启 Wi-Fi 无损纠错 (FEC)" : "已关闭 FEC 纠错");
+        });
+        audioSysFxBtn = miniIconBtn(prefs.isAudioFastTrack() ? "直通" : "系统音效", prefs.isAudioFastTrack() ? cCtrl : cAccentSoft, prefs.isAudioFastTrack() ? cDim : cAccentText);
+        audioSysFxBtn.setOnClickListener(v -> {
+            boolean nextFast = !prefs.isAudioFastTrack();
+            prefs.setAudioFastTrack(nextFast);
+            if (AudioSyncService.getLiveState().active) {
+                AudioSyncService.reopenTrackLive(this);
+            }
+            refreshAudioSyncUi();
+            toast(nextFast ? "已切换为极速直通通道（可能绕过系统音效）" : "已开启系统音效通道（保留杜比/OReality）");
+        });
+        audioSrcAppBtn = miniIconBtn("PC 声源", cCtrl, cInk);
+        audioSrcAppBtn.setOnClickListener(v -> showPcAudioSourcePicker());
+        fxHdr.addView(audioSysFxBtn);
+        fxHdr.addView(hspace(5));
+        fxHdr.addView(audioFecBtn);
+        fxHdr.addView(hspace(5));
+        fxHdr.addView(audioSrcAppBtn);
+        fxCard.addView(fxHdr);
+
+        audioProfileTv = label("声域记忆：" + AudioSyncService.getActiveOutputName(), 11f, cDim, false);
+        audioProfileTv.setSingleLine(true);
+        audioProfileTv.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams pfLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pfLp.topMargin = dp(3);
+        fxCard.addView(audioProfileTv, pfLp);
+
+        fxCard.addView(space(9));
+        fxCard.addView(label("声场角色", 11.2f, cDim, false));
+        LinearLayout roleRow1 = new LinearLayout(this);
+        roleRow1.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams roleLp1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        roleLp1.topMargin = dp(5);
+        LinearLayout roleRow2 = new LinearLayout(this);
+        roleRow2.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams roleLp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        roleLp2.topMargin = dp(5);
+        for (int r = 0; r <= SoundProcessor.ROLE_MAX; r++) {
+            final int roleIdx = r;
+            Button b = miniIconBtn(SoundProcessor.roleLabel(r), cCtrl, cDim);
+            b.setOnClickListener(v -> {
+                roleTapHoldUntilMs = SystemClock.elapsedRealtime() + 2000L;
+                prefs.setAudioChannelRole(roleIdx);
+                AudioSyncService.setSoundFxLive(this, roleIdx, prefs.getAudioEqPreset());
+                refreshAudioSyncUi();
+                if (prefs.hasConnection()) {
+                    new Thread(() -> {
+                        try {
+                            JSONObject body = new JSONObject();
+                            body.put("action", "set_peer_role");
+                            body.put("peer_id", "__self__");
+                            body.put("role", roleIdx);
+                            AuraClient.postAudioRoute(prefs, AuraClient.Endpoint.fromPrefs(prefs), body);
+                        } catch (Throwable ignored) {}
+                    }, "aura-aud-role").start();
+                }
+            });
+            audioRoleBtns[r] = b;
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(32), 1f);
+            if (r % 3 > 0) blp.leftMargin = dp(5);
+            if (r < 3) roleRow1.addView(b, blp);
+            else roleRow2.addView(b, blp);
+        }
+        fxCard.addView(roleRow1, roleLp1);
+        fxCard.addView(roleRow2, roleLp2);
+
+        fxCard.addView(space(9));
+        fxCard.addView(label("均衡器", 11.2f, cDim, false));
+        LinearLayout eqRow1 = new LinearLayout(this);
+        eqRow1.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams eqLp1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        eqLp1.topMargin = dp(5);
+        LinearLayout eqRow2 = new LinearLayout(this);
+        eqRow2.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams eqLp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        eqLp2.topMargin = dp(5);
+        for (int e = 0; e < 6; e++) {
+            final int eqIdx = e;
+            Button b = miniIconBtn(SoundProcessor.eqLabel(e), cCtrl, cDim);
+            b.setTextSize(11f);
+            b.setOnClickListener(v -> {
+                prefs.setAudioEqPreset(eqIdx);
+                AudioSyncService.setSoundFxLive(this, prefs.getAudioChannelRole(), eqIdx);
+                refreshAudioSyncUi();
+            });
+            audioEqBtns[e] = b;
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(31), 1f);
+            if (e % 3 > 0) blp.leftMargin = dp(5);
+            if (e < 3) eqRow1.addView(b, blp);
+            else eqRow2.addView(b, blp);
+        }
+        fxCard.addView(eqRow1, eqLp1);
+        fxCard.addView(eqRow2, eqLp2);
+
+        fxCard.addView(space(9));
+        Button pcOutBtn = actionBtn("电脑输出设备 / MultiOut 多路输出", cCtrl, cCyan);
+        pcOutBtn.setTextSize(12f);
+        pcOutBtn.setOnClickListener(v -> showPcAudioOutputsDialog());
+        fxCard.addView(pcOutBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)));
+
+        audioContentWrap.addView(fxCard);
+        audioContentWrap.addView(space(10));
+
+        // Card 3: 音质与校准设置（默认折叠手风琴，减少首屏信息噪点）
+        LinearLayout audioAdvCard = card();
+        audioAdvCard.setLayoutTransition(makeSmoothTransition());
+        LinearLayout advHdr = new LinearLayout(this);
+        advHdr.setGravity(Gravity.CENTER_VERTICAL);
+        advHdr.addView(label("音质与校准", 15f, cInk, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        audioAdvSummaryTv = label("", 11f, cDim, true);
+        audioAdvSummaryTv.setFontFeatureSettings("tnum");
+        audioAdvSummaryTv.setBackground(round(cCtrl, 10));
+        audioAdvSummaryTv.setPadding(dp(9), dp(4), dp(9), dp(4));
+        advHdr.addView(audioAdvSummaryTv);
+        advHdr.setOnClickListener(v -> {
+            audioAdvExpanded = !audioAdvExpanded;
+            if (audioAdvBody != null) {
+                audioAdvBody.setVisibility(audioAdvExpanded ? View.VISIBLE : View.GONE);
+            }
+            updateAudioAdvSummary();
+        });
+        audioAdvCard.addView(advHdr);
+
+        audioAdvBody = new LinearLayout(this);
+        audioAdvBody.setOrientation(LinearLayout.VERTICAL);
+        audioAdvBody.setVisibility(audioAdvExpanded ? View.VISIBLE : View.GONE);
+        audioAdvBody.addView(space(10));
+
+        LinearLayout codecRow = new LinearLayout(this);
+        codecRow.setGravity(Gravity.CENTER_VERTICAL);
+        audioCodecPcmBtn = miniIconBtn("16-bit 无损", cAccentSoft, cAccentText);
+        audioCodecPcmBtn.setOnClickListener(v -> applyAudioCodecChoice("pcm"));
+        audioCodecF32Btn = miniIconBtn("32-bit 原声", cCtrl, cDim);
+        audioCodecF32Btn.setOnClickListener(v -> applyAudioCodecChoice("pcm_f32"));
+        audioCodecAdpcmBtn = miniIconBtn("ADPCM", cCtrl, cDim);
+        audioCodecAdpcmBtn.setOnClickListener(v -> applyAudioCodecChoice("adpcm"));
+        codecRow.addView(label("编码", 11.5f, cDim, false));
+        codecRow.addView(hspace(8));
+        codecRow.addView(audioCodecPcmBtn, new LinearLayout.LayoutParams(0, dp(32), 1.15f));
+        codecRow.addView(hspace(5));
+        codecRow.addView(audioCodecF32Btn, new LinearLayout.LayoutParams(0, dp(32), 1.1f));
+        codecRow.addView(hspace(5));
+        codecRow.addView(audioCodecAdpcmBtn, new LinearLayout.LayoutParams(0, dp(32), 0.85f));
+        audioAdvBody.addView(codecRow);
+        audioAdvBody.addView(space(6));
+
+        LinearLayout bufRow = new LinearLayout(this);
+        bufRow.setGravity(Gravity.CENTER_VERTICAL);
+        audioBuf35Btn = miniIconBtn("低延迟 40ms", cCtrl, cDim);
+        audioBuf35Btn.setOnClickListener(v -> applyAudioDelayChoice(40));
+        audioBuf55Btn = miniIconBtn("均衡 55ms", cAccentSoft, cAccentText);
+        audioBuf55Btn.setOnClickListener(v -> applyAudioDelayChoice(55));
+        audioBuf90Btn = miniIconBtn("稳态 90ms", cCtrl, cDim);
+        audioBuf90Btn.setOnClickListener(v -> applyAudioDelayChoice(90));
+        bufRow.addView(label("缓冲", 11.5f, cDim, false));
+        bufRow.addView(hspace(8));
+        bufRow.addView(audioBuf35Btn, new LinearLayout.LayoutParams(0, dp(32), 1f));
+        bufRow.addView(hspace(5));
+        bufRow.addView(audioBuf55Btn, new LinearLayout.LayoutParams(0, dp(32), 1f));
+        bufRow.addView(hspace(5));
+        bufRow.addView(audioBuf90Btn, new LinearLayout.LayoutParams(0, dp(32), 1f));
+        audioAdvBody.addView(bufRow);
+        audioAdvBody.addView(space(10));
+
+        LinearLayout offRow = new LinearLayout(this);
+        offRow.setGravity(Gravity.CENTER_VERTICAL);
+        audioOffsetTv = label("偏移校准：0 ms", 12f, cInk, false);
+        audioOffsetTv.setFontFeatureSettings("tnum");
+        Button offMinus = miniIconBtn("-10", cCtrl, cInk);
+        offMinus.setOnClickListener(v -> nudgeAudioOffset(-10));
+        Button offZero = miniIconBtn("归零", cCtrl, cDim);
+        offZero.setOnClickListener(v -> setAudioOffsetExact(0));
+        Button offPlus = miniIconBtn("+10", cCtrl, cInk);
+        offPlus.setOnClickListener(v -> nudgeAudioOffset(10));
+        offRow.addView(audioOffsetTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        offRow.addView(offMinus);
+        offRow.addView(hspace(5));
+        offRow.addView(offZero);
+        offRow.addView(hspace(5));
+        offRow.addView(offPlus);
+        audioAdvBody.addView(offRow);
+        audioAdvBody.addView(space(4));
+
+        audioOffsetSeek = new android.widget.SeekBar(this);
+        audioOffsetSeek.setMax(700); // -200 .. +500 ms
+        audioOffsetSeek.setProgress(prefs.getAudioLocalOffsetMs() + 200);
+        audioOffsetSeek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar sb, int progress, boolean fromUser) {
+                if (fromUser) {
+                    int val = progress - 200;
+                    audioOffsetTv.setText("偏移校准：" + (val > 0 ? "+" : "") + val + " ms");
+                    setAudioOffsetLiveOnly(val);
+                }
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) {
+                audioVolDraggingUntilMs = SystemClock.elapsedRealtime() + 5000L;
+            }
+            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {
+                audioVolDraggingUntilMs = 0L;
+                setAudioOffsetExact(sb.getProgress() - 200);
+            }
+        });
+        audioAdvBody.addView(audioOffsetSeek, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)));
+        audioAdvBody.addView(space(6));
+
+        LinearLayout calActRow = new LinearLayout(this);
+        calActRow.setGravity(Gravity.CENTER_VERTICAL);
+        audioCalPulseBtn = miniIconBtn("节拍校准", cCtrl, cCyan);
+        audioCalPulseBtn.setOnClickListener(v -> toggleHostCalibrationPulse());
+        audioAutoAlignBtn = miniIconBtn("自动对齐", cAccentSoft, cAccentText);
+        audioAutoAlignBtn.setOnClickListener(v -> requestOrRunAcousticAutoAlign());
+        calActRow.addView(audioCalPulseBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
+        calActRow.addView(hspace(8));
+        calActRow.addView(audioAutoAlignBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
+        audioAdvBody.addView(calActRow);
+
+        audioAlignResultTv = label("", 11f, cDim, false);
+        audioAlignResultTv.setVisibility(View.GONE);
+        LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        arLp.topMargin = dp(7);
+        audioAdvBody.addView(audioAlignResultTv, arLp);
+
+        audioAdvCard.addView(audioAdvBody);
+        audioContentWrap.addView(audioAdvCard);
+        audioContentWrap.addView(space(10));
+
+        // Card 4: 多设备路由与实时遥测
+        LinearLayout routeCard = card();
+        LinearLayout audListHdr = new LinearLayout(this);
+        audListHdr.setGravity(Gravity.CENTER_VERTICAL);
+        audioSyncedHeaderTv = label("已同步设备", 14.5f, cInk, true);
+        audListHdr.addView(audioSyncedHeaderTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button audDiagBtn = miniIconBtn("诊断日志", cCtrl, cAmber);
+        audDiagBtn.setOnClickListener(v -> showAudioDiagDialog());
+        audListHdr.addView(audDiagBtn);
+        audListHdr.addView(hspace(5));
+        Button audRefreshBtn = miniIconBtn("刷新", cCtrl, cDim);
+        audRefreshBtn.setOnClickListener(v -> {
+            lastAudioDevicesSig = "";
+            refreshAudioStatusAsync();
+            renderSyncedAudioDevices(lastSyncedAudioDevices);
+        });
+        audListHdr.addView(audRefreshBtn);
+        routeCard.addView(audListHdr);
+        routeCard.addView(space(8));
+
+        audioSyncedListBox = new LinearLayout(this);
+        audioSyncedListBox.setOrientation(LinearLayout.VERTICAL);
+        routeCard.addView(audioSyncedListBox);
+        lastAudioDevicesSig = "";
+
+        audioStatsTv = label("", 11f, cCyan, false);
+        audioStatsTv.setFontFeatureSettings("tnum");
+        audioStatsTv.setVisibility(View.GONE);
+        LinearLayout.LayoutParams astLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        astLp.topMargin = dp(9);
+        routeCard.addView(audioStatsTv, astLp);
+
+        audioMediaDiagTv = label("", 10.6f, cDim, false);
+        audioMediaDiagTv.setPadding(dp(2), dp(6), dp(2), 0);
+        audioMediaDiagTv.setOnClickListener(v -> {
+            if (!AuraNotificationListener.isNotificationAccessEnabled(this)) {
+                try { startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")); } catch (Throwable ignored) {}
+            }
+        });
+        routeCard.addView(audioMediaDiagTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        audioContentWrap.addView(routeCard);
+        audioContentWrap.addView(space(10));
+
+        refreshAudioSyncUi();
+        renderSyncedAudioDevices(lastSyncedAudioDevices);
+    }
+
     private void buildRemoteTab(LinearLayout box) {
         remoteEmptyCard = buildEmptyStateCard("尚未连接灵屿电脑", "连接后即可一屏总览、相对滑条调音调光、防误触鼠标与 AI 编队监控");
         box.addView(remoteEmptyCard);
@@ -2599,7 +4519,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         telTitleTv = label(prefs.getPcName(), 15.5f, cInk, true);
         hdr.addView(telTitleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         pcTrustBadge = label(prefs.isTrusted() ? "已信任" : "访客", 11f, prefs.isTrusted() ? cGreen : cAmber, true);
-        pcTrustBadge.setBackground(roundStroke(cCtrl, 10, cCtrlStroke));
+        pcTrustBadge.setBackground(round(cCtrl, 10));
         pcTrustBadge.setPadding(dp(8), dp(4), dp(8), dp(4));
         hdr.addView(pcTrustBadge);
         telCard.addView(hdr);
@@ -2609,7 +4529,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         pcErrBox.setGravity(Gravity.CENTER_VERTICAL);
         pcErrBox.setVisibility(View.GONE);
         pcErrorTv = label("", 11.5f, cAmber, false);
-        wolOfflineBtn = miniIconBtn("⚡唤醒", cCtrl, cCyan);
+        wolOfflineBtn = miniIconBtn("唤醒", cCtrl, cCyan);
         wolOfflineBtn.setOnClickListener(v -> triggerWol(prefs.getPcMac(), prefs.getHost(), prefs.getPcName()));
         Button retryBtn = miniIconBtn("重试", cCtrl, cInk);
         retryBtn.setOnClickListener(v -> refreshRemoteAsync());
@@ -2620,6 +4540,23 @@ public class MainActivity extends Activity implements SensorEventListener {
         LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         errLp.topMargin = dp(8);
         telCard.addView(pcErrBox, errLp);
+
+        // 电脑锁屏快捷解锁横幅（零 Emoji、零白边、跟随主题强调色）
+        pcLockBanner = new LinearLayout(this);
+        pcLockBanner.setOrientation(LinearLayout.HORIZONTAL);
+        pcLockBanner.setGravity(Gravity.CENTER_VERTICAL);
+        pcLockBanner.setBackground(round(cAccentSoft, 12));
+        pcLockBanner.setPadding(dp(12), dp(8), dp(10), dp(8));
+        pcLockBanner.setVisibility(View.GONE);
+        TextView lockTv = label("电脑已锁屏，支持 Windows Hello PIN / 密码解锁", 12f, cAccentText, true);
+        pcLockBanner.addView(lockTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button lockBtn = miniIconBtn("解锁", cAccent, Color.WHITE);
+        lockBtn.setOnClickListener(v -> showRemoteUnlockDialog());
+        pcLockBanner.addView(lockBtn);
+        pcLockBanner.setOnClickListener(v -> showRemoteUnlockDialog());
+        LinearLayout.LayoutParams lockBannerLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lockBannerLp.topMargin = dp(8);
+        telCard.addView(pcLockBanner, lockBannerLp);
 
         pcSkeletonBox = new LinearLayout(this);
         pcSkeletonBox.setOrientation(LinearLayout.VERTICAL);
@@ -2673,13 +4610,51 @@ public class MainActivity extends Activity implements SensorEventListener {
         telCard.addView(space(10));
         LinearLayout quickLaunch = new LinearLayout(this);
         View screenHero = iconActionBtn(R.drawable.ic_screenshot, "实景控屏", cAccentSoft, cAccentText, cAccentText);
-        screenHero.setOnClickListener(v -> startActivity(new Intent(this, RemoteScreenActivity.class)));
+        screenHero.setOnClickListener(v -> {
+            Intent it = new Intent(this, RemoteScreenActivity.class);
+            String curHost = prefs.getHost();
+            int curPort = prefs.getPort();
+            for (Prefs.SavedPc pc : prefs.getSavedPcs()) {
+                if (curHost.equals(pc.host) && curPort == pc.port) {
+                    it.putExtra(RemoteScreenActivity.EXTRA_PC_KEY, pc.stableKey());
+                    break;
+                }
+            }
+            startActivity(it);
+        });
         View airHero = iconActionBtn(R.drawable.ic_air_mouse, "全屏 / 飞鼠", cCtrl, cInk, cCyan);
         airHero.setOnClickListener(v -> startActivity(new Intent(this, FullscreenTouchpadActivity.class)));
         quickLaunch.addView(screenHero, new LinearLayout.LayoutParams(0, dp(40), 1f));
         quickLaunch.addView(hspace(8));
         quickLaunch.addView(airHero, new LinearLayout.LayoutParams(0, dp(40), 1f));
         telCard.addView(quickLaunch);
+
+        Button deskBtn = actionBtn("横屏桌搭 / 流光歌词副屏", cCtrl, cInk);
+        deskBtn.setOnClickListener(v -> startActivity(new Intent(this, DeskDisplayActivity.class)));
+        LinearLayout.LayoutParams deskLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+        deskLp.topMargin = dp(8);
+        telCard.addView(deskBtn, deskLp);
+
+        LinearLayout toolRow = new LinearLayout(this);
+        toolRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams toolLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        toolLp.topMargin = dp(7);
+        toolRow.addView(iconToolPill(SaltVectorIconView.KIND_CAMERA, "相机",
+                () -> startActivity(new Intent(this, CameraSnapActivity.class))),
+                new LinearLayout.LayoutParams(0, dp(34), 1f));
+        toolRow.addView(hspace(5));
+        toolRow.addView(iconToolPill(SaltVectorIconView.KIND_LASER, "激光笔",
+                () -> startActivity(new Intent(this, PptPresenterActivity.class))),
+                new LinearLayout.LayoutParams(0, dp(34), 1f));
+        toolRow.addView(hspace(5));
+        toolRow.addView(iconToolPill(SaltVectorIconView.KIND_SNIPPET, "片段库",
+                this::openSnippetVaultDialog),
+                new LinearLayout.LayoutParams(0, dp(34), 1f));
+        toolRow.addView(hspace(5));
+        toolRow.addView(iconToolPill(SaltVectorIconView.KIND_EYE, "哨兵",
+                this::openWatcherDialog),
+                new LinearLayout.LayoutParams(0, dp(34), 1f));
+        telCard.addView(toolRow, toolLp);
 
         trustBtn = actionBtn("申请设为信任设备", cAccent, Color.WHITE);
         trustBtn.setOnClickListener(v -> startTrustRequest());
@@ -2690,19 +4665,51 @@ public class MainActivity extends Activity implements SensorEventListener {
         remoteContentWrap.addView(telCard);
         remoteContentWrap.addView(space(10));
 
-        // Card 2: AI 编队与审批（位于媒体控制上方）
+        // Card 2: AI 助手（额度进度 + 待审批 + 编队）
         LinearLayout askCard = card();
+        askCard.setLayoutTransition(makeSmoothTransition());
         LinearLayout aiHdr = new LinearLayout(this);
         aiHdr.setGravity(Gravity.CENTER_VERTICAL);
-        aiHdr.addView(label("AI 编队与审批", 15, cInk, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView aiTitleTv = label("AI 助手", 15, cInk, true);
+        aiTitleTv.setSingleLine(true);
+        aiHdr.addView(aiTitleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        aiQuotaRefreshBtn = miniIconBtn("刷新", cCtrl, cInk);
+        aiQuotaRefreshBtn.setOnClickListener(v -> {
+            if (!prefs.hasConnection()) { toast("请先连接电脑"); return; }
+            aiQuotaRefreshBtn.setEnabled(false);
+            aiQuotaRefreshBtn.setText("刷新中…");
+            new Thread(() -> {
+                boolean ok = AuraClient.postAiQuotaRefresh(prefs);
+                main.post(() -> {
+                    aiQuotaRefreshBtn.setEnabled(true);
+                    aiQuotaRefreshBtn.setText("刷新");
+                    toast(ok ? "已触发电脑刷新 AI 额度" : "触发额度刷新失败");
+                    if (ok) main.postDelayed(this::refreshRemoteAsync, 1200L);
+                });
+            }, "aura-ai-qref").start();
+        });
+        aiDoneAlarmBtn = miniIconBtn(prefs.isAiDoneAlarmEnabled() ? "完工提醒 开" : "完工提醒 关",
+                prefs.isAiDoneAlarmEnabled() ? cAccentSoft : cCtrl,
+                prefs.isAiDoneAlarmEnabled() ? cAccentText : cDim);
+        aiDoneAlarmBtn.setOnClickListener(v -> {
+            boolean next = !prefs.isAiDoneAlarmEnabled();
+            prefs.setAiDoneAlarmEnabled(next);
+            aiDoneAlarmBtn.setText(next ? "完工提醒 开" : "完工提醒 关");
+            aiDoneAlarmBtn.setBackground(round(next ? cAccentSoft : cCtrl, 9));
+            aiDoneAlarmBtn.setTextColor(next ? cAccentText : cDim);
+        });
+        aiHdr.addView(aiQuotaRefreshBtn);
+        aiHdr.addView(hspace(5));
+        aiHdr.addView(aiDoneAlarmBtn);
+        aiHdr.addView(hspace(5));
         aiHeaderBadge = label("空闲", 11f, cDim, true);
-        aiHeaderBadge.setBackground(roundStroke(cCtrl, 10, cCtrlStroke));
+        aiHeaderBadge.setBackground(round(cCtrl, 10));
         aiHeaderBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
         aiHdr.addView(aiHeaderBadge);
         askCard.addView(aiHdr);
 
         aiConflictBox = new LinearLayout(this);
-        aiConflictBox.setBackground(roundStroke(Color.argb(40, 239, 68, 68), 10, cRed));
+        aiConflictBox.setBackground(round(Color.argb(44, 239, 68, 68), 10));
         aiConflictBox.setPadding(dp(10), dp(7), dp(10), dp(7));
         aiConflictBox.setVisibility(View.GONE);
         aiConflictTv = label("", 11.5f, cRed, true);
@@ -2711,120 +4718,27 @@ public class MainActivity extends Activity implements SensorEventListener {
         cfLp.topMargin = dp(8);
         askCard.addView(aiConflictBox, cfLp);
 
-        aiFleetBox = new LinearLayout(this);
-        aiFleetBox.setOrientation(LinearLayout.VERTICAL);
-        askCard.addView(aiFleetBox);
-
         askListBox = new LinearLayout(this);
         askListBox.setOrientation(LinearLayout.VERTICAL);
         askCard.addView(askListBox);
+
+        aiQuotaBox = new LinearLayout(this);
+        aiQuotaBox.setOrientation(LinearLayout.VERTICAL);
+        askCard.addView(aiQuotaBox);
+
+        aiFleetBox = new LinearLayout(this);
+        aiFleetBox.setOrientation(LinearLayout.VERTICAL);
+        askCard.addView(aiFleetBox);
         remoteContentWrap.addView(askCard);
         remoteContentWrap.addView(space(10));
 
-        // Card 3: 媒体与显示控制
-        LinearLayout mediaCard = card();
-        mediaCard.addView(label("媒体与显示", 15, cInk, true));
-        mediaCard.addView(space(9));
-
-        LinearLayout nowRow = new LinearLayout(this);
-        nowRow.setOrientation(LinearLayout.HORIZONTAL);
-        nowRow.setGravity(Gravity.CENTER_VERTICAL);
-        mediaCoverWrap = new FrameLayout(this);
-        mediaCoverWrap.setBackground(roundStroke(cCtrl, 13, cCtrlStroke));
-        mediaCoverIv = new ImageView(this);
-        mediaCoverIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        mediaCoverIv.setImageResource(R.drawable.ic_tab_island);
-        mediaCoverIv.setColorFilter(cDim);
-        mediaCoverIv.setPadding(dp(11), dp(11), dp(11), dp(11));
-        mediaCoverWrap.addView(mediaCoverIv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        mediaCoverWrap.setClipToOutline(true);
-        nowRow.addView(mediaCoverWrap, new LinearLayout.LayoutParams(dp(52), dp(52)));
-
-        LinearLayout trackMeta = new LinearLayout(this);
-        trackMeta.setOrientation(LinearLayout.VERTICAL);
-        trackMeta.setPadding(dp(12), 0, 0, 0);
-        mediaTrackTv = label("当前无播放媒体", 13.5f, cDim, true);
-        mediaTrackTv.setSingleLine(true);
-        mediaTrackTv.setEllipsize(TextUtils.TruncateAt.END);
-        mediaArtistTv = label("打开音乐播放器后自动同步", 11.5f, cDim, false);
-        mediaArtistTv.setSingleLine(true);
-        mediaArtistTv.setEllipsize(TextUtils.TruncateAt.END);
-        mediaLyricTv = label("", 11.5f, cAccentText, false);
-        mediaLyricTv.setSingleLine(true);
-        mediaLyricTv.setEllipsize(TextUtils.TruncateAt.END);
-        mediaLyricTv.setVisibility(View.GONE);
-        trackMeta.addView(mediaTrackTv);
-        trackMeta.addView(space(2));
-        trackMeta.addView(mediaArtistTv);
-        trackMeta.addView(space(2));
-        trackMeta.addView(mediaLyricTv);
-        nowRow.addView(trackMeta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        mediaCard.addView(nowRow);
-        mediaCard.addView(space(10));
-
-        LinearLayout transport = new LinearLayout(this);
-        transport.setOrientation(LinearLayout.HORIZONTAL);
-        transport.setGravity(Gravity.CENTER);
-        View prevB = circleIconBtn(R.drawable.ic_prev, 42, cCtrl, cInk);
-        prevB.setOnClickListener(v -> sendMedia("prev"));
-        FrameLayout ppB = new FrameLayout(this);
-        ppB.setBackground(round(cAccent, 25));
-        playPauseIconIv = new ImageView(this);
-        playPauseIconIv.setImageResource(R.drawable.ic_play);
-        playPauseIconIv.setColorFilter(Color.WHITE);
-        ppB.addView(playPauseIconIv, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-        ppB.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            sendMedia("play_pause");
-        });
-        attachPressScale(ppB);
-        View nextB = circleIconBtn(R.drawable.ic_next, 42, cCtrl, cInk);
-        nextB.setOnClickListener(v -> sendMedia("next"));
-        transport.addView(prevB);
-        transport.addView(hspace(22));
-        transport.addView(ppB, new LinearLayout.LayoutParams(dp(50), dp(50)));
-        transport.addView(hspace(22));
-        transport.addView(nextB);
-        mediaCard.addView(transport);
-        mediaCard.addView(space(10));
-
-        volSlider = new RelativeCapsuleSliderView(this);
-        volSlider.configureColors(cAccent, cCtrl, cCtrlStroke, cInk, cDim);
-        volSlider.setTitle("音量");
-        volSlider.setIconResource(R.drawable.ic_volume, cInk);
-        volSlider.setValue(50);
-        volSlider.setOnIconClickListener(() -> sendMedia("mute"));
-        volSlider.setOnSlideListener(new RelativeCapsuleSliderView.OnSlideListener() {
-            @Override
-            public void onChange(int val, boolean fromUser) {
-                if (!fromUser) return;
-                long now = System.currentTimeMillis();
-                if (now - lastVolSendAt >= 90L) {
-                    lastVolSendAt = now;
-                    final int p = val;
-                    new Thread(() -> AuraClient.postVolume(prefs, p), "aura-vol").start();
-                } else {
-                    if (pendingVolRunnable != null) main.removeCallbacks(pendingVolRunnable);
-                    final int p = val;
-                    pendingVolRunnable = () -> new Thread(() -> AuraClient.postVolume(prefs, p), "aura-vol-d").start();
-                    main.postDelayed(pendingVolRunnable, 95L);
-                }
-            }
-
-            @Override
-            public void onCommit(int val) {
-                if (pendingVolRunnable != null) main.removeCallbacks(pendingVolRunnable);
-                final int p = val;
-                new Thread(() -> AuraClient.postVolume(prefs, p), "aura-vol-end").start();
-            }
-        });
-        mediaCard.addView(volSlider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
-
+        // Card 3: 精简屏幕亮度控制（媒体播控已合并至音频页）
+        brightCard = card();
+        brightCard.setVisibility(View.GONE);
         brightSlider = new RelativeCapsuleSliderView(this);
-        brightSlider.configureColors(cAmber, cCtrl, cCtrlStroke, cInk, cDim);
+        brightSlider.configureColors(cAmber, cCtrl, Color.TRANSPARENT, cInk, cDim);
         brightSlider.setTitle("屏幕亮度");
         brightSlider.setValue(70);
-        brightSlider.setVisibility(View.GONE);
         brightSlider.setOnSlideListener(new RelativeCapsuleSliderView.OnSlideListener() {
             @Override
             public void onChange(int val, boolean fromUser) {
@@ -2849,11 +4763,10 @@ public class MainActivity extends Activity implements SensorEventListener {
                 new Thread(() -> AuraClient.postBrightness(prefs, p), "aura-brt-end").start();
             }
         });
-        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
-        brLp.topMargin = dp(8);
-        mediaCard.addView(brightSlider, brLp);
-        remoteContentWrap.addView(mediaCard);
-        remoteContentWrap.addView(space(10));
+        brightCard.addView(brightSlider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+        LinearLayout.LayoutParams brCardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brCardLp.bottomMargin = dp(10);
+        remoteContentWrap.addView(brightCard, brCardLp);
 
         // Card 4: 无线鼠标（默认收起，顶部开关 + DPI 切换）
         LinearLayout tpCard = card();
@@ -2883,6 +4796,13 @@ public class MainActivity extends Activity implements SensorEventListener {
             prefs.setInlineTouchpadExpanded(checked);
             if (inlineTouchpadBody != null) {
                 inlineTouchpadBody.setVisibility(checked ? View.VISIBLE : View.GONE);
+            }
+            if (checked && tabScrolls[TAB_REMOTE] != null) {
+                main.postDelayed(() -> {
+                    if (tabScrolls[TAB_REMOTE] != null) {
+                        tabScrolls[TAB_REMOTE].smoothScrollBy(0, dp(240));
+                    }
+                }, 150L);
             }
         });
         tpHdr.addView(inlineTouchpadSwitch);
@@ -2974,13 +4894,34 @@ public class MainActivity extends Activity implements SensorEventListener {
         remoteContentWrap.addView(tpCard);
         remoteContentWrap.addView(space(10));
 
-        // Card 5: 电源控制（两行：熄屏/锁屏/静音锁屏 + 休眠/关机）
+        // Card 5: 电源控制（3×2 精简布局：息屏不锁屏/唤醒解锁 + 锁屏/静音锁屏 + 休眠/关机）
         LinearLayout pwrCard = card();
         pwrCard.addView(label("电源控制", 15, cInk, true));
         pwrCard.addView(space(10));
         LinearLayout pwrRow1 = new LinearLayout(this);
-        View bOff = iconTileBtn(R.drawable.ic_screen_off, "熄屏", cCtrl, cInk, cCyan);
-        bOff.setOnClickListener(v -> sendPower("screen_off"));
+        pwrHangupTile = iconTileBtn(R.drawable.ic_screen_off, pcHangupActive ? "黑屏中 · 亮屏" : "息屏（不锁屏）",
+                pcHangupActive ? cAccentSoft : cCtrl,
+                pcHangupActive ? cAccentText : cInk,
+                pcHangupActive ? cAccent : cCyan);
+        pwrHangupTile.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            sendPower("hangup_toggle");
+            main.postDelayed(this::refreshRemoteAsync, 400L);
+        });
+        pwrUnlockTile = iconTileBtn(R.drawable.ic_lock, pcScreenLocked ? "一键解锁" : "唤醒解锁",
+                pcScreenLocked ? cAccentSoft : cCtrl,
+                pcScreenLocked ? cAccentText : cInk,
+                pcScreenLocked ? cAccent : cAmber);
+        pwrUnlockTile.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            showRemoteUnlockDialog();
+        });
+        pwrRow1.addView(pwrHangupTile, new LinearLayout.LayoutParams(0, dp(64), 1f));
+        pwrRow1.addView(hspace(8));
+        pwrRow1.addView(pwrUnlockTile, new LinearLayout.LayoutParams(0, dp(64), 1f));
+        pwrCard.addView(pwrRow1);
+        pwrCard.addView(space(8));
+        LinearLayout pwrRow2 = new LinearLayout(this);
         View bLock = iconTileBtn(R.drawable.ic_lock, "锁屏", cCtrl, cInk, cAmber);
         bLock.setOnClickListener(v -> sendPower("lock"));
         View bBoss = iconTileBtn(R.drawable.ic_mute, "静音锁屏", cCtrl, cInk, cRed);
@@ -2988,14 +4929,13 @@ public class MainActivity extends Activity implements SensorEventListener {
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             sendPower("mute_and_lock");
         });
-        pwrRow1.addView(bOff, new LinearLayout.LayoutParams(0, dp(64), 1f));
-        pwrRow1.addView(hspace(8));
-        pwrRow1.addView(bLock, new LinearLayout.LayoutParams(0, dp(64), 1f));
-        pwrRow1.addView(hspace(8));
-        pwrRow1.addView(bBoss, new LinearLayout.LayoutParams(0, dp(64), 1f));
-        pwrCard.addView(pwrRow1);
+        pwrRow2.addView(bLock, new LinearLayout.LayoutParams(0, dp(64), 1f));
+        pwrRow2.addView(hspace(8));
+        pwrRow2.addView(bBoss, new LinearLayout.LayoutParams(0, dp(64), 1f));
+        pwrCard.addView(pwrRow2);
         pwrCard.addView(space(8));
-        LinearLayout pwrRow2 = new LinearLayout(this);
+
+        LinearLayout pwrRow3 = new LinearLayout(this);
         View bSleep = iconTileBtn(R.drawable.ic_sleep, "休眠", cCtrl, cInk, cDim);
         bSleep.setOnClickListener(v -> sendPower("sleep"));
         View bShutdown = iconTileBtn(R.drawable.ic_power_off, "关机", cCtrl, cRed, cRed);
@@ -3008,10 +4948,10 @@ public class MainActivity extends Activity implements SensorEventListener {
                     .setNegativeButton("取消", null)
                     .show();
         });
-        pwrRow2.addView(bSleep, new LinearLayout.LayoutParams(0, dp(64), 1f));
-        pwrRow2.addView(hspace(8));
-        pwrRow2.addView(bShutdown, new LinearLayout.LayoutParams(0, dp(64), 1f));
-        pwrCard.addView(pwrRow2);
+        pwrRow3.addView(bSleep, new LinearLayout.LayoutParams(0, dp(64), 1f));
+        pwrRow3.addView(hspace(8));
+        pwrRow3.addView(bShutdown, new LinearLayout.LayoutParams(0, dp(64), 1f));
+        pwrCard.addView(pwrRow3);
         remoteContentWrap.addView(pwrCard);
     }
 
@@ -3126,6 +5066,24 @@ public class MainActivity extends Activity implements SensorEventListener {
         shizukuBtn.setText(ps.shizukuPermitted ? (ShizukuClient.isUserServiceBound() ? "Shizuku 已绑定 ✓" : "绑定服务")
                 : ps.shizukuRunning ? "授权 Shizuku" : "检测权限");
         shizukuBtn.setTextColor(ps.shizukuPermitted ? cGreen : cInk);
+        updateClipBgStatusLabel();
+    }
+
+    private void updateClipBgStatusLabel() {
+        if (clipBgStatusTv == null) return;
+        if (RootClipboardBridge.isClipEventActive()) {
+            clipBgStatusTv.setText("后台通道：" + RootClipboardBridge.getModeLabel() + "（免开 App 秒同步）");
+            clipBgStatusTv.setTextColor(cGreen);
+        } else if (ShizukuClient.isClipEventActive()) {
+            clipBgStatusTv.setText("后台通道：Shizuku 实时监听（免开 App 秒同步）");
+            clipBgStatusTv.setTextColor(cGreen);
+        } else if (PrivilegeManager.hasCachedPrivilege()) {
+            clipBgStatusTv.setText("后台通道：特权引擎启动中…");
+            clipBgStatusTv.setTextColor(cAmber);
+        } else {
+            clipBgStatusTv.setText("后台通道：受 Android 10+ 限制，开启 Root 或 Shizuku 可免开 App 同步");
+            clipBgStatusTv.setTextColor(cDim);
+        }
     }
 
     private void sendMedia(String act) {
@@ -3133,6 +5091,184 @@ public class MainActivity extends Activity implements SensorEventListener {
             boolean ok = AuraClient.postMedia(prefs, act);
             main.post(() -> toast(ok ? "指令已发送" : "失败，请检查连接"));
         }).start();
+    }
+
+    private void showRemoteUnlockDialog() {
+        final AuraClient.Endpoint ep = AuraClient.Endpoint.fromPrefs(prefs);
+        final String pcKey = ep.key;
+        final String[] credMode = new String[]{prefs.getSavedUnlockCredType(pcKey)};
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(12), dp(20), dp(6));
+
+        String stateLine = pcScreenLocked
+                ? (pcUnlockHelperReady
+                    ? "电脑当前已锁屏；若启用 Windows Hello 人脸/指纹，将自动切换至所选 PIN 或登录密码输入框。"
+                    : "电脑处于锁屏状态；尚未安装锁屏解锁助手服务，当前仅支持唤醒屏幕。")
+                : (pcUnlockHelperReady
+                    ? "电脑当前未锁屏；若处于纯黑息屏状态，点击后将直接亮屏恢复桌面。"
+                    : "可唤醒屏幕；锁屏时若需输入 PIN 或密码，请先在电脑设置 → 局域网快传中安装助手服务。");
+        final TextView hintTv = label(stateLine, 12f, cDim, false);
+        body.addView(hintTv);
+        body.addView(space(10));
+
+        // 凭据类型分段胶囊：Windows Hello PIN / 登录密码（零白边、零 Emoji、跟随主题色）
+        LinearLayout segWrap = new LinearLayout(this);
+        segWrap.setOrientation(LinearLayout.HORIZONTAL);
+        segWrap.setBackground(round(cCtrl, 12));
+        segWrap.setPadding(dp(3), dp(3), dp(3), dp(3));
+        final TextView pinPill = label("Windows Hello PIN", 12.2f, cInk, true);
+        pinPill.setGravity(Gravity.CENTER);
+        pinPill.setPadding(dp(8), dp(8), dp(8), dp(8));
+        final TextView pwdPill = label("登录密码", 12.2f, cInk, true);
+        pwdPill.setGravity(Gravity.CENTER);
+        pwdPill.setPadding(dp(8), dp(8), dp(8), dp(8));
+        segWrap.addView(pinPill, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        segWrap.addView(pwdPill, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        body.addView(segWrap);
+        body.addView(space(10));
+
+        final EditText secretEt = edit("", "输入 Windows Hello PIN",
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        body.addView(secretEt);
+        body.addView(space(6));
+
+        final android.widget.CheckBox alphaPinCb = new android.widget.CheckBox(this);
+        alphaPinCb.setText("含字母/符号 PIN");
+        alphaPinCb.setTextColor(cDim);
+        alphaPinCb.setTextSize(12f);
+        body.addView(alphaPinCb);
+
+        final android.widget.CheckBox remCb = new android.widget.CheckBox(this);
+        remCb.setTextColor(cDim);
+        remCb.setTextSize(12f);
+        body.addView(remCb);
+
+        final Runnable applyModeUi = () -> {
+            boolean isPin = "pin".equals(credMode[0]);
+            pinPill.setBackground(isPin ? round(cAccentSoft, 9) : null);
+            pinPill.setTextColor(isPin ? cAccentText : cDim);
+            pwdPill.setBackground(!isPin ? round(cAccentSoft, 9) : null);
+            pwdPill.setTextColor(!isPin ? cAccentText : cDim);
+            alphaPinCb.setVisibility(isPin ? View.VISIBLE : View.GONE);
+            if (isPin) {
+                secretEt.setHint("输入 Windows Hello PIN");
+                secretEt.setInputType(alphaPinCb.isChecked()
+                        ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
+                        : (InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD));
+                remCb.setText("在本机记住此 PIN（仅存本机私有配置）");
+            } else {
+                secretEt.setHint("输入 Windows 登录密码");
+                secretEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                remCb.setText("在本机记住此密码（仅存本机私有配置）");
+            }
+            String saved = prefs.getSavedUnlockSecret(pcKey, credMode[0]);
+            secretEt.setText(saved);
+            if (!saved.isEmpty()) secretEt.setSelection(saved.length());
+            remCb.setChecked(!saved.isEmpty());
+        };
+        applyModeUi.run();
+
+        pinPill.setOnClickListener(v -> {
+            if ("pin".equals(credMode[0])) return;
+            credMode[0] = "pin";
+            prefs.setSavedUnlockCredType(pcKey, "pin");
+            applyModeUi.run();
+        });
+        pwdPill.setOnClickListener(v -> {
+            if ("password".equals(credMode[0])) return;
+            credMode[0] = "password";
+            prefs.setSavedUnlockCredType(pcKey, "password");
+            applyModeUi.run();
+        });
+        alphaPinCb.setOnCheckedChangeListener((buttonView, checked) -> {
+            if ("pin".equals(credMode[0])) {
+                int pos = secretEt.getSelectionStart();
+                secretEt.setInputType(checked
+                        ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
+                        : (InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD));
+                if (pos >= 0 && pos <= secretEt.length()) secretEt.setSelection(pos);
+            }
+        });
+
+        new AlertDialog.Builder(this, dialogTheme())
+                .setTitle("唤醒并解锁 " + prefs.getPcName())
+                .setView(body)
+                .setPositiveButton("唤醒并解锁", (d, w) -> {
+                    final String mode = credMode[0];
+                    final String secret = secretEt.getText().toString();
+                    prefs.setSavedUnlockCredType(pcKey, mode);
+                    if (remCb.isChecked() && !secret.isEmpty()) {
+                        prefs.setSavedUnlockSecret(pcKey, mode, secret);
+                    } else {
+                        prefs.setSavedUnlockSecret(pcKey, mode, "");
+                    }
+                    if (secret.isEmpty()) {
+                        sendPower("wake");
+                        main.postDelayed(this::refreshRemoteAsync, 350L);
+                        return;
+                    }
+                    final String modeLabel = "pin".equals(mode) ? "PIN" : "登录密码";
+                    new Thread(() -> {
+                        try {
+                            JSONObject r = AuraClient.postRemoteUnlock(prefs, ep, secret, mode);
+                            boolean ok = r.optBoolean("ok", false);
+                            boolean unlocked = r.optBoolean("unlocked", false);
+                            boolean already = r.optBoolean("already_unlocked", false);
+                            String code = r.optString("code", "");
+                            String err = r.optString("error", "");
+                            final String msg;
+                            if (already) msg = "已唤醒屏幕（电脑未锁屏）";
+                            else if (unlocked) msg = "已使用 " + modeLabel + " 唤醒并解锁电脑";
+                            else if ("helper_not_installed".equals(code) || "helper_not_installed".equals(err)) {
+                                msg = "已唤醒屏幕；请先在电脑设置 → 局域网快传安装/更新锁屏解锁助手服务";
+                            } else if ("pin_not_available".equals(code) || "password_not_available".equals(code)) {
+                                msg = err.isEmpty() ? ("锁屏界面未找到" + modeLabel + "输入框") : err;
+                            } else if ("still_locked".equals(code) || "still_locked".equals(err)) {
+                                msg = "已输入 " + modeLabel + "，但电脑仍处于锁屏状态，请核对是否选对了 PIN / 密码";
+                            } else {
+                                msg = ok ? "已唤醒屏幕" : ("解锁失败：" + err);
+                            }
+                            main.post(() -> {
+                                toast(msg);
+                                main.postDelayed(this::refreshRemoteAsync, 400L);
+                            });
+                        } catch (Throwable e) {
+                            final String em = e.getMessage() == null ? "解锁请求失败" : e.getMessage();
+                            main.post(() -> toast(em));
+                        }
+                    }, "aura-unlock").start();
+                })
+                .setNeutralButton("仅唤醒屏幕", (d, w) -> {
+                    sendPower("wake");
+                    main.postDelayed(this::refreshRemoteAsync, 350L);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void refreshPowerStateUi() {
+        if (pcLockBanner != null) {
+            pcLockBanner.setVisibility(pcScreenLocked ? View.VISIBLE : View.GONE);
+        }
+        if (pwrHangupTile instanceof LinearLayout) {
+            LinearLayout t = (LinearLayout) pwrHangupTile;
+            t.setBackground(round(pcHangupActive ? cAccentSoft : cCtrl, 14));
+            if (t.getChildCount() >= 2 && t.getChildAt(1) instanceof TextView) {
+                TextView tv = (TextView) t.getChildAt(1);
+                tv.setText(pcHangupActive ? "黑屏中 · 亮屏" : "息屏（不锁屏）");
+                tv.setTextColor(pcHangupActive ? cAccentText : cInk);
+            }
+        }
+        if (pwrUnlockTile instanceof LinearLayout) {
+            LinearLayout t = (LinearLayout) pwrUnlockTile;
+            t.setBackground(round(pcScreenLocked ? cAccentSoft : cCtrl, 14));
+            if (t.getChildCount() >= 2 && t.getChildAt(1) instanceof TextView) {
+                TextView tv = (TextView) t.getChildAt(1);
+                tv.setText(pcScreenLocked ? "一键解锁" : "唤醒解锁");
+                tv.setTextColor(pcScreenLocked ? cAccentText : cInk);
+            }
+        }
     }
 
     private void sendPower(String act) {
@@ -3756,14 +5892,63 @@ public class MainActivity extends Activity implements SensorEventListener {
         new Thread(() -> {
             try {
                 JSONObject rm = AuraClient.fetchRemoteStatus(prefs);
+                // 聚合全部已启用同步电脑的待审批 AI 请求（来源 PC 单独标记，审批精准回源）
+                JSONArray mergedAsks = new JSONArray();
+                String actHost = prefs.getHost();
+                int actPort = prefs.getPort();
+                String actName = prefs.getPcName();
+                String actKey = "";
+                java.util.List<Prefs.SavedPc> syncPcs = prefs.getSyncEnabledPcs();
+                for (Prefs.SavedPc sp : syncPcs) {
+                    if (actHost.equals(sp.host) && actPort == sp.port) { actKey = sp.stableKey(); break; }
+                }
+                JSONArray selfAsks = rm.optJSONArray("pending_asks");
+                if (selfAsks != null) {
+                    for (int i = 0; i < selfAsks.length(); i++) {
+                        JSONObject a = selfAsks.optJSONObject(i);
+                        if (a == null) continue;
+                        JSONObject copy = new JSONObject(a.toString());
+                        copy.put("_pc_key", actKey);
+                        copy.put("_pc_name", actName);
+                        mergedAsks.put(copy);
+                    }
+                }
+                for (Prefs.SavedPc sp : syncPcs) {
+                    if (actHost.equals(sp.host) && actPort == sp.port) continue;
+                    try {
+                        JSONObject other = AuraClient.fetchRemoteStatus(prefs, AuraClient.Endpoint.fromSavedPc(prefs, sp));
+                        JSONArray oAsks = other.optJSONArray("pending_asks");
+                        if (oAsks != null) {
+                            for (int i = 0; i < oAsks.length(); i++) {
+                                JSONObject a = oAsks.optJSONObject(i);
+                                if (a == null) continue;
+                                JSONObject copy = new JSONObject(a.toString());
+                                copy.put("_pc_key", sp.stableKey());
+                                copy.put("_pc_name", sp.name);
+                                mergedAsks.put(copy);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                rm.put("pending_asks", mergedAsks);
                 prefs.setCachedTelemetryJson(rm.toString());
+                JSONObject audSt = null;
+                final AuraClient.Endpoint finalAudEp = AuraForegroundService.resolveActiveMediaEndpoint(prefs);
+                try {
+                    if (finalAudEp != null && finalAudEp.hasConnection()) {
+                        audSt = AuraClient.fetchAudioStatus(prefs, finalAudEp);
+                    }
+                } catch (Throwable ignored) {}
+                final JSONObject finalAudSt = audSt;
                 AuraStatusWidgetProvider.updateAll(this);
                 main.post(() -> {
                     firstRemoteLoaded = true;
+                    refreshActivePcChip();
                     statusBadge.setText(formatStatusBadge(true, false));
                     statusBadge.setTextColor(cGreen);
                     if (pcErrBox != null) pcErrBox.setVisibility(View.GONE);
                     updateRemoteViews(rm);
+                    if (finalAudSt != null) updateAudioStatusView(finalAudEp, finalAudSt);
                 });
             } catch (Throwable e) {
                 final String msg = e.getMessage() == null ? "无法连接电脑" : e.getMessage();
@@ -3811,6 +5996,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         pcTrustBadge.setTextColor(trusted ? cGreen : cAmber);
         trustBtn.setVisibility(trusted ? View.GONE : View.VISIBLE);
 
+        pcScreenLocked = rm.optBoolean("screen_locked", false);
+        pcHangupActive = rm.optBoolean("hangup_active", false);
+        pcUnlockHelperReady = rm.optBoolean("unlock_helper_ready", false);
+        refreshPowerStateUi();
+
         double cpuP = rm.isNull("cpu_pct") ? 0 : rm.optDouble("cpu_pct");
         double cpuT = rm.isNull("cpu_temp") ? 0 : rm.optDouble("cpu_temp");
         mCpuVal.setText(rm.isNull("cpu_pct") ? "—" : String.format(Locale.US, "%.0f%%", cpuP));
@@ -3852,86 +6042,46 @@ public class MainActivity extends Activity implements SensorEventListener {
         String mTitle = rm.optString("media_title", "").trim();
         String mArtist = rm.optString("media_artist", "").trim();
         String mLyric = rm.optString("media_lyric", "").trim();
+        String mLyricSub = rm.optString("media_lyric_sub", "").trim();
         boolean playing = rm.optBoolean("media_playing", false);
-        if (!mTitle.isEmpty()) {
-            mediaTrackTv.setText(mTitle);
-            mediaTrackTv.setTextColor(cInk);
-            if (mediaArtistTv != null) {
-                mediaArtistTv.setText(mArtist.isEmpty() ? (playing ? "正在播放" : "已暂停") : mArtist);
-            }
-            if (mediaLyricTv != null) {
-                if (!mLyric.isEmpty()) {
-                    mediaLyricTv.setText(mLyric);
-                    mediaLyricTv.setVisibility(View.VISIBLE);
-                } else {
-                    mediaLyricTv.setVisibility(View.GONE);
-                }
-            }
-        } else {
-            mediaTrackTv.setText("当前无播放媒体");
-            mediaTrackTv.setTextColor(cDim);
-            if (mediaArtistTv != null) mediaArtistTv.setText("打开音乐播放器后自动同步");
-            if (mediaLyricTv != null) mediaLyricTv.setVisibility(View.GONE);
-        }
-        if (playPauseIconIv != null) {
-            playPauseIconIv.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
-        }
+        long mPos = rm.optLong("media_pos_ms", 0L);
+        long mDur = rm.optLong("media_dur_ms", 0L);
         String covHash = rm.optString("media_cover_hash", "").trim();
-        if (mediaCoverIv != null && !covHash.equals(lastCoverHash)) {
-            lastCoverHash = covHash;
-            if (covHash.isEmpty()) {
-                mediaCoverIv.setPadding(dp(12), dp(12), dp(12), dp(12));
-                mediaCoverIv.setImageResource(R.drawable.ic_tab_island);
-                mediaCoverIv.setColorFilter(cDim);
-                if (mediaCoverWrap != null) mediaCoverWrap.setBackground(roundStroke(cCtrl, 14, cCtrlStroke));
+        if (!AudioShareCaptureService.getLiveState().active && !AudioSyncService.getLiveState().active) {
+            if (!mTitle.isEmpty()) {
+                try {
+                    JSONObject snapNp = new JSONObject();
+                    snapNp.put("title", mTitle);
+                    snapNp.put("artist", mArtist);
+                    snapNp.put("playing", playing);
+                    snapNp.put("lyric_line", mLyric);
+                    snapNp.put("lyric_sub", mLyricSub);
+                    snapNp.put("position_ms", Math.max(0L, mPos));
+                    snapNp.put("duration_ms", Math.max(0L, mDur));
+                    snapNp.put("cover_hash", covHash);
+                    updateSongCardFromJson(snapNp, true);
+                } catch (Throwable ignored) {}
             } else {
-                final String reqHash = covHash;
-                new Thread(() -> {
-                    final Bitmap cov = AuraClient.fetchMediaCover(prefs);
-                    if (cov == null) return;
-                    int avg = Color.TRANSPARENT;
-                    try {
-                        Bitmap tiny = Bitmap.createScaledBitmap(cov, 4, 4, true);
-                        int r = 0, g = 0, b = 0, cnt = 0;
-                        for (int y = 0; y < 4; y++) {
-                            for (int x = 0; x < 4; x++) {
-                                int px = tiny.getPixel(x, y);
-                                r += Color.red(px);
-                                g += Color.green(px);
-                                b += Color.blue(px);
-                                cnt++;
-                            }
-                        }
-                        if (tiny != cov) tiny.recycle();
-                        if (cnt > 0) avg = Color.argb(140, r / cnt, g / cnt, b / cnt);
-                    } catch (Throwable ignored) {}
-                    final int borderCol = avg == Color.TRANSPARENT ? cCtrlStroke : avg;
-                    main.post(() -> {
-                        if (!reqHash.equals(lastCoverHash) || mediaCoverIv == null) return;
-                        mediaCoverIv.setPadding(0, 0, 0, 0);
-                        mediaCoverIv.clearColorFilter();
-                        mediaCoverIv.setImageBitmap(cov);
-                        if (mediaCoverWrap != null) mediaCoverWrap.setBackground(roundStroke(cCtrl, 14, borderCol));
-                    });
-                }, "aura-cover").start();
+                updateSongCardFromJson(null, false);
             }
         }
-        if (volSlider != null) {
-            if (!rm.isNull("volume_pct") && !volSlider.isDragging()) {
-                volSlider.setValue(Math.max(0, Math.min(100, rm.optInt("volume_pct"))));
+        if (audioPcVolSlider != null) {
+            if (!rm.isNull("volume_pct") && !audioPcVolSlider.isDragging()
+                    && SystemClock.elapsedRealtime() >= pcVolDraggingUntilMs) {
+                audioPcVolPct = Math.max(0, Math.min(100, rm.optInt("volume_pct")));
+                audioPcVolSlider.setValue(audioPcVolPct);
             }
-            boolean muted = rm.optBoolean("volume_muted", false);
-            volSlider.setMuted(muted);
-            volSlider.setIconResource(muted ? R.drawable.ic_mute : R.drawable.ic_volume, muted ? cRed : cInk);
+            audioPcMutedNow = rm.optBoolean("volume_muted", false);
+            audioPcVolSlider.setMuted(audioPcMutedNow);
+            audioPcVolSlider.setIconResource(
+                    audioPcMutedNow ? R.drawable.ic_mute : R.drawable.ic_volume,
+                    audioPcMutedNow ? cRed : (audioMusicStyled ? audioCurPalette.text : cInk));
         }
         if (brightSlider != null) {
-            if (rm.isNull("brightness_pct")) {
-                brightSlider.setVisibility(View.GONE);
-            } else {
-                brightSlider.setVisibility(View.VISIBLE);
-                if (!brightSlider.isDragging()) {
-                    brightSlider.setValue(Math.max(0, Math.min(100, rm.optInt("brightness_pct"))));
-                }
+            boolean hasBright = !rm.isNull("brightness_pct");
+            if (brightCard != null) brightCard.setVisibility(hasBright ? View.VISIBLE : View.GONE);
+            if (hasBright && !brightSlider.isDragging()) {
+                brightSlider.setValue(Math.max(0, Math.min(100, rm.optInt("brightness_pct"))));
             }
         }
 
@@ -3961,8 +6111,23 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (colArr != null && colArr.length() >= 3) {
                 pRgb = Color.rgb(colArr.optInt(0, 241), colArr.optInt(1, 226), colArr.optInt(2, 193));
             }
+            int pFace = rm.optInt("pet_face_style", 0);
+            int pHat = rm.optInt("pet_hat_style", 0);
+            int pHp = rm.optInt("pet_headphone_style", 0);
+            int pOut = 0;
+            JSONArray outArr = rm.optJSONArray("pet_outline_rgb");
+            if (outArr != null && outArr.length() >= 3) {
+                pOut = Color.rgb(outArr.optInt(0), outArr.optInt(1), outArr.optInt(2));
+            }
+            int pInk = 0;
+            JSONArray inkArr = rm.optJSONArray("pet_ink_rgb");
+            if (inkArr != null && inkArr.length() >= 3) {
+                pInk = Color.rgb(inkArr.optInt(0), inkArr.optInt(1), inkArr.optInt(2));
+            }
+            int pBuddyShape = rm.optInt("pet_ai_buddy_shape", 0);
+            boolean pBuddyOn = rm.optBoolean("pet_ai_buddy_enabled", false);
             petOrb.setPetState(ps);
-            petOrb.setMascotAppearance(pShape, pRgb, pSleep);
+            petOrb.setFullMascotAppearance(pShape, pRgb, pFace, pHat, pHp, pOut, pInk, pSleep, pBuddyShape, pBuddyOn);
             petOrb.setAiFleetStatus(busyCnt, waitCnt, doneCnt, leadTool);
             if (petStateBadge != null) petStateBadge.setText(pSleep ? "小憩中" : petStateLabel(ps));
             if (petSleepBtn != null) petSleepBtn.setText(pSleep ? "唤醒" : "哄睡");
@@ -3971,6 +6136,16 @@ public class MainActivity extends Activity implements SensorEventListener {
                 int aff = rm.optInt("pet_affinity", 0);
                 int today = rm.optInt("pet_today_interactions", 0);
                 petStatsBadge.setText("陪伴 " + days + " 天 · 亲密度 " + aff + " · 今日 " + today + " 次");
+            }
+            boolean onPhone = rm.optBoolean("pet_on_phone", currentPetOnPhone);
+            currentPetOnPhone = onPhone;
+            petOrb.setVisitingHere(onPhone);
+            if (petTravelBtn != null) petTravelBtn.setText(onPhone ? "送岛仔回电脑" : "接岛仔来手机");
+            if (petGameBadge != null) {
+                int fish = rm.optInt("pet_fish_caught", 0);
+                int sp = rm.optInt("pet_fish_species_count", 0);
+                int pong = rm.optInt("pet_pong_best", 0);
+                petGameBadge.setText("钓鱼 " + fish + " 条 (图鉴 " + sp + "/6) · 弹球最高 " + pong + " 分");
             }
         }
         if (pomoTimeTv != null) {
@@ -3981,7 +6156,13 @@ public class MainActivity extends Activity implements SensorEventListener {
             pomoTimeTv.setText(String.format(Locale.US, "%02d:%02d", rem / 60, rem % 60));
             pomoPhaseTv.setText(pRun ? ("focus".equals(pPhase) ? "● 专注中" : "● 休息中") : ("focus".equals(pPhase) ? "专注待机" : "休息待机"));
             pomoPhaseTv.setTextColor(pRun ? ("focus".equals(pPhase) ? cAccentText : cGreen) : cDim);
-            pomoToggleBtn.setText(pRun ? "暂停" : "focus".equals(pPhase) ? "开始专注" : "开始休息");
+            boolean hasProgress = pRun || rem < tot;
+            pomoToggleBtn.setText(pRun ? "暂停" : (hasProgress ? "继续" : ("focus".equals(pPhase) ? "开始专注" : "开始休息")));
+            if (pomoStopBtn != null) {
+                pomoStopBtn.setText(hasProgress ? "停止" : "重置");
+                pomoStopBtn.setBackground(round(hasProgress ? Color.argb(48, 239, 68, 68) : cCtrl, 13));
+                pomoStopBtn.setTextColor(hasProgress ? Color.parseColor("#FCA5A5") : cInk);
+            }
             pomoBar.setValue((1f - Math.max(0f, Math.min(1f, rem / (float) tot))) * 100f, "focus".equals(pPhase) ? cAccent : cGreen);
         }
         if (waterValTv != null && waterBar != null) {
@@ -4033,6 +6214,13 @@ public class MainActivity extends Activity implements SensorEventListener {
                 aiConflictBox.setVisibility(View.GONE);
             }
         }
+        JSONArray quotasArr = rm.optJSONArray("ai_quotas");
+        String qSig = (quotasArr == null ? "[]" : quotasArr.toString()) + "|" + aiQuotasExpanded;
+        if (aiQuotaBox != null && !qSig.equals(lastQuotasSig)) {
+            lastQuotasSig = qSig;
+            renderAiQuotas(quotasArr);
+        }
+
         String fleetSig = fleetArr == null ? "[]" : fleetArr.toString();
         if (aiFleetBox != null && !fleetSig.equals(lastFleetSig)) {
             lastFleetSig = fleetSig;
@@ -4058,6 +6246,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     meta.setPadding(dp(8), 0, dp(6), 0);
                     String tool = ag.optString("tool", "AI");
                     String proj = ag.optString("project", "");
+                    int pidVal = ag.optInt("pid", 0);
                     TextView h = label(tool + (proj.isEmpty() ? "" : (" · " + proj)), 12f, cInk, true);
                     h.setSingleLine(true);
                     h.setEllipsize(TextUtils.TruncateAt.END);
@@ -4073,6 +6262,9 @@ public class MainActivity extends Activity implements SensorEventListener {
                     TextView tm = label(elStr, 11f, dotC, true);
                     tm.setFontFeatureSettings("tnum");
                     ar.addView(tm);
+                    final String fTool = tool, fProj = proj, fState = st, fStep = step;
+                    final int fPid = pidVal;
+                    ar.setOnClickListener(v -> openAiSupervisorDialog(fTool, fProj, fPid, fState, fStep));
                     aiFleetBox.addView(ar);
                 }
             }
@@ -4104,18 +6296,28 @@ public class MainActivity extends Activity implements SensorEventListener {
                     JSONObject a = asks.optJSONObject(i);
                     if (a == null) continue;
                     final long aid = a.optLong("id");
+                    final String srcKey = a.optString("_pc_key", "");
+                    final String srcName = a.optString("_pc_name", "");
+                    AuraClient.Endpoint foundEp = AuraClient.Endpoint.fromPrefs(prefs);
+                    if (!srcKey.isEmpty()) {
+                        for (Prefs.SavedPc sp : prefs.getSavedPcs()) {
+                            if (srcKey.equals(sp.stableKey())) { foundEp = AuraClient.Endpoint.fromSavedPc(prefs, sp); break; }
+                        }
+                    }
+                    final AuraClient.Endpoint targetEp = foundEp;
+                    String prefix = (prefs.getSavedPcs().size() > 1 && !srcName.isEmpty()) ? ("[" + srcName + "] ") : "";
                     askListBox.addView(space(6));
-                    askListBox.addView(label(a.optString("tool") + " · " + a.optString("title"), 13, cInk, true));
+                    askListBox.addView(label(prefix + a.optString("tool") + " · " + a.optString("title"), 13, cInk, true));
                     LinearLayout ar = new LinearLayout(this);
                     Button allow = actionBtn("允许", cGreen, isDark ? Color.BLACK : Color.WHITE);
                     allow.setOnClickListener(v -> new Thread(() -> {
-                        AuraClient.postAiAsk(prefs, aid, "allow");
-                        main.post(() -> { toast("已允许"); refreshRemoteAsync(); });
+                        AuraClient.postAiAsk(prefs, targetEp, aid, "allow");
+                        main.post(() -> { toast("已允许 (" + targetEp.name + ")"); refreshRemoteAsync(); });
                     }).start());
                     Button deny = actionBtn("拒绝", cRed, Color.WHITE);
                     deny.setOnClickListener(v -> new Thread(() -> {
-                        AuraClient.postAiAsk(prefs, aid, "deny");
-                        main.post(() -> { toast("已拒绝"); refreshRemoteAsync(); });
+                        AuraClient.postAiAsk(prefs, targetEp, aid, "deny");
+                        main.post(() -> { toast("已拒绝 (" + targetEp.name + ")"); refreshRemoteAsync(); });
                     }).start());
                     ar.addView(allow, new LinearLayout.LayoutParams(0, dp(38), 1f));
                     ar.addView(hspace(8));
@@ -4126,12 +6328,1340 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     }
 
+    private void onToggleAudioListen() {
+        AudioSyncService.LiveState st = AudioSyncService.getLiveState();
+        if (st.active) {
+            AudioSyncService.stopService(this);
+            return;
+        }
+        // 与「广播手机音频」严格互斥防回环
+        if (AudioShareCaptureService.getLiveState().active) {
+            AudioShareCaptureService.stopService(this);
+        }
+        java.util.List<Prefs.SavedPc> pcs = prefs.getSyncEnabledPcs();
+        if (pcs.isEmpty() && !prefs.hasConnection()) {
+            toast("请先连接一台电脑");
+            return;
+        }
+        if (pcs.size() > 1) {
+            showPcCardPickerDialog(
+                    "选择收听电脑",
+                    "点选要同步播放声音的主机",
+                    pcs,
+                    prefs.getAudioTargetPcKey(),
+                    "当前",
+                    pick -> {
+                        prefs.setAudioTargetPcKey(pick.stableKey());
+                        AudioSyncService.startForPc(this, pick.stableKey(), prefs.getAudioCodec());
+                    }
+            );
+        } else {
+            String key = pcs.isEmpty() ? "" : pcs.get(0).stableKey();
+            prefs.setAudioTargetPcKey(key);
+            AudioSyncService.startForPc(this, key, prefs.getAudioCodec());
+        }
+    }
+
+    private void onToggleAudioShare() {
+        AudioShareCaptureService.UplinkState ust = AudioShareCaptureService.getLiveState();
+        if (ust.active) {
+            AudioShareCaptureService.stopService(this);
+            return;
+        }
+        if (AudioSyncService.getLiveState().active) {
+            AudioSyncService.stopService(this);
+        }
+        if (!prefs.hasConnection()) {
+            toast("请先连接一台电脑");
+            return;
+        }
+        final java.util.List<Prefs.SavedPc> pcs = prefs.getSavedPcs();
+        if (pcs.size() >= 2) {
+            showMultiPcAudioShareDialog(pcs);
+        } else {
+            String[] keys = pcs.isEmpty() ? new String[0] : new String[]{pcs.get(0).stableKey()};
+            showAudioShareModePicker(keys);
+        }
+    }
+
+    private void showMultiPcAudioShareDialog(final java.util.List<Prefs.SavedPc> pcs) {
+        final Dialog dlg = new Dialog(this);
+        final boolean[] checked = new boolean[pcs.size()];
+        java.util.Arrays.fill(checked, true);
+
+        LinearLayout sheet = newThemedSheetBody("多设备同步广播", "可同时勾选多台电脑并发扇出", dlg);
+
+        final Button confirmBtn = actionBtn("下一步（" + pcs.size() + " 台）", cAccent, contrastOn(cAccent));
+        final LinearLayout listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < pcs.size(); i++) {
+            final int idx = i;
+            final Prefs.SavedPc pc = pcs.get(i);
+            final LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(11), dp(12), dp(11));
+            final TextView mark = label("✓", 13f, contrastOn(cAccent), true);
+            mark.setGravity(Gravity.CENTER);
+            final Runnable paintRow = () -> {
+                boolean on = checked[idx];
+                row.setBackground(round(on ? cAccentSoft : cCtrl, 15));
+                mark.setBackground(round(on ? cAccent : (isDark ? Color.parseColor("#334155") : Color.parseColor("#DCE3EE")), 12));
+                mark.setText(on ? "✓" : "");
+                int sel = 0;
+                for (boolean b : checked) if (b) sel++;
+                confirmBtn.setText(sel > 0 ? ("下一步（" + sel + " 台）") : "请至少选 1 台");
+            };
+            row.addView(mark, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            row.addView(hspace(10));
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.addView(label(pc.name, 14f, cInk, true));
+            TextView sub = label(pc.host + ":" + pc.port, 11.5f, cDim, false);
+            sub.setTypeface(Typeface.MONOSPACE);
+            info.addView(sub);
+            row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            paintRow.run();
+            row.setOnClickListener(v -> { checked[idx] = !checked[idx]; paintRow.run(); });
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) rlp.topMargin = dp(8);
+            listBox.addView(row, rlp);
+        }
+        sheet.addView(listBox);
+        sheet.addView(space(14));
+        confirmBtn.setOnClickListener(v -> {
+            java.util.List<String> keys = new ArrayList<>();
+            for (int i = 0; i < pcs.size(); i++) if (checked[i]) keys.add(pcs.get(i).stableKey());
+            if (keys.isEmpty()) { toast("请至少选择一台电脑"); return; }
+            dlg.dismiss();
+            showAudioShareModePicker(keys.toArray(new String[0]));
+        });
+        sheet.addView(confirmBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+        presentThemedSheet(dlg, sheet);
+    }
+
+    private void toggleAudioSendForPc(String pcKey) {
+        if (AudioSyncService.getLiveState().active) {
+            AudioSyncService.stopService(this);
+        }
+        AudioShareCaptureService.UplinkState ust = AudioShareCaptureService.getLiveState();
+        if (ust.active) {
+            java.util.LinkedHashSet<String> cur = new java.util.LinkedHashSet<>(AudioShareCaptureService.getLiveTargetKeys());
+            if (!cur.remove(pcKey)) {
+                cur.add(pcKey);
+            }
+            AudioShareCaptureService.updateTargets(this, cur.toArray(new String[0]));
+            toast(cur.isEmpty() ? "已停止音频共享" : ("已实时更新广播目标：" + cur.size() + " 台"));
+            lastAudioDevicesSig = "";
+            main.postDelayed(() -> {
+                refreshAudioSyncUi();
+                renderSyncedAudioDevices(lastSyncedAudioDevices);
+            }, 250);
+        } else {
+            showAudioShareModePicker(new String[]{pcKey});
+        }
+    }
+
+    private void showAudioDiagDialog() {
+        AudioDiagLog.init(this);
+        final Dialog dlg = new Dialog(this);
+        LinearLayout sheet = newThemedSheetBody("音频共享诊断日志", "实时采集与收听链路诊断记录", dlg);
+
+        String raw = AudioDiagLog.dumpText();
+        final TextView logTv = label(raw.isEmpty() ? "暂无日志，请先开启收听或广播音频后再查看。" : raw, 10f, cInk, false);
+        logTv.setTypeface(Typeface.MONOSPACE);
+        logTv.setTextIsSelectable(true);
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setBackground(round(cLogBg, 12));
+        sv.setPadding(dp(10), dp(8), dp(10), dp(8));
+        sv.addView(logTv);
+        sheet.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(280)));
+        sheet.addView(space(12));
+
+        LinearLayout btns = new LinearLayout(this);
+        Button copyB = actionBtn("复制", cCtrl, cInk);
+        copyB.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("AudioDiagLog", AudioDiagLog.dumpText()));
+            toast("诊断日志已复制 ✓");
+        });
+        Button expB = actionBtn("导出文件", cAccent, contrastOn(cAccent));
+        expB.setOnClickListener(v -> {
+            Uri u = AudioDiagLog.exportToDownloads(this);
+            toast(u != null ? "已导出 Download/AuraIsle/AuraIsle-audio-diag.log" : "导出失败");
+        });
+        Button clrB = actionBtn("清空", cCtrl, cRed);
+        clrB.setOnClickListener(v -> {
+            AudioDiagLog.clear();
+            logTv.setText("已清空诊断日志。");
+        });
+        btns.addView(copyB, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        btns.addView(hspace(6));
+        btns.addView(expB, new LinearLayout.LayoutParams(0, dp(40), 1.2f));
+        btns.addView(hspace(6));
+        btns.addView(clrB, new LinearLayout.LayoutParams(0, dp(40), 0.9f));
+        sheet.addView(btns);
+        presentThemedSheet(dlg, sheet);
+    }
+
+    private void showAudioShareModePicker(final String[] targetKeys) {
+        final Dialog dlg = new Dialog(this);
+        int cnt = Math.max(1, targetKeys.length);
+        LinearLayout sheet = newThemedSheetBody("广播手机音频", "将实时发送至 " + cnt + " 台电脑", dlg);
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            LinearLayout sysCard = new LinearLayout(this);
+            sysCard.setOrientation(LinearLayout.VERTICAL);
+            sysCard.setPadding(dp(14), dp(13), dp(14), dp(13));
+            sysCard.setBackground(round(cAccentSoft, 16));
+            sysCard.addView(label("共享系统媒体音频", 14.5f, cAccentText, true));
+            TextView sysSub = label("捕获播放器、视频与游戏内录音频（Android 10+）", 11.5f, cDim, false);
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sLp.topMargin = dp(3);
+            sysCard.addView(sysSub, sLp);
+            sysCard.setOnClickListener(v -> {
+                dlg.dismiss();
+                pendingAudioPcKeys = targetKeys;
+                pendingAudioShareMode = 1;
+                if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_MIC);
+                } else {
+                    launchPendingAudioShare();
+                }
+            });
+            attachPressScale(sysCard);
+            sheet.addView(sysCard);
+            sheet.addView(space(10));
+        }
+
+        LinearLayout micCard = new LinearLayout(this);
+        micCard.setOrientation(LinearLayout.VERTICAL);
+        micCard.setPadding(dp(14), dp(13), dp(14), dp(13));
+        micCard.setBackground(round(cCtrl, 16));
+        micCard.addView(label("共享手机麦克风", 14.5f, cInk, true));
+        TextView micSub = label("使用未处理原声采集环境人声或语音", 11.5f, cDim, false);
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mLp.topMargin = dp(3);
+        micCard.addView(micSub, mLp);
+        micCard.setOnClickListener(v -> {
+            dlg.dismiss();
+            pendingAudioPcKeys = targetKeys;
+            pendingAudioShareMode = 2;
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_MIC);
+            } else {
+                launchPendingAudioShare();
+            }
+        });
+        attachPressScale(micCard);
+        sheet.addView(micCard);
+        presentThemedSheet(dlg, sheet);
+    }
+
+    private void showPcAudioOutputsDialog() {
+        if (!prefs.hasConnection()) { toast("请先连接一台电脑"); return; }
+        final AuraClient.Endpoint ep = AuraClient.Endpoint.fromPrefs(prefs);
+        toast("正在读取电脑输出设备…");
+        new Thread(() -> {
+            try {
+                final JSONObject res = AuraClient.fetchAudioOutputs(prefs, ep);
+                final JSONArray devs = res.optJSONArray("devices");
+                final String curSel = res.optString("selected_id", "");
+                if (devs == null || devs.length() == 0) {
+                    main.post(() -> toast("未检测到电脑音频输出设备"));
+                    return;
+                }
+                final String[] names = new String[devs.length() + 1];
+                final String[] subs = new String[devs.length() + 1];
+                final String[] ids = new String[devs.length() + 1];
+                names[0] = "跟随 Windows 默认输出";
+                subs[0] = "系统切换播放设备时自动热切";
+                ids[0] = "";
+                for (int i = 0; i < devs.length(); i++) {
+                    JSONObject o = devs.optJSONObject(i);
+                    String id = o == null ? "" : o.optString("id", "");
+                    String nm = o == null ? id : o.optString("name", id);
+                    boolean isDef = o != null && o.optBoolean("is_default", false);
+                    ids[i + 1] = id;
+                    names[i + 1] = nm;
+                    subs[i + 1] = isDef ? "当前系统默认" : "";
+                }
+                main.post(() -> {
+                    final Dialog dlg = new Dialog(this);
+                    LinearLayout sheet = newThemedSheetBody(ep.name + " · 输出设备", "选择电脑端默认音频播放设备", dlg);
+                    ScrollView sv = new ScrollView(this);
+                    sv.setVerticalScrollBarEnabled(false);
+                    LinearLayout list = new LinearLayout(this);
+                    list.setOrientation(LinearLayout.VERTICAL);
+                    for (int i = 0; i < names.length; i++) {
+                        final int which = i;
+                        final boolean sel = curSel.equals(ids[i]);
+                        LinearLayout row = new LinearLayout(this);
+                        row.setOrientation(LinearLayout.HORIZONTAL);
+                        row.setGravity(Gravity.CENTER_VERTICAL);
+                        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+                        row.setBackground(round(sel ? cAccentSoft : cCtrl, 14));
+
+                        View dot = new View(this);
+                        dot.setBackground(round(sel ? cAccent : cTrack, 5));
+                        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(9), dp(9));
+                        dLp.rightMargin = dp(11);
+                        row.addView(dot, dLp);
+
+                        LinearLayout col = new LinearLayout(this);
+                        col.setOrientation(LinearLayout.VERTICAL);
+                        TextView nmTv = label(names[i], 13.8f, sel ? cAccentText : cInk, sel);
+                        nmTv.setSingleLine(true);
+                        nmTv.setEllipsize(TextUtils.TruncateAt.END);
+                        col.addView(nmTv);
+                        if (!subs[i].isEmpty()) {
+                            TextView sTv = label(subs[i], 11f, cDim, false);
+                            col.addView(sTv);
+                        }
+                        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                        if (sel) {
+                            TextView tag = label("当前", 10.5f, contrastOn(cAccent), true);
+                            tag.setPadding(dp(8), dp(3), dp(8), dp(3));
+                            tag.setBackground(round(cAccent, 9));
+                            row.addView(tag);
+                        }
+
+                        row.setOnClickListener(v -> {
+                            dlg.dismiss();
+                            new Thread(() -> {
+                                try {
+                                    JSONObject body = new JSONObject();
+                                    body.put("output_device_id", ids[which]);
+                                    AuraClient.postAudioConfig(prefs, ep, body);
+                                    main.post(() -> toast("已切换电脑输出设备 ✓"));
+                                } catch (Throwable e) {
+                                    main.post(() -> toast("切换失败：" + e.getMessage()));
+                                }
+                            }).start();
+                        });
+                        attachPressScale(row);
+                        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        if (i > 0) rlp.topMargin = dp(8);
+                        list.addView(row, rlp);
+                    }
+                    sv.addView(list);
+                    int maxH = Math.min(dp(380), Math.round(getResources().getDisplayMetrics().heightPixels * 0.56f));
+                    int estH = names.length * dp(58);
+                    sheet.addView(sv, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, Math.min(maxH, estH)));
+                    presentThemedSheet(dlg, sheet);
+                });
+            } catch (Throwable e) {
+                main.post(() -> toast("读取输出设备失败：" + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void launchPendingAudioShare() {
+        if (pendingAudioShareMode == 1 && Build.VERSION.SDK_INT >= 29) {
+            if (PrivilegeManager.probe(this, false).rootSuAvailable) {
+                AudioShareCaptureService.startSystemShareRootMulti(this, pendingAudioPcKeys);
+                pendingAudioShareMode = 0;
+                return;
+            }
+            try {
+                android.media.projection.MediaProjectionManager mpm =
+                        (android.media.projection.MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+                if (mpm != null) {
+                    startActivityForResult(mpm.createScreenCaptureIntent(), REQ_AUDIO_PROJ);
+                    return;
+                }
+            } catch (Throwable e) {
+                toast("无法拉起系统音频捕获：" + e.getMessage());
+            }
+            pendingAudioShareMode = 0;
+        } else if (pendingAudioShareMode == 2) {
+            AudioShareCaptureService.startMicShareMulti(this, pendingAudioPcKeys);
+            pendingAudioShareMode = 0;
+        }
+    }
+
+    private void applyAudioCodecChoice(String codec) {
+        String c = AudioCodec.normalizeCodecName(codec);
+        prefs.setAudioCodec(c);
+        AudioShareCaptureService.updateCodecLive(c);
+        if (AudioSyncService.getLiveState().active) {
+            try {
+                startService(new Intent(this, AudioSyncService.class)
+                        .setAction(AudioSyncService.ACTION_SWITCH_CODEC)
+                        .putExtra(AudioSyncService.EXTRA_CODEC, c));
+            } catch (Throwable ignored) {}
+        }
+        refreshAudioSyncUi();
+    }
+
+    private void toggleHostCalibrationPulse() {
+        if (!prefs.hasConnection()) { toast("请先连接电脑"); return; }
+        final boolean next = !lastCalPulseActive;
+        lastCalPulseActive = next;
+        refreshAudioSyncUi();
+        new Thread(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("action", "cal_pulse");
+                body.put("active", next);
+                AuraClient.postAudioRoute(prefs, AuraClient.Endpoint.fromPrefs(prefs), body);
+            } catch (Throwable ignored) {}
+        }, "aura-aud-pulse").start();
+    }
+
+    private void sendRemoteDeviceVolume(final String targetId, final int gainPct, final boolean muted, boolean immediate) {
+        final String tid = (targetId == null || targetId.isEmpty()) ? "host" : targetId;
+        final int g = Math.max(0, Math.min(150, gainPct));
+        prefs.setDeviceAudioVolume(tid, g);
+        prefs.setDeviceAudioMuted(tid, muted);
+        long now = SystemClock.elapsedRealtime();
+        if (!immediate && now - lastVolPostMs < 110L) return;
+        lastVolPostMs = now;
+        if (!prefs.hasConnection()) return;
+        new Thread(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("action", "set_device_volume");
+                body.put("target_id", tid);
+                body.put("gain_pct", g);
+                body.put("muted", muted);
+                AuraClient.postAudioRoute(prefs, AuraClient.Endpoint.fromPrefs(prefs), body);
+            } catch (Throwable ignored) {}
+        }, "aura-aud-vol").start();
+    }
+
+    private void applyAudioDelayChoice(int delayMs) {
+        prefs.setAudioSyncDelayMs(delayMs);
+        AudioSyncService.setTargetLive(this, delayMs);
+        refreshAudioSyncUi();
+        if (prefs.hasConnection()) {
+            new Thread(() -> {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("sync_delay_ms", delayMs);
+                    AuraClient.postAudioConfig(prefs, AuraClient.Endpoint.fromPrefs(prefs), body);
+                } catch (Throwable ignored) {}
+            }, "aura-aud-cfg").start();
+        }
+    }
+
+    private void refreshAudioStatusAsync() {
+        if (!prefs.hasConnection()) return;
+        final AuraClient.Endpoint ep = AuraForegroundService.resolveActiveMediaEndpoint(prefs);
+        if (ep == null || !ep.hasConnection()) return;
+        new Thread(() -> {
+            try {
+                JSONObject ast = AuraClient.fetchAudioStatus(prefs, ep);
+                main.post(() -> updateAudioStatusView(ep, ast));
+            } catch (Throwable ignored) {}
+        }, "aura-aud-st").start();
+    }
+
+    private void updateAudioStatusView(AuraClient.Endpoint polledEp, JSONObject ast) {
+        if (ast == null) return;
+        boolean offer = ast.optBoolean("offer_to_client", false);
+        // 严格手动开启音频共享：不再在配对或主机播放时强行拉起 AudioSyncService，
+        // 仅当用户显式开启「自动跟随主机广播」时才自动收听。
+        if (offer && !lastPcAudioOffer && prefs.isAutoFollowBroadcast()) {
+            if (!AudioShareCaptureService.getLiveState().active && !AudioSyncService.getLiveState().active) {
+                String activeKey = polledEp != null ? polledEp.key : AuraClient.Endpoint.fromPrefs(prefs).key;
+                prefs.setAudioTargetPcKey(activeKey);
+                AudioSyncService.startForPc(this, activeKey, prefs.getAudioCodec());
+            }
+        }
+        lastPcAudioOffer = offer;
+        lastCalPulseActive = ast.optBoolean("cal_pulse_active", false);
+        if (ast.has("host_gain_pct")) {
+            prefs.setDeviceAudioVolume("host", ast.optInt("host_gain_pct", 100));
+            prefs.setDeviceAudioMuted("host", ast.optBoolean("host_muted", false));
+        }
+        if (ast.has("client_gain_pct") && SystemClock.elapsedRealtime() >= audioVolDraggingUntilMs) {
+            int cg = Math.max(0, Math.min(150, ast.optInt("client_gain_pct", prefs.getDeviceAudioVolume("local"))));
+            boolean cm = ast.optBoolean("client_muted", prefs.isDeviceAudioMuted("local"));
+            prefs.setDeviceAudioVolume("local", cg);
+            prefs.setDeviceAudioMuted("local", cm);
+            AudioSyncService.setGainLive(this, cg, cm);
+        }
+        if (!ast.isNull("client_role") && SystemClock.elapsedRealtime() >= roleTapHoldUntilMs) {
+            int cr = Math.max(0, Math.min(SoundProcessor.ROLE_MAX, ast.optInt("client_role", prefs.getAudioChannelRole())));
+            if (cr != prefs.getAudioChannelRole()) {
+                prefs.setAudioChannelRole(cr);
+                AudioSyncService.setSoundFxLive(this, cr, prefs.getAudioEqPreset());
+            }
+        }
+        if (ast.has("now_playing") && polledEp != null) {
+            AuraForegroundService.putRemoteMedia(prefs, polledEp.key, ast.optJSONObject("now_playing"));
+            if (AudioSyncService.getLiveState().active) {
+                try {
+                    sendBroadcast(new Intent(AudioSyncService.ACTION_AUDIO_STATE).setPackage(getPackageName()));
+                } catch (Throwable ignored) {}
+            }
+        }
+        updateSongCardFromJson(AuraForegroundService.getActiveRemoteMedia(prefs), offer);
+        JSONArray arr = ast.optJSONArray("synced_devices");
+        lastSyncedAudioDevices = arr;
+        renderSyncedAudioDevices(arr);
+        refreshAudioSyncUi();
+    }
+
+    private static CharSequence highlightLyricLine(String line, int accent, int baseColor, float frac) {
+        if (line == null || line.isEmpty()) return "";
+        int split = Math.max(1, Math.min(line.length(), Math.round(line.length() * frac)));
+        android.text.SpannableString ss = new android.text.SpannableString(line);
+        ss.setSpan(new android.text.style.ForegroundColorSpan(accent), 0, split, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (split < line.length()) {
+            ss.setSpan(new android.text.style.ForegroundColorSpan(baseColor), split, line.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return ss;
+    }
+
+    private void renderAiQuotas(JSONArray arr) {
+        if (aiQuotaBox == null) return;
+        aiQuotaBox.removeAllViews();
+        if (arr == null || arr.length() == 0) {
+            return;
+        }
+        int total = arr.length();
+        int show = aiQuotasExpanded ? total : Math.min(4, total);
+        for (int i = 0; i < show; i++) {
+            JSONObject q = arr.optJSONObject(i);
+            if (q == null) continue;
+            aiQuotaBox.addView(space(7));
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(round(cCtrl, 14));
+            card.setPadding(dp(11), dp(9), dp(11), dp(9));
+
+            int accent = cAccent;
+            JSONArray rgb = q.optJSONArray("accent_rgb");
+            if (rgb != null && rgb.length() >= 3) {
+                accent = Color.rgb(rgb.optInt(0, 120), rgb.optInt(1, 168), rgb.optInt(2, 255));
+            }
+            LinearLayout top = new LinearLayout(this);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            View dot = new View(this);
+            dot.setBackground(round(accent, 4));
+            top.addView(dot, new LinearLayout.LayoutParams(dp(7), dp(7)));
+            top.addView(hspace(6));
+            String alias = q.optString("alias", q.optString("provider", "AI")).trim();
+            TextView nameTv = label(alias, 12.5f, cInk, true);
+            nameTv.setSingleLine(true);
+            nameTv.setEllipsize(TextUtils.TruncateAt.END);
+            top.addView(nameTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            String plan = q.optString("plan", "").trim();
+            boolean stale = q.optBoolean("stale", false);
+            boolean busy = q.optBoolean("busy", false);
+            String badgeTxt = busy ? "查询中" : (stale ? "缓存" : plan);
+            if (!badgeTxt.isEmpty()) {
+                TextView bt = label(badgeTxt, 10.5f, busy ? cAccentText : (stale ? cAmber : cDim), true);
+                bt.setBackground(round(Color.argb(isDark ? 36 : 20, Color.red(cInk), Color.green(cInk), Color.blue(cInk)), 7));
+                bt.setPadding(dp(6), dp(2), dp(6), dp(2));
+                top.addView(bt);
+            }
+            card.addView(top);
+
+            String err = q.optString("error", "").trim();
+            JSONArray ws = q.optJSONArray("windows");
+            if (ws == null || ws.length() == 0) {
+                card.addView(space(4));
+                card.addView(label(err.isEmpty() ? "暂未获取额度" : err, 11f, err.isEmpty() ? cDim : cAmber, false));
+            } else {
+                for (int j = 0; j < Math.min(ws.length(), 4); j++) {
+                    JSONObject w = ws.optJSONObject(j);
+                    if (w == null) continue;
+                    card.addView(space(6));
+                    LinearLayout row = new LinearLayout(this);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    String wl = w.optString("label", "额度");
+                    String vt = w.optString("value_text", "");
+                    String rt = w.optString("reset_text", "");
+                    TextView lTv = label(wl, 11f, cDim, false);
+                    row.addView(lTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    if (!rt.isEmpty()) {
+                        TextView rTv = label(rt, 10.5f, cDim, false);
+                        rTv.setPadding(0, 0, dp(8), 0);
+                        row.addView(rTv);
+                    }
+                    TextView vTv = label(vt, 11f, cInk, true);
+                    vTv.setFontFeatureSettings("tnum");
+                    row.addView(vTv);
+                    card.addView(row);
+
+                    if (!w.isNull("remaining_pct")) {
+                        float rem = (float) Math.max(0.0, Math.min(100.0, w.optDouble("remaining_pct", 0.0)));
+                        int barCol = rem <= 15f ? cRed : (rem <= 35f ? cAmber : accent);
+                        MetricProgressView bar = new MetricProgressView(this, cTrack);
+                        bar.setValue(rem, barCol);
+                        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+                        bLp.topMargin = dp(3);
+                        card.addView(bar, bLp);
+                    }
+                }
+            }
+            aiQuotaBox.addView(card);
+        }
+        if (total > 4) {
+            aiQuotaBox.addView(space(6));
+            Button more = actionBtn(aiQuotasExpanded ? "收起多余账号" : ("展开其余 " + (total - 4) + " 个账号"), cCtrl, cDim);
+            more.setTextSize(11.5f);
+            more.setOnClickListener(v -> {
+                aiQuotasExpanded = !aiQuotasExpanded;
+                lastQuotasSig = "";
+                refreshRemoteAsync();
+            });
+            aiQuotaBox.addView(more, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+        }
+    }
+
+    private void applyAudioHeroPalette(boolean active, boolean isPlaying, MusicThemeExtractor.Palette pal) {
+        audioMusicStyled = active;
+        MusicThemeExtractor.Palette p = pal != null ? pal : MusicThemeExtractor.defaultPalette();
+        if (active) audioCurPalette = p;
+        if (audioIslandBg != null) {
+            audioIslandBg.setIdleColor(cCard);
+            audioIslandBg.setMusicActive(active, isPlaying);
+        }
+        if (audioHeaderTitleTv != null) {
+            audioHeaderTitleTv.setTextColor(active ? p.text : cInk);
+        }
+        if (audioMixerBtn != null) {
+            audioMixerBtn.setBackground(round(active ? MusicThemeExtractor.withAlpha(Color.WHITE, 0.16f) : cAccentSoft, 9));
+            audioMixerBtn.setTextColor(active ? p.text : cAccentText);
+        }
+        if (audioSongTitleTv != null && active) audioSongTitleTv.setTextColor(p.text);
+        if (audioSongSubTv != null && active) audioSongSubTv.setTextColor(p.muted);
+        if (audioSongLyricSubTv != null && active) audioSongLyricSubTv.setTextColor(MusicThemeExtractor.withAlpha(p.text, 0.62f));
+        if (audioSongPlayIv != null && active) audioSongPlayIv.setTint(p.text);
+        else if (audioSongPlayIv != null) audioSongPlayIv.setTint(cInk);
+        if (audioSongPrevIv != null && active) audioSongPrevIv.setTint(p.text);
+        if (audioSongNextIv != null && active) audioSongNextIv.setTint(p.text);
+        if (audioWaveProgress != null && active) {
+            audioWaveProgress.setPaletteColors(
+                    p.accent,
+                    MusicThemeExtractor.withAlpha(Color.WHITE, 0.26f),
+                    MusicThemeExtractor.withAlpha(p.text, 0.72f));
+        }
+        int sliderTrack = active ? MusicThemeExtractor.withAlpha(Color.WHITE, 0.16f) : cCtrl;
+        int sliderFill = active ? p.accent : cAccent;
+        int sliderInk = active ? p.text : cInk;
+        int sliderDim = active ? p.muted : cDim;
+        if (audioPcVolSlider != null) {
+            audioPcVolSlider.configureColors(sliderFill, sliderTrack, Color.TRANSPARENT, sliderInk, sliderDim);
+            audioPcVolSlider.setIconResource(
+                    audioPcMutedNow ? R.drawable.ic_mute : R.drawable.ic_volume,
+                    audioPcMutedNow ? cRed : sliderInk);
+        }
+        if (brightSlider != null) {
+            brightSlider.configureColors(cAmber, cCtrl, Color.TRANSPARENT, cInk, cDim);
+        }
+        if (audioLocalVolSlider != null) {
+            boolean lmNow = prefs.isDeviceAudioMuted("local");
+            audioLocalVolSlider.configureColors(sliderFill, sliderTrack, Color.TRANSPARENT, sliderInk, sliderDim);
+            audioLocalVolSlider.setIconResource(
+                    lmNow ? R.drawable.ic_mute : R.drawable.ic_volume,
+                    lmNow ? cRed : sliderInk);
+        }
+    }
+
+    private void updateSongCardFromJson(JSONObject np, boolean offerActive) {
+        if (audioSongBox == null) return;
+        String sTitle = np == null ? "" : np.optString("title", "").trim();
+        boolean isPlaying = np != null && np.optBoolean("playing", false);
+        boolean showSong = !sTitle.isEmpty();
+        if (showSong) {
+            lastValidSongSeenMs = SystemClock.elapsedRealtime();
+            String sArtist = np.optString("artist", "").trim();
+            String sAlbum = np.optString("album", "").trim();
+            String tk = sTitle + "|" + sArtist;
+            if (!tk.equals(lastAudioSongTrackKey)) {
+                lastAudioSongTrackKey = tk;
+                lastAudioSongCoverHash = "";
+                if (audioSongCoverIv != null) audioSongCoverIv.setImageDrawable(null);
+            }
+            audioSongBox.setVisibility(View.VISIBLE);
+            audioSongTitleTv.setText(sTitle);
+            audioSongSubTv.setText(sAlbum.isEmpty() ? sArtist : (sArtist + " · " + sAlbum));
+            String sLyric = np.optString("lyric_line", "").trim();
+            String sSub = np.optString("lyric_sub", "").trim();
+            if (!sLyric.isEmpty()) {
+                audioSongLyricTv.setText(highlightLyricLine(sLyric, audioCurPalette.accent, 0xF2FFFFFF, 0.48f));
+                audioSongLyricTv.setVisibility(View.VISIBLE);
+            } else {
+                audioSongLyricTv.setVisibility(View.GONE);
+            }
+            if (audioSongLyricSubTv != null) {
+                if (!sSub.isEmpty()) {
+                    audioSongLyricSubTv.setText(sSub);
+                    audioSongLyricSubTv.setVisibility(View.VISIBLE);
+                } else {
+                    audioSongLyricSubTv.setVisibility(View.GONE);
+                }
+            }
+            if (audioSongPlayIv != null) {
+                audioSongPlayIv.setKind(isPlaying ? SaltVectorIconView.KIND_PAUSE : SaltVectorIconView.KIND_PLAY);
+            }
+            if (audioWaveProgress != null) {
+                long durMs = Math.max(np.optLong("duration_ms", 0L), Math.round(np.optDouble("duration_secs", 0.0) * 1000.0));
+                long pMs = np.optLong("position_ms", -1L);
+                long posMs = pMs > 0L ? pMs : Math.round(np.optDouble("position_secs", 0.0) * 1000.0);
+                audioWaveProgress.setPlaying(isPlaying);
+                audioWaveProgress.setProgress(Math.max(0L, posMs), Math.max(0L, durMs));
+            }
+            applyAudioHeroPalette(true, isPlaying, audioCurPalette);
+
+            final String covHash = np.optString("cover_hash", "").trim();
+            if (AudioShareCaptureService.getLiveState().active && lastAudioSongCoverHash.isEmpty()) {
+                android.graphics.Bitmap localBmp = AuraNotificationListener.sLastLocalCoverBmp;
+                if (localBmp != null && !localBmp.isRecycled()) {
+                    MusicThemeExtractor.Palette lp = MusicThemeExtractor.extract(localBmp);
+                    if (audioSongCoverIv != null) audioSongCoverIv.setImageBitmap(localBmp);
+                    if (audioIslandBg != null) audioIslandBg.setCover(localBmp, lp);
+                    applyAudioHeroPalette(true, isPlaying, lp);
+                    refreshAudioSyncUi();
+                }
+            }
+            if (covHash.isEmpty()) {
+                lastAudioSongCoverHash = "";
+                if (!AudioShareCaptureService.getLiveState().active) {
+                    if (audioSongCoverIv != null) audioSongCoverIv.setImageDrawable(null);
+                    MusicThemeExtractor.Palette dp = MusicThemeExtractor.defaultPalette();
+                    if (audioIslandBg != null) audioIslandBg.setCover(null, dp);
+                    applyAudioHeroPalette(true, isPlaying, dp);
+                }
+            } else if (!covHash.equals(lastAudioSongCoverHash) && !covHash.equals(loadingAudioSongCoverHash)) {
+                loadingAudioSongCoverHash = covHash;
+                final String reqTrack = tk;
+                final AuraClient.Endpoint covEp = AuraForegroundService.resolveActiveMediaEndpoint(prefs);
+                new Thread(() -> {
+                    try {
+                        final android.graphics.Bitmap cov = AuraClient.fetchMediaCover(prefs, covEp);
+                        if (cov != null) {
+                            final MusicThemeExtractor.Palette pal = MusicThemeExtractor.extract(cov);
+                            main.post(() -> {
+                                if (!reqTrack.equals(lastAudioSongTrackKey)) return;
+                                lastAudioSongCoverHash = covHash;
+                                if (audioSongCoverIv != null) audioSongCoverIv.setImageBitmap(cov);
+                                if (audioIslandBg != null) audioIslandBg.setCover(cov, pal);
+                                applyAudioHeroPalette(audioMusicStyled, isPlaying, pal);
+                                refreshAudioSyncUi();
+                            });
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (covHash.equals(loadingAudioSongCoverHash)) loadingAudioSongCoverHash = "";
+                    }
+                }, "aura-aud-cov").start();
+            }
+        } else {
+            boolean holdForSync = AudioSyncService.getLiveState().active
+                    && (SystemClock.elapsedRealtime() - lastValidSongSeenMs < 1800L);
+            if (!holdForSync) {
+                audioSongBox.setVisibility(View.GONE);
+                applyAudioHeroPalette(false, false, null);
+            }
+        }
+    }
+
+    private void kickAudioDevice(String id, boolean isUplink) {
+        if (!prefs.hasConnection()) return;
+        new Thread(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                if (isUplink) body.put("stop_uplink", true);
+                if (id != null && !id.isEmpty()) body.put("kick_id", id);
+                AuraClient.postAudioConfig(prefs, AuraClient.Endpoint.fromPrefs(prefs), body);
+                main.post(() -> {
+                    toast("已断开该音频设备");
+                    refreshAudioStatusAsync();
+                });
+            } catch (Throwable e) {
+                main.post(() -> toast("断开失败：" + e.getMessage()));
+            }
+        }, "aura-aud-kick").start();
+    }
+
+    private void renderSyncedAudioDevices(JSONArray arr) {
+        if (audioSyncedListBox == null) return;
+        if (SystemClock.elapsedRealtime() < audioVolDraggingUntilMs) return;
+        java.util.List<Prefs.SavedPc> savedPcs = prefs.getSavedPcs();
+        java.util.Map<String, String> slotSt = AudioShareCaptureService.getLiveSlotStatuses();
+        AudioSyncService.LiveState rxSt = AudioSyncService.getLiveState();
+        AudioShareCaptureService.UplinkState upSt = AudioShareCaptureService.getLiveState();
+        int remoteCount = arr == null ? 0 : arr.length();
+        String sig = (arr == null ? "null" : arr.toString()) + "|" + savedPcs.size() + "|" + slotSt.toString() + "|" + rxSt.active + rxSt.pcKey + rxSt.bufferedMs + "|" + upSt.active;
+        if (sig.equals(lastAudioDevicesSig)) return;
+        lastAudioDevicesSig = sig;
+        int totalLabel = Math.max(savedPcs.size(), remoteCount);
+        if (audioSyncedHeaderTv != null) {
+            audioSyncedHeaderTv.setText(totalLabel > 0 ? ("已配对与同步设备 · " + totalLabel) : "已同步设备");
+        }
+        audioSyncedListBox.removeAllViews();
+
+        // 1) 始终列出全部已配对电脑，支持对任意多台独立热切换「发给它」/「收听」
+        int addedRows = 0;
+        for (Prefs.SavedPc pc : savedPcs) {
+            final String pKey = pc.stableKey();
+            final String sState = slotSt.get(pKey);
+            final boolean isSendingHere = upSt.active && sState != null;
+            final boolean isListeningHere = rxSt.active && pKey.equals(rxSt.pcKey);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(roundStroke(cCtrl, 11, (isSendingHere || isListeningHere) ? cAccent : cCtrlStroke));
+            row.setPadding(dp(10), dp(8), dp(8), dp(8));
+
+            SaltVectorIconView pcIc = new SaltVectorIconView(this, SaltVectorIconView.KIND_LAPTOP, cAccentText);
+            pcIc.setPadding(dp(1), dp(1), dp(1), dp(1));
+            row.addView(pcIc, new LinearLayout.LayoutParams(dp(20), dp(20)));
+            row.addView(hspace(8));
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView title = label(pc.name, 12.5f, cInk, true);
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(title);
+
+            String sub = pc.host;
+            int subCol = cDim;
+            if (isSendingHere) {
+                sub = "推流中 · " + sState;
+                subCol = sState.startsWith("失败") ? cRed : cAmber;
+            } else if (isListeningHere) {
+                sub = "收听中 · " + rxSt.transport.toUpperCase(Locale.US) + " · 缓冲 " + rxSt.bufferedMs + "ms";
+                subCol = cCyan;
+            }
+            TextView subTv = label(sub, 10.5f, subCol, false);
+            subTv.setFontFeatureSettings("tnum");
+            subTv.setSingleLine(true);
+            subTv.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(subTv);
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button lisBtn = miniIconBtn(isListeningHere ? "停听" : "收听", isListeningHere ? cRed : cAccentSoft, isListeningHere ? Color.WHITE : cAccentText);
+            lisBtn.setOnClickListener(v -> {
+                if (isListeningHere) {
+                    AudioSyncService.stopService(this);
+                } else {
+                    if (AudioShareCaptureService.getLiveState().active) AudioShareCaptureService.stopService(this);
+                    prefs.setAudioTargetPcKey(pKey);
+                    AudioSyncService.startForPc(this, pKey, prefs.getAudioCodec());
+                }
+            });
+            row.addView(hspace(4));
+            row.addView(lisBtn);
+
+            Button sndBtn = miniIconBtn(isSendingHere ? "停发" : "发给它", isSendingHere ? cRed : cCard, isSendingHere ? Color.WHITE : cInk);
+            sndBtn.setOnClickListener(v -> toggleAudioSendForPc(pKey));
+            row.addView(hspace(4));
+            row.addView(sndBtn);
+
+            LinearLayout cardWrap = new LinearLayout(this);
+            cardWrap.setOrientation(LinearLayout.VERTICAL);
+            cardWrap.setBackground(round(cCtrl, 11));
+            cardWrap.setPadding(dp(10), dp(8), dp(8), dp(6));
+            row.setBackground(null);
+            row.setPadding(0, 0, 0, 0);
+            cardWrap.addView(row);
+            final String volTarget = (pc.host != null && pc.host.equals(prefs.getHost())) ? "host" : pKey;
+            cardWrap.addView(buildInlineDeviceVolumeRow(volTarget, prefs.getDeviceAudioVolume(volTarget), prefs.isDeviceAudioMuted(volTarget)));
+
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (addedRows > 0) rLp.topMargin = dp(6);
+            audioSyncedListBox.addView(cardWrap, rLp);
+            addedRows++;
+        }
+
+        if (remoteCount == 0 && addedRows == 0) {
+            TextView empty = label(prefs.hasConnection() ? "暂未读取到音频设备，点击刷新重试" : "连接电脑后可查看主机与所有同步设备", 11.5f, cDim, false);
+            empty.setPadding(dp(2), dp(2), dp(2), dp(2));
+            audioSyncedListBox.addView(empty);
+            return;
+        }
+        // 2) 附加展示主控电脑上报的其他局域网收听/推流成员（如第二台手机或另一台 PC）
+        for (int i = 0; i < remoteCount; i++) {
+            JSONObject d = arr.optJSONObject(i);
+            if (d == null) continue;
+            final String role = d.optString("role", "listener");
+            if ("host".equals(role)) continue;
+            final String id = d.optString("id", "");
+            final String name = d.optString("name", "设备");
+            final String kind = d.optString("kind", "mobile");
+            final String transport = d.optString("transport", "udp").toUpperCase(Locale.US);
+            final String codec = d.optString("codec", "adpcm").toUpperCase(Locale.US);
+            final int bufMs = d.optInt("buffered_ms", 0);
+            final double rttMs = d.optDouble("rtt_ms", 0.0);
+            final long loss = d.optLong("loss", 0L);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(roundStroke(cCtrl, 11, cCtrlStroke));
+            row.setPadding(dp(10), dp(7), dp(8), dp(7));
+            SaltVectorIconView devIc = new SaltVectorIconView(
+                    this, "pc".equals(kind) ? SaltVectorIconView.KIND_LAPTOP : SaltVectorIconView.KIND_PHONE, cAccentText);
+            devIc.setPadding(dp(1), dp(1), dp(1), dp(1));
+            row.addView(devIc, new LinearLayout.LayoutParams(dp(20), dp(20)));
+            row.addView(hspace(8));
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView title = label(name, 12f, cInk, true);
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(title);
+            StringBuilder sb = new StringBuilder("uplink".equals(role) ? "推流中 · " : ("receiving".equals(role) ? "接收远端 · " : "收听 · "));
+            sb.append(transport).append(" · ").append(codec);
+            if (bufMs > 0) sb.append(" · ").append(bufMs).append("ms");
+            if (rttMs > 0.05) sb.append(String.format(Locale.US, " · %.1fms", rttMs));
+            if (loss > 0) sb.append(" · 丢").append(loss);
+            TextView subTv = label(sb.toString(), 10.2f, "uplink".equals(role) ? cAmber : cCyan, false);
+            subTv.setFontFeatureSettings("tnum");
+            col.addView(subTv);
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            if ("listener".equals(role) || "uplink".equals(role)) {
+                final boolean isUp = "uplink".equals(role);
+                Button kickBtn = miniIconBtn("断开", cCard, cRed);
+                kickBtn.setOnClickListener(v -> kickAudioDevice(id, isUp));
+                row.addView(hspace(6));
+                row.addView(kickBtn);
+            }
+            LinearLayout cardWrap = new LinearLayout(this);
+            cardWrap.setOrientation(LinearLayout.VERTICAL);
+            cardWrap.setBackground(round(cCtrl, 11));
+            cardWrap.setPadding(dp(10), dp(7), dp(8), dp(6));
+            row.setBackground(null);
+            row.setPadding(0, 0, 0, 0);
+            cardWrap.addView(row);
+            int dGain = d.has("gain_pct") ? d.optInt("gain_pct", 100) : prefs.getDeviceAudioVolume(id);
+            boolean dMute = d.has("muted") ? d.optBoolean("muted", false) : prefs.isDeviceAudioMuted(id);
+            cardWrap.addView(buildInlineDeviceVolumeRow(id, dGain, dMute));
+
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (addedRows > 0) rLp.topMargin = dp(6);
+            audioSyncedListBox.addView(cardWrap, rLp);
+            addedRows++;
+        }
+    }
+
+    private View buildInlineDeviceVolumeRow(final String targetId, int gainPct, boolean muted) {
+        final int[] curG = new int[]{Math.max(0, Math.min(150, gainPct))};
+        final boolean[] curM = new boolean[]{muted};
+        final RelativeCapsuleSliderView slider = new RelativeCapsuleSliderView(this);
+        slider.configureColors(cAccent, cCard, Color.TRANSPARENT, cInk, cDim);
+        slider.setMaxValue(150);
+        slider.setTitle("音量");
+        slider.setMuted(curM[0]);
+        slider.setIconResource(curM[0] ? R.drawable.ic_mute : R.drawable.ic_volume, curM[0] ? cRed : cInk);
+        slider.setValue(curG[0]);
+        slider.setOnIconClickListener(() -> {
+            curM[0] = !curM[0];
+            slider.setMuted(curM[0]);
+            slider.setIconResource(curM[0] ? R.drawable.ic_mute : R.drawable.ic_volume, curM[0] ? cRed : cInk);
+            sendRemoteDeviceVolume(targetId, curG[0], curM[0], true);
+        });
+        slider.setOnSlideListener(new RelativeCapsuleSliderView.OnSlideListener() {
+            @Override
+            public void onChange(int val, boolean fromUser) {
+                if (!fromUser) return;
+                audioVolDraggingUntilMs = SystemClock.elapsedRealtime() + 5000L;
+                curG[0] = val;
+                if (val > 0 && curM[0]) {
+                    curM[0] = false;
+                    slider.setMuted(false);
+                    slider.setIconResource(R.drawable.ic_volume, cInk);
+                }
+                sendRemoteDeviceVolume(targetId, val, curM[0], false);
+            }
+
+            @Override
+            public void onCommit(int val) {
+                audioVolDraggingUntilMs = 0L;
+                curG[0] = val;
+                sendRemoteDeviceVolume(targetId, curG[0], curM[0], true);
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        lp.topMargin = dp(8);
+        slider.setLayoutParams(lp);
+        return slider;
+    }
+
+    private void requestOrRunAcousticAutoAlign() {
+        if (!prefs.hasConnection()) {
+            toast("请先连接一台电脑并开始收听或广播音频");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_ALIGN);
+            return;
+        }
+        runMobileAcousticAutoAlign();
+    }
+
+    private void runMobileAcousticAutoAlign() {
+        if (audioAutoAlignBtn != null) {
+            audioAutoAlignBtn.setEnabled(false);
+            audioAutoAlignBtn.setText("对齐中…");
+        }
+        AcousticCalibrator.runAutoAlign(this, prefs, AuraClient.Endpoint.fromPrefs(prefs), new AcousticCalibrator.Callback() {
+            @Override public void onProgress(String msg) {
+                main.post(() -> {
+                    if (audioAlignResultTv != null) {
+                        audioAlignResultTv.setVisibility(View.VISIBLE);
+                        audioAlignResultTv.setText(msg);
+                        audioAlignResultTv.setTextColor(cCyan);
+                    }
+                });
+            }
+            @Override public void onDone(boolean ok, float deltaMs, float snrDb, String message) {
+                main.post(() -> {
+                    if (audioAutoAlignBtn != null) {
+                        audioAutoAlignBtn.setEnabled(true);
+                        audioAutoAlignBtn.setText("自动对齐");
+                    }
+                    String finalMsg = message;
+                    if (ok && Math.abs(deltaMs) >= 5.0f) {
+                        int curOff = prefs.getAudioLocalOffsetMs();
+                        if (deltaMs < 0f) {
+                            int add = Math.round(-deltaMs);
+                            int nextOff = Math.max(-200, Math.min(500, curOff + add));
+                            setAudioOffsetExact(nextOff);
+                            finalMsg = String.format(java.util.Locale.US,
+                                    "测得手机快 %.1fms（SNR %.1f dB），已自动补偿延迟至 %+dms", -deltaMs, snrDb, nextOff);
+                        } else {
+                            if (curOff > 0) {
+                                int nextOff = Math.max(0, curOff - Math.round(deltaMs));
+                                setAudioOffsetExact(nextOff);
+                                finalMsg = String.format(java.util.Locale.US,
+                                        "测得手机慢 %.1fms（SNR %.1f dB），已自动回调延迟至 %+dms", deltaMs, snrDb, nextOff);
+                            } else {
+                                finalMsg = String.format(java.util.Locale.US,
+                                        "测得手机慢 %.1fms（SNR %.1f dB），已归零手机偏移；可在电脑端偏移增加 +%.0fms", deltaMs, snrDb, deltaMs);
+                            }
+                        }
+                    }
+                    if (audioAlignResultTv != null) {
+                        audioAlignResultTv.setVisibility(View.VISIBLE);
+                        audioAlignResultTv.setText(finalMsg);
+                        audioAlignResultTv.setTextColor(ok ? cGreen : cAmber);
+                    }
+                    toast(finalMsg);
+                    refreshAudioSyncUi();
+                });
+            }
+        });
+    }
+
+    private void showPcAudioSourcePicker() {
+        if (!prefs.hasConnection()) {
+            toast("请先连接一台电脑");
+            return;
+        }
+        new Thread(() -> {
+            final java.util.List<String> labels = new ArrayList<>();
+            final java.util.List<Integer> srcs = new ArrayList<>();
+            final java.util.List<Integer> pids = new ArrayList<>();
+            final java.util.List<String> appNames = new ArrayList<>();
+            labels.add("系统声音（默认混音）"); srcs.add(0); pids.add(0); appNames.add("");
+            labels.add("电脑麦克风"); srcs.add(1); pids.add(0); appNames.add("");
+            try {
+                JSONObject res = AuraClient.fetchAudioApps(prefs, AuraClient.Endpoint.fromPrefs(prefs));
+                JSONArray apps = res.optJSONArray("apps");
+                if (apps != null) {
+                    for (int i = 0; i < apps.length(); i++) {
+                        JSONObject a = apps.optJSONObject(i);
+                        if (a == null) continue;
+                        int pid = a.optInt("pid", 0);
+                        String name = a.optString("name", "");
+                        if (pid > 0 && !name.isEmpty()) {
+                            labels.add("指定应用 · " + name + " (PID " + pid + ")");
+                            srcs.add(2); pids.add(pid); appNames.add(name);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+            main.post(() -> {
+                final Dialog dlg = new Dialog(this);
+                LinearLayout sheet = newThemedSheetBody("选择电脑端采音声源", "切换后即时重新打开采音会话", dlg);
+                ScrollView sv = new ScrollView(this);
+                sv.setVerticalScrollBarEnabled(false);
+                LinearLayout list = new LinearLayout(this);
+                list.setOrientation(LinearLayout.VERTICAL);
+                for (int i = 0; i < labels.size(); i++) {
+                    final int which = i;
+                    LinearLayout row = new LinearLayout(this);
+                    row.setBackground(round(cCtrl, 13));
+                    row.setPadding(dp(14), dp(12), dp(14), dp(12));
+                    TextView rowTv = label(labels.get(i), 13.5f, cInk, false);
+                    rowTv.setSingleLine(true);
+                    rowTv.setEllipsize(TextUtils.TruncateAt.END);
+                    row.addView(rowTv);
+                    row.setOnClickListener(v -> {
+                        dlg.dismiss();
+                        final int s = srcs.get(which);
+                        final int p = pids.get(which);
+                        final String nm = appNames.get(which);
+                        new Thread(() -> {
+                            try {
+                                JSONObject body = new JSONObject();
+                                body.put("action", "set_source");
+                                body.put("source", s);
+                                if (s == 2) {
+                                    body.put("pid", p);
+                                    body.put("app_name", nm);
+                                }
+                                AuraClient.postAudioRoute(prefs, AuraClient.Endpoint.fromPrefs(prefs), body);
+                                main.post(() -> {
+                                    toast("已切换电脑声源：" + labels.get(which));
+                                    refreshAudioStatusAsync();
+                                });
+                            } catch (Throwable e) {
+                                main.post(() -> toast("切换声源失败：" + e.getMessage()));
+                            }
+                        }, "aura-aud-src").start();
+                    });
+                    attachPressScale(row);
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    if (i > 0) rlp.topMargin = dp(8);
+                    list.addView(row, rlp);
+                }
+                sv.addView(list);
+                int maxH = Math.min(dp(380), Math.round(getResources().getDisplayMetrics().heightPixels * 0.56f));
+                int estH = labels.size() * dp(52);
+                sheet.addView(sv, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Math.min(maxH, estH)));
+                presentThemedSheet(dlg, sheet);
+            });
+        }, "aura-aud-apps").start();
+    }
+
+    private void nudgeAudioOffset(int delta) {
+        setAudioOffsetExact(prefs.getAudioLocalOffsetMs() + delta);
+    }
+
+    private void setAudioOffsetLiveOnly(int val) {
+        int clamped = Math.max(-200, Math.min(500, val));
+        prefs.setAudioLocalOffsetMs(clamped);
+        AudioSyncService.setOffsetLive(this, clamped);
+    }
+
+    private void setAudioOffsetExact(int val) {
+        int clamped = Math.max(-200, Math.min(500, val));
+        prefs.setAudioLocalOffsetMs(clamped);
+        AudioSyncService.setOffsetLive(this, clamped);
+        if (audioOffsetSeek != null) audioOffsetSeek.setProgress(clamped + 200);
+        refreshAudioSyncUi();
+    }
+
+    private void refreshAudioSyncUi() {
+        if (audioBadgeTv == null) return;
+        AudioSyncService.LiveState st = AudioSyncService.getLiveState();
+        AudioShareCaptureService.UplinkState ust = AudioShareCaptureService.getLiveState();
+        String codec = prefs.getAudioCodec();
+        int delay = prefs.getAudioSyncDelayMs();
+        int off = prefs.getAudioLocalOffsetMs();
+
+        int coralStop = 0xFFE65C68;
+        int musAccent = audioMusicStyled ? audioCurPalette.accent : cAccent;
+        int musOnAccent = audioMusicStyled ? audioCurPalette.onAccent : contrastOn(cAccent);
+        int musSecBg = audioMusicStyled ? MusicThemeExtractor.withAlpha(Color.WHITE, 0.16f) : cCtrl;
+        int musSecFg = audioMusicStyled ? audioCurPalette.text : cInk;
+
+        if (st.active) {
+            audioBadgeTv.setText(st.connected ? String.format(java.util.Locale.US, "接收中 · %.0fms", st.rttMs) : "连接主机…");
+            audioBadgeTv.setTextColor(st.connected ? (audioMusicStyled ? audioCurPalette.accent : cGreen) : cAmber);
+            audioBadgeTv.setBackground(round(audioMusicStyled ? MusicThemeExtractor.withAlpha(audioCurPalette.accent, 0.20f)
+                    : Color.argb(36, 16, 185, 129), 9));
+            audioListenBtn.setText("停止收听");
+            audioListenBtn.setBackground(round(coralStop, 14));
+            audioListenBtn.setTextColor(Color.WHITE);
+        } else if (ust.active) {
+            audioBadgeTv.setText("发出中");
+            audioBadgeTv.setTextColor(audioMusicStyled ? audioCurPalette.accent : cAmber);
+            audioBadgeTv.setBackground(round(audioMusicStyled ? MusicThemeExtractor.withAlpha(audioCurPalette.accent, 0.20f)
+                    : Color.argb(36, 245, 158, 11), 9));
+            audioListenBtn.setText("收听电脑音频");
+            audioListenBtn.setBackground(round(musAccent, 14));
+            audioListenBtn.setTextColor(musOnAccent);
+        } else if (lastPcAudioOffer) {
+            audioBadgeTv.setText("主机广播中");
+            audioBadgeTv.setTextColor(audioMusicStyled ? audioCurPalette.accent : cCyan);
+            audioBadgeTv.setBackground(round(audioMusicStyled ? MusicThemeExtractor.withAlpha(audioCurPalette.accent, 0.20f) : cAccentSoft, 9));
+            audioListenBtn.setText("点此收听");
+            audioListenBtn.setBackground(round(musAccent, 14));
+            audioListenBtn.setTextColor(musOnAccent);
+        } else {
+            audioBadgeTv.setText("待机");
+            audioBadgeTv.setTextColor(audioMusicStyled ? audioCurPalette.muted : cDim);
+            audioBadgeTv.setBackground(round(musSecBg, 9));
+            audioListenBtn.setText("收听电脑音频");
+            audioListenBtn.setBackground(round(musAccent, 14));
+            audioListenBtn.setTextColor(musOnAccent);
+        }
+
+        if (ust.active) {
+            audioShareBtn.setText("停止广播");
+            audioShareBtn.setBackground(round(coralStop, 14));
+            audioShareBtn.setTextColor(Color.WHITE);
+        } else {
+            audioShareBtn.setText("广播手机音频");
+            audioShareBtn.setBackground(round(musSecBg, 14));
+            audioShareBtn.setTextColor(musSecFg);
+        }
+
+        if (audioCodecF32Btn != null && audioCodecPcmBtn != null && audioCodecAdpcmBtn != null) {
+            boolean isF32 = "pcm_f32".equals(codec);
+            boolean isPcm = "pcm".equals(codec);
+            boolean isAd = "adpcm".equals(codec);
+            audioCodecF32Btn.setBackground(round(isF32 ? cAccentSoft : cCtrl, 10));
+            audioCodecF32Btn.setTextColor(isF32 ? cAccentText : cDim);
+            audioCodecPcmBtn.setBackground(round(isPcm ? cAccentSoft : cCtrl, 10));
+            audioCodecPcmBtn.setTextColor(isPcm ? cAccentText : cDim);
+            audioCodecAdpcmBtn.setBackground(round(isAd ? cAccentSoft : cCtrl, 10));
+            audioCodecAdpcmBtn.setTextColor(isAd ? cAccentText : cDim);
+        }
+        if (audioCalPulseBtn != null) {
+            audioCalPulseBtn.setText(lastCalPulseActive ? "停止节拍" : "节拍校准");
+            audioCalPulseBtn.setBackground(round(lastCalPulseActive ? cRed : cCtrl, 10));
+            audioCalPulseBtn.setTextColor(lastCalPulseActive ? Color.WHITE : cCyan);
+        }
+        if (audioLocalVolSlider != null) {
+            int lg = prefs.getDeviceAudioVolume("local");
+            boolean lm = prefs.isDeviceAudioMuted("local");
+            audioLocalVolSlider.setMuted(lm);
+            audioLocalVolSlider.setIconResource(
+                    lm ? R.drawable.ic_mute : R.drawable.ic_volume,
+                    lm ? cRed : (audioMusicStyled ? audioCurPalette.text : cInk));
+            if (!audioLocalVolSlider.isDragging() && SystemClock.elapsedRealtime() >= audioVolDraggingUntilMs) {
+                audioLocalVolSlider.setValue(lg);
+            }
+        }
+        if (audioOffsetSeek != null && SystemClock.elapsedRealtime() >= audioVolDraggingUntilMs) {
+            audioOffsetSeek.setProgress(off + 200);
+        }
+        if (audioBuf35Btn != null && audioBuf55Btn != null && audioBuf90Btn != null) {
+            audioBuf35Btn.setBackground(round(delay == 40 ? cAccentSoft : cCtrl, 10));
+            audioBuf35Btn.setTextColor(delay == 40 ? cAccentText : cDim);
+            audioBuf55Btn.setBackground(round(delay == 55 ? cAccentSoft : cCtrl, 10));
+            audioBuf55Btn.setTextColor(delay == 55 ? cAccentText : cDim);
+            audioBuf90Btn.setBackground(round(delay == 90 ? cAccentSoft : cCtrl, 10));
+            audioBuf90Btn.setTextColor(delay == 90 ? cAccentText : cDim);
+        }
+        if (audioOffsetTv != null) {
+            if (off < -20) {
+                audioOffsetTv.setText("偏移校准：" + off + " ms（偏低易拉穿缓冲）");
+                audioOffsetTv.setTextColor(cAmber);
+            } else {
+                audioOffsetTv.setText("偏移校准：" + (off > 0 ? "+" : "") + off + " ms");
+                audioOffsetTv.setTextColor(cInk);
+            }
+        }
+        if (audioMediaDiagTv != null) {
+            boolean notifOk = AuraNotificationListener.isNotificationAccessEnabled(this);
+            boolean privOk = PrivilegeManager.hasCachedPrivilege();
+            if (!notifOk && !privOk) {
+                audioMediaDiagTv.setText("歌名同步：未授通知使用权（点此开启以读取播放曲目）");
+                audioMediaDiagTv.setTextColor(cAmber);
+            } else {
+                audioMediaDiagTv.setText("歌名源：" + AuraNotificationListener.lastMediaCaptureDiag);
+                audioMediaDiagTv.setTextColor(cDim);
+            }
+        }
+        if (audioProfileTv != null) {
+            int rNow = prefs.getAudioChannelRole();
+            int eNow = prefs.getAudioEqPreset();
+            if (rNow != SoundProcessor.ROLE_STEREO || eNow != SoundProcessor.EQ_FLAT) {
+                audioProfileTv.setText("声域记忆：" + AudioSyncService.getActiveOutputName()
+                        + " · 当前已开启 " + SoundProcessor.roleLabel(rNow) + "/" + SoundProcessor.eqLabel(eNow));
+                audioProfileTv.setTextColor(cAmber);
+            } else {
+                audioProfileTv.setText("声域记忆：" + AudioSyncService.getActiveOutputName() + " · 原声立体声");
+                audioProfileTv.setTextColor(cDim);
+            }
+        }
+        updateAudioAdvSummary();
+        if (audioSysFxBtn != null) {
+            boolean fastOn = prefs.isAudioFastTrack();
+            audioSysFxBtn.setBackground(round(fastOn ? cCtrl : cAccentSoft, 8));
+            audioSysFxBtn.setTextColor(fastOn ? cDim : cAccentText);
+            audioSysFxBtn.setText(fastOn ? "极速直通" : "系统音效");
+        }
+        if (audioFecBtn != null) {
+            boolean fecOn = prefs.isAudioFecEnabled();
+            audioFecBtn.setBackground(round(fecOn ? cAccentSoft : cCtrl, 8));
+            audioFecBtn.setTextColor(fecOn ? cAccentText : cDim);
+            audioFecBtn.setText(fecOn ? "FEC 开" : "FEC 关");
+        }
+        int curRole = prefs.getAudioChannelRole();
+        for (int r = 0; r < audioRoleBtns.length; r++) {
+            if (audioRoleBtns[r] != null) {
+                boolean on = (curRole == r);
+                audioRoleBtns[r].setBackground(round(on ? cAccentSoft : cCtrl, 9));
+                audioRoleBtns[r].setTextColor(on ? cAccentText : cDim);
+            }
+        }
+        int curEq = prefs.getAudioEqPreset();
+        for (int e = 0; e < audioEqBtns.length; e++) {
+            if (audioEqBtns[e] != null) {
+                boolean on = (curEq == e);
+                audioEqBtns[e].setBackground(round(on ? cAccentSoft : cCtrl, 9));
+                audioEqBtns[e].setTextColor(on ? cAccentText : cDim);
+            }
+        }
+        if (audioStatsTv != null) {
+            if (st.active) {
+                String warn = st.sourceMuted ? " · 电脑静音" : "";
+                String lossPart = st.loss > 0 ? (" · 丢 " + st.loss) : "";
+                String fecPart = st.fecRecovered > 0 ? (" · FEC 纠错 " + st.fecRecovered) : "";
+                String clkPart = st.clockSynced ? " · 时钟已锁" : "";
+                audioStatsTv.setText(String.format(java.util.Locale.US,
+                        "%s · %s · 缓冲 %dms · RTT %.1fms · %d kbps%s%s%s%s",
+                        st.pcName, st.transport.toUpperCase(java.util.Locale.US),
+                        st.bufferedMs, st.rttMs, st.kbps, lossPart, fecPart, clkPart, warn));
+                audioStatsTv.setVisibility(View.VISIBLE);
+            } else if (ust.active) {
+                audioStatsTv.setText(ust.statusText + " · " + ust.transport.toUpperCase(java.util.Locale.US) + " → " + ust.pcName);
+                audioStatsTv.setVisibility(View.VISIBLE);
+            } else {
+                audioStatsTv.setVisibility(View.GONE);
+            }
+        }
+        boolean anyActive = st.active || ust.active;
+        if (anyActive != lastAudioAnyActive) {
+            lastAudioAnyActive = anyActive;
+            main.postDelayed(this::refreshAudioStatusAsync, 350);
+        }
+        if (audioSyncedListBox != null) {
+            renderSyncedAudioDevices(lastSyncedAudioDevices);
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK) return;
         if (requestCode == REQ_QR_SCAN && data != null) {
             handleQrOrLinkText(data.getStringExtra(QrScanActivity.EXTRA_QR_RESULT));
+        } else if (requestCode == REQ_AI_VOICE && data != null) {
+            java.util.ArrayList<String> matches = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+            if (matches != null && !matches.isEmpty() && activeAiPromptEt != null) {
+                activeAiPromptEt.setText(matches.get(0));
+                activeAiPromptEt.setSelection(matches.get(0).length());
+            }
+        } else if (requestCode == REQ_AUDIO_PROJ && data != null) {
+            AudioShareCaptureService.startSystemShareMulti(this, resultCode, data, pendingAudioPcKeys);
+            pendingAudioShareMode = 0;
         } else if (requestCode == REQ_QR_TYPE_TO_PC && data != null) {
             final String scanned = data.getStringExtra(QrScanActivity.EXTRA_QR_RESULT);
             if (scanned == null || scanned.trim().isEmpty()) return;
@@ -4200,30 +7730,38 @@ public class MainActivity extends Activity implements SensorEventListener {
         } else if (requestCode == REQ_PICK_FILES && data != null) {
             final AtomicBoolean cancel = new AtomicBoolean(false);
             activeUploadCancel = cancel;
+            final java.util.List<AuraClient.Endpoint> targets = resolveShareTargets();
             new Thread(() -> {
                 try {
                     int ok = 0, total = 0;
                     if (data.getClipData() != null) {
-                        total = data.getClipData().getItemCount();
-                        for (int i = 0; i < total; i++) {
+                        int nFiles = data.getClipData().getItemCount();
+                        total = nFiles * targets.size();
+                        for (int i = 0; i < nFiles; i++) {
                             if (cancel.get()) break;
                             Uri u = data.getClipData().getItemAt(i).getUri();
                             final String fn = AuraClient.queryDisplayName(getContentResolver(), u);
-                            if (AuraClient.uploadUriWithProgress(prefs, getContentResolver(), u, cancel, (d, t, s) ->
-                                    main.post(() -> updateTxProgressUi(true, "发送", fn, d, t, s))
-                            )) ok++;
+                            for (AuraClient.Endpoint ep : targets) {
+                                if (cancel.get()) break;
+                                if (AuraClient.uploadUriWithProgress(prefs, ep, getContentResolver(), u, cancel, (d, t, s) ->
+                                        main.post(() -> updateTxProgressUi(true, "发送→" + ep.name, fn, d, t, s))
+                                )) ok++;
+                            }
                         }
                     } else if (data.getData() != null) {
-                        total = 1;
+                        total = targets.size();
                         final String fn = AuraClient.queryDisplayName(getContentResolver(), data.getData());
-                        if (AuraClient.uploadUriWithProgress(prefs, getContentResolver(), data.getData(), cancel, (d, t, s) ->
-                                main.post(() -> updateTxProgressUi(true, "发送", fn, d, t, s))
-                        )) ok++;
+                        for (AuraClient.Endpoint ep : targets) {
+                            if (cancel.get()) break;
+                            if (AuraClient.uploadUriWithProgress(prefs, ep, getContentResolver(), data.getData(), cancel, (d, t, s) ->
+                                    main.post(() -> updateTxProgressUi(true, "发送→" + ep.name, fn, d, t, s))
+                            )) ok++;
+                        }
                     }
                     final int fo = ok, ft = total;
                     main.post(() -> {
                         updateTxProgressUi(false, "发送", "", 0, 0, 0);
-                        toast(cancel.get() ? "已取消上传" : ("已发送 " + fo + "/" + ft + " 个文件到电脑置物架"));
+                        toast(cancel.get() ? "已取消上传" : ("已完成发送 " + fo + "/" + ft + " 次投递 ✓"));
                     });
                 } catch (Throwable ignored) {}
             }).start();
@@ -4233,9 +7771,9 @@ public class MainActivity extends Activity implements SensorEventListener {
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(roundStroke(cCard, 20, cCardStroke));
+        c.setBackground(round(cCard, 22));
         c.setPadding(dp(16), dp(15), dp(16), dp(15));
-        if (!isDark) c.setElevation(dp(2));
+        c.setElevation(0f);
         return c;
     }
 
@@ -4258,10 +7796,12 @@ public class MainActivity extends Activity implements SensorEventListener {
             toast("暂无性能数据");
             return;
         }
+        final Dialog dlg = new Dialog(this);
+        LinearLayout sheet = newThemedSheetBody("电脑性能详情", prefs.getPcName() + " · 实时硬件采样", dlg);
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(18), dp(14), dp(18), dp(12));
 
         // CPU
         double cpuP = rm.isNull("cpu_pct") ? 0 : rm.optDouble("cpu_pct");
@@ -4353,17 +7893,19 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
 
         sv.addView(box);
-        new AlertDialog.Builder(this, dialogTheme())
-                .setTitle("电脑性能详情")
-                .setView(sv)
-                .setPositiveButton("关闭", null)
-                .show();
+        int maxH = Math.min(dp(500), Math.round(getResources().getDisplayMetrics().heightPixels * 0.62f));
+        sheet.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
+        sheet.addView(space(12));
+        Button doneBtn = actionBtn("完成", cCtrl, cInk);
+        doneBtn.setOnClickListener(v -> dlg.dismiss());
+        sheet.addView(doneBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+        presentThemedSheet(dlg, sheet);
     }
 
     private LinearLayout detailSection(String title, String value, float pct) {
         LinearLayout sec = new LinearLayout(this);
         sec.setOrientation(LinearLayout.VERTICAL);
-        sec.setBackground(roundStroke(cCtrl, 12, cCtrlStroke));
+        sec.setBackground(round(cCtrl, 14));
         sec.setPadding(dp(12), dp(10), dp(12), dp(10));
         sec.addView(label(title, 12f, cDim, true));
         sec.addView(space(3));
@@ -4425,7 +7967,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         LinearLayout ll = new LinearLayout(this);
         ll.setOrientation(LinearLayout.VERTICAL);
         ll.setGravity(Gravity.CENTER);
-        ll.setBackground(roundStroke(bg, 14, cCtrlStroke));
+        ll.setBackground(round(bg, 14));
         ll.setPadding(dp(4), dp(8), dp(4), dp(8));
         ImageView ic = new ImageView(this);
         ic.setImageResource(iconRes);
@@ -4442,7 +7984,7 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private FrameLayout circleIconBtn(int iconRes, int sizeDp, int bg, int iconTint) {
         FrameLayout fl = new FrameLayout(this);
-        fl.setBackground(roundStroke(bg, sizeDp / 2, cCtrlStroke));
+        fl.setBackground(round(bg, sizeDp / 2));
         ImageView ic = new ImageView(this);
         ic.setImageResource(iconRes);
         ic.setColorFilter(iconTint);
@@ -4458,9 +8000,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         b.setAllCaps(false);
         b.setText(txt);
         b.setTextSize(12.5f);
-        b.setTextColor(fg);
+        b.setTextColor(fg == Color.WHITE ? contrastOn(bg) : fg);
         b.setBackground(round(bg, 13));
         b.setPadding(dp(10), dp(6), dp(10), dp(6));
+        b.setElevation(0f);
+        b.setStateListAnimator(null);
         attachPressScale(b);
         return b;
     }
@@ -4473,7 +8017,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         e.setHintTextColor(cDim);
         e.setTextSize(13f);
         e.setInputType(inputType);
-        e.setBackground(roundStroke(cCtrl, 12, cCtrlStroke));
+        e.setBackground(round(cCtrl, 12));
         e.setPadding(dp(12), dp(10), dp(12), dp(10));
         return e;
     }
@@ -4495,11 +8039,37 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     private GradientDrawable roundStroke(int color, int radiusDp, int strokeColor) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(radiusDp));
-        d.setStroke(dp(1), strokeColor);
-        return d;
+        return round(color, radiusDp);
+    }
+
+    private void updateAudioAdvSummary() {
+        if (audioAdvSummaryTv == null) return;
+        String codec = prefs.getAudioCodec();
+        String cTag = "pcm_f32".equals(codec) ? "32-bit" : ("adpcm".equals(codec) ? "ADPCM" : "16-bit");
+        int delay = prefs.getAudioSyncDelayMs();
+        int off = prefs.getAudioLocalOffsetMs();
+        String arrow = audioAdvExpanded ? " ▴" : " ▾";
+        audioAdvSummaryTv.setText(cTag + " · " + delay + "ms · " + (off > 0 ? "+" : "") + off + "ms" + arrow);
+    }
+
+    private LinearLayout iconToolPill(int iconKind, String txt, Runnable onClick) {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER);
+        pill.setBackground(round(cCtrl, 10));
+        pill.setPadding(dp(4), dp(4), dp(4), dp(4));
+        SaltVectorIconView ic = new SaltVectorIconView(this, iconKind, cInk);
+        TextView tv = label(txt, 11.2f, cInk, true);
+        tv.setSingleLine(true);
+        pill.addView(ic, new LinearLayout.LayoutParams(dp(14), dp(14)));
+        pill.addView(hspace(4));
+        pill.addView(tv);
+        pill.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            onClick.run();
+        });
+        attachPressScale(pill);
+        return pill;
     }
 
     private View space(int dpH) {
@@ -4584,7 +8154,18 @@ public class MainActivity extends Activity implements SensorEventListener {
                     if (KeepAliveHelper.isNotificationListenerEnabled(this)) {
                         KeepAliveHelper.requestRebindNotificationListener(this);
                     }
-                    if (normalKeepAliveTv != null) normalKeepAliveTv.setText(KeepAliveHelper.summaryLine(this));
+                    if (normalKeepAliveTv != null) {
+            final String baseLine = KeepAliveHelper.summaryLine(this);
+            normalKeepAliveTv.setText(baseLine);
+            if (PrivilegeManager.hasCachedPrivilege()) {
+                new Thread(() -> {
+                    final String rootLine = PrivilegeManager.readKeepAliveDiagSummary(this);
+                    main.post(() -> {
+                        if (normalKeepAliveTv != null) normalKeepAliveTv.setText(baseLine + "\n" + rootLine);
+                    });
+                }, "aura-ka-diag").start();
+            }
+        }
                     toast("已刷新定时守护 ✓");
                 })
                 .setNegativeButton("关闭", null)
@@ -4596,6 +8177,21 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     private void toast(String msg) {
-        try { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+        if (msg == null || msg.isEmpty()) return;
+        Runnable show = () -> {
+            if (auraToastTv == null) {
+                try { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+                return;
+            }
+            main.removeCallbacks(hideAuraToastTask);
+            auraToastTv.setText(msg);
+            auraToastTv.setVisibility(View.VISIBLE);
+            auraToastTv.animate().cancel();
+            auraToastTv.setTranslationY(-dp(10));
+            auraToastTv.animate().alpha(1f).translationY(0f).setDuration(180).start();
+            main.postDelayed(hideAuraToastTask, 2100L);
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) show.run();
+        else main.post(show);
     }
 }

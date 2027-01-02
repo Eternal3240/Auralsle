@@ -3383,7 +3383,8 @@ fn friendly_mobile_app_name(pkg: &str, app: &str) -> String {
             return;
         }
         if let Some(source)=a.messenger(){
-            let cy = (panel.height() * 0.5).max(22.0);
+            let cy = (panel.height() * 0.5).max(17.0);
+            let pw = panel.width();
             let nc = nc.shifted(6.0, 0.0);
             let oppo_native_tex = if !cfg!(test) && a.oppo_badge {
                 a.icon_png
@@ -3395,18 +3396,18 @@ fn friendly_mobile_app_name(pkg: &str, app: &str) -> String {
                 None
             };
             if let Some(tex) = oppo_native_tex {
-                let icon_rect = nc.rect(10.0, cy - 12.0, 24.0, 24.0);
+                let icon_rect = nc.rect(8.0, cy - 10.0, 20.0, 20.0);
                 nc.painter.add(
-                    egui::epaint::RectShape::filled(icon_rect, egui::CornerRadius::same(6), Color32::WHITE)
+                    egui::epaint::RectShape::filled(icon_rect, egui::CornerRadius::same(5), Color32::WHITE)
                         .with_texture(tex.id(), Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0))),
                 );
-                nc.circle(32.5, cy - 9.5, 2.6, Color32::from_rgb(255, 72, 72));
-                oppo_corner_badge(&nc, 32.5, cy + 9.5, 4.8);
+                nc.circle(27.0, cy - 8.0, 2.3, Color32::from_rgb(255, 72, 72));
+                oppo_corner_badge(&nc, 27.0, cy + 8.0, 4.2);
             } else {
-                messenger_icon(&nc, 22.0, cy, source);
-                nc.circle(31.0, cy - 8.0, 2.6, Color32::from_rgb(255, 72, 72));
+                messenger_icon(&nc.scaled(18.0, cy, 0.86), 18.0, cy, source);
+                nc.circle(26.5, cy - 7.5, 2.3, Color32::from_rgb(255, 72, 72));
                 if !cfg!(test) && (a.oppo_badge || (a.unread.is_none() && self.has_oppo_messenger(source))) {
-                    oppo_corner_badge(&nc, 29.5, cy + 7.0, 4.8);
+                    oppo_corner_badge(&nc, 25.5, cy + 6.5, 4.2);
                 }
             }
             let allow_wx_ram = !a.oppo_badge && source == crate::app::Messenger::Wechat;
@@ -3417,21 +3418,24 @@ fn friendly_mobile_app_name(pkg: &str, app: &str) -> String {
             } else {
                 a.title.as_str()
             };
-            let title_w = if right_hint.is_some() { 104.0 } else { 154.0 };
-            nc.centered_text(44.0, cy - 8.0, &nc.fit(title_str, 11.0, W::Semibold, title_w), 11.0, W::Semibold, theme::WHITE, H::Left);
+            let btn2_x = (pw - 52.0 - 6.0).max(150.0);
+            let btn1_x = btn2_x - 50.0;
+            let text_max = (btn1_x - 36.0 - 6.0).max(76.0);
+            let title_w = if right_hint.is_some() { (text_max - 48.0).max(64.0) } else { text_max };
+            nc.centered_text(36.0, cy - 6.5, &nc.fit(title_str, 10.6, W::Semibold, title_w), 10.6, W::Semibold, theme::WHITE, H::Left);
             if let Some(ref hint) = right_hint {
-                nc.centered_text(198.0, cy - 8.0, hint.as_str(), 8.0, W::Regular, Color32::from_white_alpha(130), H::Right);
+                nc.centered_text(36.0 + text_max, cy - 6.5, hint.as_str(), 7.8, W::Regular, Color32::from_white_alpha(130), H::Right);
             }
-            nc.centered_text(44.0, cy + 8.0, &nc.fit(&shown_body, 10.2, W::Regular, 154.0), 10.2, W::Regular, body_col, H::Left);
+            nc.centered_text(36.0, cy + 6.5, &nc.fit(&shown_body, 9.6, W::Regular, text_max), 9.6, W::Regular, body_col, H::Left);
             if !cfg!(test) && right_hint.is_none() && body_col == Color32::from_rgb(125, 211, 252)
-                && nc.hit(42.0, cy - 2.0, 158.0, 20.0, "messenger-reveal-inline").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                && nc.hit(34.0, cy - 2.0, text_max + 4.0, 18.0, "messenger-reveal-inline").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
             {
                 trigger_local_fingerprint_verify();
                 if let Some(ref mut cur_n) = self.notice {
                     cur_n.duration = (self.t - cur_n.at) + 8.0;
                 }
             }
-            if notice_button(&nc, 206.0, cy - 10.0, 52.0, "查看", "messenger-view") {
+            if notice_button(&nc, btn1_x, cy - 9.0, 44.0, "查看", "messenger-view") {
                 reset_wechat_fingerprint_lock();
                 let mut has_real_content = !is_placeholder_notice_body(&Self::notice_detail_text(a));
                 if !has_real_content
@@ -3468,7 +3472,7 @@ fn friendly_mobile_app_name(pkg: &str, app: &str) -> String {
                     _cmds.push(Cmd::ViewMessenger(self.resolved_messenger_unread(a, source)));
                 }
             }
-            if notice_button(&nc, 265.0, cy - 10.0, 52.0, "关闭", "messenger-dismiss") {
+            if notice_button(&nc, btn2_x, cy - 9.0, 44.0, "关闭", "messenger-dismiss") {
                 reset_wechat_fingerprint_lock();
                 if source.adapter().dismiss_unread || a.oppo_badge {
                     if let Some(unread) = a.unread {
@@ -3484,7 +3488,8 @@ fn friendly_mobile_app_name(pkg: &str, app: &str) -> String {
             return;
         }
         if a.source!=AlertSource::Internal {
-            let cy = (panel.height() * 0.5).max(22.0);
+            let cy = (panel.height() * 0.5).max(17.0);
+            let pw = panel.width();
             let nc = nc.shifted(3.5, 0.0);
             let clean_t = if cfg!(test) {
                 a.title.clone()
@@ -3519,53 +3524,55 @@ fn friendly_mobile_app_name(pkg: &str, app: &str) -> String {
                     .or_else(|| crate::icons::extract_app_icon_texture(nc.ui.ctx(), ext_id, &clean_t))
             };
             if let Some(tex) = tex {
-                let icon_rect = nc.rect(10.0, cy - 12.0, 24.0, 24.0);
+                let icon_rect = nc.rect(8.0, cy - 10.0, 20.0, 20.0);
                 nc.painter.add(
-                    egui::epaint::RectShape::filled(icon_rect, egui::CornerRadius::same(6), Color32::WHITE)
+                    egui::epaint::RectShape::filled(icon_rect, egui::CornerRadius::same(5), Color32::WHITE)
                         .with_texture(tex.id(), Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0))),
                 );
-                nc.circle(32.5, cy - 9.5, 2.6, Color32::from_rgb(255, 72, 72));
+                nc.circle(27.0, cy - 8.0, 2.3, Color32::from_rgb(255, 72, 72));
                 if a.oppo_badge {
-                    oppo_corner_badge(&nc, 32.5, cy + 9.5, 4.8);
+                    oppo_corner_badge(&nc, 27.0, cy + 8.0, 4.2);
                 }
             } else {
-                let icon_rect = nc.rect(10.0, cy - 12.0, 24.0, 24.0);
+                let icon_rect = nc.rect(8.0, cy - 10.0, 20.0, 20.0);
                 if let Some((letter, bg)) = fallback_badge_info(ext_id, "", &clean_t, Color32::from_rgb(64, 132, 244)) {
-                    let r = ((6.0 * nc.s).round()).max(3.0) as u8;
+                    let r = ((5.0 * nc.s).round()).max(3.0) as u8;
                     nc.painter.rect_filled(icon_rect, egui::CornerRadius::same(r), bg);
                     let badge_card = nc.shifted(0.0, 0.0);
-                    badge_card.centered_text(22.0, cy, &letter, 12.5, W::Bold, Color32::WHITE, H::Center);
+                    badge_card.centered_text(18.0, cy, &letter, 11.0, W::Bold, Color32::WHITE, H::Center);
                 } else {
-                    crate::paint::bell(&nc, 22.0, cy, theme::WHITE, crate::paint::bell_swing(self.t - a.at));
+                    crate::paint::bell(&nc.scaled(18.0, cy, 0.88), 18.0, cy, theme::WHITE, crate::paint::bell_swing(self.t - a.at));
                 }
-                nc.circle(31.0, cy - 8.0, 2.6, Color32::from_rgb(255, 72, 72));
+                nc.circle(26.5, cy - 7.5, 2.3, Color32::from_rgb(255, 72, 72));
                 if a.oppo_badge {
-                    oppo_corner_badge(&nc, 29.5, cy + 7.0, 4.8);
+                    oppo_corner_badge(&nc, 25.5, cy + 6.5, 4.2);
                 }
             }
             let can_expand = !is_placeholder_notice_body(&Self::notice_detail_text(a))
                 || oppo_pkg.is_some()
                 || a.page < 6;
-            let text_max_w: f32 = if can_expand { 154.0 } else { 210.0 };
-            let title_w = if right_hint.is_some() { (text_max_w - 50.0).max(96.0) } else { text_max_w };
-            nc.centered_text(44.0, cy - 8.0, &nc.fit(&clean_t, 11.0, W::Semibold, title_w), 11.0, W::Semibold, theme::WHITE, H::Left);
+            let btn2_x = (pw - 52.0 - 3.5).max(150.0);
+            let btn1_x = btn2_x - 50.0;
+            let text_max_w: f32 = if can_expand { (btn1_x - 36.0 - 6.0).max(76.0) } else { (btn2_x - 36.0 - 6.0).max(120.0) };
+            let title_w = if right_hint.is_some() { (text_max_w - 48.0).max(64.0) } else { text_max_w };
+            nc.centered_text(36.0, cy - 6.5, &nc.fit(&clean_t, 10.6, W::Semibold, title_w), 10.6, W::Semibold, theme::WHITE, H::Left);
             if let Some(ref hint) = right_hint {
-                nc.centered_text(44.0 + text_max_w, cy - 8.0, hint.as_str(), 8.0, W::Regular, Color32::from_white_alpha(130), H::Right);
+                nc.centered_text(36.0 + text_max_w, cy - 6.5, hint.as_str(), 7.8, W::Regular, Color32::from_white_alpha(130), H::Right);
             }
-            nc.centered_text(44.0, cy + 8.0, &nc.fit(&clean_b, 10.2, W::Regular, text_max_w), 10.2, W::Regular, body_col, H::Left);
+            nc.centered_text(36.0, cy + 6.5, &nc.fit(&clean_b, 9.6, W::Regular, text_max_w), 9.6, W::Regular, body_col, H::Left);
             if !cfg!(test) && right_hint.is_none() && body_col == Color32::from_rgb(125, 211, 252)
-                && nc.hit(42.0, cy - 2.0, text_max_w + 4.0, 20.0, "external-reveal-inline").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                && nc.hit(34.0, cy - 2.0, text_max_w + 4.0, 18.0, "external-reveal-inline").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
             {
                 trigger_local_fingerprint_verify();
                 if let Some(ref mut cur_n) = self.notice {
                     cur_n.duration = (self.t - cur_n.at) + 8.0;
                 }
             }
-            if can_expand && notice_button(&nc, 206.0, cy - 10.0, 52.0, "查看", "external-view") {
+            if can_expand && notice_button(&nc, btn1_x, cy - 9.0, 44.0, "查看", "external-view") {
                 reset_wechat_fingerprint_lock();
                 self.expand_current_notice_detail(true);
             }
-            if notice_button(&nc, 265.0, cy - 10.0, 52.0, "关闭", "external-dismiss") {
+            if notice_button(&nc, btn2_x, cy - 9.0, 44.0, "关闭", "external-dismiss") {
                 reset_wechat_fingerprint_lock();
                 if let Some(ref pkg) = oppo_pkg {
                     self.dismiss_oppo_orb(pkg);
@@ -3665,22 +3672,26 @@ fn friendly_mobile_app_name(pkg: &str, app: &str) -> String {
                 nc.centered_text(HUD_W-16.0,19.0,&nc.fit(body,10.5,W::Regular,92.0),10.5,W::Regular,if a.title=="大写锁定"&&a.body=="已开启"||a.title=="网络连接"&&a.body.contains("已连接"){theme::GREEN}else{theme::GRAY},H::Right);
             }
         } else {
+            let cy = (panel.height() * 0.5).max(17.0);
+            let pw = panel.width();
             let is_sit=a.health()==Some(HealthReminder::Sit);let is_water=a.health()==Some(HealthReminder::Water);let is_focus=a.page==1;let is_power=a.title=="电量偏低";
             let shift_x = if is_sit || is_water { 3.0 } else { 3.5 };
             let nc = nc.shifted(shift_x, 0.0);
             if a.page != crate::app::LAN_SHARE_PAGE {
-                notice_icon(&nc,22.0,22.0,a);
+                notice_icon(&nc.scaled(19.0, cy, 0.88), 19.0, cy, a);
             }
             if is_sit || is_water {
-                let max = 125.0;
-                nc.centered_text(43.0,14.0,&nc.fit(&a.title,11.0,W::Semibold,max),11.0,W::Semibold,theme::WHITE,H::Left);
-                nc.centered_text(43.0,30.0,&nc.fit(&a.body,10.5,W::Regular,max),10.5,W::Regular,theme::GRAY,H::Left);
+                let btn2_x = (pw - 64.0 - shift_x).max(160.0);
+                let btn1_x = btn2_x - 58.0;
+                let max = (btn1_x - 36.0 - 6.0).max(80.0);
+                nc.centered_text(36.0,cy - 6.5,&nc.fit(&a.title,10.5,W::Semibold,max),10.5,W::Semibold,theme::WHITE,H::Left);
+                nc.centered_text(36.0,cy + 6.5,&nc.fit(&a.body,9.6,W::Regular,max),9.6,W::Regular,theme::GRAY,H::Left);
                 if is_sit {
-                    if notice_button(&nc,181.0,12.0,62.0,"知道了","sit-confirm-read"){self.confirm_health_reminder(HealthReminder::Sit);self.notice_general.on_alert_ended();}
-                    if notice_button(&nc,250.0,12.0,68.0,"起身了","sit-confirm"){self.notice=None;self.stood_up();self.notice_general.on_alert_ended();}
+                    if notice_button(&nc,btn1_x,cy - 9.0,52.0,"知道了","sit-confirm-read"){self.confirm_health_reminder(HealthReminder::Sit);self.notice_general.on_alert_ended();}
+                    if notice_button(&nc,btn2_x,cy - 9.0,56.0,"起身了","sit-confirm"){self.notice=None;self.stood_up();self.notice_general.on_alert_ended();}
                 } else {
-                    if notice_button(&nc,181.0,12.0,62.0,"知道了","water-confirm-read"){self.confirm_health_reminder(HealthReminder::Water);self.notice_general.on_alert_ended();}
-                    if notice_button(&nc,250.0,12.0,68.0,"喝一口","water-confirm"){self.notice=None;self.drink_water();self.notice_general.on_alert_ended();}
+                    if notice_button(&nc,btn1_x,cy - 9.0,52.0,"知道了","water-confirm-read"){self.confirm_health_reminder(HealthReminder::Water);self.notice_general.on_alert_ended();}
+                    if notice_button(&nc,btn2_x,cy - 9.0,56.0,"喝一口","water-confirm"){self.notice=None;self.drink_water();self.notice_general.on_alert_ended();}
                 }
             } else {
                 let is_lan = a.page == crate::app::LAN_SHARE_PAGE;
@@ -3701,25 +3712,28 @@ fn friendly_mobile_app_name(pkg: &str, app: &str) -> String {
                     } else {
                         "↓"
                     };
-                    nc.circle(22.0, 22.0, 12.0, bg);
-                    nc.centered_text(22.0, 22.0, glyph, if is_hf { 11.5 } else { 13.0 }, W::Bold, Color32::WHITE, H::Center);
+                    nc.circle(19.0, cy, 10.0, bg);
+                    nc.centered_text(19.0, cy, glyph, if is_hf { 10.5 } else { 11.5 }, W::Bold, Color32::WHITE, H::Center);
                 } else if !is_focus && !is_power {
-                    nc.circle(31.0, 14.0, 2.6, Color32::from_rgb(255, 72, 72));
+                    nc.circle(26.5, cy - 6.5, 2.3, Color32::from_rgb(255, 72, 72));
                 }
+                let btn2_x = (pw - 52.0 - shift_x).max(150.0);
+                let btn1_x = btn2_x - 50.0;
+                let text_max = (btn1_x - 36.0 - 6.0).max(76.0);
                 let show_summary = cfg!(test) || is_lan || self.notice_general.cfg.strip_summary;
-                nc.centered_text(44.0, if show_summary { 14.0 } else { 22.0 }, &nc.fit(&a.title,11.0,W::Semibold,154.0),11.0,W::Semibold,theme::WHITE,H::Left);
+                nc.centered_text(36.0, if show_summary { cy - 6.5 } else { cy }, &nc.fit(&a.title,10.5,W::Semibold,text_max),10.5,W::Semibold,theme::WHITE,H::Left);
                 if show_summary {
-                    nc.centered_text(44.0,30.0,&nc.fit(&a.body,10.5,W::Regular,154.0),10.5,W::Regular,theme::GRAY,H::Left);
+                    nc.centered_text(36.0,cy + 6.5,&nc.fit(&a.body,9.6,W::Regular,text_max),9.6,W::Regular,theme::GRAY,H::Left);
                 }
                 if let Some((req_id, is_pc_peer)) = pair_req {
-                    if notice_button(&nc, 206.0, 12.0, 52.0, "同意", "notice-pair-approve") {
+                    if notice_button(&nc, btn1_x, cy - 9.0, 44.0, "同意", "notice-pair-approve") {
                         crate::lan_share::approve_pair_request(&req_id, is_pc_peer);
                         self.notice = None;
                         self.notification_bell_until = 0.0;
                         self.notice_general.on_alert_ended();
                         return;
                     }
-                    if notice_button(&nc, 265.0, 12.0, 52.0, "拒绝", "notice-pair-reject") {
+                    if notice_button(&nc, btn2_x, cy - 9.0, 44.0, "拒绝", "notice-pair-reject") {
                         crate::lan_share::reject_pair_request(&req_id, is_pc_peer);
                         self.notice = None;
                         self.notification_bell_until = 0.0;
@@ -3730,7 +3744,7 @@ fn friendly_mobile_app_name(pkg: &str, app: &str) -> String {
                 }
                 if is_lan && a.action_path.is_some() {
                     if let Some(ap) = a.action_path.clone() {
-                        if nc.hit(42.0, 4.0, 156.0, 36.0, "notice-lan-folder")
+                        if nc.hit(34.0, 2.0, text_max + 4.0, (panel.height() - 4.0).max(28.0), "notice-lan-folder")
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .clicked()
                         {
@@ -3744,7 +3758,7 @@ fn friendly_mobile_app_name(pkg: &str, app: &str) -> String {
                     }
                 }
                 let label=if is_focus{"开始"}else if is_power{"知道了"}else if is_lan && a.action_path.is_some(){"打开"}else{"查看"};
-                if notice_button(&nc,206.0,12.0,52.0,label,"notice-action"){
+                if notice_button(&nc,btn1_x,cy - 9.0,44.0,label,"notice-action"){
                     if is_lan {
                         if let Some(ap) = a.action_path.clone() {
                             crate::lan_share::open_folder_or_file(&ap);
@@ -3820,14 +3834,14 @@ fn friendly_mobile_app_name(pkg: &str, app: &str) -> String {
                         self.settings_tab=6;self.open_settings();
                     }
                 }
-                if notice_button(&nc,265.0,12.0,52.0,"关闭","notice-dismiss"){
+                if notice_button(&nc,(pw - 52.0 - shift_x).max(150.0),cy - 9.0,44.0,"关闭","notice-dismiss"){
                     self.notice=None;
                     self.notification_bell_until=0.0;
                     self.notice_general.on_alert_ended();
                 }
             }
             if let Some(kind)=a.health() {
-                if nc.hit(-shift_x,0.0,175.0 + shift_x,44.0,"health-notice-confirm").clicked(){self.confirm_health_reminder(kind);}
+                if nc.hit(-shift_x,0.0,((pw - 126.0).max(120.0)) + shift_x,panel.height(),"health-notice-confirm").clicked(){self.confirm_health_reminder(kind);}
             }
         }
     }
@@ -5111,8 +5125,8 @@ impl App {
 }
 
 fn notice_button(c:&Card,x:f32,y:f32,w:f32,text:&str,id:&str)->bool {
-    let (r,b)=crate::paint::capsule(c,x,y,w,20.0,id,Color32::from_gray(35),theme::BTN_HOVER);
-    b.centered_text(x+w/2.0,y+10.0,text,10.5,W::Semibold,theme::WHITE,H::Center);
+    let (r,b)=crate::paint::capsule(c,x,y,w,18.0,id,Color32::from_gray(35),theme::BTN_HOVER);
+    b.centered_text(x+w/2.0,y+9.0,text,10.0,W::Semibold,theme::WHITE,H::Center);
     r.clicked()
 }
 fn setting_button(c:&Card,x:f32,y:f32,w:f32,text:&str,on:bool,id:&str)->bool {
@@ -6378,6 +6392,7 @@ const SETTINGS_SEARCH_ENTRIES: &[(&str, &str, usize, Option<usize>, &str)] = &[
     ("开机启动", "登录 Windows 时自动打开灵屿 AuraIsle", 0, Some(0), "常规 · 启动与性能"),
     ("设置主题 跟随系统 浅色 深色", "明暗配色主题", 0, Some(0), "常规 · 启动与性能"),
     ("Direct3D 12 兼容渲染 硬件渲染后端", "GPU 图形加速接口与显卡驱动详情", 0, Some(0), "常规 · 启动与性能"),
+    ("主屏最大化或全屏时自动简化 主显示器 极简胶囊 双击 全屏避让", "主屏最大化或全屏时自动简化", 0, Some(2), "常规 · 显示与停靠"),
     ("全屏时隐藏 游戏全屏防误触 截图 录屏 系统托盘 隐藏图标 鼠标穿透 快捷键 硬件渲染 Direct3D 12", "全屏隐藏、防误触、托盘图标与截图隐私保护", 0, Some(0), "常规 · 启动与性能"),
     ("全局快捷键 命令面板 Spotlight Alt+Space Alt+T 划词翻译", "全局划词翻译与快捷命令面板热键", 0, Some(0), "常规 · 启动与性能"),
     ("岛体风格 外观 毛玻璃 悬浮云 液态玻璃", "主岛与设备卡片皮肤材质、模糊", 0, Some(1), "常规 · 岛体外观"),
@@ -6439,10 +6454,15 @@ static SETTINGS_SIZING_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomi
 #[cfg(windows)]
 static SETTINGS_ACTIVE_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
+#[cfg(windows)]
+pub(crate) fn active_settings_hwnd() -> isize {
+    SETTINGS_ACTIVE_HWND.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// 返回当前可见设置窗口的外框物理像素矩形 `[left, top, right, bottom]`，供更新弹窗居中对齐使用。
 #[cfg(windows)]
 pub(crate) fn active_settings_outer_rect() -> Option<[i32; 4]> {
-    let raw = SETTINGS_ACTIVE_HWND.load(std::sync::atomic::Ordering::Acquire);
+    let raw = active_settings_hwnd();
     if raw == 0 {
         return None;
     }

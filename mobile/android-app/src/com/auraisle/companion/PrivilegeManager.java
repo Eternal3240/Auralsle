@@ -14,15 +14,31 @@ import java.util.concurrent.TimeUnit;
 public final class PrivilegeManager {
     public static final String PKG = "com.auraisle.companion";
     public static final String LISTENER_COMP = PKG + "/com.auraisle.companion.AuraNotificationListener";
+    private static final String WD_SENTINEL = "/data/local/tmp/auraisle_wd.run";
+    private static final String WD_PIDFILE = "/data/local/tmp/auraisle_wd.pid";
     private static final String[] KEEPALIVE_CMDS = new String[]{
             "dumpsys deviceidle whitelist +" + PKG,
             "cmd appops set " + PKG + " RUN_IN_BACKGROUND allow",
             "cmd appops set " + PKG + " RUN_ANY_IN_BACKGROUND allow",
             "cmd appops set " + PKG + " START_FOREGROUND allow",
+            "cmd appops set " + PKG + " WAKE_LOCK allow",
             "cmd appops set " + PKG + " AUTO_START allow",
-            "am set-standby-bucket " + PKG + " active",
-            "cmd notification allow_listener " + LISTENER_COMP
+            "cmd appops set " + PKG + " READ_CLIPBOARD_IN_BACKGROUND allow",
+            "cmd appops set " + PKG + " WRITE_CLIPBOARD_IN_BACKGROUND allow",
+            "cmd appops set " + PKG + " PROJECT_MEDIA allow",
+            "cmd appops set " + PKG + " SYSTEM_EXEMPT_FROM_SUSPENSION allow",
+            "cmd appops set " + PKG + " SYSTEM_EXEMPT_FROM_HIBERNATION allow",
+            "cmd appops set " + PKG + " SYSTEM_EXEMPT_FROM_POWER_RESTRICTIONS allow",
+            "cmd appops set " + PKG + " SYSTEM_EXEMPT_FROM_ACTIVITY_BG_START_RESTRICTION allow",
+            "am set-standby-bucket " + PKG + " exempted || am set-standby-bucket " + PKG + " active",
+            "pm set-app-standby-bucket --user 0 " + PKG + " 5",
+            "am set-inactive " + PKG + " false",
+            "cmd activity set-bg-restriction-level --user 0 " + PKG + " unrestricted",
+            "cmd notification allow_listener " + LISTENER_COMP,
+            "dumpsys oplus_hans unfreeze " + PKG
     };
+    private static volatile boolean bgClipAllowedAttempted = false;
+    private static volatile boolean bgClipAllowedOk = false;
 
     public static final class Status {
         public final boolean rootSuAvailable;
@@ -113,14 +129,125 @@ public final class PrivilegeManager {
         init(ctx);
         String joined = joinCmds(KEEPALIVE_CMDS);
         if (ShizukuClient.isRunning() && ShizukuClient.hasPermission()) {
-            String out = ShizukuClient.execShell(joined, 6000);
-            if (out != null) return "已通过 Shizuku 应用后台保活与通知监听授权 ✓";
+            String out = ShizukuClient.execShell(joined, 7000);
+            if (out != null) {
+                bgClipAllowedAttempted = true;
+                bgClipAllowedOk = true;
+                if (probeRootSu()) {
+                    hardenProcessOomRoot();
+                    startRootWatchdog(ctx);
+                    return "已通过 Shizuku + Root 写入全量豁免、OOM -800 与守护 ✓";
+                }
+                return "已通过 Shizuku 应用后台保活与后台剪贴板授权 ✓";
+            }
         }
         if (probeRootSu()) {
-            String out = runSuCommand(joined, 6000);
-            if (out != null) return "已通过 Root (su) 应用后台保活与通知监听授权 ✓";
+            String out = runSuCommand(joined, 7000);
+            if (out != null) {
+                bgClipAllowedAttempted = true;
+                bgClipAllowedOk = true;
+                hardenProcessOomRoot();
+                startRootWatchdog(ctx);
+                return "已通过 Root (su) 写入全量豁免、OOM -800 与单例守护 ✓";
+            }
         }
         return null;
+    }
+
+    /** 启动后静默授权后台剪贴板读写（仅尝试一次），使复制网址无需打开 App 即刻同步到电脑。 */
+    public static void ensureBackgroundClipboardAllowed(Context ctx) {
+        init(ctx);
+        if (bgClipAllowedAttempted || !hasCachedPrivilege()) return;
+        bgClipAllowedAttempted = true;
+        String cmd = "cmd appops set " + PKG + " READ_CLIPBOARD_IN_BACKGROUND allow 2>/dev/null; "
+                + "cmd appops set " + PKG + " WRITE_CLIPBOARD_IN_BACKGROUND allow 2>/dev/null; echo OK";
+        String out = execPrivileged(cmd, 3500);
+        bgClipAllowedOk = out != null && out.contains("OK");
+    }
+
+    public static boolean isBackgroundClipboardAllowed() {
+        return bgClipAllowedOk;
+    }
+
+    /** 将本进程 oom_score_adj 压至 -800（高优先级安全档，非 -1000），降低 LMK/Athena 误杀率。 */
+    public static boolean hardenProcessOomRoot() {
+        if (!probeRootSu()) return false;
+        int pid = Process.myPid();
+        String out = runSuCommand(
+                "echo -800 > /proc/" + pid + "/oom_score_adj 2>/dev/null; cat /proc/" + pid + "/oom_score_adj 2>/dev/null",
+                2000
+        );
+        return out != null && out.trim().startsWith("-");
+    }
+
+    public static String readProcessOomAdj() {
+        try {
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.FileReader("/proc/" + Process.myPid() + "/oom_score_adj"));
+            String line = br.readLine();
+            br.close();
+            return line == null ? "?" : line.trim();
+        } catch (Throwable ignored) {
+            return "?";
+        }
+    }
+
+    /** 启动单例轻量 Root 守护（15s 休眠零 CPU，自动解冻 cgroup.freeze、回写 OOM -800 并在被杀后拉起服务）。 */
+    public static void startRootWatchdog(Context ctx) {
+        init(ctx);
+        if (!probeRootSu()) return;
+        String script = "if [ -f " + WD_PIDFILE + " ]; then old=$(cat " + WD_PIDFILE + " 2>/dev/null); "
+                + "if [ -n \"$old\" ]; then kill -9 \"$old\" 2>/dev/null; fi; fi; "
+                + "echo 1 > " + WD_SENTINEL + "; "
+                + "nohup sh -c 'echo $$ > " + WD_PIDFILE + "; "
+                + "while [ -f " + WD_SENTINEL + " ]; do "
+                + "pid=$(pidof " + PKG + " 2>/dev/null | awk \"{print \\$1}\"); "
+                + "if [ -z \"$pid\" ]; then "
+                + "am start-foreground-service -n " + PKG + "/.AuraForegroundService >/dev/null 2>&1 "
+                + "|| am startservice -n " + PKG + "/.AuraForegroundService >/dev/null 2>&1; "
+                + "else "
+                + "adj=$(cat /proc/$pid/oom_score_adj 2>/dev/null || echo 0); "
+                + "if [ \"$adj\" -gt -500 ] 2>/dev/null; then echo -800 > /proc/$pid/oom_score_adj 2>/dev/null; fi; "
+                + "for f in /sys/fs/cgroup/uid_*/pid_$pid/cgroup.freeze; do "
+                + "if [ -f \"$f\" ] && [ \"$(cat \"$f\" 2>/dev/null)\" = \"1\" ]; then echo 0 > \"$f\" 2>/dev/null; fi; "
+                + "done; "
+                + "fi; "
+                + "sleep 15; "
+                + "done; rm -f " + WD_PIDFILE + "' >/dev/null 2>&1 &";
+        runSuCommand(script, 3000);
+    }
+
+    public static void stopRootWatchdog() {
+        if (!hasCachedPrivilege()) return;
+        String cmd = "rm -f " + WD_SENTINEL + "; "
+                + "if [ -f " + WD_PIDFILE + " ]; then old=$(cat " + WD_PIDFILE + " 2>/dev/null); "
+                + "if [ -n \"$old\" ]; then kill \"$old\" 2>/dev/null; fi; rm -f " + WD_PIDFILE + "; fi";
+        runSuCommand(cmd, 2500);
+    }
+
+    public static boolean isRootWatchdogRunning() {
+        if (!Boolean.TRUE.equals(cachedSu) && (appPrefs == null || !appPrefs.isRootGrantedCached())) return false;
+        String out = runSuCommand(
+                "if [ -f " + WD_SENTINEL + " ] && [ -f " + WD_PIDFILE + " ]; then "
+                        + "p=$(cat " + WD_PIDFILE + " 2>/dev/null); "
+                        + "if [ -n \"$p\" ] && [ -d \"/proc/$p\" ]; then echo ON; fi; fi",
+                1500
+        );
+        return out != null && out.contains("ON");
+    }
+
+    public static String readKeepAliveDiagSummary(Context ctx) {
+        init(ctx);
+        String oom = readProcessOomAdj();
+        boolean wd = isRootWatchdogRunning();
+        String clipMode = RootClipboardBridge.isClipEventActive()
+                ? "Root 实时 ✓"
+                : ShizukuClient.isClipEventActive()
+                ? "Shizuku 实时 ✓"
+                : (bgClipAllowedOk ? "AppOps 已放行" : "AppOps ○");
+        return "OOM " + oom
+                + " · Root守护 " + (wd ? "✓" : "○")
+                + " · 后台剪贴板 " + clipMode;
     }
 
     public static void restartForegroundServicePrivileged() {
@@ -155,24 +282,134 @@ public final class PrivilegeManager {
     }
 
     public static String readClipboardPrivileged() {
+        return readClipboardPrivileged(null);
+    }
+
+    public static String readClipboardPrivileged(android.content.ClipboardManager fallbackMgr) {
         String viaUs = ShizukuClient.readClipboardUserService();
         if (viaUs != null && !viaUs.isEmpty()) {
             return viaUs;
         }
-        String out = execPrivileged("cmd clipboard get 2>/dev/null", 2000);
-        if (out != null && !out.trim().isEmpty() && !out.contains("Unknown command")) {
-            return out.trim();
+        if (bgClipAllowedOk && fallbackMgr != null) {
+            try {
+                if (fallbackMgr.hasPrimaryClip()) {
+                    android.content.ClipData cd = fallbackMgr.getPrimaryClip();
+                    if (cd != null && cd.getItemCount() > 0) {
+                        CharSequence cs = cd.getItemAt(0).getText();
+                        if (cs != null && cs.length() > 0) return cs.toString();
+                    }
+                }
+            } catch (Throwable ignored) {}
         }
         return null;
     }
 
     public static boolean writeClipboardPrivileged(String text) {
         if (text == null || text.isEmpty()) return false;
-        if (ShizukuClient.writeClipboardUserService(text)) return true;
-        if (!hasCachedPrivilege()) return false;
-        String safe = text.replace("'", "'\"'\"'");
-        String out = execPrivileged("cmd clipboard set -- '" + safe + "' 2>/dev/null || cmd clipboard set '" + safe + "' 2>/dev/null", 2000);
-        return out != null && !out.contains("Unknown command");
+        if (RootClipboardBridge.writeClipboard(text)) return true;
+        return ShizukuClient.writeClipboardUserService(text);
+    }
+
+    /** 第 4 级媒体会话兜底：通过 Root / Shizuku 解析 `dumpsys media_session`（无通知使用权或关通知转发也 100% 生效）。 */
+    public static org.json.JSONObject captureActiveMediaViaShell() {
+        if (!hasCachedPrivilege()) return null;
+        String out = execPrivileged("dumpsys media_session 2>/dev/null", 1500);
+        if (out == null || out.isEmpty()) return null;
+        try {
+            String bestTitle = "", bestArtist = "", bestAlbum = "";
+            boolean bestPlaying = false;
+            long bestPosMs = 0L;
+            boolean foundPlaying = false;
+
+            boolean curPlaying = false;
+            long curPosMs = 0L;
+            float curSpeed = 1.0f;
+            long curUpdatedMs = 0L;
+            String curDesc = null;
+            String[] lines = out.split("\\r?\\n");
+            for (String raw : lines) {
+                String line = raw.trim();
+                if (line.startsWith("state=PlaybackState")) {
+                    int brace = line.indexOf('{');
+                    String stTok = "";
+                    if (brace >= 0) {
+                        int stPos = line.indexOf("state=", brace);
+                        if (stPos >= 0) {
+                            int end = stPos + 6;
+                            while (end < line.length() && line.charAt(end) != ',' && line.charAt(end) != '}') end++;
+                            stTok = line.substring(stPos + 6, end).trim().toUpperCase(java.util.Locale.US);
+                        }
+                    }
+                    curPlaying = stTok.contains("PLAYING") || stTok.contains("BUFFERING")
+                            || "3".equals(stTok) || "6".equals(stTok);
+                    int pPos = line.indexOf("position=");
+                    curPosMs = 0L;
+                    if (pPos >= 0) {
+                        int end = pPos + 9;
+                        while (end < line.length() && (Character.isDigit(line.charAt(end)) || line.charAt(end) == '-')) end++;
+                        try { curPosMs = Math.max(0L, Long.parseLong(line.substring(pPos + 9, end))); } catch (Throwable ignored) {}
+                    }
+                    curSpeed = 1.0f;
+                    int spPos = line.indexOf("speed=");
+                    if (spPos >= 0) {
+                        int end = spPos + 6;
+                        while (end < line.length() && (Character.isDigit(line.charAt(end)) || line.charAt(end) == '.' || line.charAt(end) == '-')) end++;
+                        try {
+                            float sp = Float.parseFloat(line.substring(spPos + 6, end));
+                            if (sp > 0f && sp <= 4f) curSpeed = sp;
+                        } catch (Throwable ignored) {}
+                    }
+                    curUpdatedMs = 0L;
+                    int upPos = line.indexOf("updated=");
+                    if (upPos >= 0) {
+                        int end = upPos + 8;
+                        while (end < line.length() && (Character.isDigit(line.charAt(end)) || line.charAt(end) == '-')) end++;
+                        try { curUpdatedMs = Math.max(0L, Long.parseLong(line.substring(upPos + 8, end))); } catch (Throwable ignored) {}
+                    }
+                    if (curPlaying && curUpdatedMs > 0L) {
+                        long delta = android.os.SystemClock.elapsedRealtime() - curUpdatedMs;
+                        if (delta > 0L && delta < 3_600_000L) {
+                            curPosMs += Math.round(delta * curSpeed);
+                        }
+                    }
+                } else if (line.contains("metadata:") && line.contains("description=")) {
+                    int dPos = line.indexOf("description=");
+                    curDesc = line.substring(dPos + 12).trim();
+                    if (!curDesc.isEmpty() && !"null".equalsIgnoreCase(curDesc)) {
+                        String[] parts = curDesc.split(",", 3);
+                        String t = parts.length > 0 ? parts[0].trim() : "";
+                        String a = parts.length > 1 ? parts[1].trim() : "";
+                        String al = parts.length > 2 ? parts[2].trim() : "";
+                        if ("null".equalsIgnoreCase(a)) a = "";
+                        if ("null".equalsIgnoreCase(al)) al = "";
+                        if (!t.isEmpty() && !"null".equalsIgnoreCase(t)) {
+                            if (curPlaying && !foundPlaying) {
+                                bestTitle = t; bestArtist = a; bestAlbum = al;
+                                bestPlaying = true; bestPosMs = curPosMs;
+                                foundPlaying = true;
+                            } else if (bestTitle.isEmpty()) {
+                                bestTitle = t; bestArtist = a; bestAlbum = al;
+                                bestPlaying = curPlaying; bestPosMs = curPosMs;
+                            }
+                        }
+                    }
+                }
+            }
+            if (bestTitle.isEmpty()) return null;
+            org.json.JSONObject obj = new org.json.JSONObject();
+            obj.put("source_device", android.os.Build.MODEL == null ? "Android" : android.os.Build.MODEL);
+            obj.put("title", bestTitle);
+            obj.put("artist", bestArtist);
+            obj.put("album", bestAlbum);
+            obj.put("playing", bestPlaying);
+            obj.put("position_secs", bestPosMs / 1000.0);
+            obj.put("duration_secs", 0.0);
+            obj.put("cover_hash", "");
+            obj.put("updated_unix_ms", System.currentTimeMillis());
+            return obj;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     public static String runSuCommand(String cmd, int timeoutMs) {

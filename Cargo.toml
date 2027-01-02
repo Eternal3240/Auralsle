@@ -1,6 +1,6 @@
 [package]
 name = "auralsle"
-version = "6.0.0"
+version = "6.2.1"
 edition = "2021"
 license = "MIT"
 description = "灵屿 AuraIsle：Windows 屏幕边缘的桌面伙伴与智能信息岛"
@@ -102,6 +102,7 @@ windows = { version = "0.58", features = [
   "Win32_System_Com_StructuredStorage",
   "Win32_System_DataExchange",
   "Win32_Security",
+  "Win32_Security_Authorization",
   "Win32_Security_Cryptography",
   "Win32_Security_Cryptography_Catalog",
   "Win32_Security_Cryptography_Sip",
@@ -119,6 +120,8 @@ windows = { version = "0.58", features = [
   "Win32_System_RemoteDesktop",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Diagnostics_Debug",
+  "Win32_System_Diagnostics_Etw",
+  "Win32_System_Time",
   "Win32_Storage_FileSystem",
   "Win32_Storage_Packaging_Appx",
   "Win32_UI_Input_KeyboardAndMouse",
@@ -126,6 +129,7 @@ windows = { version = "0.58", features = [
   "Win32_UI_Accessibility",
   "Win32_UI_HiDpi",
   "Win32_UI_Shell",
+  "Win32_UI_Shell_PropertiesSystem",
   "Win32_UI_WindowsAndMessaging",
   "Media_Control",
   "Foundation",
@@ -133,6 +137,8 @@ windows = { version = "0.58", features = [
   "Storage_Streams",
   "Win32_Media_Audio_Endpoints",
   "Win32_Media_Audio",
+  "Win32_Media_MediaFoundation",
+  "Win32_System_Variant",
   "Win32_System_WinRT",
   "Win32_System_WinRT_Direct3D11",
   "Win32_System_WinRT_Graphics_Capture",
@@ -144,6 +150,7 @@ windows = { version = "0.58", features = [
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Devices_HumanInterfaceDevice",
   "Win32_Devices_Display",  # 显示器亮度：DDC/CI（Twinkle Tray 式逐屏调亮度）
+  "Win32_Devices_FunctionDiscovery",
   "Win32_Devices_Properties",
   "Win32_Devices_Bluetooth",
   "Devices_Bluetooth", "Devices_Enumeration", "Devices_Bluetooth_GenericAttributeProfile", "Devices_Bluetooth_Advertisement", "implement",

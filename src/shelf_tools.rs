@@ -22,6 +22,7 @@ enum Operation {
     Compress,
     Half,
     Join,
+    ToWebp,
 }
 
 fn output_dir() -> io::Result<PathBuf> {
@@ -143,6 +144,7 @@ fn write_image(op: Operation, files: &[PathBuf], out: &mut BufWriter<File>) -> i
             DynamicImage::ImageRgba8(RgbaImage::from_raw(width, total, pixels).ok_or_else(oversized)?)
                 .write_to(out, ImageFormat::Png)
         }
+        Operation::ToWebp => picture.write_to(out, ImageFormat::WebP),
         Operation::Zip => unreachable!(),
     }
     .map_err(io::Error::other)
@@ -219,10 +221,11 @@ fn process(op: Operation, files: &[PathBuf], dir: &Path) -> io::Result<Vec<PathB
         Operation::Compress => "压缩.jpg",
         Operation::Half => "缩小.png",
         Operation::Join => "长图.png",
+        Operation::ToWebp => "转图.webp",
     };
     let mut pending = Vec::new();
     fs::create_dir_all(dir)?;
-    let per_file = matches!(op, Operation::Compress | Operation::Half);
+    let per_file = matches!(op, Operation::Compress | Operation::Half | Operation::ToWebp);
     for (i, path) in files.iter().enumerate() {
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
         let name = format!("{}-{suffix}", stem.chars().take(80).collect::<String>());
@@ -262,18 +265,28 @@ impl App {
                 w += 8.0 + c.text_w(crate::tr!("点选要处理的文件", "Choose files"), size::SMALL, W::Regular);
             } else {
                 let count = selection.len();
-                let zip_lbl = crate::tr!("打包 {count}","ZIP {count}";);
-                w += 4.0 + btn_w(&zip_lbl);
                 let images = selection.iter().all(|p| {
                     p.extension()
                         .and_then(|s| s.to_str())
                         .is_some_and(|s| ["jpg", "jpeg", "png", "webp"].iter().any(|ext| s.eq_ignore_ascii_case(ext)))
                 });
+                let zip_lbl = if images {
+                    crate::tr!("ZIP", "ZIP").to_owned()
+                } else {
+                    crate::tr!("打包 {count}","ZIP {count}";)
+                };
+                w += 4.0 + btn_w(&zip_lbl);
+                if count == 1 {
+                    w += 4.0 + btn_w(crate::tr!("快链", "Link"));
+                }
                 if images {
                     w += 4.0 + btn_w(crate::tr!("钉图", "Pin"));
                     w += 4.0 + btn_w(crate::tr!("压缩", "JPEG"));
-                    w += 4.0 + btn_w(crate::tr!("缩小 50%", "50%"));
-                    if count > 1 {
+                    w += 4.0 + btn_w(crate::tr!("WebP", "WebP"));
+                    w += 4.0 + btn_w(crate::tr!("缩小", "50%"));
+                    if count == 1 {
+                        w += 4.0 + btn_w("OCR");
+                    } else {
                         w += 4.0 + btn_w(crate::tr!("拼长图", "Join"));
                     }
                 }
@@ -365,9 +378,60 @@ impl App {
             self.shelf_tools.selection = None;
             return true;
         }
+        if count == 1
+            && button(
+                "shelf-guest-link",
+                crate::tr!("快链", "Link"),
+                crate::tr!("生成 10 分钟局域网免装 App 临时下载链接与二维码", "Create 10-min LAN guest download link & QR"),
+                false,
+            )
+        {
+            if let Some(first) = selection.iter().next().cloned() {
+                match crate::lan_share::create_guest_share_link(&first, 600) {
+                    Ok((url, _)) => {
+                        c.ui.ctx().copy_text(url);
+                        self.say("🔗 10分钟临时下载链已复制（可在快传页扫码直下）");
+                    }
+                    Err(e) => self.say(e),
+                }
+            }
+            self.shelf_tools.selection = None;
+            return true;
+        }
+        if images
+            && count == 1
+            && button(
+                "shelf-ocr",
+                "OCR",
+                crate::tr!("离线识别图片文字并复制", "Offline OCR text extraction"),
+                false,
+            )
+        {
+            if let Some(first) = selection.iter().next().cloned() {
+                let wake = c.ui.ctx().clone();
+                std::thread::Builder::new()
+                    .name("auralsle-shelf-ocr".into())
+                    .spawn(move || {
+                        let res = crate::ocr::recognize_png_file(&first);
+                        if let Ok(mut q) = App::clip_ocr_results().lock() {
+                            q.push((false, res));
+                        }
+                        wake.request_repaint();
+                    })
+                    .ok();
+                self.say("正在离线识别图片文字…");
+            }
+            self.shelf_tools.selection = None;
+            return true;
+        }
+        let zip_lbl_owned = if images {
+            crate::tr!("ZIP", "ZIP").to_owned()
+        } else {
+            crate::tr!("打包 {count}","ZIP {count}";)
+        };
         let op = if button(
             "shelf-zip",
-            &crate::tr!("打包 {count}","ZIP {count}";),
+            &zip_lbl_owned,
             crate::tr!("打包所选文件为 ZIP，原件保留", "Save selected files to a new ZIP"),
             true,
         ) {
@@ -383,8 +447,17 @@ impl App {
             Some(Operation::Compress)
         } else if images
             && button(
+                "shelf-webp",
+                "WebP",
+                crate::tr!("转换导出为 WebP 图片", "Convert and export as WebP"),
+                false,
+            )
+        {
+            Some(Operation::ToWebp)
+        } else if images
+            && button(
                 "shelf-half",
-                crate::tr!("缩小 50%", "50%"),
+                crate::tr!("缩小", "50%"),
                 crate::tr!("宽高减半，另存为 PNG", "Save PNG at half dimensions"),
                 false,
             )

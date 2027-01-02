@@ -68,6 +68,33 @@ pub fn compute_ambient_rgb(
     (rgb, 0.22 + heat * 0.42 + breath * (0.12 + heat * 0.18))
 }
 
+/// 实时律动扩展版：在音乐主色模式下，叠加低频鼓点能量 (`bass_energy` 0..=1) 驱动灯带与光墙呼吸。
+pub fn compute_ambient_rgb_live(
+    source: u8,
+    cpu_temp: Option<f32>,
+    watts: Option<f32>,
+    ai_busy: bool,
+    ai_alert: bool,
+    music_rgb: Option<[u8; 3]>,
+    bass_energy: f32,
+    t: f64,
+) -> ([u8; 3], f32) {
+    if source == 2 {
+        if let Some(rgb) = music_rgb {
+            let breath = ((t * 2.1).sin() * 0.5 + 0.5) as f32;
+            let b = bass_energy.clamp(0.0, 1.0);
+            let lift = 1.0 + b * 0.22;
+            let out = [
+                ((rgb[0] as f32) * lift).min(255.0).round() as u8,
+                ((rgb[1] as f32) * lift).min(255.0).round() as u8,
+                ((rgb[2] as f32) * lift).min(255.0).round() as u8,
+            ];
+            return (out, (0.26 + breath * 0.16 + b * 0.48).clamp(0.0, 0.95));
+        }
+    }
+    compute_ambient_rgb(source, cpu_temp, watts, ai_busy, ai_alert, music_rgb, t)
+}
+
 fn lerp_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     let t = t.clamp(0.0, 1.0);
     [

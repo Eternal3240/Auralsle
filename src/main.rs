@@ -37,7 +37,7 @@ struct Shell {
     placement_at: PollClock,
     placement_scale: f32,
     /// 上次定位时的目标屏幕与水平位置；变化后立即重新定位，不等下一次轮询。
-    placement_key: (String, i32, auralsle::model::Dock, bool, (i32, i32)),
+    placement_key: (String, i32, auralsle::model::Dock, bool, (i32, i32), Option<(i32, i32)>),
     placed_bounds: Option<auralsle::display_layout::Bounds>,
     oled_shift: (i32, i32),
     win_x: f32,
@@ -49,6 +49,12 @@ struct Shell {
     #[cfg(windows)]
     system_rx: std::sync::mpsc::Receiver<auralsle::system::Observation>,
     fullscreen: Vec<auralsle::display_layout::Bounds>,
+    #[cfg(windows)]
+    primary_window: Option<isize>,
+    #[cfg(windows)]
+    fs_stable_on: bool,
+    #[cfg(windows)]
+    fs_pending_since: Option<(bool, Instant)>,
     input_state:auralsle::input::Monitor,
     #[cfg(windows)]
     input_keys:Option<auralsle::input::Shortcuts>,
@@ -114,6 +120,8 @@ struct Shell {
     material_source: Option<String>,
     #[cfg(windows)]
     material_failed: bool,
+    #[cfg(windows)]
+    material_retry_at: Option<Instant>,
     #[cfg(windows)]
     wgpu_rs: Option<eframe::egui_wgpu::RenderState>,
     #[cfg(windows)]
@@ -297,6 +305,7 @@ impl Shell {
                         self.app.material_active_id = None;
                         self.material_source = None;
                         self.material_failed = true;
+                        self.material_retry_at = Some(Instant::now() + Duration::from_secs(8));
                         Self::restore_capture_preference(&mut self.app, self.native.as_mut());
                         if let Some(native) = &mut self.native {
                             native.set_material_blur_suppressed(false);
@@ -316,6 +325,7 @@ impl Shell {
                 }
                 self.material_source = None;
                 self.material_failed = false;
+                self.material_retry_at = None;
                 self.app.material_appearance = Default::default();
                 Self::restore_capture_preference(&mut self.app, self.native.as_mut());
                 if let Some(native) = &mut self.native {
@@ -327,6 +337,12 @@ impl Shell {
         // Built-in Liquid Glass (when no plugin material is active).
         let lg_selected = self.app.settings.skin == auralsle::model::Skin::LiquidGlass;
         if lg_selected {
+            if self.material_failed {
+                if self.material_retry_at.is_some_and(|at| Instant::now() >= at) {
+                    self.material_failed = false;
+                    self.material_retry_at = None;
+                }
+            }
             let mcfg_lg = auralsle::auralsle_ai_status::config::get();
             let opts = auralsle::material::Options {
                 controls: true,
@@ -343,10 +359,14 @@ impl Shell {
                     opts.clone(),
                     auralsle::graphics::wgpu_msaa_samples(),
                 ) {
-                    Ok(rt) => self.material = Some(rt),
+                    Ok(rt) => {
+                        self.material = Some(rt);
+                        self.material_retry_at = None;
+                    }
                     Err(e) => {
                         auralsle::material::Runtime::report_failure(&e);
                         self.material_failed = true;
+                        self.material_retry_at = Some(Instant::now() + Duration::from_secs(8));
                         if let Some(native) = &mut self.native {
                             native.restore_capture_exclusion(self.app.settings.exclude_from_capture);
                             native.set_material_blur_suppressed(false);
@@ -371,6 +391,7 @@ impl Shell {
                 }
             }
             self.material_failed = false;
+            self.material_retry_at = None;
             self.app.material_appearance = Default::default();
             if let Some(native) = &mut self.native {
                 native.restore_capture_exclusion(self.app.settings.exclude_from_capture);
@@ -469,6 +490,10 @@ impl Shell {
         let initial_input=None;
         #[cfg(windows)] let system_state=auralsle::system::Snapshot::default();
         #[cfg(windows)] let system_rx=auralsle::system::observe(cc.egui_ctx.clone(),system_state.clone(),initial_input);
+        #[cfg(windows)] {
+            let fs_wake_ctx = cc.egui_ctx.clone();
+            auralsle::system::start_fullscreen_event_hook(move || fs_wake_ctx.request_repaint());
+        }
         // 岛体大小只作用于主窗口，在首帧之前生效，避免启动时先按 100% 闪一下。
         #[cfg(windows)] eframe::set_root_viewport_scale(app.settings.island_scale());
         #[cfg(windows)]
@@ -531,7 +556,7 @@ impl Shell {
             placed: false,
             placement_at: PollClock::default(),
             placement_scale: 0.0,
-            placement_key: (String::new(), 0, auralsle::model::Dock::Top, true, (0, 0)),
+            placement_key: (String::new(), 0, auralsle::model::Dock::Top, true, (0, 0), None),
             placed_bounds: None,
             oled_shift: (0, 0),
             win_x: 0.0,
@@ -541,6 +566,9 @@ impl Shell {
             #[cfg(windows)] system_ready:false,
             #[cfg(windows)] system_rx,
             fullscreen:Vec::new(),
+            #[cfg(windows)] primary_window:None,
+            #[cfg(windows)] fs_stable_on:false,
+            #[cfg(windows)] fs_pending_since:None,
             input_state:auralsle::input::Monitor::new(initial_input),
             #[cfg(windows)] input_keys:auralsle::input::Shortcuts::start(),
             #[cfg(windows)] incoming,
@@ -576,6 +604,8 @@ impl Shell {
             #[cfg(windows)]
             material_failed: falling_back,
             #[cfg(windows)]
+            material_retry_at: None,
+            #[cfg(windows)]
             wgpu_rs: cc.wgpu_render_state.clone(),
             #[cfg(windows)]
             gl_ctx: cc.gl.clone(),
@@ -608,6 +638,16 @@ impl Shell {
                 Event::ToggleMinimal => {
                     self.app.set_minimal(!self.app.settings.minimal);
                     self.app.say(if self.app.settings.minimal { "Mini 胶囊已打开" } else { "Mini 胶囊已关闭" });
+                }
+                Event::ResetPosition => {
+                    self.app.reset_island_to_origin();
+                    self.placement_at = PollClock::default();
+                }
+                Event::ToggleHangup => {
+                    let next = !auralsle::power_hangup::is_active();
+                    let _ = auralsle::power_hangup::set_active(next);
+                    auralsle::lan_share::bump_sse_external();
+                    self.app.say(if next { "已进入熄屏挂机模式" } else { "已退出熄屏挂机模式" });
                 }
                 Event::SetAutostart(on) => self.set_autostart(on),
             }
@@ -845,14 +885,17 @@ impl eframe::App for Shell {
         #[cfg(windows)] eframe::set_root_viewport_scale(self.app.settings.island_scale());
         #[cfg(windows)]
         {
-            // 设置窗口聚焦/开启时绝不在共享主 UI 线程阻塞 sleep，保证宏截图快捷键与鼠标事件零延迟派发。
-            let settings_active = self.app.settings_open;
-            let min_frame_dt = Duration::from_micros(8_200);
+            // 始终保持帧率上限（120Hz 档约 128fps，60Hz 档约 64fps），防止双视口在 AutoNoVsync/无限制下空转至 400+ FPS 吃满 CPU。
+            let min_frame_dt = if auralsle::auralsle_ai_status::config::get().fps_120 {
+                Duration::from_micros(7_800)
+            } else {
+                Duration::from_micros(15_500)
+            };
             let elapsed = self.frame_at.elapsed();
-            if !settings_active && elapsed < min_frame_dt {
+            if elapsed < min_frame_dt {
                 let rem = min_frame_dt - elapsed;
                 if rem > Duration::from_millis(2) {
-                    std::thread::sleep(rem - Duration::from_millis(1));
+                    std::thread::sleep(rem - Duration::from_millis(2));
                 }
             }
             self.frame_at = Instant::now();
@@ -874,11 +917,15 @@ impl eframe::App for Shell {
         }
         #[cfg(windows)]
         let offset=self.app.placement_offset();
+        #[cfg(windows)]
+        let free_pos = self.app.effective_free_pos();
+        #[cfg(windows)]
+        let free_key = free_pos.map(|(fx, fy)| ((fx * 10000.0).round() as i32, (fy * 10000.0).round() as i32));
         // 拖动时位置不取整，按万分之一比例比较，窗口逐帧平滑跟随。
         #[cfg(windows)]
         let shift=self.oled_shift;
         #[cfg(windows)]
-        let placement_key=(self.app.settings.display_id.clone(),(offset*10000.0).round() as i32,self.app.settings.dock,self.app.settings.avoids_top_bar(),shift);
+        let placement_key=(self.app.settings.display_id.clone(),(offset*10000.0).round() as i32,self.app.settings.dock,self.app.settings.avoids_top_bar(),shift,free_key);
         #[cfg(windows)]
         if !self.placed || self.placement_scale!=ctx.pixels_per_point() || self.placement_key!=placement_key || self.placement_at.ready(Duration::from_secs(1)) {
             // 只有位置变化时沿用已知屏幕，避免拖动中每帧枚举显示器。
@@ -893,7 +940,7 @@ impl eframe::App for Shell {
             let display=auralsle::display_layout::selected(&self.app.displays,&self.app.settings.display_id);
             let bounds=display.map(|d|d.dock_bounds(self.app.settings.dock,self.app.settings.avoids_top_bar()));
             self.placed_bounds=bounds;
-            if bounds.is_some_and(|b|self.native.as_mut().is_some_and(|w|w.place_on_display(self.placement_scale,b,offset,self.app.settings.dock,shift))) {
+            if bounds.is_some_and(|b|self.native.as_mut().is_some_and(|w|w.place_on_display_free(self.placement_scale,b,offset,self.app.settings.dock,shift,free_pos))) {
                 if !self.placed {diagnostics::startup("目标屏幕物理坐标定位完成，已请求显示");}
                 self.placed=true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -939,25 +986,79 @@ impl eframe::App for Shell {
                 self.system_state=new;
                 self.system_ready=true;
                 self.fullscreen=observation.fullscreen_monitors;
+                self.primary_window=observation.primary_window;
             }
             let island_bounds = auralsle::display_layout::selected(&self.app.displays, &self.app.settings.display_id).map(|d| d.bounds);
             let active_fullscreen = auralsle::system::fullscreen(foreground_changed);
-            let game_guard_hide = self.app.settings.fullscreen_game_guard
+            let active_game = auralsle::system::active_game_info(active_fullscreen);
+            {
+                let gcfg = auralsle::auralsle_ai_status::config::get();
+                let acc = self.app.header_control_accent();
+                let (gpu_temp, cpu_temp) = self.app.latest_temps();
+                auralsle::game_fps::sync(
+                    active_game,
+                    auralsle::game_fps::OverlayOptions {
+                        auto_show: gcfg.game_fps_auto_show,
+                        preview: auralsle::game_fps::is_preview_active(),
+                        corner: gcfg.game_fps_corner,
+                        show_details: gcfg.game_fps_show_details,
+                        gpu_temp,
+                        cpu_temp,
+                        accent_rgb: [acc.r(), acc.g(), acc.b()],
+                    },
+                );
+            }
+            let raw_game_guard = self.app.settings.fullscreen_game_guard
                 && active_fullscreen.is_some_and(|active| active.game && Some(active.monitor) == island_bounds);
-            let fg_hides_island = active_fullscreen.is_some_and(|active| {
-                active.hides_island(&self.app.settings, island_bounds, self.app.dragging_position())
-            });
-            let fs_on_island = auralsle::display_layout::hide_for_fullscreen_monitors(true, &self.fullscreen, island_bounds)
+            let raw_fs_on_island = auralsle::display_layout::hide_for_fullscreen_monitors(true, &self.fullscreen, island_bounds)
                 || active_fullscreen.is_some_and(|active| Some(active.monitor) == island_bounds);
+            // 防抖滞回：进入 30ms（游戏防护 0ms 即时）、退出 150ms，兼顾灵敏度与 Alt+Tab 防闪隐。
+            let now_inst = Instant::now();
+            if raw_fs_on_island == self.fs_stable_on {
+                self.fs_pending_since = None;
+            } else {
+                let delay = if raw_fs_on_island {
+                    if raw_game_guard { Duration::from_millis(0) } else { Duration::from_millis(30) }
+                } else {
+                    Duration::from_millis(150)
+                };
+                if delay.is_zero() {
+                    self.fs_stable_on = raw_fs_on_island;
+                    self.fs_pending_since = None;
+                } else {
+                    match self.fs_pending_since {
+                        Some((prev, since)) if prev == raw_fs_on_island => {
+                            let elapsed = now_inst.saturating_duration_since(since);
+                            if elapsed >= delay {
+                                self.fs_stable_on = raw_fs_on_island;
+                                self.fs_pending_since = None;
+                            } else {
+                                ctx.request_repaint_after(delay - elapsed);
+                            }
+                        }
+                        _ => {
+                            self.fs_pending_since = Some((raw_fs_on_island, now_inst));
+                            ctx.request_repaint_after(delay);
+                        }
+                    }
+                }
+            }
             let temp_avoid_cfg = auralsle::auralsle_ai_status::config::get();
-            let fs_peek_enabled = temp_avoid_cfg.temp_avoid_fullscreen
-                || (self.app.settings.pet && self.app.settings.hide_fullscreen);
-            self.app.sync_fullscreen_avoid(fs_on_island && !game_guard_hide, fs_peek_enabled);
-            let keep_visible_temp_avoid = fs_on_island && !game_guard_hide && (self.app.is_temp_avoiding() || self.app.fullscreen_avoid_dismissed);
-            self.hidden = game_guard_hide || (!keep_visible_temp_avoid
-                && ((!self.app.dragging_position()
-                    && auralsle::display_layout::hide_for_fullscreen_monitors(self.app.settings.hide_fullscreen, &self.fullscreen, island_bounds))
-                    || fg_hides_island));
+            // 「全屏时隐藏」优先级高于旧配置残留的「全屏时临时避让」，杜绝两者同时开启导致无法隐藏。
+            let fs_temp_avoid = !self.app.settings.hide_fullscreen && temp_avoid_cfg.temp_avoid_fullscreen;
+            let (eff_monitors, eff_active) = if self.app.settings.primary_fullscreen_minimal {
+                (self.fullscreen.as_slice(), active_fullscreen)
+            } else if self.fs_stable_on {
+                (self.fullscreen.as_slice(), active_fullscreen)
+            } else {
+                (&[][..], None)
+            };
+            self.hidden = self.app.sync_fullscreen(
+                eff_monitors,
+                eff_active,
+                self.primary_window,
+                fs_temp_avoid,
+            );
             {
                 let dt = ctx.input(|i| i.stable_dt).min(0.05);
                 let target = if self.hidden { 0.0 } else { 1.0 };
@@ -1223,7 +1324,6 @@ impl eframe::App for Shell {
         if self.native.as_ref().is_some_and(|w| w.page_scroll_cancelled()) {
             self.app.cancel_page_scroll();
         }
-        auralsle::resources::FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut out = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
@@ -1260,7 +1360,7 @@ impl eframe::App for Shell {
                 self.oled_shift=shift;
                 let display=auralsle::display_layout::selected(&self.app.displays,&self.app.settings.display_id);
                 let bounds=display.map(|d|d.dock_bounds(self.app.settings.dock,self.app.settings.avoids_top_bar()));
-                if bounds.is_some_and(|b|self.native.as_mut().is_some_and(|w|w.place_on_display(ctx.pixels_per_point(),b,self.app.placement_offset(),self.app.settings.dock,shift))) {
+                if bounds.is_some_and(|b|self.native.as_mut().is_some_and(|w|w.place_on_display_free(ctx.pixels_per_point(),b,self.app.placement_offset(),self.app.settings.dock,shift,self.app.effective_free_pos()))) {
                     self.placed_bounds=bounds;
                     self.placement_key.4=shift;
                 }
@@ -1439,6 +1539,7 @@ impl eframe::App for Shell {
                         }
                     }
                     self.material_failed = true;
+                    self.material_retry_at = Some(Instant::now() + Duration::from_secs(8));
                     Self::restore_capture_preference(&mut self.app, Some(native));
                     native.set_material_blur_suppressed(false);
                     ctx.request_repaint();
@@ -1449,6 +1550,12 @@ impl eframe::App for Shell {
         for cmd in out.cmds {
             match cmd {
                 Cmd::Media(t) => {
+                    if auralsle::smtc::is_synced_remote_source(self.app.media_source())
+                        && auralsle::lan_share::dispatch_remote_media_cmd(t)
+                    {
+                        ctx.request_repaint();
+                        continue;
+                    }
                     self.media_fast_until=Some(Instant::now()+Duration::from_secs(3));self.media_enabled.set_interval(smtc::POLL_FAST);
                     let source=self.media.lock().map(|media|media.source.clone()).unwrap_or_default();
                     let message=if source.eq_ignore_ascii_case("cloudmusic.exe"){"网易云暂未适配进度跳转，请在客户端调整"}
@@ -1706,6 +1813,8 @@ impl eframe::App for Shell {
             || ctx
                 .data(|d| d.get_temp::<bool>(egui::Id::new("auralsle_child_scrolling")))
                 .unwrap_or(false);
+        let fps_120 = auralsle::auralsle_ai_status::config::get().fps_120;
+        let fast_ms = if fps_120 { 8 } else { 16 };
         if fast_island_tx || child_scrolling || combo_busy {
             ctx.request_repaint();
         } else if self.app.settings_open {
@@ -1716,9 +1825,9 @@ impl eframe::App for Shell {
                 ctx.request_repaint();
             } else {
                 let d = if out.animating || self.app.media_playing() {
-                    repaint_after.min(Duration::from_millis(16))
+                    repaint_after.min(Duration::from_millis(fast_ms))
                 } else if self.app.open {
-                    repaint_after.min(Duration::from_millis(33))
+                    repaint_after.min(Duration::from_millis(fast_ms * 2))
                 } else if ctx.data(|d| d.get_temp::<bool>(egui::Id::new("auralsle_settings_text_focused")).unwrap_or(false)) {
                     Duration::from_millis(120)
                 } else {
@@ -1729,9 +1838,9 @@ impl eframe::App for Shell {
         } else if !hidden && out.animating {
             schedule_repaint(ctx, repaint_after);
         } else if !hidden && self.app.open {
-            ctx.request_repaint_after(Duration::from_millis(33));
+            schedule_repaint(ctx, repaint_after.min(Duration::from_millis(if fps_120 { 16 } else { 33 })));
         } else if auralsle::launcher::is_open() || auralsle::translation::is_expanded_window_open() {
-            ctx.request_repaint_after(Duration::from_millis(33));
+            ctx.request_repaint_after(Duration::from_millis(fast_ms));
         } else {
             schedule_repaint(ctx, repaint_after);
         }
@@ -2138,6 +2247,14 @@ fn main() -> std::process::ExitCode {
     #[cfg(windows)]
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--pawnio-helper") {
         return auralsle::performance::run_pawnio_helper();
+    }
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--unlock-service") {
+        return auralsle::power_hangup::run_unlock_service();
+    }
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--unlock-worker") {
+        return auralsle::power_hangup::run_unlock_worker();
     }
     #[cfg(windows)]
     if let Some(code) = auralsle::drop_helper::try_run_cli(std::env::args()) {

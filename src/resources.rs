@@ -176,12 +176,19 @@ impl Monitor {
                 return;
             }
             trim_working_set();
+            let mut last_trim = Instant::now();
             loop {
-                // 正常时 15 秒采样一次；当工作集超过 65MB 或私有提交偏高时自动压缩堆并回收冷页，防止长期运行内存上涨。
+                // 正常时 15 秒采样一次；仅在未进行实时投屏且工作集较高、距上次整理 >=120s 时温和回收，
+                // 避免并发抓屏/大缓冲区导致每 15s 反复 K32EmptyWorkingSet 触发全进程缺页卡死。
                 let mut interval=Duration::from_secs(15);
                 if let Some(value)=snapshot(){
-                    if value.working_bytes > 65 * 1024 * 1024 || value.private_bytes > 180 * 1024 * 1024 {
+                    let streaming = crate::lan_share::screen_stream::is_stream_active();
+                    if !streaming
+                        && value.working_bytes > 150 * 1024 * 1024
+                        && last_trim.elapsed() >= Duration::from_secs(120)
+                    {
                         trim_working_set();
+                        last_trim = Instant::now();
                     }
                     let line=record(value);
                     let _=append(&directory,&line);
@@ -263,9 +270,8 @@ mod tests {
 }
 
 
-/// 主动回收进程冷内存页与空闲堆块（释放 PDH 计数器缓存、CRT/Win32 堆空闲提交页、字体映射与设置窗口关闭后的闲置物理页面）。
+/// 主动回收进程冷内存页与空闲堆块（释放 CRT/Win32 堆空闲提交页与冷物理页面，不再周期性关闭 PDH 查询句柄以免重建卡顿）。
 pub fn trim_working_set() {
-    crate::auralsle_ai_status::sysmon::close_pdh_queries();
     #[cfg(windows)]
     unsafe {
         use std::ffi::c_void;

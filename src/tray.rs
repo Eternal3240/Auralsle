@@ -49,6 +49,8 @@ const CMD_MASCOT: u32 = 3;
 const CMD_ABOUT: u32 = 4;
 const CMD_MINIMAL: u32 = 5;
 const CMD_SETTINGS:u32=6;
+const CMD_RESET_POS:u32=7;
+const CMD_HANGUP:u32=8;
 const TIMER_MENU: usize = 12;
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
@@ -93,6 +95,8 @@ pub enum Event {
     OpenSettings,
     OpenCalendar,
     ToggleMinimal,
+    ResetPosition,
+    ToggleHangup,
     SetAutostart(bool),
 }
 
@@ -188,6 +192,8 @@ fn popup_menu(state: State, autostart: AutostartState) -> windows::core::Result<
     if autostart == AutostartState::DisabledByWindows {
         text[0] = "开机启动（Windows 已禁用）";
     }
+    let w_reset = wide(crate::locale::translate_text("主岛回到原点").as_ref());
+    let w_hangup = wide(crate::locale::translate_text("熄屏挂机").as_ref());
     let wide: Vec<Vec<u16>> = text.iter().map(|s| wide(crate::locale::translate_text(s).as_ref())).collect();
     unsafe {
         let menu = CreatePopupMenu()?;
@@ -204,6 +210,8 @@ fn popup_menu(state: State, autostart: AutostartState) -> windows::core::Result<
         append(check(autostart == AutostartState::On), CMD_START, PCWSTR(wide[0].as_ptr()));
         append(check(state.pet), CMD_MASCOT, PCWSTR(wide[1].as_ptr()));
         append(check(state.minimal), CMD_MINIMAL, PCWSTR(wide[2].as_ptr()));
+        append(check(crate::power_hangup::is_active()), CMD_HANGUP, PCWSTR(w_hangup.as_ptr()));
+        append(MF_STRING, CMD_RESET_POS, PCWSTR(w_reset.as_ptr()));
         append(MF_SEPARATOR, 0, PCWSTR::null());
         append(MF_STRING, CMD_SETTINGS, PCWSTR(wide[5].as_ptr()));
         append(MF_STRING, CMD_ABOUT, PCWSTR(wide[3].as_ptr()));
@@ -274,6 +282,8 @@ fn menu_event(command: u32, autostart: AutostartState) -> Option<Event> {
         CMD_MASCOT => Event::TogglePet,
         CMD_MINIMAL => Event::ToggleMinimal,
         CMD_SETTINGS => Event::OpenSettings,
+        CMD_RESET_POS => Event::ResetPosition,
+        CMD_HANGUP => Event::ToggleHangup,
         _ => return None,
     })
 }
@@ -912,10 +922,10 @@ mod tests {
         ] {
             let menu = popup_menu(state, autostart).expect("创建菜单");
             let items = menu_items(menu);
-            assert_eq!(items.len(), 7, "6 项 + 1 分隔线");
-            assert!(items[3].2, "第 4 项是分隔线");
+            assert_eq!(items.len(), 9, "8 项 + 1 分隔线");
+            assert!(items[5].2, "第 6 项是分隔线");
             let texts: Vec<_> = items.iter().filter(|i| !i.2).map(|i| i.0.as_str()).collect();
-            assert_eq!(texts, ["开机启动", "吉祥物", "Mini 胶囊", "设置…", "关于灵屿", "退出"]);
+            assert_eq!(texts, ["开机启动", "吉祥物", "Mini 胶囊", "熄屏挂机", "主岛回到原点", "设置…", "关于灵屿", "退出"]);
             assert_eq!([items[0].1, items[1].1, items[2].1], want, "勾选态应与状态一致");
             unsafe {
                 let _ = DestroyMenu(menu);

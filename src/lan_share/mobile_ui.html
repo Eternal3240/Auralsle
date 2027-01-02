@@ -143,7 +143,7 @@ button,.btn{appearance:none;border:none;border-radius:12px;padding:10px 14px;fon
       <div class="card">
         <h2>电源控制 <span id="pwrHint" class="sub">需信任设备</span></h2>
         <div class="row">
-          <button class="ghost" data-pwr="screen_off" style="flex:1">熄屏</button>
+          <button class="ghost" data-pwr="hangup_toggle" style="flex:1">息屏(不锁屏)</button>
           <button class="ghost" data-pwr="lock" style="flex:1">锁屏</button>
           <button class="danger" data-pwr="sleep" style="flex:1">休眠</button>
         </div>
@@ -258,7 +258,7 @@ button,.btn{appearance:none;border:none;border-radius:12px;padding:10px 14px;fon
     showToast(r.ok ? '已发送媒体指令' : '失败 ' + r.status);
   });
   document.querySelectorAll('[data-pwr]').forEach(b => b.onclick = async () => {
-    const label = {screen_off:'熄屏', lock:'锁屏', sleep:'休眠'}[b.dataset.pwr];
+    const label = {hangup_toggle:'息屏(不锁屏)', screen_off:'息屏(不锁屏)', lock:'锁屏', sleep:'休眠'}[b.dataset.pwr];
     if (!confirm('确认远程执行「' + label + '」吗？')) return;
     const r = await fetch('/api/mobile/remote/power', {
       method:'POST', headers: authHeaders({'Content-Type':'application/json'}), body:JSON.stringify({action:b.dataset.pwr})

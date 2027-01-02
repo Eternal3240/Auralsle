@@ -105,7 +105,8 @@ pub(crate) fn settings(ui: &mut egui::Ui) {
     let t = preview.pet.age;
     preview.pet.draw(&card, 0.0, t as f64, None);
     if crate::bar_layout::animations_enabled() {
-        ui.ctx().request_repaint_after(Duration::from_millis(40));
+        let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+        ui.ctx().request_repaint_after(Duration::from_millis(fast_ms));
     }
 }
 

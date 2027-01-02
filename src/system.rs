@@ -45,6 +45,7 @@ pub struct Observation {
     pub system: Snapshot,
     pub input: Option<crate::input::State>,
     pub fullscreen_monitors: Vec<crate::display_layout::Bounds>,
+    pub primary_window: Option<isize>,
     #[cfg(feature="sdk-js")]
     pub plugin_input_state: crate::input::PluginInputState,
 }
@@ -53,13 +54,14 @@ pub struct Observation {
 pub fn observe(ctx:eframe::egui::Context,initial:Snapshot,input:Option<crate::input::State>)->Receiver<Observation> {
     let(tx,rx)=mpsc::sync_channel(1);
     std::thread::Builder::new().name("auralsle-system".into()).spawn(move||{
-        let mut current=Observation{system:initial,input,fullscreen_monitors:Vec::new(),
+        let mut current=Observation{system:initial,input,fullscreen_monitors:Vec::new(),primary_window:None,
             #[cfg(feature="sdk-js")] plugin_input_state:Default::default()};
         let mut delivered=None;
         let mut last_fullscreen = None;
         #[cfg(feature="sdk-js")]
         let mut previous_input=None;
         let mut sampled=crate::poll_clock::PollClock::default();
+        let mut fs_sampled=crate::poll_clock::PollClock::default();
         let mut input_at=sampled;
         loop {
             let identity=crate::input::State::identity();
@@ -72,8 +74,13 @@ pub fn observe(ctx:eframe::egui::Context,initial:Snapshot,input:Option<crate::in
                 last_fullscreen = activity;
                 ctx.request_repaint();
             }
+            if fs_sampled.ready(std::time::Duration::from_millis(100)){
+                (current.fullscreen_monitors, current.primary_window) = window_coverage();
+                fs_sampled=crate::poll_clock::PollClock::now();
+            }
             if sampled.ready(std::time::Duration::from_millis(500)){
-                current.system=Snapshot::read();current.fullscreen_monitors=fullscreen_monitors();sampled=crate::poll_clock::PollClock::now();
+                current.system=Snapshot::read();
+                sampled=crate::poll_clock::PollClock::now();
             }
             #[cfg(feature="sdk-js")]
             {
@@ -296,33 +303,52 @@ pub fn toggle_mute() -> Option<bool> {
     }
 }
 
-/// 当前会话是否锁屏。查询走 WTS（一次本机 RPC），按 2 秒缓存，避免每帧都查。
-pub fn screen_locked() -> bool {
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
+static SCREEN_LOCK_CACHE: std::sync::Mutex<Option<(Instant, bool)>> = std::sync::Mutex::new(None);
+
+/// 实时查询当前会话是否锁屏（绕过 2 秒缓存，并刷新缓存），用于远程唤醒/解锁判定。
+pub fn screen_locked_uncached() -> bool {
     use windows::Win32::System::RemoteDesktop::{
-        WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW, WTS_CURRENT_SERVER_HANDLE,
-        WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
+        WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
+        WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
     };
-    static CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, locked)) = *cache {
-        if at.elapsed() < Duration::from_secs(2) { return locked; }
-    }
     let locked = unsafe {
         let mut buf = windows::core::PWSTR::null();
         let mut len = 0u32;
-        if WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut buf, &mut len).is_ok() && !buf.is_null() {
+        if WTSQuerySessionInformationW(
+            WTS_CURRENT_SERVER_HANDLE,
+            WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,
+            &mut buf,
+            &mut len,
+        )
+        .is_ok()
+            && !buf.is_null()
+        {
             let info = &*(buf.0 as *const WTSINFOEXW);
-            let locked = info.Level == 1 && info.Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32;
+            let locked = info.Level == 1
+                && info.Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32;
             WTSFreeMemory(buf.0 as *mut core::ffi::c_void);
             locked
         } else {
             false
         }
     };
+    let mut cache = SCREEN_LOCK_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     *cache = Some((Instant::now(), locked));
     locked
+}
+
+/// 当前会话是否锁屏。查询走 WTS（一次本机 RPC），按 2 秒缓存，避免每帧都查。
+pub fn screen_locked() -> bool {
+    {
+        let cache = SCREEN_LOCK_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, locked)) = *cache {
+            if at.elapsed() < Duration::from_secs(2) {
+                return locked;
+            }
+        }
+    }
+    screen_locked_uncached()
 }
 
 pub fn idle_seconds() -> f64 {
@@ -340,6 +366,297 @@ pub fn idle_seconds() -> f64 {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowRole {
+    NormalApp,
+    SelfWindow,
+    SystemTransient,
+    DesktopShell,
+}
+
+/// 移植自 `Heiamer/DotIsle` `fullscreen_guard.h`：按确切进程名与专用壳层类名区分窗口角色，
+/// 避免把系统音量 OSD / 开始菜单 / 输入法浮层 / 自身窗口当成普通窗口退出全屏隐藏。
+pub(crate) fn classify_window_role(
+    class_name: &str,
+    exe_name: &str,
+    is_self: bool,
+    is_shell_window: bool,
+) -> WindowRole {
+    if is_self {
+        return WindowRole::SelfWindow;
+    }
+    if is_shell_window || class_name == "Progman" || class_name == "WorkerW" {
+        return WindowRole::DesktopShell;
+    }
+    if !exe_name.is_empty() {
+        let low = exe_name.to_ascii_lowercase();
+        if matches!(
+            low.as_str(),
+            "startmenuexperiencehost.exe"
+                | "shellexperiencehost.exe"
+                | "searchhost.exe"
+                | "searchapp.exe"
+                | "searchui.exe"
+                | "textinputhost.exe"
+                | "lockapp.exe"
+        ) {
+            return WindowRole::SystemTransient;
+        }
+    }
+    if matches!(
+        class_name,
+        "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
+            | "XamlExplorerHostIslandWindow"
+            | "MultitaskingViewFrame"
+            | "TaskListThumbnailWnd"
+            | "Shell_InputSwitchTopLevelWindow"
+            | "Shell_Dim"
+            | "PopupHost"
+            | "#32768"
+            | "tooltips_class32"
+            | "NativeHWNDHost"
+    ) {
+        return WindowRole::SystemTransient;
+    }
+    WindowRole::NormalApp
+}
+
+static SHELL_FULLSCREEN_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static FS_EVENT_DIRTY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static SHELL_FULLSCREEN_MONITOR: std::sync::Mutex<Option<crate::display_layout::Bounds>> =
+    std::sync::Mutex::new(None);
+static FS_WAKE_CB: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>> =
+    std::sync::Mutex::new(None);
+static FS_HOOK_STARTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[cfg(not(test))]
+static LAST_FS_LOG_SIG: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+static LAST_LOC_EVENT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(not(test))]
+fn log_fullscreen_transition(tag: &str, detail: &str) {
+    let sig = format!("{tag}|{detail}");
+    if let Ok(mut g) = LAST_FS_LOG_SIG.lock() {
+        if *g == sig {
+            return;
+        }
+        *g = sig;
+    }
+    let line = format!(
+        "{} [{tag}] {detail}",
+        chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f")
+    );
+    crate::resources::append_log(
+        &crate::model::config_dir().join("diagnostics"),
+        "fullscreen.log",
+        &line,
+    );
+}
+
+#[cfg(test)]
+fn log_fullscreen_transition(_tag: &str, _detail: &str) {}
+
+fn mark_fullscreen_dirty() {
+    FS_EVENT_DIRTY.store(true, std::sync::atomic::Ordering::Release);
+    if let Ok(g) = FS_WAKE_CB.lock() {
+        if let Some(cb) = g.as_ref() {
+            cb();
+        }
+    }
+}
+
+/// 启动 `SHAppBarMessage(ABN_FULLSCREENAPP)` + `SetWinEventHook` 实时全屏事件线程（零额外轮询开销）。
+pub fn start_fullscreen_event_hook(wake: impl Fn() + Send + Sync + 'static) {
+    if let Ok(mut g) = FS_WAKE_CB.lock() {
+        *g = Some(Arc::new(wake));
+    }
+    if FS_HOOK_STARTED
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        )
+        .is_err()
+    {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("auralsle-fs-hook".into())
+        .spawn(|| unsafe {
+            run_fullscreen_hook_pump();
+        });
+}
+
+const WM_AURALSLE_APPBAR: u32 = WM_APP + 0x42;
+
+unsafe extern "system" fn fs_appbar_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::Shell::ABN_FULLSCREENAPP;
+    if msg == WM_AURALSLE_APPBAR && wparam.0 as u32 == ABN_FULLSCREENAPP {
+        let active = lparam.0 != 0;
+        SHELL_FULLSCREEN_ACTIVE.store(active, std::sync::atomic::Ordering::Release);
+        if active {
+            let fg = GetForegroundWindow();
+            if !fg.0.is_null() {
+                let mut mi = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if GetMonitorInfoW(MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+                    let b = crate::display_layout::Bounds {
+                        left: mi.rcMonitor.left,
+                        top: mi.rcMonitor.top,
+                        right: mi.rcMonitor.right,
+                        bottom: mi.rcMonitor.bottom,
+                    };
+                    if let Ok(mut g) = SHELL_FULLSCREEN_MONITOR.lock() {
+                        *g = Some(b);
+                    }
+                    log_fullscreen_transition("SHELL_ABN", &format!("enter mon=({},{},{},{})", b.left, b.top, b.right, b.bottom));
+                }
+            }
+        } else {
+            if let Ok(mut g) = SHELL_FULLSCREEN_MONITOR.lock() {
+                *g = None;
+            }
+            log_fullscreen_transition("SHELL_ABN", "exit");
+        }
+        mark_fullscreen_dirty();
+        return windows::Win32::Foundation::LRESULT(0);
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+unsafe extern "system" fn fs_win_event_proc(
+    _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    id_object: i32,
+    id_child: i32,
+    _id_event_thread: u32,
+    _dwms_event_time: u32,
+) {
+    if event == EVENT_OBJECT_LOCATIONCHANGE {
+        if id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32 || hwnd.0.is_null() {
+            return;
+        }
+        let fg = GetForegroundWindow();
+        if hwnd != fg && GetAncestor(fg, GA_ROOT) != hwnd {
+            return;
+        }
+        let now_ms = windows::Win32::System::SystemInformation::GetTickCount64();
+        let prev = LAST_LOC_EVENT_MS.load(std::sync::atomic::Ordering::Acquire);
+        if now_ms.saturating_sub(prev) < 40 {
+            return;
+        }
+        LAST_LOC_EVENT_MS.store(now_ms, std::sync::atomic::Ordering::Release);
+    }
+    mark_fullscreen_dirty();
+}
+
+unsafe fn run_fullscreen_hook_pump() {
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent};
+    use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_NEW, ABM_REMOVE, APPBARDATA};
+
+    let hinst = GetModuleHandleW(None).unwrap_or_default();
+    let cls_name = windows::core::w!("AuralsleFsAppBarHost");
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(fs_appbar_wndproc),
+        hInstance: hinst.into(),
+        lpszClassName: cls_name,
+        ..Default::default()
+    };
+    let _ = RegisterClassW(&wc);
+    let hwnd = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        cls_name,
+        windows::core::w!(""),
+        WS_POPUP,
+        0,
+        0,
+        0,
+        0,
+        None,
+        None,
+        hinst,
+        None,
+    )
+    .unwrap_or_default();
+    let mut abd = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        hWnd: hwnd,
+        uCallbackMessage: WM_AURALSLE_APPBAR,
+        ..Default::default()
+    };
+    let appbar_registered = !hwnd.0.is_null() && SHAppBarMessage(ABM_NEW, &mut abd) != 0;
+
+    let h_fg = SetWinEventHook(
+        EVENT_SYSTEM_FOREGROUND,
+        EVENT_SYSTEM_FOREGROUND,
+        None,
+        Some(fs_win_event_proc),
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+    );
+    let h_min = SetWinEventHook(
+        EVENT_SYSTEM_MINIMIZESTART,
+        EVENT_SYSTEM_MINIMIZEEND,
+        None,
+        Some(fs_win_event_proc),
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+    );
+    let h_mv = SetWinEventHook(
+        EVENT_SYSTEM_MOVESIZEEND,
+        EVENT_SYSTEM_MOVESIZEEND,
+        None,
+        Some(fs_win_event_proc),
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+    );
+    let h_loc = SetWinEventHook(
+        EVENT_OBJECT_LOCATIONCHANGE,
+        EVENT_OBJECT_LOCATIONCHANGE,
+        None,
+        Some(fs_win_event_proc),
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+    );
+
+    let mut msg = MSG::default();
+    while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        let _ = TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    for h in [h_fg, h_min, h_mv, h_loc] {
+        if !h.is_invalid() {
+            let _ = UnhookWinEvent(h);
+        }
+    }
+    if appbar_registered {
+        let _ = SHAppBarMessage(ABM_REMOVE, &mut abd);
+    }
+    if !hwnd.0.is_null() {
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
 /// 前台窗口在全屏判定里需要的信息。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Foreground {
@@ -347,13 +664,21 @@ struct Foreground {
     pid: u32,
     root_owner: isize,
     app_window: bool,
+    role: WindowRole,
 }
 
 fn keeps_fullscreen(last: Foreground, still_covers: bool, now: Option<Foreground>) -> bool {
-    if !still_covers { return false; }
+    if !still_covers {
+        return false;
+    }
     match now {
         None => true,
-        Some(now) => now.hwnd == last.hwnd || now.root_owner == last.hwnd || (now.pid == last.pid && !now.app_window),
+        Some(now) => {
+            now.hwnd == last.hwnd
+                || now.root_owner == last.hwnd
+                || matches!(now.role, WindowRole::SelfWindow | WindowRole::SystemTransient)
+                || (now.pid == last.pid && !now.app_window)
+        }
     }
 }
 
@@ -365,7 +690,22 @@ unsafe fn foreground_info(hwnd: HWND) -> Foreground {
     let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     let owned = !GetWindow(hwnd, GW_OWNER).unwrap_or_default().0.is_null();
     let app_window = ex & WS_EX_APPWINDOW.0 as isize != 0 || (!owned && ex & WS_EX_TOOLWINDOW.0 as isize == 0);
-    Foreground { hwnd: hwnd.0 as isize, pid, root_owner, app_window }
+    let mut cls = [0u16; 128];
+    let cls_len = GetClassNameW(hwnd, &mut cls).max(0) as usize;
+    let cls_str = String::from_utf16_lossy(&cls[..cls_len]);
+    let path = process_image_path(pid);
+    let exe_str = path
+        .as_deref()
+        .and_then(|p| std::path::Path::new(p).file_name())
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let role = classify_window_role(
+        &cls_str,
+        exe_str,
+        pid != 0 && pid == GetCurrentProcessId(),
+        is_shell_surface(hwnd),
+    );
+    Foreground { hwnd: hwnd.0 as isize, pid, root_owner, app_window, role }
 }
 
 unsafe fn is_cloaked(hwnd: HWND) -> bool {
@@ -379,8 +719,50 @@ unsafe fn is_cloaked(hwnd: HWND) -> bool {
     cloaked != 0
 }
 
-unsafe fn covering_monitor(hwnd: HWND) -> Option<crate::display_layout::Bounds> {
-    if !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || is_cloaked(hwnd) {
+const FULLSCREEN_TOLERANCE_PX: i32 = 8;
+
+fn rect_covers_monitor(
+    l: i32,
+    t: i32,
+    r: i32,
+    b: i32,
+    ml: i32,
+    mt: i32,
+    mr: i32,
+    mb: i32,
+    tol: i32,
+) -> bool {
+    l <= ml + tol && t <= mt + tol && r >= mr - tol && b >= mb - tol
+}
+
+unsafe fn is_transparent_overlay(hwnd: HWND) -> bool {
+    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+    if (ex & WS_EX_TRANSPARENT.0) != 0 {
+        return true;
+    }
+    if (ex & WS_EX_LAYERED.0) != 0 {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetLayeredWindowAttributes, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
+        };
+        let mut alpha = 255u8;
+        let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+        if GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), Some(&mut flags)).is_ok()
+            && (flags.0 & LWA_ALPHA.0) != 0
+            && alpha < 25
+        {
+            return true;
+        }
+    }
+    false
+}
+
+unsafe fn visible_window_geometry(hwnd: HWND) -> Option<(RECT, MONITORINFO)> {
+    if !IsWindow(hwnd).as_bool()
+        || !IsWindowVisible(hwnd).as_bool()
+        || IsIconic(hwnd).as_bool()
+        || is_cloaked(hwnd)
+        || (!cfg!(test) && is_transparent_overlay(hwnd))
+    {
         return None;
     }
     let mut r = RECT::default();
@@ -394,19 +776,71 @@ unsafe fn covering_monitor(hwnd: HWND) -> Option<crate::display_layout::Bounds> 
     if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
         return None;
     }
-    let covers = r.left <= info.rcMonitor.left
-        && r.top <= info.rcMonitor.top
-        && r.right >= info.rcMonitor.right
-        && r.bottom >= info.rcMonitor.bottom;
-    // 任务栏自动隐藏时，普通最大化窗口的外框也可能覆盖整屏，但标题栏占掉了客户区顶部。
-    // 以客户区是否盖满整屏为准，不看样式位：有的游戏全屏时保留标题栏样式和最大化标志、
-    // 实际并不画标题栏，按样式位判断会把它们当成普通最大化（0.6.65 的无畏契约回归）。
-    if covers && IsZoomed(hwnd).as_bool() && !client_covers(hwnd, &info.rcMonitor) {
+    Some((r, info))
+}
+
+fn monitor_bounds(info: &MONITORINFO) -> crate::display_layout::Bounds {
+    let r = info.rcMonitor;
+    crate::display_layout::Bounds { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+}
+
+unsafe fn covering_monitor(hwnd: HWND) -> Option<crate::display_layout::Bounds> {
+    let (r, info) = visible_window_geometry(hwnd)?;
+    covers_screen(hwnd, r, &info).then(|| monitor_bounds(&info))
+}
+
+unsafe fn covers_screen(hwnd: HWND, r: RECT, info: &MONITORINFO) -> bool {
+    if is_transparent_overlay(hwnd) {
+        return false;
+    }
+    let mut covers = rect_covers_monitor(
+        r.left,
+        r.top,
+        r.right,
+        r.bottom,
+        info.rcMonitor.left,
+        info.rcMonitor.top,
+        info.rcMonitor.right,
+        info.rcMonitor.bottom,
+        FULLSCREEN_TOLERANCE_PX,
+    );
+    if !covers {
+        let mut ext_r = RECT::default();
+        if windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut ext_r as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .is_ok()
+        {
+            covers = rect_covers_monitor(
+                ext_r.left,
+                ext_r.top,
+                ext_r.right,
+                ext_r.bottom,
+                info.rcMonitor.left,
+                info.rcMonitor.top,
+                info.rcMonitor.right,
+                info.rcMonitor.bottom,
+                FULLSCREEN_TOLERANCE_PX,
+            );
+        }
+    }
+    // 任务栏自动隐藏或标准带标题栏最大化窗口的外框可能覆盖整屏，但标题栏占掉了客户区顶部。
+    // 以带完整框架且客户区未盖满整屏为准，兼容保留 WS_MAXIMIZE 标志的无边框全屏游戏/播放器。
+    let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+    let has_frame = (style & (WS_CAPTION.0 | WS_THICKFRAME.0)) == (WS_CAPTION.0 | WS_THICKFRAME.0);
+    let taskbar_visible = info.rcWork.left != info.rcMonitor.left
+        || info.rcWork.top != info.rcMonitor.top
+        || info.rcWork.right != info.rcMonitor.right
+        || info.rcWork.bottom != info.rcMonitor.bottom;
+    if covers && taskbar_visible && IsZoomed(hwnd).as_bool() && has_frame && !client_covers(hwnd, &info.rcMonitor) {
         #[cfg(not(test))]
         log_maximized_exclusion(hwnd, r, info.rcMonitor);
-        return None;
+        return false;
     }
-    covers.then_some(crate::display_layout::Bounds { left: info.rcMonitor.left, top: info.rcMonitor.top, right: info.rcMonitor.right, bottom: info.rcMonitor.bottom })
+    covers
 }
 
 /// 客户区（不含标题栏和边框）是否盖满整块屏幕。
@@ -421,7 +855,17 @@ unsafe fn client_covers(hwnd: HWND, monitor: &RECT) -> bool {
     if !ClientToScreen(hwnd, &mut tl).as_bool() || !ClientToScreen(hwnd, &mut br).as_bool() {
         return false;
     }
-    tl.x <= monitor.left && tl.y <= monitor.top && br.x >= monitor.right && br.y >= monitor.bottom
+    rect_covers_monitor(
+        tl.x,
+        tl.y,
+        br.x,
+        br.y,
+        monitor.left,
+        monitor.top,
+        monitor.right,
+        monitor.bottom,
+        FULLSCREEN_TOLERANCE_PX,
+    )
 }
 
 /// 诊断：盖满屏幕却按普通最大化处理（不隐藏 AuraIsle）的窗口，每个窗口只记一次，便于核对用户反馈。
@@ -456,8 +900,17 @@ unsafe fn is_shell_surface(hwnd:HWND)->bool {
     if hwnd==GetShellWindow(){return true;}
     let mut class=[0u16;64];
     let len=GetClassNameW(hwnd,&mut class).max(0) as usize;
-    ["Progman","WorkerW","Shell_TrayWnd"].iter()
-        .any(|name|class[..len].iter().copied().eq(name.encode_utf16()))
+    [
+        "Progman",
+        "WorkerW",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "Windows.UI.Core.CoreWindow",
+        "TaskListThumbnailWnd",
+        "NotifyIconOverflowWindow",
+    ]
+    .iter()
+    .any(|name|class[..len].iter().copied().eq(name.encode_utf16()))
 }
 
 // 无边框游戏通常和全屏视频一样铺满显示器，只在窗口或进程有游戏特征时认作游戏。
@@ -467,10 +920,72 @@ fn game_window_hint(class: &str, exe: &str) -> Option<bool> {
         | "powerpnt.exe" | "unrealeditor.exe" | "ue4editor.exe" | "unity.exe") {
         return Some(false);
     }
-    let game = matches!(class, "UnrealWindow" | "UnityWndClass" | "Valve001")
+    let game = matches!(class, "UnrealWindow" | "UnityWndClass" | "Valve001" | "SDL_app" | "CryENGINE" | "Frostbite")
         || exe.ends_with("-win64-shipping.exe") || exe.ends_with("-win32-shipping.exe")
-        || matches!(exe.as_str(), "deltaforceclient.exe" | "deltaforce.exe" | "cs2.exe");
+        || matches!(
+            exe.as_str(),
+            "deltaforceclient.exe"
+                | "deltaforce.exe"
+                | "cs2.exe"
+                | "dota2.exe"
+                | "genshinimpact.exe"
+                | "yuanshen.exe"
+                | "starrail.exe"
+                | "zenlesszonezero.exe"
+                | "valorant-win64-shipping.exe"
+                | "league of legends.exe"
+                | "overwatch.exe"
+                | "r5apex.exe"
+                | "tslgame.exe"
+                | "narakabladepoint.exe"
+                | "eldenring.exe"
+                | "cyberpunk2077.exe"
+                | "b1-win64-shipping.exe"
+                | "minecraft.windows.exe"
+        );
     game.then_some(true)
+}
+
+/// 识别当前前台或全屏运行的游戏进程（返回 PID、进程名与所在显示器边界），用于游戏模式帧率浮窗。
+pub fn active_game_info(active_fs: Option<crate::display_layout::Fullscreen>) -> Option<(u32, String, crate::display_layout::Bounds)> {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid == 0 || pid == GetCurrentProcessId() {
+            return None;
+        }
+        let mut class_buf = [0u16; 128];
+        let class_len = GetClassNameW(fg, &mut class_buf).max(0) as usize;
+        let class = String::from_utf16_lossy(&class_buf[..class_len]);
+        let exe = process_image_path(pid)
+            .as_deref()
+            .and_then(|p| std::path::Path::new(p).file_name())
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        let is_game = active_fs.is_some_and(|fs| fs.game)
+            || game_window_hint(&class, &exe) == Some(true);
+        if !is_game {
+            return None;
+        }
+        let bounds = active_fs
+            .map(|fs| fs.monitor)
+            .or_else(|| {
+                let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+                let mut mi = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                GetMonitorInfoW(hmon, &mut mi)
+                    .as_bool()
+                    .then_some(monitor_bounds(&mi))
+            })?;
+        Some((pid, exe, bounds))
+    }
 }
 
 struct FullscreenWindow {
@@ -514,9 +1029,10 @@ pub fn fullscreen(foreground_changed: bool) -> Option<crate::display_layout::Ful
     }
     static TRACKER: Mutex<Tracker> = Mutex::new(Tracker { last: None, sample: None });
     let mut tracker = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
-    if !foreground_changed {
+    let dirty = FS_EVENT_DIRTY.swap(false, std::sync::atomic::Ordering::AcqRel);
+    if !foreground_changed && !dirty {
         if let Some((at, activity)) = tracker.sample {
-            if at.elapsed() < Duration::from_millis(90) { return activity; }
+            if at.elapsed() < Duration::from_millis(50) { return activity; }
         }
     }
     let activity = unsafe { fullscreen_for_window(GetForegroundWindow(), &mut tracker.last) };
@@ -527,109 +1043,341 @@ pub fn fullscreen(foreground_changed: bool) -> Option<crate::display_layout::Ful
 unsafe fn fullscreen_for_window(hwnd: HWND, last: &mut Option<FullscreenWindow>) -> Option<crate::display_layout::Fullscreen> {
     use crate::display_layout::Fullscreen;
     let now = (!hwnd.0.is_null()).then(|| foreground_info(hwnd));
-    if now.is_some_and(|info| info.pid == GetCurrentProcessId() || is_shell_surface(hwnd)) {
-        *last = None;
-        return None;
-    }
-    // 附属窗口取得焦点时，沿用主窗口前台时的游戏判定，包括占满屏幕的浮层。
+    // 焦点短暂落在自身窗口 / 开始菜单 / 音量 OSD / 任务栏上时，若记忆的全屏触发窗仍在全屏则维持隐藏不闪烁。
     if let Some(previous) = last.as_ref() {
         let owner = previous.foreground;
         if now != Some(owner) {
             let monitor = covering_monitor(HWND(owner.hwnd as *mut _));
-            if keeps_fullscreen(owner, monitor.is_some(), now) {
+            let same_mon_normal = now.is_some_and(|n| {
+                n.role == WindowRole::NormalApp
+                    && !matches!(n.hwnd, h if h == owner.hwnd)
+                    && {
+                        let mut mi = MONITORINFO {
+                            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                            ..Default::default()
+                        };
+                        let n_root = GetAncestor(HWND(n.hwnd as *mut _), GA_ROOT);
+                        let chk = if !n_root.0.is_null() { n_root } else { HWND(n.hwnd as *mut _) };
+                        GetMonitorInfoW(MonitorFromWindow(chk, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool()
+                            && monitor.is_some_and(|m| {
+                                m.left == mi.rcMonitor.left
+                                    && m.top == mi.rcMonitor.top
+                                    && m.right == mi.rcMonitor.right
+                                    && m.bottom == mi.rcMonitor.bottom
+                            })
+                    }
+            });
+            let other_monitor_focus = now.is_some_and(|n| n.role == WindowRole::NormalApp) && !same_mon_normal;
+            if monitor.is_some() && (other_monitor_focus || keeps_fullscreen(owner, true, now)) {
                 return monitor.map(|monitor| Fullscreen { monitor, game: previous.last_game_state() });
             }
         }
     }
+    if now.is_some_and(|info| info.pid == GetCurrentProcessId() || is_shell_surface(hwnd)) {
+        if let Some(prev) = last.as_ref() {
+            let still = covering_monitor(HWND(prev.foreground.hwnd as *mut _));
+            if let Some(mon) = still {
+                log_fullscreen_transition("HOLD_TRANSIENT", &format!("hwnd=0x{:x}", prev.foreground.hwnd));
+                return Some(Fullscreen { monitor: mon, game: prev.last_game_state() });
+            }
+        }
+        *last = None;
+        return None;
+    }
     if let Some(info) = now {
-        if let Some(monitor) = covering_monitor(hwnd) {
-            if last.as_ref().is_some_and(|w| w.foreground != info) { *last = None; }
-            let window = last.get_or_insert_with(|| FullscreenWindow::new(hwnd, info));
+        let root = GetAncestor(hwnd, GA_ROOT);
+        let check_hwnd = if !root.0.is_null() { root } else { hwnd };
+        if let Some(monitor) = covering_monitor(check_hwnd) {
+            let entered = last.as_ref().is_none_or(|w| w.foreground != info);
+            if entered {
+                *last = None;
+                log_fullscreen_transition(
+                    "ENTER",
+                    &format!("hwnd=0x{:x} pid={} mon=({},{},{},{})", check_hwnd.0 as isize, info.pid, monitor.left, monitor.top, monitor.right, monitor.bottom),
+                );
+            }
+            let window = last.get_or_insert_with(|| FullscreenWindow::new(check_hwnd, info));
             return Some(Fullscreen { monitor, game: window.is_game() });
         }
+        // 结合 Windows Shell ABN_FULLSCREENAPP 信号兜底（覆盖自定义 D3D/Vulkan/WPS 全屏）
+        if SHELL_FULLSCREEN_ACTIVE.load(std::sync::atomic::Ordering::Acquire)
+            && info.role == WindowRole::NormalApp
+            && IsWindow(check_hwnd).as_bool()
+            && IsWindowVisible(check_hwnd).as_bool()
+            && !IsIconic(check_hwnd).as_bool()
+            && !is_cloaked(check_hwnd)
+        {
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(MonitorFromWindow(check_hwnd, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+                let m = mi.rcMonitor;
+                let mut wr = RECT::default();
+                if GetWindowRect(check_hwnd, &mut wr).is_ok() {
+                    let mw = (m.right - m.left).max(1) as f32;
+                    let mh = (m.bottom - m.top).max(1) as f32;
+                    let ww = (wr.right - wr.left).max(0) as f32;
+                    let wh = (wr.bottom - wr.top).max(0) as f32;
+                    if ww >= mw * 0.90 && wh >= mh * 0.90 {
+                        let monitor = crate::display_layout::Bounds {
+                            left: m.left,
+                            top: m.top,
+                            right: m.right,
+                            bottom: m.bottom,
+                        };
+                        let window = last.get_or_insert_with(|| FullscreenWindow::new(check_hwnd, info));
+                        return Some(Fullscreen { monitor, game: window.is_game() });
+                    }
+                }
+            }
+        }
+        // 兜底：部分独占 D3D 游戏、PPT/WPS 放映与全屏媒体在系统态已上报全屏/忙碌，但窗口坐标偏离常规判定
+        if IsWindow(check_hwnd).as_bool() && IsWindowVisible(check_hwnd).as_bool() && !IsIconic(check_hwnd).as_bool() && !is_cloaked(check_hwnd) {
+            use windows::Win32::UI::Shell::{
+                SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+            };
+            if let Ok(state) = SHQueryUserNotificationState() {
+                if state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE || state == QUNS_BUSY {
+                    let mut mi = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    if GetMonitorInfoW(MonitorFromWindow(check_hwnd, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+                        let m = mi.rcMonitor;
+                        let matched = if state == QUNS_BUSY {
+                            let mut wr = RECT::default();
+                            if GetWindowRect(check_hwnd, &mut wr).is_ok() {
+                                let mw = (m.right - m.left).max(1) as f32;
+                                let mh = (m.bottom - m.top).max(1) as f32;
+                                let ww = (wr.right - wr.left).max(0) as f32;
+                                let wh = (wr.bottom - wr.top).max(0) as f32;
+                                ww >= mw * 0.92 && wh >= mh * 0.92
+                            } else {
+                                false
+                            }
+                        } else {
+                            true
+                        };
+                        if matched {
+                            let monitor = crate::display_layout::Bounds {
+                                left: m.left,
+                                top: m.top,
+                                right: m.right,
+                                bottom: m.bottom,
+                            };
+                            return Some(Fullscreen {
+                                monitor,
+                                game: state == QUNS_RUNNING_D3D_FULL_SCREEN,
+                            });
+                        }
+                    }
+                }
+            }
+        }
     }
-    *last = None;
+    if last.take().is_some() {
+        log_fullscreen_transition("EXIT", "no_fullscreen_target");
+    }
     None
 }
 
 /// 按 Z 序自顶向下枚举所有可见顶层窗口，收集被顶层真实全屏窗口遮挡的屏幕区域：
 /// - 在同一块屏幕上，若全屏窗口位于普通非置顶应用窗口之后（用户已 Alt+Tab 切到桌面/普通应用），不隐藏该屏；
 /// - 若用户焦点切到弹窗、任务栏或其他显示器，本屏全屏窗口仍处于顶层 Z 序，则保持隐藏不闪烁；
-/// - 通过 `DWMWA_CLOAKED` 排除虚拟桌面/UWP 挂起窗，并通过 `covering_monitor` 保留普通最大化窗口豁免。
+/// - 通过 `DWMWA_CLOAKED` 排除虚拟桌面/UWP 挂起窗，并通过 `covers_screen` 保留普通最大化窗口豁免。
 pub fn fullscreen_monitors() -> Vec<crate::display_layout::Bounds> {
-    use windows::Win32::Foundation::{BOOL, LPARAM};
-    struct Search {
-        monitors: Vec<crate::display_layout::Bounds>,
-        seen_normal_on: Vec<crate::display_layout::Bounds>,
-    }
-    unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> BOOL {
-        let search = &mut *(param.0 as *mut Search);
-        if is_shell_surface(hwnd) {
-            return BOOL(1);
-        }
-        let mut pid = 0u32;
+    window_coverage().0
+}
+
+// 识别带自绘边框的最大化窗口。四边都须贴近工作区，允许外框超出少量阴影，
+// 对留在工作区内的空隙采用更严格的限制，避免将贴靠和普通大窗口误判为最大化。
+fn primary_maximized(info: &MONITORINFO, rect: RECT, zoomed: bool) -> bool {
+    if info.dwFlags & MONITORINFOF_PRIMARY == 0 { return false; }
+    if zoomed { return true; }
+    let work = info.rcWork;
+    let inset = |outer: i32, inner: i32| (-24..=4).contains(&outer.saturating_sub(inner));
+    inset(rect.left, work.left) && inset(rect.top, work.top)
+        && inset(work.right, rect.right) && inset(work.bottom, rect.bottom)
+}
+
+// 全屏隐藏沿用原有的前后遮挡规则。主屏简化独立检查所有未最小化的应用，
+// 即使一个普通窗口挡在它上面，也要等最后一个最大化或全屏窗口退出后再恢复。
+#[derive(Default)]
+struct WindowSearch {
+    monitors: Vec<crate::display_layout::Bounds>,
+    seen_normal_on: Vec<crate::display_layout::Bounds>,
+    primary_window: Option<isize>,
+    foreground: HWND,
+    own_pid: u32,
+    settings: isize,
+}
+
+impl WindowSearch {
+    unsafe fn inspect(&mut self, hwnd: HWND) {
+        if is_shell_surface(hwnd) { return; }
+        let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid != 0 && pid == GetCurrentProcessId() {
-            return BOOL(1);
-        }
-        if !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || is_cloaked(hwnd) {
-            return BOOL(1);
-        }
-        if let Some(bounds) = covering_monitor(hwnd) {
-            if !search.seen_normal_on.contains(&bounds) && !search.monitors.contains(&bounds) {
-                search.monitors.push(bounds);
-            }
-            return BOOL(1);
-        }
-        let info = foreground_info(hwnd);
+        let own = pid == self.own_pid;
+        // 设置窗口参与简化；岛体自身、宠物、透明画布等不能触发自己。
+        if own && hwnd.0 as isize != self.settings { return; }
+        let Some((rect, mi)) = visible_window_geometry(hwnd) else { return; };
+        let b = monitor_bounds(&mi);
+        let check_hide = !own && !self.seen_normal_on.contains(&b) && !self.monitors.contains(&b);
+        let check_primary = self.primary_window.is_none() && mi.dwFlags & MONITORINFOF_PRIMARY != 0;
+        if !check_hide && !check_primary { return; }
+
+        let fullscreen = covers_screen(hwnd, rect, &mi);
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        if info.app_window && (ex & WS_EX_TOPMOST.0) == 0 {
-            let mut r = RECT::default();
-            if GetWindowRect(hwnd, &mut r).is_ok() && (r.right - r.left) >= 200 && (r.bottom - r.top) >= 120 {
-                let mut mi = MONITORINFO {
-                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-                    ..Default::default()
-                };
-                if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
-                    let b = crate::display_layout::Bounds {
-                        left: mi.rcMonitor.left,
-                        top: mi.rcMonitor.top,
-                        right: mi.rcMonitor.right,
-                        bottom: mi.rcMonitor.bottom,
-                    };
-                    if !search.seen_normal_on.contains(&b) {
-                        search.seen_normal_on.push(b);
-                    }
+        let large = rect.right - rect.left >= 200 && rect.bottom - rect.top >= 120;
+        if check_primary && large {
+            // 不用 GW_OWNER 排除旧式多文档软件的主窗。工具层和不可激活的浮层
+            // 可能覆盖整屏，只承认前台窗口、独立应用窗或有最大化按钮的实体窗口。
+            let app = own || hwnd == self.foreground || ex & WS_EX_APPWINDOW.0 != 0
+                || (ex & WS_EX_TOOLWINDOW.0 == 0 && (ex & WS_EX_NOACTIVATE.0 == 0
+                    || GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_MAXIMIZEBOX.0 != 0));
+            if app && (fullscreen || primary_maximized(&mi, rect, IsZoomed(hwnd).as_bool())) {
+                self.primary_window = Some(hwnd.0 as isize);
+            }
+        }
+        if check_hide {
+            if (ex & WS_EX_TOOLWINDOW.0) != 0 && (ex & WS_EX_APPWINDOW.0) == 0 {
+                return;
+            }
+            if fullscreen {
+                self.monitors.push(b);
+            } else if ex & WS_EX_TOPMOST.0 == 0 && ex & WS_EX_NOACTIVATE.0 == 0 && foreground_info(hwnd).app_window {
+                let mut er = RECT::default();
+                let got = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
+                    hwnd,
+                    windows::Win32::Graphics::Dwm::DWMWA_EXTENDED_FRAME_BOUNDS,
+                    (&mut er as *mut RECT).cast(),
+                    std::mem::size_of::<RECT>() as u32,
+                )
+                .is_ok();
+                let nr = if got { er } else { rect };
+                if (nr.right - nr.left) >= 200 && (nr.bottom - nr.top) >= 120 {
+                    self.seen_normal_on.push(b);
                 }
             }
         }
+    }
+}
+
+fn window_coverage() -> (Vec<crate::display_layout::Bounds>, Option<isize>) {
+    use windows::Win32::Foundation::{BOOL, LPARAM};
+    unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> BOOL {
+        let search = &mut *(param.0 as *mut WindowSearch);
+        search.inspect(hwnd);
         BOOL(1)
     }
-    let mut search = Search {
-        monitors: Vec::new(),
-        seen_normal_on: Vec::new(),
+    let mut search = WindowSearch {
+        foreground: unsafe { GetForegroundWindow() },
+        own_pid: unsafe { GetCurrentProcessId() },
+        settings: crate::extras::active_settings_hwnd(),
+        ..Default::default()
     };
     unsafe {
-        let _ = EnumWindows(Some(visit), LPARAM((&mut search as *mut Search) as isize));
+        let _ = EnumWindows(Some(visit), LPARAM((&mut search as *mut WindowSearch) as isize));
     }
-    search.monitors
+    (search.monitors, search.primary_window)
 }
 
 #[cfg(test)]
 mod fullscreen_follow_tests {
     use super::*;
 
-    const MAX: Foreground = Foreground { hwnd: 100, pid: 7, root_owner: 100, app_window: true };
+    const MAX: Foreground = Foreground { hwnd: 100, pid: 7, root_owner: 100, app_window: true, role: WindowRole::NormalApp };
+
+    #[test]
+    fn primary_maximized_finds_owned_main_behind_normal_and_only_own_settings() {
+        use windows::Win32::Foundation::COLORREF;
+        unsafe {
+            let create = |owner: HWND, style| {
+                let h = CreateWindowExW(
+                    WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                    windows::core::w!("STATIC"), windows::core::w!(""),
+                    style, 0, 0, 360, 240, owner, None, None, None,
+                ).unwrap();
+                SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA).unwrap();
+                h
+            };
+            let owner = create(HWND::default(), WS_POPUP);
+            let normal = create(HWND::default(), WS_OVERLAPPEDWINDOW);
+            let main = create(owner, WS_OVERLAPPEDWINDOW | WS_MAXIMIZE);
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            assert!(GetMonitorInfoW(MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool());
+            let work = mi.rcWork;
+            let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED;
+            SetWindowPos(normal, HWND_BOTTOM, 25, 25, 360, 240, flags).unwrap();
+            SetWindowPos(main, HWND_BOTTOM, work.left, work.top, work.right-work.left, work.bottom-work.top, flags).unwrap();
+            assert!(IsZoomed(main).as_bool() && !foreground_info(main).app_window);
+            let sample = |own_pid, settings| {
+                let mut search = WindowSearch { own_pid, settings, foreground: normal, ..Default::default() };
+                search.inspect(normal);
+                search.inspect(main);
+                assert!(search.monitors.is_empty(), "普通最大化不触发全屏隐藏");
+                search.primary_window
+            };
+            let id = main.0 as isize;
+            let own_pid = GetCurrentProcessId();
+            let owned = sample(0, 0);
+            let canvas = sample(own_pid, 0);
+            let settings = sample(own_pid, id);
+            let _ = ShowWindow(main, SW_SHOWMINNOACTIVE);
+            let minimized = sample(0, 0);
+            DestroyWindow(main).unwrap();
+            DestroyWindow(normal).unwrap();
+            DestroyWindow(owner).unwrap();
+            assert_eq!(owned, Some(id), "被普通窗口挡住的多文档主窗口也能触发");
+            assert_eq!(canvas, None, "不允许岛体画布触发自身");
+            assert_eq!(settings, Some(id), "同进程的设置窗口也能触发");
+            assert_eq!(minimized, None, "最小化后停止触发");
+        }
+    }
+
+    #[test]
+    fn primary_maximized_accepts_office_work_area_but_not_half_screen_or_secondary() {
+        let mut info = MONITORINFO {
+            rcMonitor: RECT { left: 0, top: 0, right: 1920, bottom: 1080 },
+            rcWork: RECT { left: 0, top: 0, right: 1920, bottom: 1032 },
+            dwFlags: MONITORINFOF_PRIMARY,
+            ..Default::default()
+        };
+        let frame = RECT { left: -8, top: -8, right: 1928, bottom: 1040 };
+        assert!(primary_maximized(&info, frame, true));
+        assert!(primary_maximized(&info, frame, false), "自绘阴影超出工作区也应简化");
+        assert!(!primary_maximized(&info, RECT { left: 20, ..info.rcWork }, false));
+        assert!(primary_maximized(&info, info.rcWork, false), "自绘窗口铺满工作区");
+        assert!(!primary_maximized(&info, RECT { right: 960, ..info.rcWork }, false));
+        assert!(!primary_maximized(&info, RECT { top: 120, ..info.rcWork }, false));
+        info.dwFlags = 0;
+        assert!(!primary_maximized(&info, frame, true));
+        assert!(!primary_maximized(&info, info.rcWork, false));
+    }
 
     #[test]
     fn fullscreen_game_hints_distinguish_borderless_games_from_video_and_editors() {
         assert_eq!(game_window_hint("UnrealWindow", ""), Some(true));
         assert_eq!(game_window_hint("UnityWndClass", "Example.exe"), Some(true));
         assert_eq!(game_window_hint("CustomWindow", "DeltaForceClient-Win64-Shipping.exe"), Some(true));
+        assert_eq!(game_window_hint("CustomWindow", "GenshinImpact.exe"), Some(true));
+        assert_eq!(game_window_hint("CustomWindow", "StarRail.exe"), Some(true));
+        assert_eq!(game_window_hint("CustomWindow", "League of Legends.exe"), Some(true));
+        assert_eq!(game_window_hint("CustomWindow", "eldenring.exe"), Some(true));
+        assert_eq!(game_window_hint("CustomWindow", "Minecraft.Windows.exe"), Some(true));
         assert_eq!(game_window_hint("UnrealWindow", "UnrealEditor.exe"), Some(false));
         assert_eq!(game_window_hint("Chrome_WidgetWin_1", "msedge.exe"), Some(false));
         assert_eq!(game_window_hint("QtWindow", "vlc.exe"), Some(false));
         assert_eq!(game_window_hint("CustomWindow", "Viewer.exe"), None);
+    }
+
+    #[test]
+    fn fullscreen_rect_cover_tolerates_fractional_dpi_rounding() {
+        assert!(rect_covers_monitor(0, 0, 1920, 1080, 0, 0, 1920, 1080, FULLSCREEN_TOLERANCE_PX));
+        assert!(rect_covers_monitor(8, 6, 1912, 1074, 0, 0, 1920, 1080, FULLSCREEN_TOLERANCE_PX));
+        assert!(!rect_covers_monitor(9, 0, 1920, 1080, 0, 0, 1920, 1080, FULLSCREEN_TOLERANCE_PX));
+        assert!(!rect_covers_monitor(0, 0, 1920, 1071, 0, 0, 1920, 1080, FULLSCREEN_TOLERANCE_PX));
     }
 
     #[test]
@@ -732,24 +1480,38 @@ mod fullscreen_follow_tests {
 
     #[test]
     fn plugin_panels_and_dialogs_of_the_fullscreen_app_keep_the_island_hidden() {
-        let owned = Foreground { hwnd: 200, pid: 7, root_owner: 100, app_window: false };
+        let owned = Foreground { hwnd: 200, pid: 7, root_owner: 100, app_window: false, role: WindowRole::NormalApp };
         assert!(keeps_fullscreen(MAX, true, Some(owned)));
-        let tool = Foreground { hwnd: 201, pid: 7, root_owner: 201, app_window: false };
+        let tool = Foreground { hwnd: 201, pid: 7, root_owner: 201, app_window: false, role: WindowRole::NormalApp };
         assert!(keeps_fullscreen(MAX, true, Some(tool)));
-        let other_process = Foreground { hwnd: 202, pid: 9, root_owner: 100, app_window: false };
+        let other_process = Foreground { hwnd: 202, pid: 9, root_owner: 100, app_window: false, role: WindowRole::NormalApp };
         assert!(keeps_fullscreen(MAX, true, Some(other_process)));
+        let self_win = Foreground { hwnd: 203, pid: 1, root_owner: 203, app_window: true, role: WindowRole::SelfWindow };
+        assert!(keeps_fullscreen(MAX, true, Some(self_win)));
+        let sys_osd = Foreground { hwnd: 204, pid: 2, root_owner: 204, app_window: false, role: WindowRole::SystemTransient };
+        assert!(keeps_fullscreen(MAX, true, Some(sys_osd)));
         assert!(keeps_fullscreen(MAX, true, None));
     }
 
     #[test]
     fn switching_to_another_app_or_leaving_fullscreen_shows_the_island() {
-        let other_app = Foreground { hwnd: 300, pid: 9, root_owner: 300, app_window: true };
+        let other_app = Foreground { hwnd: 300, pid: 9, root_owner: 300, app_window: true, role: WindowRole::NormalApp };
         assert!(!keeps_fullscreen(MAX, true, Some(other_app)), "切到别的程序时照常显示");
-        let second_window = Foreground { hwnd: 301, pid: 7, root_owner: 301, app_window: true };
+        let second_window = Foreground { hwnd: 301, pid: 7, root_owner: 301, app_window: true, role: WindowRole::NormalApp };
         assert!(!keeps_fullscreen(MAX, true, Some(second_window)));
-        let owned = Foreground { hwnd: 200, pid: 7, root_owner: 100, app_window: false };
+        let owned = Foreground { hwnd: 200, pid: 7, root_owner: 100, app_window: false, role: WindowRole::NormalApp };
         assert!(!keeps_fullscreen(MAX, false, Some(owned)));
         assert!(!keeps_fullscreen(MAX, false, None));
+    }
+
+    #[test]
+    fn dotisle_window_role_classifier_separates_transient_shell_and_normal_apps() {
+        assert_eq!(classify_window_role("Any", "AuraIsle.exe", true, false), WindowRole::SelfWindow);
+        assert_eq!(classify_window_role("Progman", "explorer.exe", false, false), WindowRole::DesktopShell);
+        assert_eq!(classify_window_role("Windows.UI.Core.CoreWindow", "StartMenuExperienceHost.exe", false, false), WindowRole::SystemTransient);
+        assert_eq!(classify_window_role("Shell_TrayWnd", "explorer.exe", false, false), WindowRole::SystemTransient);
+        assert_eq!(classify_window_role("NativeHWNDHost", "explorer.exe", false, false), WindowRole::SystemTransient);
+        assert_eq!(classify_window_role("Chrome_WidgetWin_1", "msedge.exe", false, false), WindowRole::NormalApp);
     }
 }
 pub(crate) fn is_browser_process(name:&str)->bool {

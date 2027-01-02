@@ -95,14 +95,17 @@ public class BackdropBlurView extends FrameLayout {
     private final int mode;
     private final float cornerRadiusPx;
     private final float blurRadiusPx;
-    private final int tintColorTop;
-    private final int tintColorBot;
-    private final int rimColorTop;
-    private final int rimColorBot;
-    private final boolean isDark;
+    private int tintColorTop;
+    private int tintColorBot;
+    private int rimColorTop;
+    private int rimColorBot;
+    private boolean isDark;
     private final float solidEndRatio;
 
     private final Paint tintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int lastSheenH = -1;
+    private boolean lastSheenDark = true;
     private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fallbackBmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -318,6 +321,23 @@ public class BackdropBlurView extends FrameLayout {
         }
     }
 
+    public void setGlassStyle(int tintTop, int tintBot, int rimTop, int rimBot, boolean dark) {
+        if (this.tintColorTop == tintTop && this.tintColorBot == tintBot
+                && this.rimColorTop == rimTop && this.rimColorBot == rimBot
+                && this.isDark == dark) {
+            return;
+        }
+        this.tintColorTop = tintTop;
+        this.tintColorBot = tintBot;
+        this.rimColorTop = rimTop;
+        this.rimColorBot = rimBot;
+        this.isDark = dark;
+        this.lastTintH = -1;
+        this.lastRimH = -1;
+        this.lastSheenH = -1;
+        invalidate();
+    }
+
     public void setBlurTarget(BlurTargetLayout target) {
         if (blurTarget == target) return;
         if (blurTarget != null) blurTarget.removeBlurConsumer(this);
@@ -380,6 +400,7 @@ public class BackdropBlurView extends FrameLayout {
                             renderedBlur = true;
                         }
                         canvas.drawRect(rect, tintPaint);
+                        drawCapsuleSheen(canvas, h);
                         canvas.restore();
                     } else {
                         if (!agslFailed && Build.VERSION.SDK_INT >= 33 && hwBlurHolder instanceof Api33ProgressiveNode) {
@@ -450,6 +471,7 @@ public class BackdropBlurView extends FrameLayout {
                     canvas.clipPath(clipPath);
                     canvas.drawBitmap(fallbackBmp, srcRect, rect, fallbackBmpPaint);
                     canvas.drawRect(rect, tintPaint);
+                    drawCapsuleSheen(canvas, h);
                     canvas.restore();
                 } else {
                     if (fallbackOutBmp == null || fallbackOutBmp.getWidth() != bw || fallbackOutBmp.getHeight() != bh) {
@@ -479,10 +501,26 @@ public class BackdropBlurView extends FrameLayout {
             canvas.save();
             canvas.clipPath(clipPath);
             canvas.drawRect(rect, tintPaint);
+            drawCapsuleSheen(canvas, h);
             canvas.restore();
         } else {
             canvas.drawRect(rect, tintPaint);
         }
+    }
+
+    private void drawCapsuleSheen(Canvas canvas, int h) {
+        float sheenH = Math.max(2f, h * 0.24f);
+        if (lastSheenH != h || lastSheenDark != isDark) {
+            lastSheenH = h;
+            lastSheenDark = isDark;
+            sheenPaint.setShader(new LinearGradient(
+                    0, 0, 0, sheenH,
+                    isDark ? 0x22FFFFFF : 0x40FFFFFF,
+                    0x00FFFFFF,
+                    Shader.TileMode.CLAMP
+            ));
+        }
+        canvas.drawRect(rect.left, rect.top, rect.right, sheenH, sheenPaint);
     }
 
     /** 轻量两通道盒状模糊（仅用于 API 26-30 低版本回退）。 */

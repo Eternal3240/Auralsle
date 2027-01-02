@@ -406,10 +406,14 @@ pub fn draw_page(app: &mut App, c: &Card) {
 
 fn draw_page_scheme2(app: &mut App, c: &Card) {
     let mut cfg = crate::auralsle_ai_status::config::get();
-    let area_x = 34.0_f32;
-    let area_w = 351.0_f32;
-    let area_y = 6.0_f32;
-    let area_h = (app.h.pos - 56.0).clamp(132.0, 240.0);
+    let bottom_tabs_on = !cfg!(test) && cfg.bottom_tabs_active();
+    // 与系统性能页（LEFT=37..RIGHT=381, TOP_Y=36）和其它展开岛保持统一左右与上下留白
+    // render_page 对第 6 页已整体下移 +22.0，故 area_y=14.0 对应面板 y=36.0
+    let area_x = 38.0_f32;
+    let area_w = 342.0_f32;
+    let area_y = 14.0_f32;
+    let bottom_pad = if bottom_tabs_on { 40.0 } else { 18.0 };
+    let area_h = (app.h.pos - 22.0 - area_y - bottom_pad).clamp(118.0, 240.0);
     let divider_w = 10.0_f32;
     let usable_w = area_w - divider_w;
     let min_pane = 108.0_f32;
@@ -496,19 +500,18 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
     };
 
     let pal = crate::theme::IslandSurfacePalette::dark();
-    // 绘制左右两个 sRGB 校准圆角分区底板
+    // 绘制左右两个圆角分区底板（无白色外描边）
     for (px, pw) in [(quota_x, quota_w), (status_x, status_w)] {
-        c.fill(px, area_y, pw, area_h, 10.0, pal.card_bg);
-        c.stroke(px, area_y, pw, area_h, 10.0, 0.8, pal.card_border);
+        c.fill(px, area_y, pw, area_h, 12.0, pal.card_bg);
     }
 
     // ── AI 额度分区 ──────────────────────────────────────────────────────────
-    let qh_y = area_y + 3.0;
-    c.text(quota_x + 8.0, qh_y + 13.0, "AI 额度", 9.6, W::Bold, pal.text_primary, H::Left);
+    let qh_y = area_y + 7.0;
+    c.text(quota_x + 10.0, qh_y + 12.2, "AI 额度", 9.6, W::Bold, pal.text_primary, H::Left);
 
     let (r_swap, b_swap) = crate::paint::capsule(
         c,
-        quota_x + quota_w - 56.0,
+        quota_x + quota_w - 46.0,
         qh_y,
         16.0,
         16.0,
@@ -516,7 +519,7 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         pal.pill_bg,
         pal.pill_hover,
     );
-    b_swap.text(quota_x + quota_w - 48.0, qh_y + 11.2, "⇄", 8.6, W::Bold, pal.text_secondary, H::Center);
+    b_swap.text(quota_x + quota_w - 38.0, qh_y + 11.2, "⇄", 8.6, W::Bold, pal.text_secondary, H::Center);
     if r_swap.on_hover_text(crate::locale::tx("切换额度与工作状态左右分区")).clicked() {
         let next_side = !cfg.ai_quota_on_right;
         crate::auralsle_ai_status::config::update(|k| k.ai_quota_on_right = next_side);
@@ -524,8 +527,8 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
 
     let is_detail = cfg.ai_quota_detail_mode == 1;
     let mode_lbl = if is_detail { "详细" } else { "简略" };
-    let mode_w = (c.text_w(mode_lbl, 8.2, W::Semibold) + 12.0).clamp(31.0, 56.0);
-    let mode_x = quota_x + quota_w - 59.0 - mode_w;
+    let mode_w = (c.text_w(mode_lbl, 8.2, W::Semibold) + 12.0).clamp(31.0, 52.0);
+    let mode_x = quota_x + quota_w - 65.0 - mode_w;
     let (r_mode, b_mode) = crate::paint::capsule(
         c,
         mode_x,
@@ -556,7 +559,7 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
 
     let (r_ref, b_ref) = crate::paint::capsule(
         c,
-        quota_x + quota_w - 38.0,
+        quota_x + quota_w - 28.0,
         qh_y,
         16.0,
         16.0,
@@ -565,7 +568,7 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         theme::BTN_HOVER,
     );
     {
-        let rcx = quota_x + quota_w - 30.0;
+        let rcx = quota_x + quota_w - 20.0;
         let rcy = qh_y + 8.0;
         let busy = !app.quota.brim.busy.is_empty();
         let spin = if busy { (app.t as f32) * 5.0 } else { 0.0 };
@@ -603,7 +606,7 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
 
     let (r_cfg, b_cfg) = crate::paint::capsule(
         c,
-        quota_x + quota_w - 20.0,
+        quota_x + quota_w - 64.0,
         qh_y,
         16.0,
         16.0,
@@ -611,7 +614,7 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         Color32::from_white_alpha(12),
         theme::BTN_HOVER,
     );
-    b_cfg.text(quota_x + quota_w - 12.0, qh_y + 11.2, "⚙", 8.6, W::Bold, theme::GRAY, H::Center);
+    b_cfg.text(quota_x + quota_w - 56.0, qh_y + 11.2, "⚙", 8.6, W::Bold, theme::GRAY, H::Center);
     if r_cfg.on_hover_text(crate::locale::tx("打开 AI 额度设置")).clicked() {
         app.settings_tab = 11;
         app.open_settings();
@@ -628,8 +631,8 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         .collect();
     let selected_id = app.quota.brim.config.selected.clone();
 
-    let q_body_y = area_y + 23.0;
-    let q_body_h = (area_h - 27.0).max(60.0);
+    let q_body_y = area_y + 28.0;
+    let q_body_h = (area_h - 36.0).max(60.0);
     if enabled_entries.is_empty() {
         let btn_w = (quota_w - 16.0).min(116.0).max(76.0);
         let btn_x = quota_x + (quota_w - btn_w) * 0.5;
@@ -660,7 +663,7 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         }
     } else if !is_detail {
         // 简略模式：每个已启用工具一行（配额环 + 名称 + 主读数 + 细进度条），点击切换为详细模式
-        let list_rect = c.rect(quota_x + 5.0, q_body_y, quota_w - 10.0, q_body_h);
+        let list_rect = c.rect(quota_x + 8.0, q_body_y, quota_w - 16.0, q_body_h);
         let mut q_ui = egui::Ui::new(
             c.ui.ctx().clone(),
             egui::Id::new(("brim-split-brief-ui", quota_x.to_bits())),
@@ -675,7 +678,7 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
             q_ui.disable();
         }
         let mut picked_id: Option<String> = None;
-        let row_w = (quota_w - 12.0).max(80.0);
+        let row_w = (quota_w - 16.0).max(80.0);
         egui::ScrollArea::vertical()
             .id_salt("brim-split-brief-scroll")
             .scroll_bar_visibility(if c.painter.opacity() < 0.96 {
@@ -769,7 +772,7 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
             .find(|e| e.id == selected_id)
             .unwrap_or(&enabled_entries[0])
             .clone();
-        let detail_rect = c.rect(quota_x + 5.0, q_body_y, quota_w - 10.0, q_body_h);
+        let detail_rect = c.rect(quota_x + 8.0, q_body_y, quota_w - 16.0, q_body_h);
         let mut d_ui = egui::Ui::new(
             c.ui.ctx().clone(),
             egui::Id::new(("brim-split-detail-ui", quota_x.to_bits())),
@@ -792,13 +795,13 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(&mut d_ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0 * c.s;
+                        ui.spacing_mut().item_spacing.x = 3.5 * c.s;
                         for entry in &enabled_entries {
                             let is_sel = entry.id == selected.id;
                             let brand = entry.source.brand_color();
                             let ring = app.quota.brim.ring_for(entry, brand);
                             let badge = entry.source.short_badge();
-                            let pw = (c.text_w(badge, 8.6, W::Bold) + 22.0).clamp(42.0, 96.0);
+                            let pw = (c.text_w(badge, 8.2, W::Bold) + 20.0).clamp(36.0, 66.0);
                             let (r, resp) = ui.allocate_exact_size(egui::vec2(pw * c.s, 18.0 * c.s), egui::Sense::click());
                             let mut tc = Card::new(ui, r.min, ui.clip_rect());
                             tc.s = c.s;
@@ -931,9 +934,9 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         "工作状态".to_owned()
     };
     c.text(
-        status_x + 8.0,
-        qh_y + 13.0,
-        &c.fit(&status_title, 9.6, W::Bold, (status_w - 34.0).max(40.0)),
+        status_x + 10.0,
+        qh_y + 12.2,
+        &c.fit(&status_title, 9.6, W::Bold, (status_w - 36.0).max(40.0)),
         9.6,
         W::Bold,
         theme::WHITE,
@@ -941,7 +944,7 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
     );
     let (r_ag, b_ag) = crate::paint::capsule(
         c,
-        status_x + status_w - 20.0,
+        status_x + status_w - 24.0,
         qh_y,
         16.0,
         16.0,
@@ -949,16 +952,16 @@ fn draw_page_scheme2(app: &mut App, c: &Card) {
         Color32::from_white_alpha(12),
         theme::BTN_HOVER,
     );
-    b_ag.text(status_x + status_w - 12.0, qh_y + 11.2, "⚙", 8.6, W::Bold, theme::GRAY, H::Center);
+    b_ag.text(status_x + status_w - 16.0, qh_y + 11.2, "⚙", 8.6, W::Bold, theme::GRAY, H::Center);
     if r_ag.on_hover_text(crate::locale::tx("打开 Agent 设置")).clicked() {
         app.settings_tab = 12;
         app.open_settings();
     }
     crate::auralsle_ai_status::ui::draw_fly_island_sessions_list_in(
         c,
-        status_x + 5.0,
+        status_x + 8.0,
         q_body_y,
-        (status_w - 10.0).max(80.0),
+        (status_w - 16.0).max(80.0),
         q_body_h,
     );
 }
@@ -1032,11 +1035,10 @@ fn draw_page_scheme1(app: &mut App, c: &Card) {
         let c_s = c.shifted(0.0, 14.0);
         let card_x = 38.0_f32;
         let card_y = 22.0_f32;
-        let card_w = 343.0_f32;
+        let card_w = 342.0_f32;
         let card_h = 150.0_f32;
         let cx = card_x + card_w * 0.5;
         c_s.fill(card_x, card_y, card_w, card_h, 14.0, pal.card_bg);
-        c_s.stroke(card_x, card_y, card_w, card_h, 14.0, 1.0, pal.card_border);
         c_s.text(cx, card_y + 42.0, "还没有添加 AI 额度来源", 13.5, W::Bold, theme::WHITE, H::Center);
         c_s.text(cx, card_y + 62.0, "支持 40 个本机与云端 AI 配额源", 10.2, W::Regular, theme::GRAY, H::Center);
         let add_src_w = (c_s.text_w("＋ 添加额度源", 10.2, W::Bold) + 28.0).clamp(116.0, 220.0);
@@ -1065,8 +1067,8 @@ fn draw_page_scheme1(app: &mut App, c: &Card) {
         .unwrap_or(&enabled[0])
         .clone();
 
-    // Horizontal provider tabs (y = 8..32)
-    let tab_rect = c.rect(24.0, 8.0, 372.0, 24.0);
+    // Horizontal provider tabs (aligned with 38..380 content margin)
+    let tab_rect = c.rect(38.0, 14.0, 342.0, 24.0);
     let mut tab_ui = egui::Ui::new(
         c.ui.ctx().clone(),
         egui::Id::new(("brim-page-tabs", c.live)),

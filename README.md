@@ -6,16 +6,16 @@
 
 **一座悬浮在屏幕边缘的原生桌面灵动岛，搭配原生 Android 伴侣 App「灵屿互联」，打通你的电脑桌面、AI 工作流与随身手机。**
 
-基于 **Rust + egui / eframe (`wgpu` Direct3D 12 / Vulkan & WGL/OpenGL)** 构建的原生 Windows 桌面信息岛，零 Electron / WebView 重型运行时开销；同时提供零第三方重依赖、纯 Android SDK 35 构建的 **Android 伴侣 App（`v6.4.0`）**，将文件快传、截屏极速剪贴板、通知双向镜像、AI 远程审批、媒体歌词、交互周课表、硬件实时监控与外设电量无缝收拢于指尖。
+基于 **Rust + egui / eframe (`wgpu` Direct3D 12 / Vulkan & WGL/OpenGL)** 构建的原生 Windows 桌面信息岛，零 Electron / WebView 重型运行时开销；同时提供零第三方重依赖、纯 Android SDK 35 构建的 **Android 伴侣 App（`v6.40.0`）**，将文件快传、截屏极速剪贴板、通知双向镜像、AI 远程审批、媒体歌词、交互周课表、硬件实时监控与外设电量无缝收拢于指尖。
 
 [![Release](https://img.shields.io/github/v/release/Eternal3240/Auralsle?display_name=tag&style=flat-square&color=0A84FF)](https://github.com/Eternal3240/Auralsle/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0A84FF?style=flat-square&logo=windows)](https://github.com/Eternal3240/Auralsle/releases/latest)
-[![Android Companion](https://img.shields.io/badge/Android%20App-v6.4.0-10B981?style=flat-square&logo=android)](https://github.com/Eternal3240/Auralsle/releases/latest)
+[![Android Companion](https://img.shields.io/badge/Android%20App-v6.40.0-10B981?style=flat-square&logo=android)](https://github.com/Eternal3240/Auralsle/releases/latest)
 [![Built with Rust](https://img.shields.io/badge/Rust-eframe%20%2F%20egui%200.31-EA580C?style=flat-square&logo=rust)](#从源码构建)
 [![Renderer](https://img.shields.io/badge/GPU-Direct3D%2012%20(4x%20MSAA)%20%7C%20Vulkan-6366F1?style=flat-square)](#图形字体与窗口引擎)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)](LICENSE)
 
-[最新版本](#-最新版本-v600pc-桌面端--原生-android-伴侣-app-v640) · [核心特性](#-核心特性总览) · [Android 伴侣 App](#-灵屿互联--原生-android-伴侣-app-v640) · [实机图鉴](#-全模块实机图鉴) · [安装与更新](#-安装与更新) · [从源码构建](#-从源码构建) · [开源致谢](#-开源许可与致谢)
+[最新版本](#-最新版本-v621pc-桌面端--原生-android-伴侣-app-v6400) · [核心特性](#-核心特性总览) · [Android 伴侣 App](#-灵屿互联--原生-android-伴侣-app-v6400) · [实机图鉴](#-全模块实机图鉴) · [安装与更新](#-安装与更新) · [从源码构建](#-从源码构建) · [开源致谢](#-开源许可与致谢)
 
 <br />
 
@@ -27,13 +27,13 @@
 
 ---
 
-## 🆕 最新版本 v6.0.0（PC 桌面端 + 原生 Android 伴侣 App v6.4.0）
+## 🆕 最新版本 v6.2.1（PC 桌面端 + 原生 Android 伴侣 App v6.40.0）
 
-- **灵屿互联 2.0（PC ↔ PC & PC ↔ 手机）**：拖拽文件到灵动岛自动展开「左右弹性分舱」（左存置物架 / 右发快传）；新增 mDNS 跨网段发现与 Condvar 长轮询无感直连，内置互联通道健康度诊断卡片；严格隔离电脑与手机发送目标，并实现与 OPPO 互联微信/QQ 通知跨通道去重。
-- **手机通知深度联动**：灵动岛原生显示手机应用图标与友好名称，支持电脑/手机双向消除、内联快捷回复、来电自动暂停电脑媒体并弹出防打扰来电胶囊（挂断恢复）。
-- **全新原生 Android 伴侣 App「灵屿互联」v6.4.0**：独立 APK（`连接 / 快传 / 灵岛 / 遥控` 四页签 + 纯净无散色液态玻璃底栏），内置应用列表白名单镜像通知（真实图标 + 系统应用显隐）、`.pending-*` 截屏极速 `Ctrl+V`、电脑剪贴板/置物架无保存内存预览与 `列表 / 大图标 / 紧凑` 多视图切换、掌上活体岛仔互动、含二次确认「关机」的五项电源控制、隐藏后台卡片与普通用户四维保活体系。
-- **旗舰版九大桌面能力**：跨屏传送门与隔空击掌、AI 编队黑板 & 撞文件红灯预警、日终时光胶囊人生小票（2×4 指标卡 UI 重构）、真·重力桌宠物理沙盒 & 窗口站立、悬浮钉图 + 纯 Rust Otsu 解二维码 + OCR 表格转 CSV、加密共享自习室、Spotlight 自然语言宏流水线、实时硬件热力边框 & OpenRGB 联动。
-- **交互引导全面纳入互联**：新用户引导升级为 6 步实操流（新增「灵屿互联」专属引导与一键开启按钮），版本更新引导同步升级并刷新五套语言包。
+- **纯黑息屏（不锁屏 · 任务不停）**：默认息屏重构为「全屏纯黑遮罩（`WS_EX_NOACTIVATE` 不抢焦点）+ 硬件背光调暗 + `PowerCreateRequest`（显示/系统/执行三路保活）」，现代待机（S0）笔记本也不再误触自动锁屏与任务降频，移动鼠标或按键即刻退出并恢复原亮度；仅在设置中手动开启「同时发送硬件断电信号（DPMS）」时才额外发送 `SC_MONITORPOWER=2`。
+- **Windows Hello 与 PIN / 登录密码解锁修复**：锁屏唤醒工作进程升级 `IUIAutomation` 自动掀开锁屏幕布并切入 Windows Hello 登录选项，改用 `VkKeyScanW` + `MapVirtualKeyW` 物理键码输入（支持 CapsLock 纠正、数字 PIN 自动提交）；明确区分 PIN 与登录密码，新增无缓存实时锁屏查询并回传结构化错误码。
+- **Android 电源控制与解锁弹窗精简重构（v6.40.0）**：电源控制合并为 3×2 布局（`息屏（不锁屏）/ 唤醒解锁`、`锁屏 / 静音锁屏`、`休眠 / 关机`），快捷设置磁贴切换为 `hangup_toggle`；解锁弹窗新增 `Windows Hello PIN / 登录密码` 分段胶囊，数字 PIN 默认数字键盘并按电脑独立记忆。
+- **游戏模式帧率浮窗与主岛自由拖拽（v6.2.0）**：识别前台/全屏游戏自动弹出零干扰穿透帧率浮窗（DXGI ETW 精准采集，未授权时平滑降级 DWM 合成帧率）；主岛可拖离边缘自由停靠并磁吸归位，顶栏按钮统一跟随主题色；新增 LocalSend 三档互通避让与多项渲染修复。
+- **Android 极速自动连接与并发漫游（v6.39.0）**：自动缓存最多 4 个历史 IP 并发竞速探测，SSE 首错即快切重连与短退避；同步新增远程熄屏挂机与锁屏唤醒解锁入口。
 
 > 完整更新记录（PC 与 App）见 [CHANGELOG.md](CHANGELOG.md) 与 [dist/release-notes.md](dist/release-notes.md)。
 
@@ -43,7 +43,7 @@
 
 | 模块 | 能力亮点 |
 | --- | --- |
-| **📱 灵屿互联与安卓伴侣 App** | 同局域网 PC ↔ PC / PC ↔ 手机 `ring` AES-256-GCM 分块流式加密快传、HTTP Range 断点续传、左右弹性分舱拖拽、mDNS + 多路极速发现与无感配对、双向剪贴板与截屏极速 `Ctrl+V`；附独立原生 Android 伴侣 APK **`v6.4.0`** 与免安装扫码 PWA。 |
+| **📱 灵屿互联与安卓伴侣 App** | 同局域网 PC ↔ PC / PC ↔ 手机 `ring` AES-256-GCM 分块流式加密快传、HTTP Range 断点续传、左右弹性分舱拖拽、mDNS + 多路极速发现与无感配对、双向剪贴板与截屏极速 `Ctrl+V`；附独立原生 Android 伴侣 APK **`v6.40.0`** 与免安装扫码 PWA。 |
 | **🚀 旗舰工作流套件** | **AI 编队黑板**（并发甘特条 + 撞文件冲突预警 + 内联审批）、**日终时光胶囊**（本地人生小票 PNG 导出）、**真·重力桌宠沙盒**（窗口标题栏站立与荡腿）、**悬浮钉图**（解二维码 / OCR 表格转 CSV / 丢给 AI）、**自然语言宏流水线**（`Alt+Space` + 可选 Ollama）、**硬件热力边框 & OpenRGB**。 |
 | **🎭 形态、皮肤与双仔体系** | 支持顶部 / 左侧 / 右侧三边停靠、刘海 / 胶囊双形态与多款主题皮肤；日常岛仔与独立 AI 仔解耦并行（Claude 螃蟹 × Ollama 小羊驼等 48 款 AI 造型 + 经典/灵动自由形态），支持抛掷重力物理、全屏扒边偷看与跨屏隔空击掌。 |
 | **🤖 AI 工作状态与额度** | 本地只读监听 16 款 AI 客户端窗口、进程与会话日志，提供呼吸灯、审批微卡及全局快捷键审批（`Ctrl+Alt+Y/N/T`）；多服务商 AI 剩余额度与重置周期一处总览。 |
@@ -55,9 +55,9 @@
 
 ---
 
-## 📱 灵屿互联 · 原生 Android 伴侣 App (`v6.4.0`)
+## 📱 灵屿互联 · 原生 Android 伴侣 App (`v6.40.0`)
 
-独立原生伴侣应用源码位于 [mobile/android-app/](mobile/android-app/)（`minSdk 26` / `targetSdk 35`），直接随 Release 发布已签名 APK `AuraIsle-Companion-v6.4.0.apk`：
+独立原生伴侣应用源码位于 [mobile/android-app/](mobile/android-app/)（`minSdk 26` / `targetSdk 35`），直接随 Release 发布已签名 APK `AuraIsle-Companion-v6.40.0.apk`：
 
 - **四页签沉浸式布局与纯净液态玻璃底栏**：包含 **连接 / 快传 / 灵岛 / 遥控** 四页弹簧滑动切换；底栏采用双层光学渲染（柔焦磨砂底座 + AGSL SDF 纯净折射水滴透镜，已移除散色与中心光斑），顶栏渐进式高斯模糊，完整适配深色、浅色与 Material You 动态取色。
 - **秒级多路发现与无感重连**：`t=0ms` 并发探测上次 IP、全部已保存电脑、Wi-Fi 网关与 `/proc/net/arp` 邻居，叠加组播与 mDNS 查询；配对走 Condvar 长轮询（`?wait=1`）瞬时放行，启动/恢复时后台静默直连且连接后不强制跳转页面。
@@ -151,15 +151,15 @@
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
-| Windows 安装包 | `AuraIsle-Setup-v6.0.0-x64.exe` | 推荐，支持覆盖升级与自动配置 PawnIO 后台采集 |
-| Windows 便携版 | `AuraIsle-v6.0.0-windows-x64.zip` | 解压即用（含 `AuraIsle.exe` 与 `aura.exe`） |
-| Android 伴侣 App | `AuraIsle-Companion-v6.4.0.apk` | 原生伴侣「灵屿互联」（Android 8.0+ / API 26+） |
-| Linux | `AuraIsle-6.0.0-linux-amd64.deb` / `.tar.gz` | 由 GitHub Actions 自动构建（若当前 Release 已附带） |
+| Windows 安装包 | `AuraIsle-Setup-v6.2.1-x64.exe` | 推荐，支持覆盖升级与自动配置 PawnIO 后台采集 |
+| Windows 便携版 | `AuraIsle-v6.2.1-windows-x64.zip` | 解压即用（含 `AuraIsle.exe` 与 `aura.exe`） |
+| Android 伴侣 App | `AuraIsle-Companion-v6.40.0.apk` | 原生伴侣「灵屿互联」（Android 8.0+ / API 26+） |
+| Linux | `AuraIsle-6.2.1-linux-amd64.deb` / `.tar.gz` | 由 GitHub Actions 自动构建（若当前 Release 已附带） |
 | 校验文件 | `SHA256SUMS.txt` | 所有发布产物的 SHA-256 哈希清单 |
 
 - 已安装用户可在 **设置 → 关于 → 检查更新** 内触发自动检测，校验 SHA-256 哈希后自动完成升级替换。
 - 配置与历史数据统一存于 `%APPDATA%\Auralsle`。
-- **关于首次运行 Windows SmartScreen 提示**：未经过商业 Authenticode 签名的构建会显示「发布者未知」；建议先对比 `SHA256SUMS.txt` 校验完整性，然后点击 **「更多信息」→「仍要运行」**，或在 PowerShell 执行 `Unblock-File .\AuraIsle-Setup-v6.0.0-x64.exe`。
+- **关于首次运行 Windows SmartScreen 提示**：未经过商业 Authenticode 签名的构建会显示「发布者未知」；建议先对比 `SHA256SUMS.txt` 校验完整性，然后点击 **「更多信息」→「仍要运行」**，或在 PowerShell 执行 `Unblock-File .\AuraIsle-Setup-v6.2.1-x64.exe`。
 
 ---
 
@@ -186,7 +186,7 @@ cargo build --locked --target x86_64-pc-windows-msvc --release --features sdk-js
 .\scripts\package.ps1
 ```
 
-### Android 伴侣 App (`v6.4.0`)
+### Android 伴侣 App (`v6.40.0`)
 - 详见 [mobile/android-app/README.md](mobile/android-app/README.md)（仅需 JDK 21 与 Android SDK 35，无 Gradle / Kotlin / Maven 依赖）。
 
 ### 常用开发者环境变量

@@ -50,6 +50,8 @@ pub mod bluetooth_ui;
 pub mod notebook_battery;
 pub mod performance;
 pub mod performance_ui;
+pub mod game_fps;
+pub mod power_hangup;
 #[cfg(windows)]
 pub mod material;
 pub mod calendar;
@@ -63,6 +65,7 @@ pub mod skin_paint;
 pub mod icons;
 pub mod input;
 pub mod lyrics;
+pub mod lyric_fx;
 #[cfg(feature="sdk-js")]
 mod lyrics_style;
 pub mod mail;

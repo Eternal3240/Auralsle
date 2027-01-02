@@ -798,7 +798,8 @@ fn ambient_clock(ctx: &egui::Context, id: egui::Id, active: bool, now: f64) -> f
     let (mut clock, last) = ctx.data(|d| d.get_temp::<(f64, f64)>(id)).unwrap_or((0.0, now));
     if active {
         clock += (now - last).clamp(0.0, 0.1);
-        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+        ctx.request_repaint_after(std::time::Duration::from_millis(fast_ms));
     }
     ctx.data_mut(|d| d.insert_temp(id, (clock, now)));
     clock as f32

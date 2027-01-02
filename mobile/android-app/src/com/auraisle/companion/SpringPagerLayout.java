@@ -79,7 +79,7 @@ public final class SpringPagerLayout extends ViewGroup {
         boolean changed = clamped != currentPage;
         currentPage = clamped;
         targetPos = clamped;
-        if (!animate) {
+        if (!animate || Math.abs(currentPos - clamped) < 0.002f) {
             springActive = false;
             currentPos = clamped;
             velocity = 0f;
@@ -92,12 +92,12 @@ public final class SpringPagerLayout extends ViewGroup {
         }
     }
 
-    /** 供底部可拖动玻璃胶囊实时 1:1 驱动翻页预览。 */
+    /** 供底部可拖动玻璃胶囊实时翻页预览（严格夹紧页码边界）。 */
     public void scrubToPosition(float pos) {
         int count = Math.max(1, getChildCount());
         springActive = false;
         velocity = 0f;
-        currentPos = Math.max(-0.22f, Math.min(count - 1 + 0.22f, pos));
+        currentPos = Math.max(0f, Math.min(count - 1, pos));
         applyScroll();
     }
 
@@ -159,6 +159,7 @@ public final class SpringPagerLayout extends ViewGroup {
         if (v instanceof TouchpadView
                 || v instanceof PetMoodOrbView
                 || v instanceof RelativeCapsuleSliderView
+                || v instanceof MusicIslandWaveProgressView
                 || v instanceof android.widget.SeekBar) {
             return true;
         }
@@ -212,6 +213,9 @@ public final class SpringPagerLayout extends ViewGroup {
         } else if (act == MotionEvent.ACTION_CANCEL || act == MotionEvent.ACTION_UP) {
             childBlocked = false;
             dragging = false;
+            if (!springActive && Math.abs(currentPos - currentPage) > 0.002f) {
+                setCurrentPage(Math.round(Math.max(0f, Math.min(Math.max(0, getChildCount() - 1), currentPos))), true);
+            }
         }
         return dragging;
     }
@@ -240,11 +244,14 @@ public final class SpringPagerLayout extends ViewGroup {
             applyScroll();
             return true;
         } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-            vt.computeCurrentVelocity(1000);
-            float vx = vt.getXVelocity();
-            int next = Math.round(currentPos);
-            if (Math.abs(vx) > minFlingVel) {
-                next = vx < 0 ? currentPage + 1 : currentPage - 1;
+            int next = Math.round(Math.max(0f, Math.min(count - 1, currentPos)));
+            float vx = 0f;
+            if (act == MotionEvent.ACTION_UP) {
+                vt.computeCurrentVelocity(1000);
+                vx = vt.getXVelocity();
+                if (Math.abs(vx) > minFlingVel) {
+                    next = vx < 0 ? currentPage + 1 : currentPage - 1;
+                }
             }
             next = Math.max(0, Math.min(count - 1, next));
             velocity = -vx / w;

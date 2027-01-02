@@ -62,6 +62,19 @@ pub fn collect_lan_drop_targets(oppo_ready: bool, oppo_sublabel: &str) -> Vec<Sp
                 });
             }
         }
+        for op in &online {
+            if out.len() >= 3 {
+                break;
+            }
+            if op.is_localsend() {
+                out.push(SplitDropTarget {
+                    kind: SplitDropKind::LanPeer(Some(op.id.clone())),
+                    label: op.name.clone(),
+                    sublabel: tx("LocalSend 直传").to_owned(),
+                    online: true,
+                });
+            }
+        }
         if (mob_cnt > 0 || !lcfg.trusted_mobiles.is_empty()) && out.len() < 3 {
             out.push(SplitDropTarget {
                 kind: SplitDropKind::LanPeer(None),

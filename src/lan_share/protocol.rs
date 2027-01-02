@@ -21,6 +21,7 @@ pub const PROTO_VERSION: u8 = 1;
 pub const DISCOVERY_PORT: u16 = 45821;
 pub const LOCALSEND_PORT: u16 = 53317;
 pub const DEFAULT_HTTP_PORT: u16 = 45822;
+pub const AUDIO_UDP_PORT: u16 = 45823;
 pub const MAX_CLIP_TEXT_BYTES: usize = 64 * 1024;
 pub const MAX_CLIP_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
@@ -65,6 +66,13 @@ impl TrustedPeer {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerProtocol {
+    AuraIsle,
+    LocalSendHttp,
+    LocalSendHttps,
+}
+
 #[derive(Clone, Debug)]
 pub struct OnlinePeer {
     pub id: String,
@@ -73,6 +81,20 @@ pub struct OnlinePeer {
     pub addr: String,
     pub last_seen: Instant,
     pub pair_ready: bool,
+    pub protocol: PeerProtocol,
+}
+
+impl OnlinePeer {
+    pub fn is_localsend(&self) -> bool {
+        !matches!(self.protocol, PeerProtocol::AuraIsle)
+    }
+
+    pub fn localsend_scheme(&self) -> &'static str {
+        match self.protocol {
+            PeerProtocol::LocalSendHttps => "https",
+            _ => "http",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -365,7 +387,56 @@ pub fn decrypt_mobile_payload(
     decrypt_aes_gcm(&key, &nonce, aad, ct)
 }
 
-/// 写入单个加密流分块：`[u32 BE ct_len][ct_bytes]`（与 `decrypt_chunk_stream` 严格对应）。
+/// 计算配对电脑音频流认证签名：HMAC-SHA256(psk, `"auraisle-peer-audio-v1|{peer_id}|{nonce_b64}"`)。
+pub fn compute_peer_audio_sig(psk: &[u8; 32], peer_id: &str, nonce_b64: &str) -> String {
+    let k = hmac::Key::new(hmac::HMAC_SHA256, psk);
+    let mut ctx = hmac::Context::with_key(&k);
+    ctx.update(b"auraisle-peer-audio-v1|");
+    ctx.update(peer_id.as_bytes());
+    ctx.update(b"|");
+    ctx.update(nonce_b64.as_bytes());
+    B64.encode(ctx.sign().as_ref())
+}
+
+/// 常量时间校验配对电脑音频流认证签名。
+pub fn verify_peer_audio_sig(psk: &[u8; 32], peer_id: &str, nonce_b64: &str, sig_b64: &str) -> bool {
+    let expected = compute_peer_audio_sig(psk, peer_id, nonce_b64);
+    constant_time_eq(expected.as_bytes(), sig_b64.trim().as_bytes())
+}
+
+/// 读取单个加密流分块：`[u32 BE ct_len][ct_bytes]`；遇到 EOF 或 `ct_len == 0` 返回 `Ok(None)`。
+pub fn read_encrypted_chunk(
+    key: &[u8; 32],
+    base_nonce: &[u8; 12],
+    idx: u64,
+    aad_prefix: &[u8],
+    reader: &mut impl Read,
+    max_len: usize,
+) -> Result<Option<Vec<u8>>, String> {
+    let mut len_buf = [0u8; 4];
+    match reader.read_exact(&mut len_buf) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(format!("读取加密分块长度失败：{e}")),
+    }
+    let ct_len = u32::from_be_bytes(len_buf) as usize;
+    if ct_len == 0 {
+        return Ok(None);
+    }
+    if ct_len > max_len {
+        return Err("加密分块超出限制".to_owned());
+    }
+    let mut ct = vec![0u8; ct_len];
+    reader
+        .read_exact(&mut ct)
+        .map_err(|e| format!("读取加密分块内容失败：{e}"))?;
+    let nonce = chunk_nonce(base_nonce, idx);
+    let mut aad = aad_prefix.to_vec();
+    aad.extend_from_slice(&idx.to_be_bytes());
+    decrypt_aes_gcm(key, &nonce, &aad, &ct).map(Some)
+}
+
+/// 写入单个加密流分块：`[u32 BE ct_len][ct_bytes]`（与 `decrypt_chunk_stream` / `read_encrypted_chunk` 严格对应）。
 pub fn write_encrypted_chunk(
     key: &[u8; 32],
     base_nonce: &[u8; 12],
@@ -411,15 +482,25 @@ pub struct LanInterface {
     pub has_gateway: bool,
     pub is_virtual: bool,
     pub is_hotspot: bool,
+    pub is_usb_tether: bool,
     pub score: i32,
 }
 
 impl LanInterface {
     pub fn display_label(&self) -> String {
-        if self.alias.trim().is_empty() {
-            self.ip.to_string()
+        let trimmed = self.alias.trim();
+        let low = trimmed.to_ascii_lowercase();
+        let has_usb_hint = low.contains("usb") || low.contains("rndis") || low.contains("ncm");
+        if trimmed.is_empty() {
+            if self.is_usb_tether {
+                format!("{} (USB 共享)", self.ip)
+            } else {
+                self.ip.to_string()
+            }
+        } else if self.is_usb_tether && !has_usb_hint {
+            format!("{} ({trimmed} · USB 共享)", self.ip)
         } else {
-            format!("{} ({})", self.ip, self.alias.trim())
+            format!("{} ({trimmed})", self.ip)
         }
     }
 }
@@ -471,22 +552,49 @@ pub fn is_virtual_adapter_name(name: &str) -> bool {
     PATTERNS.iter().any(|p| low.contains(p))
 }
 
-/// 评估网卡作为局域网快传出口的优先级：`(is_virtual, is_hotspot, score)`。
+pub fn is_usb_tether_adapter(alias: &str, desc: &str) -> bool {
+    let alias_low = alias.trim().to_ascii_lowercase();
+    let desc_low = desc.trim().to_ascii_lowercase();
+    const PATTERNS: &[&str] = &[
+        "rndis",
+        "remote ndis",
+        "usb ncm",
+        "ncm host",
+        "usb ethernet",
+        "usb 共享",
+        "cdc ncm",
+        "cdc ecm",
+        "android",
+        "apple mobile device ethernet",
+        "usb tethering",
+        "tether",
+    ];
+    PATTERNS
+        .iter()
+        .any(|p| alias_low.contains(p) || desc_low.contains(p))
+}
+
+/// 评估网卡作为局域网快传出口的优先级：`(is_virtual, is_hotspot, is_usb_tether, score)`。
 pub fn score_lan_interface(
     ip: std::net::Ipv4Addr,
     if_type: u32,
     alias: &str,
     desc: &str,
     has_gateway: bool,
-) -> (bool, bool, i32) {
+) -> (bool, bool, bool, i32) {
     let alias_low = alias.trim().to_ascii_lowercase();
     let desc_low = desc.trim().to_ascii_lowercase();
+    let is_usb_tether = is_usb_tether_adapter(alias, desc);
     let is_hotspot = ip == std::net::Ipv4Addr::new(192, 168, 137, 1)
         || alias_low.contains("本地连接*")
         || desc_low.contains("wi-fi direct");
-    let is_virtual = is_virtual_adapter_name(alias)
-        || is_virtual_adapter_name(desc)
-        || !matches!(if_type, 6 | 71);
+    let is_virtual = if is_usb_tether {
+        false
+    } else {
+        is_virtual_adapter_name(alias)
+            || is_virtual_adapter_name(desc)
+            || !matches!(if_type, 6 | 71)
+    };
     let oct = ip.octets();
     let private_tie = if oct[0] == 192 && oct[1] == 168 {
         10
@@ -497,14 +605,16 @@ pub fn score_lan_interface(
     } else {
         0
     };
-    let score = if !is_virtual && !is_hotspot {
+    let score = if is_usb_tether {
+        (if has_gateway { 100 } else { 75 }) + private_tie
+    } else if !is_virtual && !is_hotspot {
         (if has_gateway { 100 } else { 60 }) + private_tie
     } else if is_hotspot {
         -40 + private_tie
     } else {
         -80 + private_tie
     };
-    (is_virtual, is_hotspot, score)
+    (is_virtual, is_hotspot, is_usb_tether, score)
 }
 
 pub fn rank_lan_interfaces(list: Vec<LanInterface>) -> Vec<LanInterface> {
@@ -530,6 +640,25 @@ pub fn lan_http_agent(timeout: Duration) -> ureq::Agent {
         .timeout(timeout)
         .try_proxy_from_env(false)
         .build()
+}
+
+/// 专用于官方 LocalSend HTTPS 自签名证书的局域网 HTTP 客户端（跳过 CA 与主机名校验）。
+pub fn lan_localsend_agent(timeout: Duration) -> ureq::Agent {
+    #[cfg(windows)]
+    {
+        if let Ok(tls) = native_tls::TlsConnector::builder()
+            .danger_accept_invalid_certs(true)
+            .danger_accept_invalid_hostnames(true)
+            .build()
+        {
+            return ureq::AgentBuilder::new()
+                .timeout(timeout)
+                .try_proxy_from_env(false)
+                .tls_connector(Arc::new(tls))
+                .build();
+        }
+    }
+    lan_http_agent(timeout)
 }
 
 pub fn detect_lan_interfaces() -> Vec<LanInterface> {
@@ -593,7 +722,7 @@ pub fn detect_lan_interfaces() -> Vec<LanInterface> {
                                         prefix_len_to_mask(prefix)
                                     };
                                     let broadcast = compute_broadcast(ip, mask);
-                                    let (is_virtual, is_hotspot, score) =
+                                    let (is_virtual, is_hotspot, is_usb_tether, score) =
                                         score_lan_interface(ip, if_type, &alias, &desc, has_gateway);
                                     found.push(LanInterface {
                                         ip,
@@ -603,6 +732,7 @@ pub fn detect_lan_interfaces() -> Vec<LanInterface> {
                                         has_gateway,
                                         is_virtual,
                                         is_hotspot,
+                                        is_usb_tether,
                                         score,
                                     });
                                 }
@@ -630,7 +760,7 @@ pub fn detect_lan_interfaces() -> Vec<LanInterface> {
                             let ip = std::net::Ipv4Addr::from(row.dwAddr.to_ne_bytes());
                             let mask = std::net::Ipv4Addr::from(row.dwMask.to_ne_bytes());
                             if is_usable_lan_ipv4(ip) {
-                                let (is_virtual, is_hotspot, score) =
+                                let (is_virtual, is_hotspot, is_usb_tether, score) =
                                     score_lan_interface(ip, 6, "", "", false);
                                 found.push(LanInterface {
                                     ip,
@@ -640,6 +770,7 @@ pub fn detect_lan_interfaces() -> Vec<LanInterface> {
                                     has_gateway: false,
                                     is_virtual,
                                     is_hotspot,
+                                    is_usb_tether,
                                     score,
                                 });
                             }
@@ -657,7 +788,7 @@ pub fn detect_lan_interfaces() -> Vec<LanInterface> {
                         if let IpAddr::V4(v4) = addr.ip() {
                             if is_usable_lan_ipv4(v4) {
                                 let mask = std::net::Ipv4Addr::new(255, 255, 255, 0);
-                                let (is_virtual, is_hotspot, score) =
+                                let (is_virtual, is_hotspot, is_usb_tether, score) =
                                     score_lan_interface(v4, 71, "", "", true);
                                 found.push(LanInterface {
                                     ip: v4,
@@ -667,6 +798,7 @@ pub fn detect_lan_interfaces() -> Vec<LanInterface> {
                                     has_gateway: true,
                                     is_virtual,
                                     is_hotspot,
+                                    is_usb_tether,
                                     score,
                                 });
                             }
@@ -734,7 +866,7 @@ pub fn detect_primary_mac() -> Option<String> {
                                     (*sin).sin_addr.S_un.S_addr.to_ne_bytes(),
                                 );
                                 if is_usable_lan_ipv4(ip) {
-                                    let (is_virtual, _is_hotspot, score) =
+                                    let (is_virtual, _is_hotspot, _is_usb_tether, score) =
                                         score_lan_interface(ip, if_type, &alias, &desc, has_gateway);
                                     if !is_virtual {
                                         let m = (*cur).PhysicalAddress;
@@ -849,13 +981,18 @@ pub fn add_windows_firewall_rules_elevated(port: u16) -> Result<(), String> {
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
     let exe = std::env::current_exe().map_err(|e| format!("无法获取程序路径：{e}"))?;
     let exe_str = exe.to_string_lossy().replace('"', "");
+    let audio_end = AUDIO_UDP_PORT + 10;
     let params = format!(
         "/c netsh advfirewall firewall delete rule name=\"AuraIsle LAN Share\" & \
          netsh advfirewall firewall delete rule name=\"AuraIsle LAN Share UDP\" & \
          netsh advfirewall firewall delete rule name=\"AuraIsle LAN Share LocalSend\" & \
+         netsh advfirewall firewall delete rule name=\"AuraIsle LAN Share LocalSend TCP\" & \
+         netsh advfirewall firewall delete rule name=\"AuraIsle LAN Share Audio UDP\" & \
          netsh advfirewall firewall add rule name=\"AuraIsle LAN Share\" dir=in action=allow program=\"{exe_str}\" enable=yes profile=any protocol=TCP localport={port} & \
          netsh advfirewall firewall add rule name=\"AuraIsle LAN Share UDP\" dir=in action=allow program=\"{exe_str}\" enable=yes profile=any protocol=UDP localport={DISCOVERY_PORT} & \
-         netsh advfirewall firewall add rule name=\"AuraIsle LAN Share LocalSend\" dir=in action=allow program=\"{exe_str}\" enable=yes profile=any protocol=UDP localport={LOCALSEND_PORT}"
+         netsh advfirewall firewall add rule name=\"AuraIsle LAN Share LocalSend\" dir=in action=allow program=\"{exe_str}\" enable=yes profile=any protocol=UDP localport={LOCALSEND_PORT} & \
+         netsh advfirewall firewall add rule name=\"AuraIsle LAN Share LocalSend TCP\" dir=in action=allow program=\"{exe_str}\" enable=yes profile=any protocol=TCP localport={LOCALSEND_PORT} & \
+         netsh advfirewall firewall add rule name=\"AuraIsle LAN Share Audio UDP\" dir=in action=allow program=\"{exe_str}\" enable=yes profile=any protocol=UDP localport={AUDIO_UDP_PORT}-{audio_end}"
     );
     let wide: Vec<u16> = params.encode_utf16().chain(Some(0)).collect();
     let ret = unsafe {
@@ -1018,11 +1155,32 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// 构造兼容 LocalSend v2 与 AuraIsle v1 的统一设备通告/信息 JSON。
+/// 判断 IP 是否属于本机（回环或任意当前网卡 IPv4），用于避免与本机官方 LocalSend 客户端互相误识别。
+pub fn is_local_host_ip(ip: IpAddr, local_ips: &[std::net::Ipv4Addr]) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || local_ips.contains(&v4),
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_loopback() || local_ips.contains(&v4))
+        }
+    }
+}
+
+/// 构造兼容 LocalSend v2.1 与 AuraIsle v1 的统一设备通告/信息 JSON。
 pub fn build_localsend_announcement(id: &LocalIdentity, announce: bool) -> serde_json::Value {
+    build_localsend_announcement_with_alias(id, announce, &id.name)
+}
+
+pub fn build_localsend_announcement_with_alias(
+    id: &LocalIdentity,
+    announce: bool,
+    alias: &str,
+) -> serde_json::Value {
     serde_json::json!({
-        "alias": id.name,
-        "version": "2.0",
+        "alias": alias,
+        "version": "2.1",
         "deviceModel": "AuraIsle",
         "deviceType": "desktop",
         "fingerprint": id.id,
@@ -1040,21 +1198,24 @@ pub fn build_localsend_announcement(id: &LocalIdentity, announce: bool) -> serde
     })
 }
 
-/// 解析来自 LocalSend v2 `/register` 或 UDP 组播的对端 AuraIsle 桌面设备。
+/// 解析来自 LocalSend v2 `/register` 或 UDP 组播的对端设备（同时兼容 AuraIsle 桌面端与官方 LocalSend 客户端）。
 pub fn parse_localsend_peer(bytes: &[u8], remote_ip: IpAddr, my_id: &str) -> Option<OnlinePeer> {
-    if remote_ip.is_loopback() {
+    parse_localsend_peer_with_locals(bytes, remote_ip, my_id, &[])
+}
+
+pub fn parse_localsend_peer_with_locals(
+    bytes: &[u8],
+    remote_ip: IpAddr,
+    my_id: &str,
+    local_ips: &[std::net::Ipv4Addr],
+) -> Option<OnlinePeer> {
+    if is_local_host_ip(remote_ip, local_ips) {
         return None;
     }
     let val = serde_json::from_slice::<serde_json::Value>(bytes).ok()?;
     let obj = val.as_object()?;
-    let model = obj.get("deviceModel").and_then(|v| v.as_str()).unwrap_or("");
-    let dtype = obj.get("deviceType").and_then(|v| v.as_str()).unwrap_or("");
-    let is_aura_desktop = (model.eq_ignore_ascii_case("AuraIsle") && dtype.eq_ignore_ascii_case("desktop"))
-        || (obj.get("v").and_then(|v| v.as_u64()) == Some(PROTO_VERSION as u64)
-            && obj.get("http_port").is_some());
-    if !is_aura_desktop {
-        return None;
-    }
+    let model = obj.get("deviceModel").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let dtype = obj.get("deviceType").and_then(|v| v.as_str()).unwrap_or("").trim();
     let id = obj
         .get("fingerprint")
         .or_else(|| obj.get("id"))
@@ -1065,42 +1226,98 @@ pub fn parse_localsend_peer(bytes: &[u8], remote_ip: IpAddr, my_id: &str) -> Opt
     if id.is_empty() || id == my_id {
         return None;
     }
+
+    let is_aura_desktop = (model.eq_ignore_ascii_case("AuraIsle") && dtype.eq_ignore_ascii_case("desktop"))
+        || (obj.get("v").and_then(|v| v.as_u64()) == Some(PROTO_VERSION as u64)
+            && obj.get("http_port").is_some());
+    if is_aura_desktop {
+        let port = obj
+            .get("port")
+            .or_else(|| obj.get("http_port"))
+            .and_then(|v| v.as_u64())
+            .filter(|&p| (1024..=65535).contains(&p))
+            .unwrap_or(DEFAULT_HTTP_PORT as u64) as u16;
+        let name = obj
+            .get("alias")
+            .or_else(|| obj.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("AuraIsle")
+            .trim()
+            .chars()
+            .take(48)
+            .collect::<String>();
+        let os = obj
+            .get("os")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Windows")
+            .trim()
+            .chars()
+            .take(24)
+            .collect::<String>();
+        return Some(OnlinePeer {
+            id,
+            name: if name.is_empty() { "AuraIsle".to_owned() } else { name },
+            os: if os.is_empty() { "Windows".to_owned() } else { os },
+            addr: format!("{remote_ip}:{port}"),
+            last_seen: Instant::now(),
+            pair_ready: true,
+            protocol: PeerProtocol::AuraIsle,
+        });
+    }
+
+    // 排除 AuraIsle 手机伴侣的发现探测包（它走独立配对通道，不是官方 LocalSend 客户端）
+    if obj.get("v").is_some() || obj.get("probe").is_some() {
+        return None;
+    }
+
+    let alias = obj.get("alias").and_then(|v| v.as_str())?.trim();
+    let ver = obj.get("version").and_then(|v| v.as_str())?.trim();
+    if alias.is_empty() || !(ver.starts_with("2.") || ver.starts_with("1.")) {
+        return None;
+    }
     let port = obj
         .get("port")
-        .or_else(|| obj.get("http_port"))
         .and_then(|v| v.as_u64())
         .filter(|&p| (1024..=65535).contains(&p))
-        .unwrap_or(DEFAULT_HTTP_PORT as u64) as u16;
-    let name = obj
-        .get("alias")
-        .or_else(|| obj.get("name"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("AuraIsle")
-        .trim()
-        .chars()
-        .take(48)
-        .collect::<String>();
-    let os = obj
-        .get("os")
-        .and_then(|v| v.as_str())
-        .unwrap_or("Windows")
-        .trim()
-        .chars()
-        .take(24)
-        .collect::<String>();
+        .unwrap_or(LOCALSEND_PORT as u64) as u16;
+    let proto_str = obj.get("protocol").and_then(|v| v.as_str()).unwrap_or("https");
+    let protocol = if proto_str.eq_ignore_ascii_case("http") {
+        PeerProtocol::LocalSendHttp
+    } else {
+        PeerProtocol::LocalSendHttps
+    };
+    let os = if !model.is_empty() {
+        model.chars().take(24).collect::<String>()
+    } else {
+        match dtype.to_ascii_lowercase().as_str() {
+            "mobile" => "手机",
+            "desktop" => "电脑",
+            "tablet" => "平板",
+            "web" => "Web",
+            _ => "LocalSend",
+        }
+        .to_owned()
+    };
     Some(OnlinePeer {
         id,
-        name: if name.is_empty() { "AuraIsle".to_owned() } else { name },
-        os: if os.is_empty() { "Windows".to_owned() } else { os },
+        name: alias.chars().take(48).collect(),
+        os,
         addr: format!("{remote_ip}:{port}"),
         last_seen: Instant::now(),
-        pair_ready: true,
+        pair_ready: false,
+        protocol,
     })
 }
 
-/// 解析移动端/局域网设备主动发现探测帧或 LocalSend v2 通告帧：
-/// 返回 `Some(callback_port)`，若携带有效的回调 HTTP 端口（1024..=65535）则为 `Some(Some(port))`。
-pub fn parse_discovery_probe(bytes: &[u8]) -> Option<Option<u16>> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiscoveryProbeInfo {
+    pub callback_port: Option<u16>,
+    pub is_https: bool,
+    pub is_localsend: bool,
+}
+
+/// 解析移动端/局域网设备主动发现探测帧或 LocalSend v2 通告帧的详细信息。
+pub fn parse_discovery_probe_info(bytes: &[u8]) -> Option<DiscoveryProbeInfo> {
     let val = serde_json::from_slice::<serde_json::Value>(bytes).ok()?;
     let obj = val.as_object()?;
     let probe = obj.get("probe").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -1114,13 +1331,73 @@ pub fn parse_discovery_probe(bytes: &[u8]) -> Option<Option<u16>> {
             return None;
         }
     }
-    let port = obj
+    let callback_port = obj
         .get("http_port")
         .or_else(|| obj.get("port"))
         .and_then(|v| v.as_u64())
         .filter(|&p| (1024..=65535).contains(&p))
         .map(|p| p as u16);
-    Some(port)
+    let is_https = obj
+        .get("protocol")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("https"));
+    let is_localsend = obj.get("v").is_none()
+        && obj.get("probe").is_none()
+        && obj.get("version").is_some();
+    Some(DiscoveryProbeInfo {
+        callback_port,
+        is_https,
+        is_localsend,
+    })
+}
+
+/// 解析移动端/局域网设备主动发现探测帧或 LocalSend v2 通告帧：
+/// 返回 `Some(callback_port)`，若携带有效的回调 HTTP 端口（1024..=65535）则为 `Some(Some(port))`。
+pub fn parse_discovery_probe(bytes: &[u8]) -> Option<Option<u16>> {
+    parse_discovery_probe_info(bytes).map(|p| p.callback_port)
+}
+
+fn bind_udp_reuseaddr(port: u16) -> Option<UdpSocket> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::FromRawSocket;
+        use windows::Win32::Networking::WinSock::{
+            bind, closesocket, setsockopt, socket, AF_INET, INVALID_SOCKET, IN_ADDR, IN_ADDR_0,
+            IPPROTO_UDP, SOCKADDR, SOCKADDR_IN, SOCK_DGRAM, SOL_SOCKET, SO_REUSEADDR,
+        };
+        let _init = UdpSocket::bind(("127.0.0.1", 0)).ok();
+        drop(_init);
+        unsafe {
+            let s = socket(AF_INET.0 as i32, SOCK_DGRAM, IPPROTO_UDP.0).ok()?;
+            if s == INVALID_SOCKET {
+                return None;
+            }
+            let one = 1i32.to_ne_bytes();
+            let _ = setsockopt(s, SOL_SOCKET, SO_REUSEADDR, Some(&one));
+            let addr = SOCKADDR_IN {
+                sin_family: AF_INET,
+                sin_port: port.to_be(),
+                sin_addr: IN_ADDR {
+                    S_un: IN_ADDR_0 { S_addr: 0 },
+                },
+                sin_zero: [0; 8],
+            };
+            let rc = bind(
+                s,
+                &addr as *const SOCKADDR_IN as *const SOCKADDR,
+                std::mem::size_of::<SOCKADDR_IN>() as i32,
+            );
+            if rc != 0 {
+                let _ = closesocket(s);
+                return None;
+            }
+            Some(UdpSocket::from_raw_socket(s.0 as _))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        UdpSocket::bind(("0.0.0.0", port)).ok()
+    }
 }
 
 /// 判断 UDP 数据包是否为移动端或局域网设备发来的主动发现探测帧。
@@ -1153,6 +1430,7 @@ fn configure_multicast_tx(sock: &UdpSocket, iface_ip: std::net::Ipv4Addr) {
 }
 
 /// 启动局域网多网卡 UDP 定向广播 + 组播监听 + 定期网卡刷新 + 已配对设备主动探活线程。
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_discovery(
     stop: Arc<AtomicBool>,
     identity: Arc<Mutex<LocalIdentity>>,
@@ -1161,8 +1439,11 @@ pub fn spawn_discovery(
     ips_sink: Arc<Mutex<Vec<String>>>,
     iface_labels_sink: Arc<Mutex<Vec<(String, String)>>>,
     repaint: Arc<dyn Fn() + Send + Sync>,
+    enable_localsend_udp: bool,
+    local_ls_detected_sink: Arc<AtomicBool>,
+    own_ls_flag: Arc<AtomicBool>,
 ) {
-    // Best-effort mDNS (`224.0.0.251:5353`) responder for `_auraisle._tcp.local` hotspot/AP fallback.
+    // Best-effort mDNS (`224.0.0.251:5353`) responder for `_auraisle._tcp.local` hotspot/AP/USB fallback.
     let stop_mdns = Arc::clone(&stop);
     let id_mdns = Arc::clone(&identity);
     let _ = std::thread::Builder::new()
@@ -1173,9 +1454,28 @@ pub fn spawn_discovery(
             };
             let mdns_ip: std::net::Ipv4Addr = "224.0.0.251".parse().unwrap();
             let _ = msock.join_multicast_v4(&mdns_ip, &std::net::Ipv4Addr::UNSPECIFIED);
+            let mut mdns_joined: Vec<std::net::Ipv4Addr> = Vec::new();
+            for iface in detect_lan_interfaces() {
+                if !iface.is_virtual && msock.join_multicast_v4(&mdns_ip, &iface.ip).is_ok() {
+                    mdns_joined.push(iface.ip);
+                }
+            }
             let _ = msock.set_read_timeout(Some(Duration::from_millis(400)));
             let mut mbuf = [0u8; 1024];
+            let mut last_mdns_refresh = Instant::now();
             while !stop_mdns.load(Ordering::Acquire) {
+                if last_mdns_refresh.elapsed() >= Duration::from_secs(5) {
+                    last_mdns_refresh = Instant::now();
+                    let cur_ifaces = detect_lan_interfaces();
+                    mdns_joined.retain(|ip| cur_ifaces.iter().any(|i| !i.is_virtual && i.ip == *ip));
+                    for iface in cur_ifaces {
+                        if !iface.is_virtual && !mdns_joined.contains(&iface.ip) {
+                            if msock.join_multicast_v4(&mdns_ip, &iface.ip).is_ok() {
+                                mdns_joined.push(iface.ip);
+                            }
+                        }
+                    }
+                }
                 if let Ok((n, src)) = msock.recv_from(&mut mbuf) {
                     let pkt = &mbuf[..n];
                     let has_kw = pkt
@@ -1201,8 +1501,12 @@ pub fn spawn_discovery(
             let _ = sock.set_broadcast(true);
             let _ = sock.set_read_timeout(Some(Duration::from_millis(220)));
 
-            // 可选 LocalSend v2 标准组播端口（53317）；若已被官方 LocalSend 占用则只发送不失败。
-            let ls_sock = UdpSocket::bind(("0.0.0.0", LOCALSEND_PORT)).ok();
+            // 可选 LocalSend v2 标准组播端口（53317，开启 SO_REUSEADDR 支持与官方 LocalSend 同机并存）。
+            let ls_sock = if enable_localsend_udp {
+                bind_udp_reuseaddr(LOCALSEND_PORT)
+            } else {
+                None
+            };
             if let Some(ref ls) = ls_sock {
                 let _ = ls.set_broadcast(true);
                 let _ = ls.set_nonblocking(true);
@@ -1211,12 +1515,13 @@ pub fn spawn_discovery(
             let mcast_ip: std::net::Ipv4Addr = MULTICAST_ADDR.parse().unwrap();
             let ls_mcast_ip: std::net::Ipv4Addr = LOCALSEND_MULTICAST_ADDR.parse().unwrap();
             let mut ifaces = detect_lan_interfaces();
+            let mut local_ipv4s: Vec<std::net::Ipv4Addr> = ifaces.iter().map(|i| i.ip).collect();
             let mut joined_ips: Vec<std::net::Ipv4Addr> = Vec::new();
             let mut ls_joined_ips: Vec<std::net::Ipv4Addr> = Vec::new();
             for iface in &ifaces {
                 if !iface.is_virtual {
                     let ok1 = sock.join_multicast_v4(&mcast_ip, &iface.ip).is_ok();
-                    let ok2 = sock.join_multicast_v4(&ls_mcast_ip, &iface.ip).is_ok();
+                    let ok2 = enable_localsend_udp && sock.join_multicast_v4(&ls_mcast_ip, &iface.ip).is_ok();
                     if ok1 || ok2 {
                         joined_ips.push(iface.ip);
                     }
@@ -1232,28 +1537,50 @@ pub fn spawn_discovery(
             let mut last_tx = Instant::now() - Duration::from_secs(10);
             let mut last_prune = Instant::now();
             let mut last_iface_refresh = Instant::now();
+            let mut last_ls_check = Instant::now();
             let mut last_trusted_probe = Instant::now() - Duration::from_secs(10);
 
-            let handle_packet = |reply_sock: &UdpSocket, payload: &[u8], src: SocketAddr| {
-                if let Some(cb_port) = parse_discovery_probe(payload) {
+            let ls_alias = |id: &LocalIdentity| -> String {
+                if local_ls_detected_sink.load(Ordering::Acquire) && !id.name.contains("灵屿") {
+                    format!("{} (灵屿)", id.name)
+                } else {
+                    id.name.clone()
+                }
+            };
+
+            let handle_packet = |reply_sock: &UdpSocket, payload: &[u8], src: SocketAddr, locals: &[std::net::Ipv4Addr]| {
+                if is_local_host_ip(src.ip(), locals) {
+                    return;
+                }
+                if let Some(pinfo) = parse_discovery_probe_info(payload) {
+                    if pinfo.is_localsend && !enable_localsend_udp {
+                        return;
+                    }
                     let id = identity.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                    let reply_val = build_localsend_announcement(&id, false);
+                    let alias = ls_alias(&id);
+                    let reply_val = build_localsend_announcement_with_alias(&id, false, &alias);
                     if let Ok(json) = serde_json::to_vec(&reply_val) {
                         let _ = reply_sock.send_to(&json, src);
-                        if let Some(port) = cb_port {
-                            if !src.ip().is_loopback() {
+                        if pinfo.is_localsend && enable_localsend_udp {
+                            let _ = reply_sock.send_to(&json, (LOCALSEND_MULTICAST_ADDR, LOCALSEND_PORT));
+                        }
+                        if let Some(port) = pinfo.callback_port {
+                            if !is_local_host_ip(src.ip(), locals) {
                                 let target_ip = src.ip();
                                 let body = json.clone();
+                                let scheme = if pinfo.is_https { "https" } else { "http" };
+                                let is_ls = pinfo.is_localsend;
                                 let _ = std::thread::Builder::new()
                                     .name("auralsle-lan-cb".into())
                                     .spawn(move || {
-                                        let agent = lan_http_agent(Duration::from_millis(1200));
-                                        let v2_url = format!("http://{target_ip}:{port}/api/localsend/v2/register");
+                                        let agent = lan_localsend_agent(Duration::from_millis(1600));
+                                        let v2_url = format!("{scheme}://{target_ip}:{port}/api/localsend/v2/register");
                                         if agent
                                             .post(&v2_url)
                                             .set("Content-Type", "application/json; charset=utf-8")
                                             .send_bytes(&body)
                                             .is_err()
+                                            && !is_ls
                                         {
                                             let legacy_url = format!("http://{target_ip}:{port}/api/register");
                                             let _ = agent
@@ -1266,7 +1593,7 @@ pub fn spawn_discovery(
                         }
                     }
                     let my_id = identity.lock().unwrap_or_else(|e| e.into_inner()).id.clone();
-                    if let Some(peer) = parse_localsend_peer(payload, src.ip(), &my_id) {
+                    if let Some(peer) = parse_localsend_peer_with_locals(payload, src.ip(), &my_id, locals) {
                         let changed = if let Ok(mut map) = peers.lock() {
                             let is_new = !map.contains_key(&peer.id);
                             map.insert(peer.id.clone(), peer);
@@ -1293,8 +1620,23 @@ pub fn spawn_discovery(
                                     addr,
                                     last_seen: Instant::now(),
                                     pair_ready: pkt.pair_ready,
+                                    protocol: PeerProtocol::AuraIsle,
                                 },
                             );
+                            is_new
+                        } else {
+                            false
+                        };
+                        if changed {
+                            repaint();
+                        }
+                    }
+                } else if enable_localsend_udp {
+                    let my_id = identity.lock().unwrap_or_else(|e| e.into_inner()).id.clone();
+                    if let Some(peer) = parse_localsend_peer_with_locals(payload, src.ip(), &my_id, locals) {
+                        let changed = if let Ok(mut map) = peers.lock() {
+                            let is_new = !map.contains_key(&peer.id);
+                            map.insert(peer.id.clone(), peer);
                             is_new
                         } else {
                             false
@@ -1307,9 +1649,18 @@ pub fn spawn_discovery(
             };
 
             while !stop.load(Ordering::Acquire) {
-                if last_iface_refresh.elapsed() >= Duration::from_secs(15) {
+                if last_ls_check.elapsed() >= Duration::from_secs(5) {
+                    last_ls_check = Instant::now();
+                    let found_ls = super::detect_local_localsend_running(own_ls_flag.load(Ordering::Acquire));
+                    let prev = local_ls_detected_sink.swap(found_ls, Ordering::AcqRel);
+                    if prev != found_ls {
+                        repaint();
+                    }
+                }
+                if last_iface_refresh.elapsed() >= Duration::from_secs(4) {
                     last_iface_refresh = Instant::now();
                     ifaces = detect_lan_interfaces();
+                    local_ipv4s = ifaces.iter().map(|i| i.ip).collect();
                     let new_ips: Vec<String> = if ifaces.is_empty() {
                         vec!["127.0.0.1".to_owned()]
                     } else {
@@ -1326,6 +1677,8 @@ pub fn spawn_discovery(
                     if let Ok(mut g) = iface_labels_sink.lock() {
                         *g = new_labels;
                     }
+                    joined_ips.retain(|ip| ifaces.iter().any(|i| !i.is_virtual && i.ip == *ip));
+                    ls_joined_ips.retain(|ip| ifaces.iter().any(|i| !i.is_virtual && i.ip == *ip));
                     for iface in &ifaces {
                         if !iface.is_virtual && !joined_ips.contains(&iface.ip) {
                             let ok1 = sock.join_multicast_v4(&mcast_ip, &iface.ip).is_ok();
@@ -1355,7 +1708,11 @@ pub fn spawn_discovery(
                         http_port: id.http_port,
                         pair_ready: true,
                     };
-                    let ls_ann = serde_json::to_vec(&build_localsend_announcement(&id, true)).ok();
+                    let ls_ann = if enable_localsend_udp {
+                        serde_json::to_vec(&build_localsend_announcement_with_alias(&id, true, &ls_alias(&id))).ok()
+                    } else {
+                        None
+                    };
                     if let Ok(json) = serde_json::to_vec(&pkt) {
                         let tx_ifaces: Vec<&LanInterface> = {
                             let phys: Vec<&LanInterface> =
@@ -1423,6 +1780,7 @@ pub fn spawn_discovery(
                                                         addr: norm_addr,
                                                         last_seen: Instant::now(),
                                                         pair_ready: info.pair_ready,
+                                                        protocol: PeerProtocol::AuraIsle,
                                                     },
                                                 );
                                                 any = true;
@@ -1440,14 +1798,14 @@ pub fn spawn_discovery(
                 if let Some(ref ls) = ls_sock {
                     for _ in 0..8 {
                         match ls.recv_from(&mut buf) {
-                            Ok((n, src)) => handle_packet(ls, &buf[..n], src),
+                            Ok((n, src)) => handle_packet(ls, &buf[..n], src, &local_ipv4s),
                             Err(_) => break,
                         }
                     }
                 }
 
                 if let Ok((n, src)) = sock.recv_from(&mut buf) {
-                    handle_packet(&sock, &buf[..n], src);
+                    handle_packet(&sock, &buf[..n], src, &local_ipv4s);
                 }
 
                 if last_prune.elapsed() >= Duration::from_secs(4) {
@@ -1467,35 +1825,74 @@ pub fn spawn_discovery(
         });
 }
 
-/// 并发主动扫描当前物理网卡所在 `/24` 网段（应对路由器隔离/屏蔽 UDP 广播的校园网环境）。
+/// 探测官方 LocalSend v2 设备（优先尝试自签名 HTTPS，失败后回落 HTTP）。
+pub fn probe_localsend_peer_fast(
+    raw_addr: &str,
+    my_id: &str,
+    timeout: Duration,
+) -> Option<OnlinePeer> {
+    let addr = normalize_peer_addr(raw_addr);
+    let ip: IpAddr = addr.rsplit_once(':')?.0.parse().ok()?;
+    let agent = lan_localsend_agent(timeout);
+    for scheme in ["https", "http"] {
+        let url = format!("{scheme}://{addr}/api/localsend/v2/info");
+        if let Ok(resp) = agent.get(&url).call() {
+            if let Ok(body) = resp.into_string() {
+                if let Some(mut peer) = parse_localsend_peer(body.as_bytes(), ip, my_id) {
+                    peer.protocol = if scheme == "https" {
+                        PeerProtocol::LocalSendHttps
+                    } else {
+                        PeerProtocol::LocalSendHttp
+                    };
+                    return Some(peer);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 并发主动扫描当前物理网卡（含 USB 共享网络）所在 `/24` 网段（同时发现灵屿电脑与官方 LocalSend 设备）。
 pub fn scan_lan_subnet(
     local: LocalIdentity,
     interfaces: Vec<LanInterface>,
     peers: Arc<Mutex<HashMap<String, OnlinePeer>>>,
     repaint: Arc<dyn Fn() + Send + Sync>,
+    enable_localsend_scan: bool,
 ) -> usize {
+    let all_local_ips: std::collections::HashSet<std::net::Ipv4Addr> =
+        interfaces.iter().map(|i| i.ip).collect();
     let mut scan_ifaces: Vec<LanInterface> = interfaces
         .into_iter()
         .filter(|i| !i.is_virtual && !i.is_hotspot)
-        .take(2)
         .collect();
+    scan_ifaces.sort_by(|a, b| {
+        b.is_usb_tether
+            .cmp(&a.is_usb_tether)
+            .then_with(|| b.score.cmp(&a.score))
+    });
+    scan_ifaces.truncate(4);
     if scan_ifaces.is_empty() {
-        scan_ifaces = detect_lan_interfaces().into_iter().take(1).collect();
+        scan_ifaces = detect_lan_interfaces().into_iter().take(2).collect();
     }
-    let mut targets: Vec<SocketAddr> = Vec::new();
-    let mut ports = vec![local.http_port];
+    let mut targets: Vec<(SocketAddr, bool)> = Vec::new();
+    let mut aura_ports = vec![local.http_port];
     if local.http_port != DEFAULT_HTTP_PORT {
-        ports.push(DEFAULT_HTTP_PORT);
+        aura_ports.push(DEFAULT_HTTP_PORT);
     }
     for iface in &scan_ifaces {
         let o = iface.ip.octets();
         for host in 1u8..=254 {
-            if host == o[3] {
+            let v4 = std::net::Ipv4Addr::new(o[0], o[1], o[2], host);
+            if host == o[3] || all_local_ips.contains(&v4) {
                 continue;
             }
-            let ip = IpAddr::V4(std::net::Ipv4Addr::new(o[0], o[1], o[2], host));
-            for &port in &ports {
-                targets.push(SocketAddr::new(ip, port));
+            let ip = IpAddr::V4(v4);
+            for &port in &aura_ports {
+                targets.push((SocketAddr::new(ip, port), port == LOCALSEND_PORT));
+            }
+            if enable_localsend_scan && !aura_ports.contains(&LOCALSEND_PORT) {
+                targets.push((SocketAddr::new(ip, LOCALSEND_PORT), true));
             }
         }
     }
@@ -1505,8 +1902,8 @@ pub fn scan_lan_subnet(
     let queue = Arc::new(Mutex::new(targets));
     let found_cnt = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let my_id = Arc::new(local.id);
-    let mut handles = Vec::with_capacity(24);
-    for _ in 0..24 {
+    let mut handles = Vec::with_capacity(28);
+    for _ in 0..28 {
         let q = Arc::clone(&queue);
         let peers_w = Arc::clone(&peers);
         let rep_w = Arc::clone(&repaint);
@@ -1514,10 +1911,18 @@ pub fn scan_lan_subnet(
         let id_w = Arc::clone(&my_id);
         handles.push(std::thread::spawn(move || loop {
             let next = q.lock().ok().and_then(|mut v| v.pop());
-            let Some(sock_addr) = next else { break };
+            let Some((sock_addr, is_ls_port)) = next else { break };
             if TcpStream::connect_timeout(&sock_addr, Duration::from_millis(220)).is_ok() {
                 let raw = sock_addr.to_string();
-                if let Ok((norm_addr, info)) = probe_peer_fast(&raw, Duration::from_millis(900)) {
+                if is_ls_port {
+                    if let Some(peer) = probe_localsend_peer_fast(&raw, &id_w, Duration::from_millis(1200)) {
+                        if let Ok(mut map) = peers_w.lock() {
+                            map.insert(peer.id.clone(), peer);
+                        }
+                        found_w.fetch_add(1, Ordering::Relaxed);
+                        rep_w();
+                    }
+                } else if let Ok((norm_addr, info)) = probe_peer_fast(&raw, Duration::from_millis(900)) {
                     if info.v == PROTO_VERSION && info.id != *id_w {
                         if let Ok(mut map) = peers_w.lock() {
                             map.insert(
@@ -1529,6 +1934,7 @@ pub fn scan_lan_subnet(
                                     addr: norm_addr,
                                     last_seen: Instant::now(),
                                     pair_ready: info.pair_ready,
+                                    protocol: PeerProtocol::AuraIsle,
                                 },
                             );
                         }
@@ -1662,34 +2068,55 @@ pub fn push_clipboard_to_peer(
     }
 }
 
-/// 压缩超大剪贴板图片（超过 1.5 MB 时重编码为 JPEG，必要时等比缩放到 2560px 内，避免触发 5 MB 上限）。
+/// 压缩剪贴板图片（小图直传；较大图快速缩放至 1600px 内并编码为 JPEG 82，显著提速局域网双向图传）。
 pub fn compress_clipboard_image_if_needed(bytes: &[u8]) -> Vec<u8> {
-    if bytes.len() <= 1_500_000 {
+    let is_jpeg = bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+    let is_png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+    if (is_jpeg && bytes.len() <= 450_000) || (is_png && bytes.len() <= 280_000) {
         return bytes.to_vec();
     }
     let Ok(img) = image::load_from_memory(bytes) else {
         return bytes.to_vec();
     };
-    let encode_jpeg = |im: &image::DynamicImage, q: u8| -> Option<Vec<u8>> {
-        let mut out = Vec::new();
-        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, q);
-        enc.encode_image(&im.to_rgb8()).ok()?;
-        Some(out)
+    let max_dim = img.width().max(img.height());
+    let work = if max_dim > 1600 {
+        let scale = 1600.0f32 / (max_dim as f32);
+        let nw = ((img.width() as f32) * scale).round().max(1.0) as u32;
+        let nh = ((img.height() as f32) * scale).round().max(1.0) as u32;
+        image::DynamicImage::ImageRgba8(image::imageops::resize(
+            &img.to_rgba8(),
+            nw,
+            nh,
+            image::imageops::FilterType::Triangle,
+        ))
+    } else {
+        img
     };
-    if let Some(jpeg) = encode_jpeg(&img, 86) {
-        if jpeg.len() <= 3_500_000 {
-            return jpeg;
-        }
-        let max_dim = img.width().max(img.height());
-        if max_dim > 2560 {
-            let scaled = img.thumbnail(2560, 2560);
-            if let Some(jpeg2) = encode_jpeg(&scaled, 82) {
-                return jpeg2;
-            }
-        }
-        return jpeg;
+    let mut out = Vec::with_capacity(128 * 1024);
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82);
+    if enc.encode_image(&work.to_rgb8()).is_ok() && !out.is_empty() && out.len() < bytes.len() {
+        return out;
     }
     bytes.to_vec()
+}
+
+/// 直接从内存 RGBA 编码为局域网快传 JPEG（绕过先存 PNG 再解码回传的磁盘往返）。
+pub fn encode_rgba_for_clipboard_sync(w: u32, h: u32, rgba: Vec<u8>) -> Option<Vec<u8>> {
+    let img_buf = image::RgbaImage::from_raw(w, h, rgba)?;
+    let max_dim = w.max(h);
+    let rgba_work = if max_dim > 1600 {
+        let scale = 1600.0f32 / (max_dim as f32);
+        let nw = ((w as f32) * scale).round().max(1.0) as u32;
+        let nh = ((h as f32) * scale).round().max(1.0) as u32;
+        image::imageops::resize(&img_buf, nw, nh, image::imageops::FilterType::Triangle)
+    } else {
+        img_buf
+    };
+    let rgb = image::DynamicImage::ImageRgba8(rgba_work).to_rgb8();
+    let mut out = Vec::with_capacity(128 * 1024);
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82);
+    enc.encode_image(&rgb).ok()?;
+    (!out.is_empty()).then_some(out)
 }
 
 fn crc32_ieee(data: &[u8]) -> u32 {
@@ -1995,6 +2422,258 @@ pub fn send_file_to_peer_cancellable(
     }
 }
 
+fn percent_encode_query_param(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub fn guess_mime_type(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "ogg" => "audio/ogg",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "rar" => "application/vnd.rar",
+        "7z" => "application/x-7z-compressed",
+        "txt" | "log" | "md" | "csv" => "text/plain",
+        "json" => "application/json",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "apk" => "application/vnd.android.package-archive",
+        _ => "application/octet-stream",
+    }
+}
+
+struct ProgressCancelReader<'a, F: FnMut(u64, u64)> {
+    inner: File,
+    cancel: &'a AtomicBool,
+    sent: &'a mut u64,
+    total: u64,
+    on_progress: &'a mut F,
+}
+
+impl<'a, F: FnMut(u64, u64)> Read for ProgressCancelReader<'a, F> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.cancel.load(Ordering::Acquire) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "传输已取消",
+            ));
+        }
+        let n = self.inner.read(buf)?;
+        if n > 0 {
+            *self.sent = self.sent.saturating_add(n as u64);
+            (self.on_progress)(*self.sent, self.total);
+        }
+        Ok(n)
+    }
+}
+
+fn collect_localsend_entries(paths: &[PathBuf]) -> Result<Vec<(String, PathBuf, String, u64)>, String> {
+    const MAX_FILES: usize = 4_000;
+    let mut out = Vec::new();
+    for raw_path in paths {
+        if raw_path.is_file() {
+            let meta = std::fs::metadata(raw_path).map_err(|e| format!("读取文件信息失败：{e}"))?;
+            let fname = raw_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(sanitize_filename)
+                .unwrap_or_else(|| "file.bin".to_owned());
+            out.push((random_hex(6), raw_path.clone(), fname, meta.len()));
+        } else if raw_path.is_dir() {
+            let root_name = raw_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(sanitize_filename)
+                .unwrap_or_else(|| "folder".to_owned());
+            let mut stack = vec![raw_path.clone()];
+            while let Some(cur) = stack.pop() {
+                let Ok(rd) = std::fs::read_dir(&cur) else {
+                    continue;
+                };
+                for item in rd.flatten() {
+                    let p = item.path();
+                    let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                        continue;
+                    };
+                    if meta.file_type().is_symlink() {
+                        continue;
+                    }
+                    if meta.is_dir() {
+                        stack.push(p);
+                        continue;
+                    }
+                    if !meta.is_file() {
+                        continue;
+                    }
+                    if out.len() >= MAX_FILES {
+                        return Err("文件夹包含超过 4000 个文件，请先手动压缩".to_owned());
+                    }
+                    let rel = p.strip_prefix(raw_path).unwrap_or(&p);
+                    let mut segs = vec![root_name.clone()];
+                    for comp in rel.components() {
+                        if let std::path::Component::Normal(os_s) = comp {
+                            segs.push(sanitize_filename(&os_s.to_string_lossy()));
+                        }
+                    }
+                    out.push((random_hex(6), p, segs.join("/"), meta.len()));
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err("没有可发送的文件".to_owned());
+    }
+    Ok(out)
+}
+
+/// 按官方 LocalSend v2 协议向对端设备发送文件/文件夹（兼容 HTTP 与自签名 HTTPS，支持进度回调与取消）。
+pub fn send_files_to_localsend_peer_cancellable(
+    peer: &OnlinePeer,
+    local: &LocalIdentity,
+    paths: &[PathBuf],
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(u64, u64),
+) -> Result<usize, String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err("传输已取消".to_owned());
+    }
+    let entries = collect_localsend_entries(paths)?;
+    let total_size: u64 = entries.iter().map(|(_, _, _, sz)| *sz).sum();
+    let scheme = peer.localsend_scheme();
+    let base = format!("{scheme}://{}", peer.addr);
+
+    let mut files_map = serde_json::Map::new();
+    let mut by_id: HashMap<String, (PathBuf, String, u64)> = HashMap::new();
+    for (fid, path, fname, size) in &entries {
+        files_map.insert(
+            fid.clone(),
+            serde_json::json!({
+                "id": fid,
+                "fileName": fname,
+                "size": size,
+                "fileType": guess_mime_type(path),
+            }),
+        );
+        by_id.insert(fid.clone(), (path.clone(), fname.clone(), *size));
+    }
+
+    let prep_body = serde_json::json!({
+        "info": build_localsend_announcement(local, false),
+        "files": files_map,
+    });
+    let prep_url = format!("{base}/api/localsend/v2/prepare-upload");
+    let prep_resp = lan_localsend_agent(Duration::from_secs(60))
+        .post(&prep_url)
+        .set("Content-Type", "application/json; charset=utf-8")
+        .send_string(&prep_body.to_string())
+        .map_err(|e| match e {
+            ureq::Error::Status(401, _) => "对方 LocalSend 需要 PIN 码".to_owned(),
+            ureq::Error::Status(403, _) => "对方 LocalSend 拒绝了接收".to_owned(),
+            ureq::Error::Status(409, _) => "对方 LocalSend 正在传输其他任务".to_owned(),
+            other => format!("连接 LocalSend 失败：{other}"),
+        })?;
+    if prep_resp.status() == 204 {
+        return Ok(entries.len());
+    }
+    let resp_text = prep_resp
+        .into_string()
+        .map_err(|e| format!("读取 LocalSend 响应失败：{e}"))?;
+    let resp_json: serde_json::Value =
+        serde_json::from_str(&resp_text).map_err(|e| format!("LocalSend 响应格式无效：{e}"))?;
+    let session_id = resp_json
+        .get("sessionId")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "LocalSend 未返回 sessionId".to_owned())?
+        .to_owned();
+    let tokens_obj = resp_json
+        .get("files")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| "LocalSend 未返回文件上传令牌".to_owned())?;
+
+    let enc_sid = percent_encode_query_param(&session_id);
+    let cancel_remote = || {
+        let cu = format!("{base}/api/localsend/v2/cancel?sessionId={enc_sid}");
+        let _ = lan_localsend_agent(Duration::from_secs(4)).post(&cu).call();
+    };
+
+    let upload_agent = lan_localsend_agent(Duration::from_secs(120));
+    let mut sent_total = 0u64;
+    let mut uploaded = 0usize;
+    for (fid, tok_val) in tokens_obj {
+        let Some(token) = tok_val.as_str() else {
+            continue;
+        };
+        let Some((path, _fname, file_size)) = by_id.get(fid) else {
+            continue;
+        };
+        if cancel.load(Ordering::Acquire) {
+            cancel_remote();
+            return Err("传输已取消".to_owned());
+        }
+        let file = File::open(path).map_err(|e| {
+            cancel_remote();
+            format!("无法打开文件：{e}")
+        })?;
+        let up_url = format!(
+            "{base}/api/localsend/v2/upload?sessionId={enc_sid}&fileId={}&token={}",
+            percent_encode_query_param(fid),
+            percent_encode_query_param(token),
+        );
+        let reader = ProgressCancelReader {
+            inner: file,
+            cancel,
+            sent: &mut sent_total,
+            total: total_size,
+            on_progress: &mut on_progress,
+        };
+        let res = upload_agent
+            .post(&up_url)
+            .set("Content-Type", "application/octet-stream")
+            .set("Content-Length", &file_size.to_string())
+            .send(reader);
+        if let Err(e) = res {
+            cancel_remote();
+            if cancel.load(Ordering::Acquire) {
+                return Err("传输已取消".to_owned());
+            }
+            return Err(format!("LocalSend 上传失败：{e}"));
+        }
+        uploaded += 1;
+    }
+    Ok(uploaded)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2023,7 +2702,8 @@ mod tests {
         let mk = |ip: &str, prefix: u8, if_type: u32, alias: &str, desc: &str, gw: bool| {
             let ip: std::net::Ipv4Addr = ip.parse().unwrap();
             let mask = prefix_len_to_mask(prefix);
-            let (is_virtual, is_hotspot, score) = score_lan_interface(ip, if_type, alias, desc, gw);
+            let (is_virtual, is_hotspot, is_usb_tether, score) =
+                score_lan_interface(ip, if_type, alias, desc, gw);
             LanInterface {
                 ip,
                 mask,
@@ -2032,6 +2712,7 @@ mod tests {
                 has_gateway: gw,
                 is_virtual,
                 is_hotspot,
+                is_usb_tether,
                 score,
             }
         };
@@ -2050,8 +2731,48 @@ mod tests {
         assert_eq!(ranked.len(), 2);
         assert_eq!(ranked[0].ip, std::net::Ipv4Addr::new(10, 133, 236, 41));
         assert_eq!(ranked[0].broadcast, std::net::Ipv4Addr::new(10, 133, 236, 255));
-        assert!(!ranked[0].is_virtual && !ranked[0].is_hotspot);
+        assert!(!ranked[0].is_virtual && !ranked[0].is_hotspot && !ranked[0].is_usb_tether);
         assert!(ranked[1].is_hotspot);
+        let usb_ranked = rank_lan_interfaces(vec![
+            mk(
+                "192.168.137.1",
+                24,
+                71,
+                "本地连接* 10",
+                "Microsoft Wi-Fi Direct Virtual Adapter #2",
+                false,
+            ),
+            mk(
+                "10.194.230.15",
+                24,
+                243,
+                "以太网 3",
+                "Remote NDIS based Internet Sharing Device",
+                true,
+            ),
+            mk(
+                "192.168.42.88",
+                24,
+                6,
+                "以太网 4",
+                "USB NCM Host Device",
+                false,
+            ),
+            mk(
+                "172.20.10.4",
+                28,
+                53,
+                "Android USB",
+                "Android USB Ethernet/RNDIS",
+                true,
+            ),
+        ]);
+        assert_eq!(usb_ranked.len(), 4);
+        assert!(usb_ranked[0].is_usb_tether && !usb_ranked[0].is_virtual);
+        assert!(usb_ranked[1].is_usb_tether && !usb_ranked[1].is_virtual);
+        assert!(usb_ranked[2].is_usb_tether && !usb_ranked[2].is_virtual);
+        assert!(usb_ranked[3].is_hotspot);
+        assert!(usb_ranked[0].display_label().contains("USB 共享"));
         assert_eq!(prefix_len_to_mask(24), std::net::Ipv4Addr::new(255, 255, 255, 0));
         assert_eq!(
             compute_broadcast(
@@ -2161,31 +2882,72 @@ mod tests {
         assert!(!is_discovery_probe_packet(b"not json"));
 
         let remote_ip: IpAddr = "192.168.1.50".parse().unwrap();
-        let peer_json = br#"{"alias":"Office-PC","version":"2.0","deviceModel":"AuraIsle","deviceType":"desktop","fingerprint":"pc-2","port":45822,"protocol":"http","announce":true}"#;
+        let peer_json = br#"{"alias":"Office-PC","version":"2.1","deviceModel":"AuraIsle","deviceType":"desktop","fingerprint":"pc-2","port":45822,"protocol":"http","announce":true}"#;
         let peer = parse_localsend_peer(peer_json, remote_ip, "pc-1").unwrap();
         assert_eq!(peer.id, "pc-2");
         assert_eq!(peer.name, "Office-PC");
         assert_eq!(peer.addr, "192.168.1.50:45822");
+        assert_eq!(peer.protocol, PeerProtocol::AuraIsle);
+        assert!(!peer.is_localsend());
         assert!(parse_localsend_peer(peer_json, remote_ip, "pc-2").is_none());
-        let mobile_json = br#"{"alias":"Phone","version":"2.0","deviceModel":"Find X8","deviceType":"mobile","fingerprint":"mob-1","port":53317,"announce":true}"#;
-        assert!(parse_localsend_peer(mobile_json, remote_ip, "pc-1").is_none());
+
+        let mobile_https = br#"{"alias":"Nice Orange","version":"2.1","deviceModel":"Find X8","deviceType":"mobile","fingerprint":"mob-1","port":53317,"protocol":"https","announce":true}"#;
+        let ls_https = parse_localsend_peer(mobile_https, remote_ip, "pc-1").unwrap();
+        assert_eq!(ls_https.id, "mob-1");
+        assert_eq!(ls_https.name, "Nice Orange");
+        assert_eq!(ls_https.protocol, PeerProtocol::LocalSendHttps);
+        assert!(ls_https.is_localsend());
+        assert_eq!(ls_https.localsend_scheme(), "https");
+
+        let desktop_http = br#"{"alias":"MacMini","version":"2.0","deviceType":"desktop","fingerprint":"mac-1","port":53317,"protocol":"http","announce":false}"#;
+        let ls_http = parse_localsend_peer(desktop_http, remote_ip, "pc-1").unwrap();
+        assert_eq!(ls_http.protocol, PeerProtocol::LocalSendHttp);
+        assert_eq!(ls_http.localsend_scheme(), "http");
+        assert_eq!(ls_http.os, "电脑");
+
+        let companion_probe = br#"{"alias":"Phone","version":"2.0","deviceModel":"Phone","deviceType":"mobile","fingerprint":"cmp-1","port":53317,"protocol":"http","announce":true,"v":1,"probe":true}"#;
+        assert!(parse_localsend_peer(companion_probe, remote_ip, "pc-1").is_none());
+
+        // 本机多网卡 IP 必须被过滤，避免官方 LocalSend 同机运行形成幽灵节点或回调风暴
+        let own_ip: std::net::Ipv4Addr = "192.168.1.50".parse().unwrap();
+        assert!(is_local_host_ip(remote_ip, &[own_ip]));
+        assert!(is_local_host_ip("127.0.0.1".parse().unwrap(), &[]));
+        assert!(parse_localsend_peer_with_locals(desktop_http, remote_ip, "pc-1", &[own_ip]).is_none());
+
+        let id = LocalIdentity {
+            id: "pc-1".to_owned(),
+            name: "Desk".to_owned(),
+            os: "Windows".to_owned(),
+            http_port: 45822,
+        };
+        let ann = build_localsend_announcement_with_alias(&id, true, "Desk (灵屿)");
+        assert_eq!(ann.get("alias").and_then(|v| v.as_str()), Some("Desk (灵屿)"));
+        assert_eq!(ann.get("port").and_then(|v| v.as_u64()), Some(45822));
     }
 
     #[test]
     fn compress_clipboard_image_keeps_small_and_shrinks_large() {
         let small = vec![1u8; 512];
         assert_eq!(compress_clipboard_image_if_needed(&small).len(), 512);
+        let mut tiny_png = Vec::new();
+        image::RgbaImage::from_pixel(32, 32, image::Rgba([20, 120, 240, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut tiny_png), image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(compress_clipboard_image_if_needed(&tiny_png).len(), tiny_png.len());
+
         let mut img = image::RgbaImage::new(1200, 900);
         for (x, y, px) in img.enumerate_pixels_mut() {
             *px = image::Rgba([(x % 256) as u8, (y % 256) as u8, ((x ^ y) % 256) as u8, 255]);
         }
+        let rgba_raw = img.as_raw().clone();
         let mut png = Vec::new();
         img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let out = compress_clipboard_image_if_needed(&png);
-        if png.len() > 1_500_000 {
-            assert!(out.len() < png.len());
-        } else {
-            assert_eq!(out.len(), png.len());
-        }
+        assert!(out.starts_with(&[0xFF, 0xD8]));
+        assert!(out.len() < png.len());
+
+        let direct_jpeg = encode_rgba_for_clipboard_sync(1200, 900, rgba_raw).unwrap();
+        assert!(direct_jpeg.starts_with(&[0xFF, 0xD8]));
+        assert!(direct_jpeg.len() < png.len());
     }
 }

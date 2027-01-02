@@ -94,6 +94,18 @@ public final class ScreenshotWatcher {
         if (!norm.isEmpty()) seenNormNames.remove(norm);
     }
 
+    public static boolean claimExternalShot(String rawName) {
+        return claimNormName(rawName);
+    }
+
+    public static void releaseExternalShot(String rawName) {
+        releaseNormName(rawName);
+    }
+
+    public void notifyExternalShotPushed(String normName) {
+        postPushedNotif(Math.abs(normalizeShotName(normName).hashCode()));
+    }
+
     private static boolean isNormNameSeenRecently(String rawName) {
         String norm = normalizeShotName(rawName);
         if (norm.isEmpty()) return false;
@@ -165,6 +177,55 @@ public final class ScreenshotWatcher {
         } catch (Throwable ignored) {}
     }
 
+    private static boolean hasCompleteImageTrailer(File file) {
+        String low = file.getName().toLowerCase(Locale.US);
+        long len = file.length();
+        if (len < 64L) return false;
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(file, "r")) {
+            int tailLen = (int) Math.min(len, 64L);
+            byte[] tail = new byte[tailLen];
+            raf.seek(len - tailLen);
+            raf.readFully(tail);
+            if (low.endsWith(".jpg") || low.endsWith(".jpeg")) {
+                for (int i = tailLen - 2; i >= 0; i--) {
+                    if ((tail[i] & 0xFF) == 0xFF && (tail[i + 1] & 0xFF) == 0xD9) return true;
+                }
+                return false;
+            }
+            if (low.endsWith(".png")) {
+                for (int i = tailLen - 8; i >= 0; i--) {
+                    if (tail[i] == 'I' && tail[i + 1] == 'E' && tail[i + 2] == 'N' && tail[i + 3] == 'D') return true;
+                }
+                return false;
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private boolean fanoutEncodedShot(AuraClient.EncodedImage enc) {
+        if (enc == null) return false;
+        java.util.List<Prefs.SavedPc> targets = prefs.getSyncEnabledPcs();
+        if (targets.isEmpty()) return false;
+        final java.util.concurrent.atomic.AtomicBoolean anyOk = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.List<Thread> workers = new java.util.ArrayList<>(targets.size());
+        for (final Prefs.SavedPc pc : targets) {
+            final AuraClient.Endpoint ep = AuraClient.Endpoint.fromSavedPc(prefs, pc);
+            Thread t = new Thread(() -> {
+                if (AuraClient.postClipboardRawBytes(prefs, ep, enc.bytes, enc.mime)) {
+                    anyOk.set(true);
+                }
+            }, "aura-shot-tx");
+            t.start();
+            workers.add(t);
+        }
+        for (Thread t : workers) {
+            try { t.join(8_000L); } catch (InterruptedException ignored) {}
+        }
+        return anyOk.get();
+    }
+
     private void handleDirEvent(final File dir, final String path) {
         if (worker == null) return;
         if (path != null && !path.isEmpty()) {
@@ -173,18 +234,19 @@ public final class ScreenshotWatcher {
             if (imgExt) {
                 if (isNormNameSeenRecently(path)) return;
                 final File file = new File(dir, path);
-                // 仅等待 15ms 确认文件句柄刷盘后立刻在独立线程上传（包括 .pending-* 临时完成文件）
+                // 快速双采样稳定检测（去除冗余 decodeFile bounds 调用）：确认文件尾完整后单次编码并扇出
                 worker.postDelayed(() -> {
-                    if (!prefs.isAutoPushScreenshots() || !prefs.hasConnection() || !isLanLikelyAvailable()) return;
+                    if (!prefs.isAutoPushScreenshots() || prefs.getSyncEnabledPcs().isEmpty() || !isLanLikelyAvailable()) return;
                     try {
-                        if (file.exists() && file.isFile() && file.length() > 8192L) {
-                            BitmapFactory.Options bounds = new BitmapFactory.Options();
-                            bounds.inJustDecodeBounds = true;
-                            BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
-                            if (bounds.outWidth > 100 && bounds.outHeight > 100) {
+                        long s1 = file.exists() && file.isFile() ? file.length() : 0L;
+                        if (s1 > 4096L) {
+                            try { Thread.sleep(15L); } catch (InterruptedException ie) { return; }
+                            long s2 = file.length();
+                            if (s2 == s1 && hasCompleteImageTrailer(file)) {
                                 if (!claimNormName(path)) return;
                                 new Thread(() -> {
-                                    boolean ok = AuraClient.postClipboardFile(prefs, file);
+                                    AuraClient.EncodedImage enc = AuraClient.prepareClipboardFile(file);
+                                    boolean ok = enc != null && fanoutEncodedShot(enc);
                                     if (ok) {
                                         postPushedNotif(Math.abs(normalizeShotName(path).hashCode()));
                                     } else {
@@ -203,7 +265,7 @@ public final class ScreenshotWatcher {
                     } catch (Throwable ignored) {}
                     pendingRetryCount = 0;
                     scheduleBurst();
-                }, 15L);
+                }, 10L);
                 return;
             }
         }
@@ -253,6 +315,7 @@ public final class ScreenshotWatcher {
     @SuppressWarnings("deprecation")
     private boolean isLanLikelyAvailable() {
         try {
+            if (AuraClient.hasAnyUsableLanInterface(ctx)) return true;
             ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return true;
             Network[] all = cm.getAllNetworks();
@@ -261,7 +324,8 @@ public final class ScreenshotWatcher {
                 NetworkCapabilities caps = cm.getNetworkCapabilities(net);
                 if (caps == null) continue;
                 if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                        || (Build.VERSION.SDK_INT >= 31 && caps.hasTransport(NetworkCapabilities.TRANSPORT_USB))) {
                     return true;
                 }
             }
@@ -273,7 +337,7 @@ public final class ScreenshotWatcher {
 
     @SuppressWarnings("deprecation")
     private void scanRecentScreenshots() {
-        if (!prefs.isAutoPushScreenshots() || !prefs.hasConnection() || !isLanLikelyAvailable()) return;
+        if (!prefs.isAutoPushScreenshots() || prefs.getSyncEnabledPcs().isEmpty() || !isLanLikelyAvailable()) return;
         long nowSec = System.currentTimeMillis() / 1000L;
         long minSec = Math.max(startSec, nowSec - 45L);
         ContentResolver cr = ctx.getContentResolver();
@@ -337,7 +401,8 @@ public final class ScreenshotWatcher {
                 if (!claimNormName(name)) continue;
 
                 Uri uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
-                boolean ok = AuraClient.postClipboardImage(prefs, cr, uri);
+                AuraClient.EncodedImage enc = AuraClient.prepareClipboardImage(cr, uri);
+                boolean ok = fanoutEncodedShot(enc);
                 if (ok) {
                     if (seenIds.size() > 200) seenIds.clear();
                     seenIds.add(id);
@@ -346,28 +411,31 @@ public final class ScreenshotWatcher {
                 } else {
                     releaseNormName(name);
                     if (pending != 0) {
-                        // IS_PENDING=1 且字节尚未落盘完整：80ms 后快速再试
+                        // IS_PENDING=1 且字节尚未落盘完整：100ms 后快速再试
                         sawPendingShot = true;
                     } else {
                         int prevFails = failCounts.getOrDefault(id, 0);
-                        if (prevFails < 1) {
+                        if (prevFails < 4) {
                             failCounts.put(id, prevFails + 1);
                             needFailRetry = true;
                         } else {
                             failCounts.remove(id);
-                            seenIds.add(id);
-                            postFailedNotif(id);
+                            if (isLanLikelyAvailable()) {
+                                postFailedNotif(id);
+                            }
                         }
                     }
                 }
             }
         } catch (Throwable ignored) {}
 
-        if (sawPendingShot && pendingRetryCount < 15) {
+        if (sawPendingShot && pendingRetryCount < 18) {
             pendingRetryCount++;
-            scheduleRetry(80L);
+            scheduleRetry(100L);
         } else if (needFailRetry) {
-            scheduleRetry(800L);
+            long delay = pendingRetryCount == 0 ? 180L : (pendingRetryCount == 1 ? 380L : (pendingRetryCount == 2 ? 750L : 1500L));
+            pendingRetryCount = Math.min(4, pendingRetryCount + 1);
+            scheduleRetry(delay);
         } else {
             pendingRetryCount = 0;
         }

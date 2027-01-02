@@ -22,6 +22,14 @@ public class KeepAliveReceiver extends BroadcastReceiver {
             if (KeepAliveHelper.isNotificationListenerEnabled(context)) {
                 KeepAliveHelper.requestRebindNotificationListener(context);
             }
+            if (PrivilegeManager.hasCachedPrivilege()) {
+                new Thread(() -> {
+                    try {
+                        PrivilegeManager.hardenProcessOomRoot();
+                        PrivilegeManager.startRootWatchdog(context);
+                    } catch (Throwable ignored) {}
+                }, "aura-ka-revive").start();
+            }
             AuraForegroundService.start(context);
         } catch (Throwable ignored) {}
     }

@@ -599,6 +599,8 @@ unsafe extern "system" fn subclass(
     {
         return LRESULT(0);
     }
+    // 透明窗口绝不执行 GDI 擦除背景，避免悬停/缩放/展开瞬间突闪白屏。
+    if msg == WM_ERASEBKGND { return LRESULT(1); }
     // 保留框架的焦点通知；lParam=-1 禁止系统在激活时重画透明窗口的顶边。
     if msg==WM_NCACTIVATE {return DefSubclassProc(hwnd,msg,wp,LPARAM(-1));}
     if msg==WM_NCPAINT {return LRESULT(0);}
@@ -772,6 +774,7 @@ struct Crop {
     plan: WindowBounds,
     requested: Option<(eframe::egui::Rect, bool)>,
     supported: bool,
+    fail_streak: u8,
     managed_surface: bool,
     canvas_changed: bool,
     gl: Option<Arc<eframe::glow::Context>>,
@@ -998,6 +1001,7 @@ impl Window {
         #[cfg(not(feature = "sdk-material"))]
         let direct_composition=false;
         let hook = unsafe {
+            let _ = SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, 0);
             apply_style(hwnd, false, false);
             let _ = enable_alpha_composition(hwnd);
             for allowed in [WM_DROPFILES, WM_COPYDATA, 0x0049] {
@@ -1044,24 +1048,39 @@ impl Window {
         Some(Self { hwnd, capture_exclusion: capture::Exclusion::default(), crop, layering, region: (i32::MIN, 0, 0, 0), pet_hits: Vec::new(), pet_regions: Vec::new(), applied_pet_regions: Vec::new(), expanded: false, hook, page_wheel_hook: None, browser_state:(None,PollClock::default()), drag_capture:DragCapture::default(), glass:None, backdrop:None, blur:false, blur_unavailable:false, blur_suppressed:false, opaque_surface, outline:ShapeAlpha::default() })
     }
 
-    /// 使用目标屏幕的物理坐标定位，并在缩放、岛体大小、水平位置或屏幕连接变化后重新校正。
+    /// 使用目标屏幕的物理坐标定位，并在缩放、岛体大小、水平位置、自由拖拽坐标或屏幕连接变化后重新校正。
     /// `scale` 是主窗口的实际像素比（系统 DPI × 岛体大小），画布按它同步调整物理尺寸。
     /// `shift` 是 OLED 像素偏移的位移（物理像素），按展开面板的屏幕余量收窄后叠加在不贴边的一轴上。
     pub fn place_on_display(&mut self, scale:f32, bounds:crate::display_layout::Bounds, offset:f32, dock:crate::model::Dock, shift:(i32,i32))->bool {
+        self.place_on_display_free(scale, bounds, offset, dock, shift, None)
+    }
+
+    pub fn place_on_display_free(&mut self, scale:f32, bounds:crate::display_layout::Bounds, offset:f32, dock:crate::model::Dock, shift:(i32,i32), free_pos:Option<(f32,f32)>)->bool {
         unsafe {
-            // 上下：水平居中 + 水平偏移；左右：贴边 + 竖直偏移，画布换成竖向的大小。
-            let origin=if dock.is_side() {
-                crate::display_layout::side_origin(bounds,dock,(crate::side_dock::SIDE_W,crate::side_dock::SIDE_H),crate::side_dock::SIDE_HALF_EXTENT,scale,offset)
-            } else {
-                crate::display_layout::island_origin_offset(bounds,crate::app::WIN_W+crate::app::LEFT_PAD*2.0,scale,offset)
-                    .map(|(x,y)|(x,if dock==crate::model::Dock::Bottom {bounds.bottom-(crate::app::WIN_H*scale).round() as i32}else{y}))
-            };  // [ai-status-mod] 画布加宽后岛体仍在屏幕正中
-            let Some((x,y))=origin else{return false;};
-            let (back,forth)=crate::display_layout::shift_slack(bounds,scale,if dock.is_side() {crate::side_dock::SIDE_HALF_EXTENT} else {crate::display_layout::ISLAND_HALF_EXTENT},offset,dock);
-            let (dx,dy)=(shift.0.clamp(-back,forth),shift.1.clamp(-back,forth));
-            let (x,y)=if dock.is_side() {(x,y+dy)} else {(x+dx,y)};
-            let (canvas_w,canvas_h)=if dock.is_side() {(crate::side_dock::SIDE_W,crate::side_dock::SIDE_H)} else {(crate::app::CANVAS_W,crate::app::WIN_H)};
+            let (canvas_w,canvas_h)=if dock.is_side() && free_pos.is_none() {(crate::side_dock::SIDE_W,crate::side_dock::SIDE_H)} else {(crate::app::CANVAS_W,crate::app::WIN_H)};
             let (w,h)=((canvas_w*scale).round() as i32,(canvas_h*scale).round() as i32);
+            let (x,y) = if let Some((fx, fy)) = free_pos {
+                let bw = (bounds.right - bounds.left).max(1) as f32;
+                let bh = (bounds.bottom - bounds.top).max(1) as f32;
+                let cx = bounds.left + (fx.clamp(0.05, 0.95) * bw).round() as i32;
+                let island_center_x = ((crate::app::LEFT_PAD + crate::app::WIN_W * 0.5) * scale).round() as i32;
+                let min_top = bounds.top;
+                let max_top = (bounds.bottom - (56.0 * scale).round() as i32).max(min_top);
+                let top_y = (bounds.top + (fy.clamp(0.0, 0.92) * bh).round() as i32).clamp(min_top, max_top);
+                (cx - island_center_x, top_y)
+            } else {
+                // 上下：水平居中 + 水平偏移；左右：贴边 + 竖直偏移，画布换成竖向的大小。
+                let origin=if dock.is_side() {
+                    crate::display_layout::side_origin(bounds,dock,(crate::side_dock::SIDE_W,crate::side_dock::SIDE_H),crate::side_dock::SIDE_HALF_EXTENT,scale,offset)
+                } else {
+                    crate::display_layout::island_origin_offset(bounds,crate::app::WIN_W+crate::app::LEFT_PAD*2.0,scale,offset)
+                        .map(|(x,y)|(x,if dock==crate::model::Dock::Bottom {bounds.bottom-(crate::app::WIN_H*scale).round() as i32}else{y}))
+                };  // [ai-status-mod] 画布加宽后岛体仍在屏幕正中
+                let Some((x,y))=origin else{return false;};
+                let (back,forth)=crate::display_layout::shift_slack(bounds,scale,if dock.is_side() {crate::side_dock::SIDE_HALF_EXTENT} else {crate::display_layout::ISLAND_HALF_EXTENT},offset,dock);
+                let (dx,dy)=(shift.0.clamp(-back,forth),shift.1.clamp(-back,forth));
+                if dock.is_side() {(x,y+dy)} else {(x+dx,y)}
+            };
             let full=RECT{left:0,top:0,right:w,bottom:h};
             let region=self.crop.applied.unwrap_or(full);
             let (x,y,w,h)=(x+region.left,y+region.top,region.right-region.left,region.bottom-region.top);
@@ -1119,11 +1138,15 @@ impl Window {
         if let Some(start)=self.crop.growing_since {
             if front_ready {
                 self.crop.growing_since=None;
+                self.crop.fail_streak=0;
             } else if start.elapsed()>=Duration::from_secs(1) {
-                // 图形表面未恢复时退回固定画布，避免旧剪区一直挡住新内容。
+                // 单次 DWM 抖动只重置等待状态，连续失败 5 次以上才退回固定画布。
                 self.crop.growing_since=None;
-                self.crop.supported=false;
-                self.crop.requested=None;
+                self.crop.fail_streak=self.crop.fail_streak.saturating_add(1);
+                if self.crop.fail_streak >= 5 {
+                    self.crop.supported=false;
+                    self.crop.requested=None;
+                }
             }
         }
         if front_ready && self.crop.bridge_visible {
@@ -1253,9 +1276,9 @@ impl Window {
             if let Some(layer)=&mut self.crop.bridge {layer.detach(self.hwnd);}
             self.crop.bridge_visible=false;
         }
-        // 前缓冲不可用时直接恢复外框，旧剪区和输入坐标在本帧重算。
+        // 前缓冲不可用时直接恢复外框，旧剪区和输入坐标在本帧重算；SWP_NOREDRAW 避免 GDI 先刷白底。
         if unsafe {SetWindowPos(self.hwnd,None,canvas.left,canvas.top,canvas.right-canvas.left,canvas.bottom-canvas.top,
-            SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOCOPYBITS)}.is_err() {return false;}
+            SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOCOPYBITS|SWP_NOREDRAW)}.is_err() {return false;}
         self.crop.applied=None;
         self.crop.canvas_changed=false;
         self.region=(i32::MIN,0,0,0);
@@ -1486,9 +1509,14 @@ impl Window {
                 };
                 if target!=current {
                     resized=self.crop.supported && self.resize_crop(canvas,current,target,frame,&mut timings);
-                    if !resized {
-                        self.crop.supported=false;
-                        self.crop.requested=None;
+                    if resized {
+                        self.crop.fail_streak=0;
+                    } else {
+                        self.crop.fail_streak=self.crop.fail_streak.saturating_add(1);
+                        if self.crop.fail_streak >= 5 {
+                            self.crop.supported=false;
+                            self.crop.requested=None;
+                        }
                     }
                     // 正常切换在下一帧结束交接，失败时本帧直接恢复固定外框。
                     if resized || self.crop.applied.is_some() && self.restore_full_canvas(canvas) {
@@ -1630,7 +1658,7 @@ impl Window {
                             let _ = DeleteObject(prgn);
                         }
                     }
-                    if SetWindowRgn(self.hwnd, rgn, true) != 0 {
+                    if SetWindowRgn(self.hwnd, rgn, false) != 0 {
                         self.region = r;
                         self.applied_pet_regions = pet_r_locals;
                         self.glass=None;
@@ -2315,7 +2343,20 @@ mod tests {
             GetWindowRgnBox(hwnd,&mut region);
             let hit_at_panel=inside_hit(360,190);
             let offset=native.paint_offset();
-            let supported=native.supports_compact_bounds();
+            let supported=if growing {
+                native.supports_compact_bounds()
+            } else {
+                assert!(native.supports_compact_bounds(),"单次读回失败应保留收紧能力");
+                assert_eq!(native.crop.fail_streak,1);
+                native.crop.applied=Some(compact);
+                native.crop.fail_streak=4;
+                let smaller=eframe::egui::Rect::from_min_max(eframe::egui::pos2(100.0,12.0),eframe::egui::pos2(130.0,25.0));
+                let target=RECT{left:150,top:18,right:195,bottom:38};
+                native.crop.plan.target(compact,target,full,false,Instant::now()-Duration::from_secs(1));
+                native.request_crop(Some(smaller),false);
+                let _=native.update(bounds,bounds,None,None,None,1.5,false,true);
+                native.supports_compact_bounds()
+            };
             drop(native);
             DestroyWindow(hwnd).unwrap();
             *hit().lock().unwrap_or_else(|e|e.into_inner())=saved;
@@ -2324,11 +2365,37 @@ mod tests {
             assert_eq!(region,RECT{left:72,top:18,right:372,bottom:207});
             assert!(hit_at_panel,"面板右下角应使用完整画布的物理坐标");
             assert_eq!(offset,Some([0,0]));
-            assert_eq!(supported,growing,"扩容须保留收紧能力；静止收紧时读回失败应恢复固定画布");
+            assert_eq!(supported,growing,"扩容须保留收紧能力；静止收紧连续读回失败 5 次后应恢复固定画布");
             assert_eq!(repaint,Some(Duration::ZERO));
             if growing {assert_eq!(timings.gl_readback,Duration::ZERO);}
             assert_eq!(timings.crop_overlay,Duration::ZERO);
             assert_eq!(timings.dwm_flush,Duration::ZERO);
+        }
+    }
+
+    #[test]
+    fn wm_erasebkgnd_is_suppressed_by_subclass() {
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                windows::core::w!("STATIC"),
+                windows::core::w!(""),
+                WS_POPUP,
+                0,
+                0,
+                100,
+                40,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            SetWindowSubclass(hwnd, Some(subclass), SUBCLASS_ID, 0).unwrap();
+            let res = SendMessageW(hwnd, WM_ERASEBKGND, WPARAM(0), LPARAM(0));
+            let _ = RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS_ID);
+            let _ = DestroyWindow(hwnd);
+            assert_eq!(res.0, 1, "WM_ERASEBKGND 必须返回 1 阻止白屏闪烁");
         }
     }
 }

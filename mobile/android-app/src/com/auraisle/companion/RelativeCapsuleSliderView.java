@@ -36,6 +36,7 @@ public final class RelativeCapsuleSliderView extends View {
     private final RectF fillRect = new RectF();
     private final Path clipPath = new Path();
 
+    private int maxValue = 100;
     private int value = 50;
     private int accentColor = 0xFF2B8CFF;
     private int trackColor = 0xFF1E2634;
@@ -46,6 +47,7 @@ public final class RelativeCapsuleSliderView extends View {
     private Drawable icon;
     private int iconTint = 0xFFF3F6FB;
     private boolean muted = false;
+    private boolean subtleStyle = false;
 
     private boolean dragging = false;
     private boolean verticalAbort = false;
@@ -103,14 +105,40 @@ public final class RelativeCapsuleSliderView extends View {
         invalidate();
     }
 
+    /** 极简半透明纤细模式（仅播放页底部音量条使用，避免厚重色块突兀）。 */
+    public void setSubtleStyle(boolean subtle) {
+        if (this.subtleStyle != subtle) {
+            this.subtleStyle = subtle;
+            float ts = (subtle ? 11.5f : 12.5f) * density;
+            titlePaint.setTextSize(ts);
+            pctPaint.setTextSize(ts);
+            requestLayout();
+            invalidate();
+        }
+    }
+
     public void setAccentColor(int color) {
         this.accentColor = color;
         invalidate();
     }
 
+    public void setMaxValue(int max) {
+        int nextMax = Math.max(1, max);
+        if (nextMax != maxValue) {
+            maxValue = nextMax;
+            value = Math.max(0, Math.min(maxValue, value));
+            lastTickBucket = value / 10;
+            invalidate();
+        }
+    }
+
+    public int getMaxValue() {
+        return maxValue;
+    }
+
     public void setValue(int v) {
         if (dragging) return;
-        int clamped = Math.max(0, Math.min(100, v));
+        int clamped = Math.max(0, Math.min(maxValue, v));
         if (clamped != value) {
             value = clamped;
             lastTickBucket = clamped / 10;
@@ -136,7 +164,7 @@ public final class RelativeCapsuleSliderView extends View {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        int desiredH = Math.round(42f * density);
+        int desiredH = Math.round((subtleStyle ? 32f : 42f) * density);
         int h = resolveSize(desiredH, heightMeasureSpec);
         int w = MeasureSpec.getSize(widthMeasureSpec);
         setMeasuredDimension(w, h);
@@ -154,7 +182,7 @@ public final class RelativeCapsuleSliderView extends View {
             dragStartVal = value;
             dragging = false;
             verticalAbort = false;
-            onIcon = x < 44f * density;
+            onIcon = x < (subtleStyle ? 38f : 44f) * density;
             return true;
         } else if (act == MotionEvent.ACTION_MOVE) {
             if (verticalAbort) return false;
@@ -177,11 +205,11 @@ public final class RelativeCapsuleSliderView extends View {
             }
             if (dragging) {
                 float usable = Math.max(120f * density, getWidth() - 24f * density);
-                int next = Math.max(0, Math.min(100, Math.round(dragStartVal + ((x - dragAnchorX) / usable) * 100f)));
+                int next = Math.max(0, Math.min(maxValue, Math.round(dragStartVal + ((x - dragAnchorX) / usable) * maxValue)));
                 if (next != value) {
                     value = next;
                     int bucket = next / 10;
-                    if (next == 0 || next == 100 || bucket != lastTickBucket) {
+                    if (next == 0 || next == maxValue || (maxValue > 100 && next == 100) || bucket != lastTickBucket) {
                         lastTickBucket = bucket;
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                     }
@@ -220,7 +248,10 @@ public final class RelativeCapsuleSliderView extends View {
             swell = targetSwell;
         }
 
-        float capH = (34f + 4.5f * swell) * density;
+        float baseCapH = subtleStyle
+                ? Math.min(26f * density, Math.max(22f * density, h - 6f * density))
+                : Math.min(34f * density, Math.max(26f * density, h - 8f * density));
+        float capH = Math.min(h - 2f * density, baseCapH + (subtleStyle ? 3.0f : 4.0f) * density * swell);
         float top = (h - capH) * 0.5f;
         float bot = top + capH;
         float rad = capH * 0.5f;
@@ -230,10 +261,11 @@ public final class RelativeCapsuleSliderView extends View {
         canvas.drawRoundRect(capRect, rad, rad, trackPaint);
 
         // 填充进度
-        int activeFill = muted
-                ? Color.argb(0x45, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
-                : Color.argb(dragging ? 0xF2 : 0xD8, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor));
-        float fw = capRect.width() * (value / 100f);
+        int fillAlpha = subtleStyle
+                ? (muted ? 0x26 : (dragging ? 0x7A : 0x52))
+                : (muted ? 0x45 : (dragging ? 0xF2 : 0xD8));
+        int activeFill = Color.argb(fillAlpha, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor));
+        float fw = capRect.width() * (value / (float) maxValue);
         if (fw > 1f) {
             clipPath.reset();
             clipPath.addRoundRect(capRect, rad, rad, Path.Direction.CW);
@@ -245,34 +277,43 @@ public final class RelativeCapsuleSliderView extends View {
             canvas.restore();
         }
 
-        // 细边高光
-        rimPaint.setColor(dragging ? Color.argb(0x66, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)) : strokeColor);
-        canvas.drawRoundRect(capRect, rad, rad, rimPaint);
+        // 细边高光（strokeColor 透明时零静止外描边）
+        int rimCol = dragging
+                ? Color.argb(0x66, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+                : strokeColor;
+        if (Color.alpha(rimCol) > 0) {
+            rimPaint.setColor(rimCol);
+            canvas.drawRoundRect(capRect, rad, rad, rimPaint);
+        }
 
-        // 左侧图标 + 标题（填充超过对应位置时自动切白色保持清晰对比度）
+        // 填充过亮时自动切换深墨字，保证清晰对比度（subtleStyle 为半透明填充，始终维持主题前景色）
+        double fillLum = 0.299 * Color.red(accentColor) + 0.587 * Color.green(accentColor) + 0.114 * Color.blue(accentColor);
+        int onFillInk = fillLum >= 180.0 ? 0xFF0F172A : Color.WHITE;
+
+        // 左侧图标 + 标题（填充超过对应位置时自动切高对比色）
         float midY = (top + bot) * 0.5f;
-        float textX = 14f * density;
+        float textX = (subtleStyle ? 12f : 14f) * density;
         if (icon != null) {
-            int icSize = Math.round(17f * density);
-            int icL = Math.round(13f * density);
+            int icSize = Math.round((subtleStyle ? 15f : 17f) * density);
+            int icL = Math.round((subtleStyle ? 11f : 13f) * density);
             int icT = Math.round(midY - icSize * 0.5f);
-            boolean overFill = !muted && fw > icL + icSize * 0.5f;
+            boolean overFill = !subtleStyle && !muted && fw > icL + icSize * 0.5f;
             icon.setBounds(icL, icT, icL + icSize, icT + icSize);
-            icon.setTint(overFill ? Color.WHITE : iconTint);
+            icon.setTint(overFill ? onFillInk : iconTint);
             icon.draw(canvas);
-            textX = 36f * density;
+            textX = (subtleStyle ? 31f : 36f) * density;
         }
         if (!titleLabel.isEmpty()) {
-            boolean overFill = !muted && fw > textX + 18f * density;
-            titlePaint.setColor(overFill ? Color.WHITE : inkColor);
+            boolean overFill = !subtleStyle && !muted && fw > textX + 18f * density;
+            titlePaint.setColor(overFill ? onFillInk : inkColor);
             Paint.FontMetrics fm = titlePaint.getFontMetrics();
             canvas.drawText(titleLabel, textX, midY - (fm.ascent + fm.descent) * 0.5f, titlePaint);
         }
 
         // 右侧等宽百分比
-        boolean pctOverFill = !muted && fw > w - 34f * density;
-        pctPaint.setColor(pctOverFill ? Color.WHITE : (muted ? dimColor : inkColor));
+        boolean pctOverFill = !subtleStyle && !muted && fw > w - 34f * density;
+        pctPaint.setColor(pctOverFill ? onFillInk : (muted ? dimColor : inkColor));
         Paint.FontMetrics pfm = pctPaint.getFontMetrics();
-        canvas.drawText(muted ? "静音" : (value + "%"), w - 14f * density, midY - (pfm.ascent + pfm.descent) * 0.5f, pctPaint);
+        canvas.drawText(muted ? "静音" : (value + "%"), w - (subtleStyle ? 12f : 14f) * density, midY - (pfm.ascent + pfm.descent) * 0.5f, pctPaint);
     }
 }

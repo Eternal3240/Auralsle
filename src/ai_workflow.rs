@@ -118,6 +118,17 @@ pub fn read_file_smart_preview(path: &Path) -> Result<String, String> {
         .and_then(|n| n.to_str())
         .unwrap_or("file");
 
+    if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp") {
+        if let Ok(text) = crate::ocr::recognize_png_file(path) {
+            let clean = text.trim();
+            if !clean.is_empty() {
+                return Ok(format!("[图片 OCR 提取文字 · {name}]\n{clean}"));
+            }
+        }
+        return Ok(format!(
+            "[图片文件] 名称：{name} · 大小：{size} 字节（未提取到文字）"
+        ));
+    }
     if !is_supported_text_ext(&ext) && size > 256 * 1024 {
         return Ok(format!(
             "[文件元信息] 名称：{name} · 类型：.{ext} · 大小：{size} 字节（非纯文本大文件，已跳过字节读取）"
@@ -586,5 +597,16 @@ mod tests {
         assert_eq!(plain.summary, "这是一段纯文本结论");
         assert!(plain.todos.is_empty());
         assert!(plain.events.is_empty());
+    }
+
+    #[test]
+    fn read_file_smart_preview_handles_missing_image_cleanly() {
+        let missing = std::env::temp_dir().join("auralsle-nonexistent-m4.png");
+        assert!(read_file_smart_preview(&missing).is_err());
+        let fake_img = std::env::temp_dir().join(format!("auralsle-m4-img-{}.png", std::process::id()));
+        std::fs::write(&fake_img, b"not-a-real-png").unwrap();
+        let res = read_file_smart_preview(&fake_img).unwrap();
+        let _ = std::fs::remove_file(&fake_img);
+        assert!(res.contains("[图片文件]"));
     }
 }

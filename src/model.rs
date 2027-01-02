@@ -509,6 +509,8 @@ pub struct Settings {
     pub oled_shift: bool,
     /// 停靠边缘；左右停靠时 `island_offset` 表示上下位置。
     pub dock: Dock,
+    /// 主岛自由拖拽位置（相对于目标屏工作区的归一化比例 `0.0..=1.0`）；`None` 表示贴边停靠。
+    pub free_pos: Option<(f32, f32)>,
     pub settings_theme: crate::settings_theme::SettingsTheme,
     pub pet: bool,
     pub minimal: bool,
@@ -575,6 +577,7 @@ pub struct Settings {
     pub expanded_lyric_style:bool,
     pub lyric_delay_ms:i32,
     pub hide_fullscreen: bool,
+    pub primary_fullscreen_minimal: bool,
     pub fullscreen_game_guard: bool,
     pub show_tray_shortcut: bool,
     pub exclude_from_capture: bool,
@@ -624,7 +627,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { display_id: String::new(), language: Default::default(), auto_update: false, skin: Skin::Fluid, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, minimal: false, mouse_passthrough_key: Default::default(), browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true; 10], hidden_settings_pages: [false; 15], page_order: [0,1,2,3,4,5,6,7,8,9], plugin_page_order: Vec::new(), show_page_shortcuts: false, time_island_shortcut: Some(crate::app::FOCUS_PAGE), hide_page_arrows: false, show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: false, performance_bar: Default::default(), performance_metrics: 7, performance_temperature: false, performance_metric_order: Vec::new(), performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), system_hud: true, bluetooth_notifications: true, show_bluetooth: true, bluetooth_pinned: Vec::new(), bluetooth_resident_style: 0, bluetooth_resident_custom: false, bluetooth_battery_notifications: true, device_warning_pct: 25, device_low_pct: 15, device_battery_estimates: false, device_prefs: Vec::new(), read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_only:false, unread_dot:false, notification_preview:false, alert_duration_secs: 5, island_open_mode: 0, notifications: true, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, island_lyric_style:true, expanded_lyric_style:true, lyric_delay_ms:-350, hide_fullscreen: true, fullscreen_game_guard: true, show_tray_shortcut: false, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
+        Self { display_id: String::new(), language: Default::default(), auto_update: false, skin: Skin::Fluid, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, free_pos: None, settings_theme: Default::default(), pet: true, minimal: false, mouse_passthrough_key: Default::default(), browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true; 10], hidden_settings_pages: [false; 15], page_order: [0,1,2,3,4,5,6,7,8,9], plugin_page_order: Vec::new(), show_page_shortcuts: false, time_island_shortcut: Some(crate::app::FOCUS_PAGE), hide_page_arrows: false, show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: false, performance_bar: Default::default(), performance_metrics: 7, performance_temperature: false, performance_metric_order: Vec::new(), performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), system_hud: true, bluetooth_notifications: true, show_bluetooth: true, bluetooth_pinned: Vec::new(), bluetooth_resident_style: 0, bluetooth_resident_custom: false, bluetooth_battery_notifications: true, device_warning_pct: 25, device_low_pct: 15, device_battery_estimates: false, device_prefs: Vec::new(), read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_only:false, unread_dot:false, notification_preview:false, alert_duration_secs: 5, island_open_mode: 0, notifications: true, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, island_lyric_style:true, expanded_lyric_style:true, lyric_delay_ms:-350, hide_fullscreen: true, primary_fullscreen_minimal: false, fullscreen_game_guard: true, show_tray_shortcut: false, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
     }
 }
 
@@ -685,6 +688,13 @@ impl Settings {
                 "glass_blur" => s.glass_blur = v != "0",
                 "island_size" => s.island_size = island_size_value(v.parse::<u32>().unwrap_or(100)),
                 "island_offset" => s.island_offset = v.parse::<i32>().unwrap_or(0).clamp(-ISLAND_OFFSET_MAX, ISLAND_OFFSET_MAX),
+                "free_pos" => {
+                    s.free_pos = v.split_once(',').and_then(|(x, y)| {
+                        let fx = x.trim().parse::<f32>().ok()?;
+                        let fy = y.trim().parse::<f32>().ok()?;
+                        (fx.is_finite() && fy.is_finite()).then_some((fx.clamp(0.05, 0.95), fy.clamp(0.0, 0.92)))
+                    });
+                }
                 "oled_shift" => s.oled_shift = v != "0",
                 "pet" => s.pet = v == "1" || v.eq_ignore_ascii_case("true"),
                 "minimal" => s.minimal = v == "1" || v.eq_ignore_ascii_case("true"),
@@ -791,6 +801,7 @@ impl Settings {
                 "expanded_lyric_style" => s.expanded_lyric_style=v!="0",
                 "lyric_delay_ms" => s.lyric_delay_ms=v.parse::<i32>().unwrap_or(-350).clamp(-5000,5000),
                 "hide_fullscreen" => s.hide_fullscreen = v != "0",
+                "primary_fullscreen_minimal" => s.primary_fullscreen_minimal = v == "1",
                 "fullscreen_game_guard" => s.fullscreen_game_guard = v != "0",
                 "show_tray_shortcut" => s.show_tray_shortcut = v == "1",
                 "exclude_from_capture" => s.exclude_from_capture = v == "1",
@@ -854,6 +865,7 @@ impl Settings {
                 ("glass_blur".into(),(self.glass_blur as u8).to_string()),
                 ("island_size".into(),island_size_value(self.island_size).to_string()),
                 ("island_offset".into(),self.island_offset.clamp(-ISLAND_OFFSET_MAX,ISLAND_OFFSET_MAX).to_string()),
+                ("free_pos".into(),self.free_pos.map_or_else(String::new,|(fx,fy)|format!("{:.4},{:.4}",fx.clamp(0.05,0.95),fy.clamp(0.0,0.92)))),
                 ("oled_shift".into(),(self.oled_shift as u8).to_string()),
                 ("settings_theme".into(),self.settings_theme.key().into()),
                 ("pet".into(), if self.pet { "1".to_string() } else { "0".to_string() }),
@@ -915,6 +927,7 @@ impl Settings {
                 ("expanded_lyric_style".into(),(self.expanded_lyric_style as u8).to_string()),
                 ("lyric_delay_ms".into(),self.lyric_delay_ms.to_string()),
                 ("hide_fullscreen".into(), (self.hide_fullscreen as u8).to_string()),
+                ("primary_fullscreen_minimal".into(), (self.primary_fullscreen_minimal as u8).to_string()),
                 ("fullscreen_game_guard".into(), (self.fullscreen_game_guard as u8).to_string()),
                 ("show_tray_shortcut".into(), (self.show_tray_shortcut as u8).to_string()),
                 ("exclude_from_capture".into(), (self.exclude_from_capture as u8).to_string()),
@@ -1509,6 +1522,26 @@ mod tests {
         assert_eq!((s.skin, s.glass_blur, s.island_scale(), s.island_offset_ratio()), (Skin::Fluid, true, 1.0, 0.0));
         s.island_size = 125; s.island_offset = -250;
         assert_eq!((s.island_scale(), s.island_offset_ratio()), (1.25, -1.0));
+    }
+
+    #[test]
+    fn free_pos_defaults_to_none_and_persists_cleanly() {
+        let mut s = Settings::default();
+        assert_eq!(s.free_pos, None);
+        let dir = std::env::temp_dir().join(format!("auraisle_free_pos_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.txt");
+        s.free_pos = Some((0.285, 0.4125));
+        let pairs = vec![("free_pos".to_owned(), format!("{:.4},{:.4}", 0.285_f32, 0.4125_f32))];
+        let body: String = pairs.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        fs::write(&path, body).unwrap();
+        let loaded = read_kv(&path);
+        let parsed = loaded.into_iter().find(|(k, _)| k == "free_pos").and_then(|(_, v)| {
+            v.split_once(',').and_then(|(x, y)| Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?)))
+        });
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(parsed, Some((0.285, 0.4125)));
     }
 
     #[test]

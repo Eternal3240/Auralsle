@@ -331,7 +331,8 @@ impl crate::app::App {
                 MUSIC => {
                     paint::playback_bars(&c, x, 15.0, self.t, self.media.playing, theme::WHITE);
                     if self.media.playing {
-                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+                        let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
                     }
                 }
                 FOCUS => crate::focus_bar::draw(&c, x, 15.0, self.t, &self.pomo, self.phase_secs(self.pomo.phase), false),

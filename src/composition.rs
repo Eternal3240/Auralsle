@@ -24,6 +24,7 @@ use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DispatcherQ
 /// 底板窗口：鼠标一律穿透、不激活。
 unsafe extern "system" fn backdrop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_ERASEBKGND => LRESULT(1),
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
@@ -36,7 +37,13 @@ fn create_backdrop_window() -> windows::core::Result<HWND> {
     let instance = unsafe { GetModuleHandleW(None)? };
     let class = windows::core::w!("AuralsleGlassBackdrop");
     CLASS.call_once(|| unsafe {
-        let wc = WNDCLASSW { lpfnWndProc: Some(backdrop_proc), hInstance: instance.into(), lpszClassName: class, ..Default::default() };
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(backdrop_proc),
+            hInstance: instance.into(),
+            hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH(std::ptr::null_mut()),
+            lpszClassName: class,
+            ..Default::default()
+        };
         RegisterClassW(&wc);
     });
     const WS_EX_NOREDIRECTIONBITMAP: WINDOW_EX_STYLE = WINDOW_EX_STYLE(0x0020_0000);

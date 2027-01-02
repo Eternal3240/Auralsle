@@ -2359,6 +2359,75 @@ impl App {
             }
         });
         if !cfg!(test) {
+            let mut mcfg_fps = crate::auralsle_ai_status::config::get();
+            let prev_fps = (mcfg_fps.game_fps_auto_show, mcfg_fps.game_fps_corner, mcfg_fps.game_fps_show_details);
+            let fps_snap = crate::game_fps::snapshot();
+            settings_label(ui, "游戏模式帧率浮窗");
+            settings_card(ui, |ui| {
+                setting_row(
+                    ui,
+                    "游戏模式下自动显示帧率",
+                    "检测到全屏或前台游戏时，在屏幕角落显示零注入点击穿透帧率胶囊",
+                    &mut mcfg_fps.game_fps_auto_show,
+                );
+                crate::extras::twinkle_card_break(ui);
+                setting_row(
+                    ui,
+                    "显示帧时间、1% Low 与温度",
+                    "关闭后仅显示精简 FPS 数值",
+                    &mut mcfg_fps.game_fps_show_details,
+                );
+                crate::extras::twinkle_card_break(ui);
+                crate::extras::settings_control_row_right(ui, "浮窗位置", |ui| {
+                    let corners = [(0u8, "左上"), (1u8, "右上"), (2u8, "顶部居中"), (3u8, "左下")];
+                    let _ = settings_segmented(ui, &mut mcfg_fps.game_fps_corner, &corners, 64.0);
+                });
+                crate::extras::twinkle_card_break(ui);
+                let mut preview_on = crate::game_fps::is_preview_active();
+                let source_lbl = if fps_snap.etw_permitted {
+                    "当前采集引擎：DXGI ETW 精准模式"
+                } else {
+                    "当前采集引擎：DWM 零权限合成模式（授权后可升级为 DXGI ETW）"
+                };
+                ui.horizontal_wrapped(|ui| {
+                    if crate::settings_theme::settings_button(
+                        ui,
+                        if preview_on { "关闭预览浮窗" } else { "预览浮窗" },
+                    )
+                    .clicked()
+                    {
+                        preview_on = !preview_on;
+                        crate::game_fps::set_preview_active(preview_on);
+                        ctx.request_repaint_of(egui::ViewportId::ROOT);
+                    }
+                    #[cfg(windows)]
+                    if !fps_snap.etw_permitted
+                        && crate::settings_theme::settings_button(ui, "授予精准 ETW 采集权限").clicked()
+                    {
+                        if let Err(err) = crate::game_fps::grant_etw_perf_log_user_uac() {
+                            self.say(err);
+                        } else {
+                            self.say("已请求加入性能日志用户组，重新登录后生效");
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(source_lbl)
+                        .size(11.0)
+                        .color(theme_color(&ctx, Color32::from_gray(165), Color32::from_gray(96))),
+                );
+            });
+            if (mcfg_fps.game_fps_auto_show, mcfg_fps.game_fps_corner, mcfg_fps.game_fps_show_details) != prev_fps {
+                crate::auralsle_ai_status::config::update(|c| {
+                    c.game_fps_auto_show = mcfg_fps.game_fps_auto_show;
+                    c.game_fps_corner = mcfg_fps.game_fps_corner;
+                    c.game_fps_show_details = mcfg_fps.game_fps_show_details;
+                });
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
+            }
+        }
+        if !cfg!(test) {
             let mut mcfg_amb = crate::auralsle_ai_status::config::get();
             let prev_amb = (
                 mcfg_amb.ambient_border_mode,

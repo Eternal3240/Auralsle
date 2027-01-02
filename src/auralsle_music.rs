@@ -1865,6 +1865,35 @@ impl TransportTheme {
     }
 }
 
+pub fn draw_audio_share_airplay(c: &Card, cx: f32, cy: f32, ink: Color32, _active: bool) {
+    // 统一与相邻播放图标的尺寸与垂直重心（~11.6px，直接沿用主题 ink 色，激活态由按钮底囊统一表达）
+    let oc = (cx, cy - 0.15);
+    let start = 132.0_f32.to_radians();
+    let end = 408.0_f32.to_radians();
+    for (r, w) in [(5.75_f32, 1.35_f32), (3.85_f32, 1.30_f32)] {
+        let segs = 22usize;
+        let mut pts = Vec::with_capacity(segs + 1);
+        for i in 0..=segs {
+            let a = start + (end - start) * (i as f32 / segs as f32);
+            pts.push((oc.0 + r * a.cos(), oc.1 + r * a.sin()));
+        }
+        c.path(&pts, w, ink);
+        c.circle(pts[0].0, pts[0].1, w * 0.42, ink);
+        c.circle(pts[segs].0, pts[segs].1, w * 0.42, ink);
+    }
+    c.ring(oc.0, oc.1, 1.65, 1.25, ink);
+    let mut tri = Vec::with_capacity(11);
+    tri.push((cx, cy + 1.65));
+    tri.push((cx + 3.15, cy + 5.65));
+    for i in 1..=6 {
+        let t = i as f32 / 7.0;
+        let ang = 38.0_f32.to_radians() + (104.0_f32.to_radians()) * t;
+        tri.push((oc.0 + 5.85 * ang.cos(), oc.1 + 5.85 * ang.sin()));
+    }
+    tri.push((cx - 3.15, cy + 5.65));
+    fill_fan_points(c, (cx, cy + 4.35), &tri, 0.0, ink);
+}
+
 pub fn draw_transport_glyph(
     c: &Card,
     id: i32,
@@ -1874,7 +1903,7 @@ pub fn draw_transport_glyph(
     play_morph: f32,
     liked: bool,
     shuffle_mode: u8,
-    muted: bool,
+    audio_share_active: bool,
 ) {
     match id {
         2 => {
@@ -1919,7 +1948,7 @@ pub fn draw_transport_glyph(
             }
         }
         16 => {
-            paint::speaker(c, cx, cy, muted, ink);
+            draw_audio_share_airplay(c, cx, cy, ink, audio_share_active);
         }
         3 => {
             paint::skip(c, cx, cy, -1.0, ink);
@@ -2530,6 +2559,7 @@ pub struct CardInput<'a> {
     pub artwork: Option<&'a (Arc<egui::ColorImage>, egui::TextureHandle)>,
     pub artwork_tint: Option<Color32>,
     pub volume_level: Option<(u32, bool)>,
+    pub audio_share_active: bool,
     pub liked: bool,
     pub shuffle_mode: u8,
     pub pinned: bool,
@@ -2907,7 +2937,10 @@ pub fn paint_auralsle_music_card(
             continue;
         }
         let (hover, press, clicked) = if input.allow_seek_and_buttons {
-            let resp = c.hit(r.x, r.y, r.w, r.h, (input.id_salt, "btn", id));
+            let mut resp = c.hit(r.x, r.y, r.w, r.h, (input.id_salt, "btn", id));
+            if !disabled {
+                resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            }
             let (h_t, p_t) = c.hover_t(&resp);
             if c.live && id == 16 && resp.hovered() {
                 let d = ctx.input(|i| i.raw_scroll_delta.y);
@@ -2915,22 +2948,18 @@ pub fn paint_auralsle_music_card(
                     events.volume_wheel_delta = Some(d);
                 }
             }
-            if cfg.auralsle_hover_tooltip && c.live && h_t > 0.35 && (id == 16 || id == 6) {
+            if cfg.auralsle_hover_tooltip && c.live && (id == 16 || id == 6) {
                 let tip = if id == 16 {
                     match input.volume_level {
-                        Some((lvl, m)) => format!("滚轮调节音量 · {lvl}%{}", if m { " · 静音" } else { "" }),
-                        None => "暂无可调节的音频会话".to_owned(),
+                        Some((lvl, m)) => format!("音频投送与共享 · 滚轮调音量 {lvl}%{}", if m { " · 静音" } else { "" }),
+                        None => "音频投送与共享 · 点击展开".to_owned(),
                     }
                 } else if cfg.auralsle_show_translation {
                     "隐藏翻译 · 已开启".to_owned()
                 } else {
                     "显示翻译 · 已关闭".to_owned()
                 };
-                let tw = (c.text_w(&tip, 10.5, W::Semibold) + 18.0).min(w - 24.0);
-                let tx = (r.x + r.w * 0.5 - tw * 0.5).clamp(12.0, w - tw - 12.0);
-                let ty = r.y - 34.0;
-                c.fill(tx, ty, tw, 24.0, 8.0, Color32::from_rgb(233, 237, 239));
-                c.centered_text(tx + tw * 0.5, ty + 12.0, &tip, 10.5, W::Semibold, Color32::from_rgb(32, 39, 43), H::Center);
+                resp = resp.on_hover_text(crate::locale::tx(&tip));
             }
             (h_t, p_t, c.live && resp.clicked())
         } else {
@@ -2940,6 +2969,7 @@ pub fn paint_auralsle_music_card(
         let acc = if disabled { paint::alpha(palette.accent, 0.30) } else { palette.accent };
         let ctrl = if disabled { paint::alpha(control_col, 0.30) } else { control_col };
         let btn_card = c.scaled(r.x + r.w * 0.5, r.y + r.h * 0.5, 1.0 - 0.06 * press);
+        let eff_hover = if id == 16 && input.audio_share_active { hover.max(0.55) } else { hover };
         let glyph_ink = draw_transport_button_surface(
             &btn_card,
             id,
@@ -2951,16 +2981,17 @@ pub fn paint_auralsle_music_card(
             tonal,
             palette.text,
             playing_t,
-            hover,
+            eff_hover,
         );
         let final_ink = if id == 6 && !cfg.auralsle_show_translation {
             paint::alpha(glyph_ink, 0.50)
         } else if id == 9 && input.liked {
             Color32::from_rgb(244, 114, 182)
+        } else if id == 16 && input.audio_share_active {
+            paint::mix(glyph_ink, palette.text, 0.25)
         } else {
             glyph_ink
         };
-        let muted = input.volume_level.is_some_and(|(_, m)| m);
         draw_transport_glyph(
             &btn_card,
             id,
@@ -2970,7 +3001,7 @@ pub fn paint_auralsle_music_card(
             playing_t,
             input.liked,
             input.shuffle_mode,
-            muted,
+            input.audio_share_active,
         );
         if clicked {
             events.clicked_button = Some(id);
@@ -3018,48 +3049,6 @@ pub fn paint_auralsle_music_card(
         paint::hold_pin(&c.scaled(pcx, pcy, scale_p), pcx, pcy, active_t, pin_ink);
         if p_clicked {
             events.pin_clicked = true;
-        }
-    }
-
-    // 展开态歌词岛右上角「主岛」快速返回胶囊
-    if input.allow_seek_and_buttons {
-        let hw = 36.0_f32;
-        let hh = 17.5_f32;
-        let hx = input.width - hw - 10.0;
-        let hy = 8.0_f32;
-        let h_resp = c
-            .hit(hx, hy, hw, hh, (input.id_salt, "btn-home-island"))
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(crate::locale::tx("回到主岛"));
-        let (hhov, _) = c.hover_t(&h_resp);
-        c.fill(
-            hx,
-            hy,
-            hw,
-            hh,
-            hh * 0.5,
-            Color32::from_white_alpha((18.0 + hhov * 28.0) as u8),
-        );
-        c.stroke(
-            hx,
-            hy,
-            hw,
-            hh,
-            hh * 0.5,
-            0.7,
-            Color32::from_white_alpha((32.0 + hhov * 40.0) as u8),
-        );
-        c.centered_text(
-            hx + hw * 0.5,
-            hy + hh * 0.5,
-            &crate::locale::tx("主岛"),
-            8.2,
-            W::Semibold,
-            paint::mix(palette.muted, crate::theme::WHITE, 0.35 + hhov * 0.65),
-            H::Center,
-        );
-        if c.live && h_resp.clicked() {
-            events.home_clicked = true;
         }
     }
 

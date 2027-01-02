@@ -161,6 +161,8 @@ pub struct PetInteractState {
     pub ai_buddy_dragging: bool,
     pub ai_buddy_dragged_pos: Option<[f32; 2]>,
     pub ai_buddy_drag_settle_t: f64,
+    pub ai_buddy_returning_home: bool,
+    pub ai_buddy_triple_click_times: [f64; 3],
     pub ai_last_done_t: f64,
     pub ai_last_terminal_counted: bool,
     /// 今日陪伴时长累计（满 60 秒写入持久化配置）
@@ -193,9 +195,11 @@ pub struct PetInteractState {
     pub high_thermal_active: bool,
     pub high_thermal_level: u8,
     pub thermal_visit_t: f32,
-    /// 剪贴板时间/链接/报错/长英文智能胶囊：0=无，1=链接，2=时间待办，3=报错堆栈，4=长英文快捷翻译，5=报错代码解释
+    /// 剪贴板时间/链接/报错/长英文/万能换算/跨端URL智能胶囊：0=无，1=链接，2=时间待办，3=报错堆栈，4=长英文快捷翻译，5=报错代码解释，6=万能换算，7=手机推来URL
     pub clip_smart_kind: u8,
     pub clip_smart_text: String,
+    pub clip_smart_label: String,
+    pub clip_smart_color: Option<[u8; 3]>,
     pub clip_smart_until: f64,
     /// Claude × Ollama 剪贴板智能主动协同冷却时间与待触发原文 + 连续编码专注计时
     pub last_clip_assist_t: f64,
@@ -213,12 +217,78 @@ pub struct PetInteractState {
     pub ai_buddy_emote_show_idx: u8,
     pub ai_buddy_praise_streak: u8,
     pub ai_buddy_snack_until: f64,
+    /// AI 仔延迟双击判定时间（避免第 2 次点击立即打开 AI 岛而打断第 3 次点击的三击归位）
+    pub ai_buddy_pending_double_click_at: Option<f64>,
+    pub ai_buddy_pending_double_click_summary: Option<String>,
+    /// 真实低频鼓点律动平滑值 (0.0..=1.0)
+    pub audio_beat_smooth: f32,
+    /// 胶囊弹球小游戏状态
+    pub pong_active: bool,
+    pub pong_ball: [f32; 2],
+    pub pong_vel: [f32; 2],
+    pub pong_score: u32,
+    pub pong_last_hit_t: f64,
+    /// 专注垂钓收获动画
+    pub fish_catch_until: f64,
+    pub fish_last_species: u8,
+    /// 双端跨设备旅居（PC ↔ 手机）
+    pub pet_traveling_to_phone: bool,
+    pub pet_travel_anim_t: f64,
 }
 
 impl PetInteractState {
     pub fn show_bubble(&mut self, text: impl Into<String>, action: BubbleAction, duration: f64, now: f64) {
         let _ = (text, action, duration, now);
         self.bubble = None;
+    }
+
+    pub const FISH_SPECIES: [&'static str; 6] = [
+        "锦鲤",
+        "星光水母",
+        "霓虹河豚",
+        "黄金小丑鱼",
+        "深海月光鱼",
+        "彩虹旗鱼",
+    ];
+
+    pub fn catch_focus_fish(seed: u64) -> (u8, &'static str) {
+        let idx = (seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) >> 32) as usize % Self::FISH_SPECIES.len();
+        (idx as u8, Self::FISH_SPECIES[idx])
+    }
+
+    pub fn record_fish_catch(&mut self, seed: u64, now: f64) -> (&'static str, u32, u32) {
+        let (idx, name) = Self::catch_focus_fish(seed);
+        self.fish_last_species = idx;
+        self.fish_catch_until = now + 5.5;
+        let mut total = 0u32;
+        let mut mask = 0u16;
+        if !cfg!(test) {
+            crate::auralsle_ai_status::config::update(|c| {
+                c.pet_fish_caught_total = c.pet_fish_caught_total.saturating_add(1);
+                c.pet_fish_species_mask |= 1u16 << (idx as u16);
+                total = c.pet_fish_caught_total;
+                mask = c.pet_fish_species_mask;
+            });
+        } else {
+            total = 1;
+            mask = 1u16 << (idx as u16);
+        }
+        (name, total, mask.count_ones())
+    }
+
+    pub fn start_pong(&mut self, start_x: f32, start_y: f32, now: f64) {
+        self.pong_active = true;
+        self.pong_ball = [start_x, start_y];
+        self.pong_vel = [138.0, -76.0];
+        self.pong_score = 0;
+        self.pong_last_hit_t = now;
+    }
+
+    pub fn stop_pong(&mut self) -> u32 {
+        self.pong_active = false;
+        let score = self.pong_score;
+        self.pong_score = 0;
+        score
     }
 
     pub fn active_bubble(&self, _now: f64) -> Option<&PetBubble> {
@@ -271,6 +341,40 @@ impl PetInteractState {
     pub fn cancel_pending_clicks(&mut self) {
         self.pending_double_click_at = None;
         self.triple_click_times = [0.0; 3];
+    }
+
+    /// 登记 AI 仔点击，防止第 2 次点击抢先展开 AI 岛而冲突第 3 次点击的三击归位。
+    pub fn register_ai_buddy_click(&mut self, now: f64, is_displaced: bool) -> u8 {
+        self.ai_buddy_triple_click_times[0] = self.ai_buddy_triple_click_times[1];
+        self.ai_buddy_triple_click_times[1] = self.ai_buddy_triple_click_times[2];
+        self.ai_buddy_triple_click_times[2] = now;
+        let t0 = self.ai_buddy_triple_click_times[0];
+        let t1 = self.ai_buddy_triple_click_times[1];
+        if is_displaced && t0 > 0.0 && (now - t0) <= 0.72 {
+            self.ai_buddy_triple_click_times = [-10.0; 3];
+            self.ai_buddy_pending_double_click_at = None;
+            self.ai_buddy_pending_double_click_summary = None;
+            return 3;
+        }
+        if t1 > 0.0 && (now - t1) <= 0.36 {
+            self.ai_buddy_pending_double_click_at = Some(now);
+            return 2;
+        }
+        self.ai_buddy_pending_double_click_at = None;
+        self.ai_buddy_pending_double_click_summary = None;
+        1
+    }
+
+    /// 超过 0.28s 仍未收到第 3 次点击时确认执行 AI 仔双击动作（仅触发一次）。
+    pub fn take_ready_ai_buddy_double_click(&mut self, now: f64) -> Option<String> {
+        if let Some(at) = self.ai_buddy_pending_double_click_at {
+            if now - at >= 0.28 {
+                self.ai_buddy_pending_double_click_at = None;
+                self.ai_buddy_triple_click_times = [-10.0; 3];
+                return Some(self.ai_buddy_pending_double_click_summary.take().unwrap_or_default());
+            }
+        }
+        None
     }
 
     /// 记录点击时间并判断是否在 0.78 秒内完成三击（用于三击缓慢走回原位 / 原地转圈彩蛋）。
@@ -452,10 +556,23 @@ pub enum PetProp {
     Umbrella,
     Desk,
     SleepCap,
+    BlanketCoffee,
+    MiniFan,
 }
 
 impl PetProp {
     pub fn from_live(weather_condition: Option<&str>, music_playing: bool, focus_running: bool, sleeping: bool) -> Self {
+        Self::from_live_ext(weather_condition, music_playing, focus_running, sleeping, 0, (12, 0))
+    }
+
+    pub fn from_live_ext(
+        weather_condition: Option<&str>,
+        music_playing: bool,
+        focus_running: bool,
+        sleeping: bool,
+        high_thermal_level: u8,
+        local_hour_min: (u32, u32),
+    ) -> Self {
         if let Some(cond) = weather_condition {
             let low = cond.to_ascii_lowercase();
             if cond.contains('雨')
@@ -468,6 +585,9 @@ impl PetProp {
                 return Self::Umbrella;
             }
         }
+        if high_thermal_level >= 1 && !sleeping {
+            return Self::MiniFan;
+        }
         if music_playing {
             Self::Headphones
         } else if focus_running {
@@ -475,7 +595,12 @@ impl PetProp {
         } else if sleeping {
             Self::SleepCap
         } else {
-            Self::None
+            let (hh, mm) = local_hour_min;
+            if (hh == 23 && mm >= 30) || hh < 5 {
+                Self::BlanketCoffee
+            } else {
+                Self::None
+            }
         }
     }
 
@@ -486,6 +611,8 @@ impl PetProp {
             Self::Umbrella => "雨雪小伞",
             Self::Desk => "专注书桌",
             Self::SleepCap => "深夜睡帽",
+            Self::BlanketCoffee => "深夜暖被",
+            Self::MiniFan => "清凉小扇",
         }
     }
 }
@@ -539,6 +666,14 @@ pub fn draw_prop_on_card(
                 1.2,
                 Color32::from_rgb(191, 219, 254),
             );
+            // 雨滴斜落与伞面水花
+            let drop_col = Color32::from_rgba_unmultiplied(147, 197, 253, 185);
+            for i in 0..3 {
+                let ph = ((t as f32 * 1.9) + i as f32 * 0.37) % 1.0;
+                let rx = cx - 4.0 + i as f32 * 6.2 - ph * 1.8;
+                let ry = cy - 16.0 + ph * 6.0;
+                sc.seg((rx, ry), (rx - 0.8, ry + 2.1), 0.7, drop_col);
+            }
         }
         PetProp::Desk => {
             let desk = Color32::from_rgb(180, 140, 100);
@@ -563,6 +698,28 @@ pub fn draw_prop_on_card(
             sc.stroke(cx - hw * 0.92, base_y - 1.0, hw * 2.40, 2.0, 1.0, 0.55, Color32::from_rgb(147, 197, 253));
             sc.circle(cx + hw * 0.22, base_y - 2.0, 1.05, Color32::from_rgb(239, 246, 255));
             sc.circle(cx, base_y - 4.7, 0.95, Color32::from_rgb(191, 219, 254));
+        }
+        PetProp::BlanketCoffee => {
+            // 深夜暖被与冒气咖啡杯
+            sc.fill(cx - 8.8, cy + 1.8, 17.6, 6.2, 3.1, Color32::from_rgba_unmultiplied(129, 140, 248, 220));
+            sc.fill(cx + 6.4, cy + 0.5, 5.2, 5.2, 1.4, Color32::from_rgb(245, 240, 230));
+            let s_off = (t as f32 * 2.5).sin() * 0.7;
+            sc.seg((cx + 8.0, cy - 1.2), (cx + 8.0 + s_off, cy - 4.0), 0.75, Color32::from_rgba_unmultiplied(248, 250, 252, 170));
+            sc.seg((cx + 9.8, cy - 1.0), (cx + 9.8 - s_off, cy - 3.6), 0.75, Color32::from_rgba_unmultiplied(248, 250, 252, 140));
+        }
+        PetProp::MiniFan => {
+            // 高温清凉小风扇与汗滴
+            let fx = cx + 9.2;
+            let fy = cy - 1.5;
+            sc.seg((fx, fy + 2.0), (fx, fy + 6.8), 1.1, Color32::from_rgb(148, 163, 184));
+            sc.circle(fx, fy, 4.0, Color32::from_rgba_unmultiplied(56, 189, 248, 70));
+            let ang0 = (t as f32) * 14.0;
+            for b in 0..3 {
+                let a = ang0 + b as f32 * 2.0944;
+                sc.seg((fx, fy), (fx + a.cos() * 3.1, fy + a.sin() * 3.1), 1.2, Color32::from_rgb(125, 211, 252));
+            }
+            let sweat_y = cy - 5.2 + ((t as f32 * 2.2) % 1.0) * 3.5;
+            sc.circle(cx - 7.8, sweat_y, 1.1, Color32::from_rgb(125, 211, 252));
         }
     }
 }
@@ -1069,4 +1226,57 @@ pub fn classify_clipboard_assist(text: &str) -> Option<ClipboardAssistKind> {
         return Some(ClipboardAssistKind::LongEnglish);
     }
     None
+}
+
+#[cfg(test)]
+mod ai_buddy_click_tests {
+    use super::*;
+
+    #[test]
+    fn ai_buddy_double_click_defers_until_timeout() {
+        let mut st = PetInteractState::default();
+        assert_eq!(st.register_ai_buddy_click(1.00, true), 1);
+        assert_eq!(st.register_ai_buddy_click(1.18, true), 2);
+        st.ai_buddy_pending_double_click_summary = Some("ok".to_owned());
+        assert_eq!(st.take_ready_ai_buddy_double_click(1.30), None);
+        assert_eq!(st.take_ready_ai_buddy_double_click(1.47), Some("ok".to_owned()));
+        assert_eq!(st.take_ready_ai_buddy_double_click(1.60), None);
+    }
+
+    #[test]
+    fn ai_buddy_triple_click_cancels_double_click_when_displaced() {
+        let mut st = PetInteractState::default();
+        assert_eq!(st.register_ai_buddy_click(2.00, true), 1);
+        assert_eq!(st.register_ai_buddy_click(2.16, true), 2);
+        st.ai_buddy_pending_double_click_summary = Some("should-cancel".to_owned());
+        assert_eq!(st.register_ai_buddy_click(2.34, true), 3);
+        assert_eq!(st.take_ready_ai_buddy_double_click(2.80), None);
+    }
+
+    #[test]
+    fn pet_evolution_props_fish_and_pong_work() {
+        assert_eq!(
+            PetProp::from_live_ext(None, false, false, false, 1, (14, 0)),
+            PetProp::MiniFan
+        );
+        assert_eq!(
+            PetProp::from_live_ext(None, false, false, false, 0, (23, 45)),
+            PetProp::BlanketCoffee
+        );
+        assert_eq!(
+            PetProp::from_live_ext(None, false, false, false, 0, (2, 10)),
+            PetProp::BlanketCoffee
+        );
+        let (idx, name) = PetInteractState::catch_focus_fish(42);
+        assert!((idx as usize) < PetInteractState::FISH_SPECIES.len());
+        assert!(!name.is_empty());
+
+        let mut st = PetInteractState::default();
+        st.start_pong(100.0, 40.0, 1.0);
+        assert!(st.pong_active);
+        st.pong_score = 7;
+        assert_eq!(st.stop_pong(), 7);
+        assert!(!st.pong_active);
+        assert_eq!(st.pong_score, 0);
+    }
 }

@@ -4313,6 +4313,181 @@ pub fn draw_ai_work_action(
     }
 }
 
+/// 6 款听歌律动动作编号（每 10 秒轮换一次；每第 3 个周期双仔同步合拍，其余错拍互动）。
+pub fn music_action_index(anim_t: f32, is_ai_buddy: bool) -> u8 {
+    let slot = (anim_t.max(0.0) / 10.0) as u32;
+    let base = (slot % 6) as u8;
+    let sync_cycle = ((anim_t.max(0.0) / 30.0) as u32) % 3 == 0;
+    if is_ai_buddy && !sync_cycle {
+        (base + 2) % 6
+    } else {
+        base
+    }
+}
+
+/// 与当前听歌动作对应的躯干位移 `(dx, dy)`（px）。
+pub fn music_action_motion(action: u8, anim_t: f32, body_r: f32) -> (f32, f32) {
+    let sc = (body_r / 13.0).clamp(0.75, 1.35);
+    match action % 6 {
+        0 => (0.0, (anim_t * 6.8).sin() * 1.15 * sc),                                  // 戴耳机点头
+        1 => ((anim_t * 4.3).sin() * 1.2 * sc, -(anim_t * 8.6).sin().abs() * 1.8 * sc), // 双荧光棒应援
+        2 => ((anim_t * 5.2).sin() * 1.4 * sc, -(anim_t * 10.4).sin().abs() * 1.6 * sc), // 迷你黑胶搓盘律动
+        3 => (0.0, -(anim_t * 9.2).sin().abs() * 4.2 * sc),                            // 节拍弹跳
+        4 => ((anim_t * 4.8).sin() * 3.1 * sc, (anim_t * 9.6).cos() * 0.8 * sc),       // 左右律动摇摆
+        _ => ((anim_t * 2.5).sin() * 1.4 * sc, (anim_t * 3.0).sin() * 0.8 * sc),       // 闭眼陶醉
+    }
+}
+
+/// 绘制 6 款轮换的听歌律动道具与特效（0 戴耳机声波 / 1 双荧光棒 / 2 迷你黑胶搓盘+小爪+EQ / 3 节拍弹跳律动条 / 4 左右摇摆星 / 5 闭眼陶醉漂音符）。
+pub fn draw_music_action_fx(c: &Card, cx: f32, cy: f32, body_r: f32, action: u8, anim_t: f32) {
+    let sc = (body_r / 13.5).clamp(0.72, 1.35);
+    match action % 6 {
+        0 => {
+            // 戴耳机点头 + 双耳两侧柔美同心声波弧 + 轻盈飘浮音符
+            let beat = (anim_t * 6.8).sin() * 0.5 + 0.5;
+            for side in [-1.0_f32, 1.0] {
+                let bx = cx + side * (body_r * 0.92);
+                let by = cy;
+                for ring_i in 0..2 {
+                    let phase = (anim_t * 1.8 + ring_i as f32 * 0.5).fract();
+                    let rad = (3.4 + phase * 4.8) * sc;
+                    let wa = ((1.0 - phase) * 200.0) as u8;
+                    let col = Color32::from_rgba_unmultiplied(125, 211, 252, wa);
+                    let mut pts = Vec::with_capacity(9);
+                    let base_ang = if side > 0.0 { 0.0_f32 } else { std::f32::consts::PI };
+                    for s in 0..=8 {
+                        let a = base_ang - 0.68 + (s as f32 / 8.0) * 1.36;
+                        pts.push((bx + a.cos() * rad, by + a.sin() * rad));
+                    }
+                    c.path(&pts, (1.25 - phase * 0.4) * sc, col);
+                }
+            }
+            let np = (anim_t * 0.85).fract();
+            let na = ((np * std::f32::consts::PI).sin() * 215.0) as u8;
+            c.text(
+                cx + (beat - 0.5) * 4.0 * sc,
+                cy - body_r * 0.85 - np * 8.0 * sc,
+                "♪",
+                8.2 * sc,
+                W::Bold,
+                Color32::from_rgba_unmultiplied(196, 181, 253, na),
+                H::Center,
+            );
+        }
+        1 => {
+            draw_ai_concert_lightsticks(c, cx, cy, body_r, anim_t);
+        }
+        2 => {
+            // 灵动迷你黑胶唱片（斜置在右下前侧）+ 跟拍搓盘小爪 + 左侧 3 柱霓虹迷你 EQ
+            let vx = cx + body_r * 0.78;
+            let vy = cy + body_r * 0.42;
+            let vr = 5.6 * sc;
+            let spin = anim_t * 6.5;
+            c.circle(vx, vy, vr, Color32::from_rgb(18, 22, 30));
+            c.ring(vx, vy, vr * 0.73, 0.75 * sc, Color32::from_white_alpha(48));
+            // 旋转高光弧（模拟唱片光泽转动）
+            let mut hi = Vec::with_capacity(7);
+            for i in 0..=6 {
+                let a = spin + (i as f32 / 6.0) * 0.95;
+                hi.push((vx + a.cos() * vr * 0.58, vy + a.sin() * vr * 0.58));
+            }
+            c.path(&hi, 0.95 * sc, Color32::from_white_alpha(135));
+            // 中心亮彩唱片贴纸 + 转动标记点
+            let label_col = Color32::from_rgb(244, 114, 182);
+            c.circle(vx, vy, 2.0 * sc, label_col);
+            c.circle(vx + spin.cos() * 1.15 * sc, vy + spin.sin() * 1.15 * sc, 0.55 * sc, Color32::from_rgb(56, 189, 248));
+            c.circle(vx, vy, 0.52 * sc, Color32::from_rgb(15, 23, 42));
+            // 跟着节拍前后搓盘的可爱小爪
+            let scratch = (anim_t * 11.0).sin() * 1.45 * sc;
+            let px = vx - vr * 0.42 + scratch * 0.55;
+            let py = vy - vr * 0.50 + scratch.abs() * 0.35;
+            c.circle(px, py, 2.1 * sc, Color32::from_rgb(255, 247, 237));
+            c.ring(px, py, 2.1 * sc, 0.65 * sc, Color32::from_rgba_unmultiplied(120, 113, 108, 120));
+            // 左侧 3 柱弹跳霓虹迷你 EQ
+            let eq_x0 = cx - body_r * 1.12;
+            let eq_base = cy + body_r * 0.66;
+            let eq_cols = [
+                Color32::from_rgb(56, 189, 248),
+                Color32::from_rgb(167, 139, 250),
+                Color32::from_rgb(244, 114, 182),
+            ];
+            for (i, col) in eq_cols.iter().enumerate() {
+                let amp = (anim_t * 9.5 + i as f32 * 1.9).sin() * 0.5 + 0.5;
+                let bh = (2.4 + amp * 5.8) * sc;
+                let bx = eq_x0 + i as f32 * 2.7 * sc;
+                c.fill(bx, eq_base - bh, 1.8 * sc, bh, 0.9 * sc, *col);
+            }
+        }
+        3 => {
+            // 节拍弹跳：脚下 4 柱彩色节奏波 + 跃起顶点闪烁星
+            let b = (anim_t * 9.2).sin().abs();
+            let base_y = cy + body_r + 3.2 * sc;
+            let cols = [
+                Color32::from_rgb(52, 211, 153),
+                Color32::from_rgb(56, 189, 248),
+                Color32::from_rgb(167, 139, 250),
+                Color32::from_rgb(244, 114, 182),
+            ];
+            for (i, col) in cols.iter().enumerate() {
+                let h = (1.8 + ((anim_t * 11.0 + i as f32 * 1.15).sin() * 0.5 + 0.5) * 4.2) * sc;
+                let bx = cx + (i as f32 - 1.5) * 3.4 * sc - 1.0 * sc;
+                c.fill(bx, base_y - h, 2.0 * sc, h, 1.0 * sc, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 210));
+            }
+            if b > 0.45 {
+                c.text(
+                    cx - body_r * 0.92,
+                    cy - body_r * 0.85,
+                    "✦",
+                    (6.8 + b * 2.4) * sc,
+                    W::Bold,
+                    Color32::from_rgba_unmultiplied(253, 224, 71, (b * 230.0) as u8),
+                    H::Center,
+                );
+            }
+        }
+        4 => {
+            // 左右律动摇摆：两侧闪烁律动星
+            let sw = (anim_t * 4.8).sin();
+            let s1 = 0.5 + 0.5 * sw;
+            let s2 = 0.5 - 0.5 * sw;
+            c.text(
+                cx - body_r * 1.08,
+                cy - body_r * 0.35 - s1 * 3.0 * sc,
+                "✦",
+                (7.5 + s1 * 3.0) * sc,
+                W::Bold,
+                Color32::from_rgba_unmultiplied(253, 224, 71, (140.0 + s1 * 110.0) as u8),
+                H::Center,
+            );
+            c.text(
+                cx + body_r * 1.08,
+                cy - body_r * 0.35 - s2 * 3.0 * sc,
+                "✦",
+                (7.5 + s2 * 3.0) * sc,
+                W::Bold,
+                Color32::from_rgba_unmultiplied(125, 211, 252, (140.0 + s2 * 110.0) as u8),
+                H::Center,
+            );
+        }
+        _ => {
+            // 闭眼陶醉漂双音符
+            let glyphs = ["♪", "♫"];
+            let cols = [
+                Color32::from_rgb(249, 168, 212),
+                Color32::from_rgb(125, 211, 252),
+            ];
+            for i in 0..2 {
+                let p = (anim_t * 0.95 + i as f32 * 0.5).fract();
+                let a = ((p * std::f32::consts::PI).sin() * 235.0) as u8;
+                let nx = cx + (if i == 0 { -1.0 } else { 1.0 }) * (body_r * 0.65 + p * 6.0 * sc) + (p * 6.28).sin() * 1.8 * sc;
+                let ny = cy - body_r * 0.45 - p * 11.5 * sc;
+                let col = Color32::from_rgba_unmultiplied(cols[i].r(), cols[i].g(), cols[i].b(), a);
+                c.text(nx, ny, glyphs[i], (8.8 * sc).max(7.2), W::Bold, col, H::Center);
+            }
+        }
+    }
+}
+
 /// 听歌反差感：当音乐播放且 AI 仔处于待命状态时，双手挥舞发光霓虹荧光棒踩节拍应援（一旦来任务立刻收起切回搬砖）。
 pub fn draw_ai_concert_lightsticks(c: &Card, cx: f32, cy: f32, body_r: f32, anim_t: f32) {
     let sc = (body_r / 14.0).clamp(0.75, 1.30);
@@ -6936,6 +7111,21 @@ pub fn draw_shape_adapted_prop_xform(
             c.circle(cx + hw * 0.22, base_y - body_r * 0.18, 1.15 * k, Color32::from_rgb(239, 246, 255));
             c.circle(cx, base_y - body_r * 0.42, 1.05 * k, Color32::from_rgb(191, 219, 254));
         }
+        crate::pet_interact::PetProp::BlanketCoffee => {
+            c.fill(cx - body_r * 0.92, cy + body_r * 0.18, body_r * 1.84, body_r * 0.62, body_r * 0.3, Color32::from_rgba_unmultiplied(129, 140, 248, 215));
+            c.fill(cx + body_r * 0.65, cy + body_r * 0.04, 5.2 * k, 5.2 * k, 1.4 * k, Color32::from_rgb(245, 240, 230));
+        }
+        crate::pet_interact::PetProp::MiniFan => {
+            let fx = cx + body_r * 0.96;
+            let fy = cy - body_r * 0.15;
+            c.seg((fx, fy + 2.0 * k), (fx, fy + 6.5 * k), 1.1 * k, Color32::from_rgb(148, 163, 184));
+            c.circle(fx, fy, 3.8 * k, Color32::from_rgba_unmultiplied(56, 189, 248, 70));
+            let ang0 = anim_t * 14.0;
+            for b in 0..3 {
+                let ang = ang0 + b as f32 * 2.0944;
+                c.seg((fx, fy), (fx + ang.cos() * 3.0 * k, fy + ang.sin() * 3.0 * k), 1.15 * k, Color32::from_rgb(125, 211, 252));
+            }
+        }
     }
 }
 
@@ -7678,25 +7868,28 @@ pub fn draw_daozai_outside_with_limbs_ex(
         };
         let col = super::ai_buddy_extras::resolve_ai_buddy_color_for_cfg(shape, cfg.ai_buddy_color_idx);
         let scuttling = walking || matches!(link, OutsideLink::MusicDance | OutsideLink::TechPulse);
-        draw_ai_agent_mascot(c, cx, cy, body_r, shape, mood, anim_t, gaze, col, outline_override, scuttling);
+        let music_act = if matches!(link, OutsideLink::MusicDance) && !forced_sleep && !walking && !cfg!(test) {
+            Some(music_action_index(anim_t, false))
+        } else {
+            None
+        };
+        let (mdx, mdy) = music_act
+            .map(|a| music_action_motion(a, anim_t, body_r))
+            .unwrap_or((0.0, 0.0));
+        let draw_cx = cx + mdx;
+        let draw_cy_m = cy + mdy;
+        draw_ai_agent_mascot(c, draw_cx, draw_cy_m, body_r, shape, mood, anim_t, gaze, col, outline_override, scuttling);
         let (adx, ady, asx, asy) = ai_agent_live_transform(shape, mood, anim_t, body_r, scuttling);
-        draw_weather_outfit_adapted(c, cx + adx, cy + ady, body_r, shape, weather_outfit, prop, anim_t, asx, asy);
-        draw_shape_adapted_prop_xform(c, cx + adx, cy + ady, body_r, shape, prop, anim_t, asx, asy);
+        draw_weather_outfit_adapted(c, draw_cx + adx, draw_cy_m + ady, body_r, shape, weather_outfit, prop, anim_t, asx, asy);
+        draw_shape_adapted_prop_xform(c, draw_cx + adx, draw_cy_m + ady, body_r, shape, prop, anim_t, asx, asy);
         if cfg.mascot_hat_style > 0 && prop != crate::pet_interact::PetProp::SleepCap {
-            draw_custom_hat_adapted(c, cx + adx, cy + ady, body_r, shape, cfg.mascot_hat_style, prop == crate::pet_interact::PetProp::Headphones, anim_t, asx, asy);
+            draw_custom_hat_adapted(c, draw_cx + adx, draw_cy_m + ady, body_r, shape, cfg.mascot_hat_style, prop == crate::pet_interact::PetProp::Headphones, anim_t, asx, asy);
         }
         if !forced_sleep && !walking && !matches!(link, OutsideLink::MusicDance) {
-            draw_idle_action_fx(c, cx + adx, cy + ady, body_r, crate::pet_interact::IdleAction::current(t), anim_t);
+            draw_idle_action_fx(c, draw_cx + adx, draw_cy_m + ady, body_r, crate::pet_interact::IdleAction::current(t), anim_t);
         }
-        if matches!(link, OutsideLink::MusicDance) && !cfg!(test) {
-            let note_y = cy - body_r * 0.95 + (anim_t * 4.5).sin() * 2.2 * scale;
-            let note_col = match shape {
-                BodyShape::Codex => Color32::from_rgb(110, 231, 183),
-                BodyShape::Gemini | BodyShape::Kimi | BodyShape::Cursor => Color32::from_rgb(186, 230, 255),
-                BodyShape::Kiro => Color32::from_rgb(221, 214, 254),
-                _ => Color32::from_rgb(255, 196, 128),
-            };
-            c.text(cx + body_r * 0.95, note_y, "♪", (10.5 * scale).max(8.0), W::Bold, note_col, H::Left);
+        if let Some(act) = music_act {
+            draw_music_action_fx(c, draw_cx + adx, draw_cy_m + ady, body_r, act, anim_t);
         }
         return;
     }
@@ -7889,9 +8082,6 @@ pub fn draw_daozai_outside_with_limbs_ex(
             if lt > 0.7 && !walking {
                 if link == OutsideLink::HealthNudge && side < 0.0 {
                     c.circle(ex - 1.2 * scale, ey - 2.2 * scale, 2.1 * scale, Color32::from_rgb(56, 189, 248));
-                } else if link == OutsideLink::MusicDance {
-                    let glow = Color32::from_rgba_unmultiplied(244, 114, 182, 210);
-                    c.seg((ex, ey), (ex + side * 2.0 * scale, ey - 4.2 * scale), 1.5 * scale, glow);
                 } else if matches!(link, OutsideLink::DeviceSpark | OutsideLink::TechPulse) && side > 0.0 {
                     c.circle(ex + 1.5 * scale, ey - 2.0 * scale, 1.9 * scale, Color32::from_rgb(251, 191, 36));
                 } else if matches!(link, OutsideLink::CourseBuddy | OutsideLink::CourseRoof) && side < 0.0 {
@@ -7908,6 +8098,10 @@ pub fn draw_daozai_outside_with_limbs_ex(
     }
     if !forced_sleep && !walking && !matches!(link, OutsideLink::MusicDance) {
         draw_idle_action_fx(c, cx, draw_cy, draw_r, crate::pet_interact::IdleAction::current(t), anim_t);
+    } else if !forced_sleep && !walking && matches!(link, OutsideLink::MusicDance) && !cfg!(test) {
+        let mact = music_action_index(anim_t, false);
+        let (mdx, mdy) = music_action_motion(mact, anim_t, draw_r);
+        draw_music_action_fx(c, cx + mdx * 0.5, draw_cy + mdy * 0.5, draw_r, mact, anim_t);
     }
 }
 

@@ -25,16 +25,26 @@ public final class Prefs {
         public final String deviceId;
         public final String fingerprint;
         public final String macAddr;
+        public final boolean syncEnabled;
+        public final String altHosts;
 
         public SavedPc(String name, String host, int port, String token, boolean trusted, long lastSeen) {
-            this(name, host, port, token, trusted, lastSeen, "", "", "");
+            this(name, host, port, token, trusted, lastSeen, "", "", "", true, "");
         }
 
         public SavedPc(String name, String host, int port, String token, boolean trusted, long lastSeen, String deviceId, String fingerprint) {
-            this(name, host, port, token, trusted, lastSeen, deviceId, fingerprint, "");
+            this(name, host, port, token, trusted, lastSeen, deviceId, fingerprint, "", true, "");
         }
 
         public SavedPc(String name, String host, int port, String token, boolean trusted, long lastSeen, String deviceId, String fingerprint, String macAddr) {
+            this(name, host, port, token, trusted, lastSeen, deviceId, fingerprint, macAddr, true, "");
+        }
+
+        public SavedPc(String name, String host, int port, String token, boolean trusted, long lastSeen, String deviceId, String fingerprint, String macAddr, boolean syncEnabled) {
+            this(name, host, port, token, trusted, lastSeen, deviceId, fingerprint, macAddr, syncEnabled, "");
+        }
+
+        public SavedPc(String name, String host, int port, String token, boolean trusted, long lastSeen, String deviceId, String fingerprint, String macAddr, boolean syncEnabled, String altHosts) {
             this.name = name == null || name.isEmpty() ? host : name;
             this.host = host;
             this.port = port > 0 ? port : 45822;
@@ -44,6 +54,25 @@ public final class Prefs {
             this.deviceId = deviceId == null ? "" : deviceId;
             this.fingerprint = fingerprint == null ? "" : fingerprint;
             this.macAddr = macAddr == null ? "" : macAddr;
+            this.syncEnabled = syncEnabled;
+            this.altHosts = altHosts == null ? "" : altHosts;
+        }
+
+        public List<String> allCandidateHosts() {
+            List<String> out = new ArrayList<>();
+            if (host != null && !host.trim().isEmpty()) out.add(host.trim());
+            if (altHosts != null && !altHosts.trim().isEmpty()) {
+                for (String part : altHosts.split(",")) {
+                    String h = part.trim();
+                    if (!h.isEmpty() && !out.contains(h)) out.add(h);
+                }
+            }
+            return out;
+        }
+
+        public String stableKey() {
+            if (deviceId != null && !deviceId.isEmpty()) return deviceId;
+            return host + ":" + port;
         }
     }
 
@@ -65,6 +94,52 @@ public final class Prefs {
 
     public Prefs(Context ctx) {
         this.sp = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE);
+    }
+
+    private static String joinAltHosts(java.util.Collection<String> hosts) {
+        StringBuilder sb = new StringBuilder();
+        int cnt = 0;
+        for (String h : hosts) {
+            if (h == null || h.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(h.trim());
+            cnt++;
+            if (cnt >= 4) break;
+        }
+        return sb.toString();
+    }
+
+    public String getSavedUnlockCredType(String key) {
+        if (key == null || key.isEmpty()) return "pin";
+        String v = sp.getString("unlock_cred_type_" + key, "pin");
+        return "password".equals(v) ? "password" : "pin";
+    }
+
+    public void setSavedUnlockCredType(String key, String credType) {
+        if (key == null || key.isEmpty()) return;
+        String norm = "password".equals(credType) ? "password" : "pin";
+        sp.edit().putString("unlock_cred_type_" + key, norm).commit();
+    }
+
+    public String getSavedUnlockSecret(String key, String credType) {
+        if (key == null || key.isEmpty()) return "";
+        String prefix = "pin".equals(credType) ? "unlock_pin_" : "unlock_pwd_";
+        return sp.getString(prefix + key, "");
+    }
+
+    public void setSavedUnlockSecret(String key, String credType, String secret) {
+        if (key == null || key.isEmpty()) return;
+        String prefix = "pin".equals(credType) ? "unlock_pin_" : "unlock_pwd_";
+        if (secret == null || secret.isEmpty()) sp.edit().remove(prefix + key).commit();
+        else sp.edit().putString(prefix + key, secret).commit();
+    }
+
+    public String getSavedUnlockPwd(String key) {
+        return getSavedUnlockSecret(key, "password");
+    }
+
+    public void setSavedUnlockPwd(String key, String pwd) {
+        setSavedUnlockSecret(key, "password", pwd);
     }
 
     public String getHost() { return sp.getString("host", "").trim(); }
@@ -178,6 +253,18 @@ public final class Prefs {
     public boolean isPcDndCached() { return sp.getBoolean("pc_dnd_cached", false); }
     public void setPcDndCached(boolean v) { sp.edit().putBoolean("pc_dnd_cached", v).commit(); }
 
+    public boolean isPcDndCached(String key) {
+        if (key == null || key.isEmpty()) return isPcDndCached();
+        return sp.getBoolean("pc_dnd_" + key, isPcDndCached());
+    }
+    public void setPcDndCached(String key, boolean v) {
+        if (key == null || key.isEmpty()) {
+            setPcDndCached(v);
+            return;
+        }
+        sp.edit().putBoolean("pc_dnd_" + key, v).commit();
+    }
+
     public java.util.Set<String> getNotifAllowedPkgs() {
         if (!sp.contains("notif_allowed_pkgs")) {
             java.util.Set<String> def = new java.util.HashSet<>();
@@ -221,6 +308,10 @@ public final class Prefs {
     public boolean isInlineTouchpadExpanded() { return sp.getBoolean("inline_tp_expanded", false); }
     public void setInlineTouchpadExpanded(boolean v) { sp.edit().putBoolean("inline_tp_expanded", v).commit(); }
 
+    /** 实景控屏触控模式：0 = 原生触屏，1 = 精准触控板，2 = 直点鼠标 */
+    public int getRemoteTouchMode() { return Math.max(0, Math.min(2, sp.getInt("remote_touch_mode", 0))); }
+    public void setRemoteTouchMode(int mode) { sp.edit().putInt("remote_touch_mode", Math.max(0, Math.min(2, mode))).commit(); }
+
     public boolean isRootGrantedCached() { return sp.getBoolean("root_granted_cached", false); }
     public void setRootGrantedCached(boolean v) { sp.edit().putBoolean("root_granted_cached", v).commit(); }
 
@@ -248,7 +339,9 @@ public final class Prefs {
                         o.optLong("last_seen", 0L),
                         o.optString("device_id", ""),
                         o.optString("fingerprint", ""),
-                        o.optString("mac_addr", "")
+                        o.optString("mac_addr", ""),
+                        o.optBoolean("sync_enabled", true),
+                        o.optString("alt_hosts", "")
                 ));
             }
         } catch (Throwable ignored) {}
@@ -271,8 +364,25 @@ public final class Prefs {
         String fprint = fingerprint == null ? "" : fingerprint.trim();
         String fmac = macAddr == null ? "" : macAddr.trim().toUpperCase(java.util.Locale.US);
         List<SavedPc> list = getSavedPcs();
+        boolean prevSync = true;
+        java.util.LinkedHashSet<String> altSet = new java.util.LinkedHashSet<>();
+        for (SavedPc p : list) {
+            boolean sameEndpoint = p.host.equals(fh) && p.port == fp;
+            boolean sameDevice = !fid.isEmpty() && fid.equals(p.deviceId);
+            if (sameEndpoint || sameDevice) {
+                prevSync = p.syncEnabled;
+                if (p.host != null && !p.host.trim().isEmpty() && !p.host.trim().equals(fh)) {
+                    altSet.add(p.host.trim());
+                }
+                for (String ah : p.allCandidateHosts()) {
+                    if (!ah.equals(fh) && altSet.size() < 4) altSet.add(ah);
+                }
+                break;
+            }
+        }
+        String altStr = joinAltHosts(altSet);
         List<SavedPc> next = new ArrayList<>();
-        next.add(new SavedPc(name, fh, fp, token.trim(), trusted, System.currentTimeMillis(), fid, fprint, fmac));
+        next.add(new SavedPc(name, fh, fp, token.trim(), trusted, System.currentTimeMillis(), fid, fprint, fmac, prevSync, altStr));
         for (SavedPc p : list) {
             boolean sameEndpoint = p.host.equals(fh) && p.port == fp;
             boolean sameDevice = !fid.isEmpty() && fid.equals(p.deviceId);
@@ -281,6 +391,78 @@ public final class Prefs {
             if (next.size() >= 8) break;
         }
         savePcList(next);
+    }
+
+    public synchronized void setSavedPcSyncEnabled(String host, int port, boolean enabled) {
+        List<SavedPc> next = new ArrayList<>();
+        for (SavedPc p : getSavedPcs()) {
+            if (p.host.equals(host) && p.port == port) {
+                next.add(new SavedPc(p.name, p.host, p.port, p.token, p.trusted, p.lastSeen, p.deviceId, p.fingerprint, p.macAddr, enabled, p.altHosts));
+            } else {
+                next.add(p);
+            }
+        }
+        savePcList(next);
+    }
+
+    public synchronized void updateSavedPcFingerprint(String host, int port, String fp) {
+        if (fp == null || fp.trim().isEmpty()) return;
+        String clean = fp.trim();
+        List<SavedPc> next = new ArrayList<>();
+        for (SavedPc p : getSavedPcs()) {
+            if (p.host.equals(host) && p.port == port) {
+                next.add(new SavedPc(p.name, p.host, p.port, p.token, p.trusted, p.lastSeen, p.deviceId, clean, p.macAddr, p.syncEnabled, p.altHosts));
+            } else {
+                next.add(p);
+            }
+        }
+        savePcList(next);
+    }
+
+    public synchronized void updateSavedPcMac(String host, int port, String mac) {
+        if (mac == null || mac.trim().isEmpty()) return;
+        String clean = mac.trim().toUpperCase(java.util.Locale.US);
+        List<SavedPc> next = new ArrayList<>();
+        for (SavedPc p : getSavedPcs()) {
+            if (p.host.equals(host) && p.port == port) {
+                next.add(new SavedPc(p.name, p.host, p.port, p.token, p.trusted, p.lastSeen, p.deviceId, p.fingerprint, clean, p.syncEnabled, p.altHosts));
+            } else {
+                next.add(p);
+            }
+        }
+        savePcList(next);
+    }
+
+    /** 返回所有启用后台同步的已配对电脑（主控电脑排首位并自动补全）。 */
+    public List<SavedPc> getSyncEnabledPcs() {
+        List<SavedPc> out = new ArrayList<>();
+        java.util.Set<String> keys = new java.util.HashSet<>();
+        String curHost = getHost();
+        int curPort = getPort();
+        String curTok = getToken();
+        if (!curHost.isEmpty() && !curTok.isEmpty()) {
+            SavedPc curEntry = null;
+            for (SavedPc p : getSavedPcs()) {
+                if (p.host.equals(curHost) && p.port == curPort) {
+                    curEntry = p;
+                    break;
+                }
+            }
+            if (curEntry == null) {
+                curEntry = new SavedPc(getPcName(), curHost, curPort, curTok, isTrusted(), System.currentTimeMillis(), getPcDeviceId(), getPcFingerprint(), getPcMac(), true);
+            }
+            if (curEntry.syncEnabled) {
+                out.add(curEntry);
+                keys.add(curEntry.stableKey());
+            }
+        }
+        for (SavedPc p : getSavedPcs()) {
+            if (!p.syncEnabled || p.host.isEmpty() || p.token.isEmpty()) continue;
+            if (keys.add(p.stableKey())) {
+                out.add(p);
+            }
+        }
+        return out;
     }
 
     public synchronized void removeSavedPc(String host, int port) {
@@ -318,6 +500,8 @@ public final class Prefs {
                 o.put("device_id", p.deviceId);
                 o.put("fingerprint", p.fingerprint);
                 o.put("mac_addr", p.macAddr);
+                o.put("sync_enabled", p.syncEnabled);
+                o.put("alt_hosts", p.altHosts);
                 arr.put(o);
             } catch (Throwable ignored) {}
         }
@@ -421,6 +605,164 @@ public final class Prefs {
     /** 0 = 效率，1 = 窗口，2 = 演示 */
     public int getMacroPreset() { return sp.getInt("macro_preset", 0); }
     public void setMacroPreset(int v) { sp.edit().putInt("macro_preset", Math.max(0, Math.min(2, v))).commit(); }
+
+    public String getAudioCodec() {
+        if (!sp.getBoolean("audio_codec_v4_migrated", false)) {
+            String cur = sp.getString("audio_codec_v3", "pcm_f32");
+            String next = "pcm_f32".equals(cur) ? "pcm" : AudioCodec.normalizeCodecName(cur);
+            int d = sp.getInt("audio_sync_delay_ms_v2", 55);
+            int nextD = d < 40 ? 55 : Math.min(500, d);
+            sp.edit()
+                    .putBoolean("audio_codec_v4_migrated", true)
+                    .putString("audio_codec_v3", next)
+                    .putInt("audio_sync_delay_ms_v2", nextD)
+                    .commit();
+            return next;
+        }
+        return AudioCodec.normalizeCodecName(sp.getString("audio_codec_v3", "pcm"));
+    }
+    public void setAudioCodec(String v) {
+        sp.edit()
+                .putBoolean("audio_codec_v4_migrated", true)
+                .putString("audio_codec_v3", AudioCodec.normalizeCodecName(v))
+                .commit();
+    }
+
+    public int getAudioSyncDelayMs() { return Math.max(40, Math.min(500, sp.getInt("audio_sync_delay_ms_v2", 55))); }
+    public void setAudioSyncDelayMs(int v) { sp.edit().putInt("audio_sync_delay_ms_v2", Math.max(40, Math.min(500, v))).commit(); }
+
+    public int getAudioLocalOffsetMs() { return Math.max(-200, Math.min(500, sp.getInt("audio_local_offset_ms", 0))); }
+    public void setAudioLocalOffsetMs(int v) { sp.edit().putInt("audio_local_offset_ms", Math.max(-200, Math.min(500, v))).commit(); }
+
+    public boolean isAudioFecEnabled() { return sp.getBoolean("audio_fec_enabled", true); }
+    public void setAudioFecEnabled(boolean v) { sp.edit().putBoolean("audio_fec_enabled", v).commit(); }
+
+    /** false（默认）= 普通媒体混音通道，保留 OPPO OReality / 杜比全景声 / Dirac；true = 极速直通通道。 */
+    public boolean isAudioFastTrack() { return sp.getBoolean("audio_fast_track", false); }
+    public void setAudioFastTrack(boolean v) { sp.edit().putBoolean("audio_fast_track", v).commit(); }
+
+    public boolean isAutoFollowBroadcast() { return sp.getBoolean("audio_auto_follow_broadcast", false); }
+    public void setAutoFollowBroadcast(boolean v) { sp.edit().putBoolean("audio_auto_follow_broadcast", v).commit(); }
+
+    private void ensureAudioEqV5Migrated() {
+        if (sp.getBoolean("audio_eq_v5_migrated", false)) return;
+        SharedPreferences.Editor ed = sp.edit()
+                .putBoolean("audio_eq_v5_migrated", true)
+                .putInt("audio_eq_preset", SoundProcessor.EQ_FLAT)
+                .putInt("audio_channel_role", SoundProcessor.ROLE_STEREO);
+        try {
+            JSONObject all = new JSONObject(sp.getString("audio_dev_profiles_json", "{}"));
+            java.util.Iterator<String> it = all.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                JSONObject o = all.optJSONObject(k);
+                if (o != null) {
+                    o.put("eq", SoundProcessor.EQ_FLAT);
+                    o.put("role", SoundProcessor.ROLE_STEREO);
+                }
+            }
+            ed.putString("audio_dev_profiles_json", all.toString());
+        } catch (Throwable ignored) {}
+        ed.commit();
+    }
+
+    public int getAudioChannelRole() {
+        ensureAudioEqV5Migrated();
+        return Math.max(0, Math.min(SoundProcessor.ROLE_MAX, sp.getInt("audio_channel_role", 0)));
+    }
+    public void setAudioChannelRole(int v) {
+        sp.edit().putBoolean("audio_eq_v5_migrated", true)
+                .putInt("audio_channel_role", Math.max(0, Math.min(SoundProcessor.ROLE_MAX, v))).commit();
+    }
+
+    public boolean isAiDoneAlarmEnabled() { return sp.getBoolean("ai_done_alarm_enabled", true); }
+    public void setAiDoneAlarmEnabled(boolean v) { sp.edit().putBoolean("ai_done_alarm_enabled", v).commit(); }
+
+    public int getAudioEqPreset() {
+        ensureAudioEqV5Migrated();
+        return Math.max(0, Math.min(5, sp.getInt("audio_eq_preset", 0)));
+    }
+    public void setAudioEqPreset(int v) {
+        sp.edit().putBoolean("audio_eq_v5_migrated", true)
+                .putInt("audio_eq_preset", Math.max(0, Math.min(5, v))).commit();
+    }
+
+    public static final class AudioProfile {
+        public final String key;
+        public final String name;
+        public final int offsetMs;
+        public final int gainPct;
+        public final boolean muted;
+        public final int role;
+        public final int eq;
+
+        public AudioProfile(String key, String name, int offsetMs, int gainPct, boolean muted, int role, int eq) {
+            this.key = key;
+            this.name = name;
+            this.offsetMs = offsetMs;
+            this.gainPct = gainPct;
+            this.muted = muted;
+            this.role = role;
+            this.eq = eq;
+        }
+    }
+
+    public AudioProfile getAudioDeviceProfile(String devKey) {
+        if (devKey == null || devKey.isEmpty()) return null;
+        try {
+            JSONObject all = new JSONObject(sp.getString("audio_dev_profiles_json", "{}"));
+            JSONObject o = all.optJSONObject(devKey);
+            if (o == null) return null;
+            return new AudioProfile(
+                    devKey,
+                    o.optString("name", devKey),
+                    Math.max(-200, Math.min(500, o.optInt("offset_ms", 0))),
+                    Math.max(0, Math.min(150, o.optInt("gain_pct", 100))),
+                    o.optBoolean("muted", false),
+                    Math.max(0, Math.min(3, o.optInt("role", 0))),
+                    Math.max(0, Math.min(5, o.optInt("eq", 0)))
+            );
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    public synchronized void saveAudioDeviceProfile(String devKey, String name, int offsetMs,
+                                                    int gainPct, boolean muted, int role, int eq) {
+        if (devKey == null || devKey.isEmpty()) return;
+        try {
+            JSONObject all = new JSONObject(sp.getString("audio_dev_profiles_json", "{}"));
+            JSONObject o = new JSONObject();
+            o.put("name", name == null || name.isEmpty() ? devKey : name);
+            o.put("offset_ms", Math.max(-200, Math.min(500, offsetMs)));
+            o.put("gain_pct", Math.max(0, Math.min(150, gainPct)));
+            o.put("muted", muted);
+            o.put("role", Math.max(0, Math.min(SoundProcessor.ROLE_MAX, role)));
+            o.put("eq", Math.max(0, Math.min(5, eq)));
+            all.put(devKey, o);
+            sp.edit().putString("audio_dev_profiles_json", all.toString()).commit();
+        } catch (Throwable ignored) {}
+    }
+
+    public int getDeviceAudioVolume(String key) {
+        String k = key == null ? "local" : key;
+        return Math.max(0, Math.min(150, sp.getInt("aud_vol_" + k, 100)));
+    }
+    public void setDeviceAudioVolume(String key, int pct) {
+        String k = key == null ? "local" : key;
+        sp.edit().putInt("aud_vol_" + k, Math.max(0, Math.min(150, pct))).commit();
+    }
+    public boolean isDeviceAudioMuted(String key) {
+        String k = key == null ? "local" : key;
+        return sp.getBoolean("aud_mute_" + k, false);
+    }
+    public void setDeviceAudioMuted(String key, boolean muted) {
+        String k = key == null ? "local" : key;
+        sp.edit().putBoolean("aud_mute_" + k, muted).commit();
+    }
+
+    public String getAudioTargetPcKey() { return sp.getString("audio_target_pc_key", ""); }
+    public void setAudioTargetPcKey(String v) { sp.edit().putString("audio_target_pc_key", v == null ? "" : v).commit(); }
 
     public boolean hasConnection() {
         return !getHost().isEmpty() && !getToken().isEmpty();

@@ -1,6 +1,8 @@
 package com.auraisle.companion;
 
 import android.content.ClipData;
+import android.content.ClipDescription;
+import android.net.Uri;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.Parcel;
@@ -10,23 +12,37 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 原生 Shizuku UserService：以 shell(UID 2000) 或 root(UID 0) 权限常驻运行，
- * 直接通过 IClipboard Binder 注册剪贴板变化回调（零轮询事件推送）并读写剪贴板。
+ * 原生 Shizuku UserService：以 shell(UID 2000) 或 system(UID 1000) 身份常驻运行，
+ * 直接通过 IClipboard Binder 注册剪贴板变化回调（零轮询事件推送，失败时自动退回同进程 400ms 轻量轮询），
+ * 同时支持文本与复制图片 URI 的后台免开 App 同步与回环抑制。
+ * 注意：严格只使用归属当前 UID 的系统包名，禁止 UID 0 或跨 UID 包名访问 IClipboard，避免系统清空剪贴板。
  */
 public class AuraUserService extends IAuraUserService.Stub {
+    public static final String IMG_URI_PREFIX = "\u0001AURA_IMG_URI:";
     private static final String CLIP_LISTENER_DESC = "android.content.IOnPrimaryClipChangedListener";
+    private static final long WRITE_ECHO_MS = 4_000L;
+
     private Object clipboardService;
     private Object activeListenerProxy;
     private IAuraClipCallback clientCb;
+    private volatile String lastEmitted = "";
+    private volatile String lastWrittenText = "";
+    private volatile long lastWrittenAt = 0L;
+    private volatile Thread fallbackPollThread;
+    private volatile boolean pollRunning = false;
 
     public AuraUserService() {
     }
 
-    private String callerPkg() {
-        return Process.myUid() == 0 ? "android" : "com.android.shell";
+    private String ownedPkg() {
+        int uid = Process.myUid();
+        if (uid == Process.SHELL_UID) return "com.android.shell";
+        if (uid == Process.SYSTEM_UID) return "android";
+        return null;
     }
 
     private synchronized Object getClipboardService() {
@@ -45,73 +61,145 @@ public class AuraUserService extends IAuraUserService.Stub {
         }
     }
 
-    @Override
-    public String readClipboard() {
-        Object svc = getClipboardService();
-        if (svc != null) {
-            String pkg = callerPkg();
-            for (Method m : svc.getClass().getMethods()) {
-                if (!"getPrimaryClip".equals(m.getName())) continue;
-                try {
-                    Class<?>[] pt = m.getParameterTypes();
-                    Object res = null;
-                    if (pt.length == 1 && pt[0] == String.class) {
-                        res = m.invoke(svc, pkg);
-                    } else if (pt.length == 2 && pt[0] == String.class && pt[1] == int.class) {
-                        res = m.invoke(svc, pkg, 0);
-                    } else if (pt.length == 3 && pt[0] == String.class && pt[1] == String.class && pt[2] == int.class) {
-                        res = m.invoke(svc, pkg, null, 0);
-                    } else if (pt.length == 4 && pt[0] == String.class && pt[1] == String.class && pt[2] == int.class && pt[3] == int.class) {
-                        res = m.invoke(svc, pkg, null, 0, 0);
-                    } else if (pt.length == 5) {
-                        res = m.invoke(svc, pkg, null, 0, 0, false);
-                    }
-                    if (res instanceof ClipData) {
-                        ClipData cd = (ClipData) res;
-                        if (cd.getItemCount() > 0) {
-                            CharSequence cs = cd.getItemAt(0).getText();
-                            if (cs != null) return cs.toString();
-                        }
-                        return "";
-                    }
-                } catch (Throwable ignored) {}
+    private String extractClipPayload(ClipData cd) {
+        if (cd == null || cd.getItemCount() == 0) return "";
+        ClipData.Item item = cd.getItemAt(0);
+        if (item == null) return "";
+        ClipDescription desc = cd.getDescription();
+        Uri uri = item.getUri();
+        if (uri != null) {
+            String uriStr = uri.toString();
+            String low = uriStr.toLowerCase(Locale.US);
+            boolean isImage = (desc != null && desc.hasMimeType("image/*"))
+                    || low.endsWith(".png") || low.endsWith(".jpg")
+                    || low.endsWith(".jpeg") || low.endsWith(".webp")
+                    || low.contains("/images/") || low.contains("/media/");
+            if (isImage && !uriStr.isEmpty()) {
+                return IMG_URI_PREFIX + uriStr;
             }
         }
-        String out = execShell("cmd clipboard get 2>/dev/null");
-        if (out != null && !out.contains("Unknown command")) return out.trim();
-        return "";
+        CharSequence cs = item.getText();
+        if (cs == null || cs.length() == 0) cs = item.getHtmlText();
+        if ((cs == null || cs.length() == 0) && uri != null) {
+            String u = uri.toString();
+            if (u.startsWith("http://") || u.startsWith("https://")) cs = u;
+        }
+        return cs == null ? "" : cs.toString();
+    }
+
+    private Boolean invokeHasPrimaryClip(Object svc, String pkg) {
+        if (svc == null || pkg == null) return null;
+        for (Method m : svc.getClass().getMethods()) {
+            if (!"hasPrimaryClip".equals(m.getName())) continue;
+            try {
+                Class<?>[] pt = m.getParameterTypes();
+                Object res = null;
+                if (pt.length == 1 && pt[0] == String.class) {
+                    res = m.invoke(svc, pkg);
+                } else if (pt.length == 2 && pt[0] == String.class && pt[1] == int.class) {
+                    res = m.invoke(svc, pkg, 0);
+                } else if (pt.length == 3 && pt[0] == String.class && pt[1] == String.class && pt[2] == int.class) {
+                    res = m.invoke(svc, pkg, null, 0);
+                } else if (pt.length == 4 && pt[0] == String.class && pt[1] == String.class && pt[2] == int.class && pt[3] == int.class) {
+                    res = m.invoke(svc, pkg, null, 0, 0);
+                } else if (pt.length >= 5 && pt[0] == String.class) {
+                    Object[] args = new Object[pt.length];
+                    args[0] = pkg;
+                    for (int k = 1; k < pt.length; k++) {
+                        if (pt[k] == int.class) args[k] = 0;
+                        else if (pt[k] == boolean.class) args[k] = false;
+                        else args[k] = null;
+                    }
+                    res = m.invoke(svc, args);
+                }
+                if (res instanceof Boolean) return (Boolean) res;
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    private ClipData invokeGetPrimaryClip(Object svc, String pkg) {
+        if (svc == null || pkg == null) return null;
+        for (Method m : svc.getClass().getMethods()) {
+            if (!"getPrimaryClip".equals(m.getName())) continue;
+            try {
+                Class<?>[] pt = m.getParameterTypes();
+                Object res = null;
+                if (pt.length == 1 && pt[0] == String.class) {
+                    res = m.invoke(svc, pkg);
+                } else if (pt.length == 2 && pt[0] == String.class && pt[1] == int.class) {
+                    res = m.invoke(svc, pkg, 0);
+                } else if (pt.length == 3 && pt[0] == String.class && pt[1] == String.class && pt[2] == int.class) {
+                    res = m.invoke(svc, pkg, null, 0);
+                } else if (pt.length == 4 && pt[0] == String.class && pt[1] == String.class && pt[2] == int.class && pt[3] == int.class) {
+                    res = m.invoke(svc, pkg, null, 0, 0);
+                } else if (pt.length >= 5 && pt[0] == String.class) {
+                    Object[] args = new Object[pt.length];
+                    args[0] = pkg;
+                    for (int k = 1; k < pt.length; k++) {
+                        if (pt[k] == int.class) args[k] = 0;
+                        else if (pt[k] == boolean.class) args[k] = false;
+                        else args[k] = null;
+                    }
+                    res = m.invoke(svc, args);
+                }
+                if (res instanceof ClipData) return (ClipData) res;
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    @Override
+    public String readClipboard() {
+        String pkg = ownedPkg();
+        if (pkg == null) return "";
+        Object svc = getClipboardService();
+        if (svc == null) return "";
+        Boolean has = invokeHasPrimaryClip(svc, pkg);
+        if (Boolean.FALSE.equals(has)) return "";
+        ClipData cd = invokeGetPrimaryClip(svc, pkg);
+        return extractClipPayload(cd);
     }
 
     @Override
     public boolean writeClipboard(String text) {
         if (text == null || text.isEmpty()) return false;
+        String pkg = ownedPkg();
+        if (pkg == null) return false;
         Object svc = getClipboardService();
-        if (svc != null) {
-            ClipData cd = ClipData.newPlainText("AuraIsle", text);
-            String pkg = callerPkg();
-            for (Method m : svc.getClass().getMethods()) {
-                if (!"setPrimaryClip".equals(m.getName())) continue;
-                try {
-                    Class<?>[] pt = m.getParameterTypes();
-                    if (pt.length == 2 && pt[0] == ClipData.class && pt[1] == String.class) {
-                        m.invoke(svc, cd, pkg);
-                        return true;
-                    } else if (pt.length == 3 && pt[0] == ClipData.class && pt[1] == String.class && pt[2] == int.class) {
-                        m.invoke(svc, cd, pkg, 0);
-                        return true;
-                    } else if (pt.length == 4 && pt[0] == ClipData.class && pt[1] == String.class && pt[2] == String.class && pt[3] == int.class) {
-                        m.invoke(svc, cd, pkg, null, 0);
-                        return true;
-                    } else if (pt.length == 5 && pt[0] == ClipData.class) {
-                        m.invoke(svc, cd, pkg, null, 0, 0);
-                        return true;
+        if (svc == null) return false;
+        lastWrittenText = text;
+        lastWrittenAt = System.currentTimeMillis();
+        lastEmitted = text;
+        ClipData cd = ClipData.newPlainText("AuraIsle", text);
+        for (Method m : svc.getClass().getMethods()) {
+            if (!"setPrimaryClip".equals(m.getName())) continue;
+            try {
+                Class<?>[] pt = m.getParameterTypes();
+                if (pt.length == 2 && pt[0] == ClipData.class && pt[1] == String.class) {
+                    m.invoke(svc, cd, pkg);
+                    return true;
+                } else if (pt.length == 3 && pt[0] == ClipData.class && pt[1] == String.class && pt[2] == int.class) {
+                    m.invoke(svc, cd, pkg, 0);
+                    return true;
+                } else if (pt.length == 4 && pt[0] == ClipData.class && pt[1] == String.class && pt[2] == String.class && pt[3] == int.class) {
+                    m.invoke(svc, cd, pkg, null, 0);
+                    return true;
+                } else if (pt.length >= 5 && pt[0] == ClipData.class && pt[1] == String.class) {
+                    Object[] args = new Object[pt.length];
+                    args[0] = cd;
+                    args[1] = pkg;
+                    for (int k = 2; k < pt.length; k++) {
+                        if (pt[k] == int.class) args[k] = 0;
+                        else if (pt[k] == boolean.class) args[k] = false;
+                        else args[k] = null;
                     }
-                } catch (Throwable ignored) {}
-            }
+                    m.invoke(svc, args);
+                    return true;
+                }
+            } catch (Throwable ignored) {}
         }
-        String safe = text.replace("'", "'\"'\"'");
-        String out = execShell("cmd clipboard set -- '" + safe + "' 2>/dev/null || cmd clipboard set '" + safe + "' 2>/dev/null");
-        return out != null && !out.contains("Unknown command");
+        return false;
     }
 
     @Override
@@ -119,8 +207,13 @@ public class AuraUserService extends IAuraUserService.Stub {
         unregisterClipCallback();
         clientCb = cb;
         if (cb == null) return false;
+        String pkg = ownedPkg();
+        if (pkg == null) return false;
         Object svc = getClipboardService();
         if (svc == null) return false;
+        String init = readClipboard();
+        if (init != null && !init.isEmpty()) lastEmitted = init;
+
         try {
             final Class<?> listenerIface = Class.forName(CLIP_LISTENER_DESC);
             final Binder localBinder = new Binder() {
@@ -160,7 +253,6 @@ public class AuraUserService extends IAuraUserService.Stub {
                         return null;
                     }
             );
-            String pkg = callerPkg();
             for (Method m : svc.getClass().getMethods()) {
                 if (!"addPrimaryClipChangedListener".equals(m.getName())) continue;
                 try {
@@ -177,40 +269,75 @@ public class AuraUserService extends IAuraUserService.Stub {
                         m.invoke(svc, proxy, pkg, null, 0);
                         activeListenerProxy = proxy;
                         return true;
-                    } else if (pt.length == 5 && pt[0].isAssignableFrom(listenerIface)) {
-                        m.invoke(svc, proxy, pkg, null, 0, 0);
+                    } else if (pt.length >= 5 && pt[0].isAssignableFrom(listenerIface)) {
+                        Object[] args = new Object[pt.length];
+                        args[0] = proxy;
+                        args[1] = pkg;
+                        for (int k = 2; k < pt.length; k++) {
+                            if (pt[k] == int.class) args[k] = 0;
+                            else if (pt[k] == boolean.class) args[k] = false;
+                            else args[k] = null;
+                        }
+                        m.invoke(svc, args);
                         activeListenerProxy = proxy;
                         return true;
                     }
                 } catch (Throwable ignored) {}
             }
         } catch (Throwable ignored) {}
-        return false;
+
+        // Binder 监听注册失败时，在已常驻的 UserService 进程内启 400ms 轻量轮询（零 fork）
+        pollRunning = true;
+        Thread pt = new Thread(() -> {
+            while (pollRunning && clientCb != null) {
+                try {
+                    Thread.sleep(400L);
+                    emitIfChanged();
+                } catch (InterruptedException ie) {
+                    return;
+                } catch (Throwable ignored) {}
+            }
+        }, "aura-us-clip-poll");
+        pt.setDaemon(true);
+        fallbackPollThread = pt;
+        pt.start();
+        return true;
+    }
+
+    private void emitIfChanged() {
+        final IAuraClipCallback cb = clientCb;
+        if (cb == null) return;
+        try {
+            String txt = readClipboard();
+            if (txt == null || txt.isEmpty() || txt.equals(lastEmitted)) return;
+            if (txt.equals(lastWrittenText) && (System.currentTimeMillis() - lastWrittenAt) < WRITE_ECHO_MS) {
+                lastEmitted = txt;
+                return;
+            }
+            lastEmitted = txt;
+            cb.onClipChanged(txt);
+        } catch (Throwable ignored) {}
     }
 
     private void dispatchClipChangedToClient() {
-        final IAuraClipCallback cb = clientCb;
-        if (cb == null) return;
-        new Thread(() -> {
-            try {
-                String txt = readClipboard();
-                if (txt != null && !txt.isEmpty()) {
-                    cb.onClipChanged(txt);
-                }
-            } catch (Throwable ignored) {}
-        }, "aura-us-clip").start();
+        new Thread(this::emitIfChanged, "aura-us-clip").start();
     }
 
     @Override
     public synchronized void unregisterClipCallback() {
+        pollRunning = false;
+        Thread pollT = fallbackPollThread;
+        fallbackPollThread = null;
+        if (pollT != null) pollT.interrupt();
         clientCb = null;
         Object proxy = activeListenerProxy;
         activeListenerProxy = null;
         if (proxy == null) return;
+        String pkg = ownedPkg();
+        if (pkg == null) return;
         Object svc = getClipboardService();
         if (svc == null) return;
         try {
-            String pkg = callerPkg();
             for (Method m : svc.getClass().getMethods()) {
                 if (!"removePrimaryClipChangedListener".equals(m.getName())) continue;
                 try {
@@ -227,8 +354,16 @@ public class AuraUserService extends IAuraUserService.Stub {
                     } else if (pt.length == 4) {
                         m.invoke(svc, proxy, pkg, null, 0);
                         return;
-                    } else if (pt.length == 5) {
-                        m.invoke(svc, proxy, pkg, null, 0, 0);
+                    } else if (pt.length >= 5) {
+                        Object[] args = new Object[pt.length];
+                        args[0] = proxy;
+                        args[1] = pkg;
+                        for (int k = 2; k < pt.length; k++) {
+                            if (pt[k] == int.class) args[k] = 0;
+                            else if (pt[k] == boolean.class) args[k] = false;
+                            else args[k] = null;
+                        }
+                        m.invoke(svc, args);
                         return;
                     }
                 } catch (Throwable ignored) {}

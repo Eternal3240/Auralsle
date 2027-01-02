@@ -29,6 +29,23 @@ mod outside_pet;
 pub mod power_budget;
 mod scene_runtime;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SatelliteKind {
+    UrlHandoff,
+    MusicReturn,
+    Pomodoro,
+    Todo,
+}
+
+#[derive(Clone, Debug)]
+struct SatelliteItem {
+    kind: SatelliteKind,
+    label: String,
+    tooltip: String,
+    progress: f32,
+    accent: Color32,
+}
+
 pub(crate) use orb_motion::*;
 
 // ---------- 几何（逻辑点；原版 125% 截图 ÷ 1.25） ----------
@@ -138,6 +155,9 @@ const OPEN_W: (f32, f32) = (330.0, 0.70);
 const OPEN_H: (f32, f32) = (290.0, 0.74);
 // 收起：临界阻尼，约 0.18 s 干净收回，无回弹。
 const CLOSE: (f32, f32) = (620.0, 1.0);
+// 避让收起与恢复：柔顺过渡，不生硬闪切。
+const AVOID_IN: (f32, f32) = (260.0, 0.86);
+const AVOID_OUT: (f32, f32) = (240.0, 0.78);
 const SWELL_K: (f32, f32) = (420.0, 0.8);
 const PAGE_SLIDE: f32 = 46.0;
 const PAGE_TURN_DURATION: f32 = 0.36;
@@ -838,6 +858,8 @@ struct PositionDrag {
     /// 本段拖动的起始偏移（未取整，换边后重置），单位与 `island_offset` 相同。
     offset: f32,
     original: (model::Dock, i32),
+    original_free: Option<(f32, f32)>,
+    free_mode: bool,
 }
 
 // ---------- 拖动位置动效 ----------
@@ -1049,6 +1071,7 @@ pub struct App {
     position_drag: Option<PositionDrag>,
     /// 拖动中和松手落位期间的窗口位置（未取整），落定后回到 `settings.island_offset`。
     drag_glide: Option<anim::Spring>,
+    free_glide: Option<(anim::Spring, anim::Spring)>,
     /// 拿起程度 0..1（可略过冲）与速度拉伸量，只影响岛体外形，不影响展开进度。
     drag_lift: anim::Spring,
     drag_stretch: anim::Spring,
@@ -1136,7 +1159,7 @@ pub struct App {
     outside_ai_buddy_rect: Option<Rect>,
     outside_ai_tip_rect: Option<Rect>,
     outside_pet_bubble_rect: Option<Rect>,
-    pet_bubble_glass_rects: Vec<(Rect, f32)>,
+    pub(crate) pet_bubble_glass_rects: Vec<(Rect, f32)>,
     last_main_win: Rect,
     outside_pet_pos: Option<Pos2>,
     pub(crate) time_island: crate::time_island::State,
@@ -1164,6 +1187,10 @@ pub struct App {
     pub(crate) shelf_first: usize,
     pub(crate) brightness_scroll: f32,
     pub(crate) shelf_menu_rect: Option<Rect>,
+    pub(crate) shelf_ctx_menu: Option<(std::path::PathBuf, Pos2, bool)>,
+    pub(crate) clip_smart_pill_rect: Option<Rect>,
+    pub(crate) last_published_lyric_hash: String,
+    pub(crate) last_published_cover_key: String,
     pub(crate) shelf_x: HashMap<PathBuf, Spring>,
     pub(crate) shelf_born: HashMap<PathBuf, f64>,
     pub(crate) icons: crate::icons::Cache,
@@ -1387,6 +1414,8 @@ pub struct App {
     pub temp_avoid_active: bool,
     pub fullscreen_avoid_active: bool,
     pub fullscreen_avoid_dismissed: bool,
+    primary_fullscreen_minimal_active: bool,
+    primary_avoid_window: Option<isize>,
     opened_by_click_at: f64,
     pending_single_click_expand: Option<PendingClickExpand>,
     last_capsule_click: Option<(f64, Pos2)>,
@@ -1424,6 +1453,27 @@ pub struct App {
     portal_highfive_cooldown_t: f64,
     capsule_focus_secs: f64,
     pub(crate) lyric_capsule_suppressed_for_main: bool,
+    pub(crate) lyric_particles: crate::lyric_fx::LyricParticles,
+    prev_island_lyric_text: Option<String>,
+    last_island_lyric_idx: Option<usize>,
+    island_lyric_swap_t: f64,
+    satellite_manual_offset: usize,
+    pub(crate) satellite_rect: Option<Rect>,
+    satellite_last_item: Option<SatelliteItem>,
+    sat_pending_click: Option<(f64, SatelliteKind)>,
+    lyric_cover_last_pos: Option<(Pos2, f32)>,
+    sat_music_last_pos: Option<(Pos2, f32)>,
+    lyric_eq_hit_rect: Option<Rect>,
+    pub(crate) music_audio_cast_open: bool,
+    pub(crate) music_cast_mixer_tab: bool,
+    pub(crate) music_cast_mixer_cache: (f64, Vec<crate::lan_share::audio_sync::AppVolumeSession>),
+    proximity_locked: bool,
+    proximity_paused_media: bool,
+    prev_ai_fleet_busy: bool,
+    pub(crate) url_handoff_url: String,
+    pub(crate) url_handoff_host: String,
+    pub(crate) url_handoff_from: String,
+    pub(crate) url_handoff_until: f64,
 }
 
 impl App {
@@ -1583,6 +1633,7 @@ impl App {
             reveal: 0.0,
             position_drag: None,
             drag_glide: None,
+            free_glide: None,
             drag_lift: anim::Spring::new(0.0, LIFT_K.0, LIFT_K.1),
             drag_stretch: anim::Spring::new(0.0, 260.0, 0.6),
             center_locked: false,
@@ -1649,6 +1700,10 @@ impl App {
             shelf_first: 0,
             brightness_scroll: 0.0,
             shelf_menu_rect: None,
+            shelf_ctx_menu: None,
+            clip_smart_pill_rect: None,
+            last_published_lyric_hash: String::new(),
+            last_published_cover_key: String::new(),
             shelf_x: HashMap::new(),
             shelf_born: HashMap::new(),
             icons: Default::default(), avoidance: Default::default(),
@@ -1783,6 +1838,8 @@ impl App {
             temp_avoid_active: false,
             fullscreen_avoid_active: false,
             fullscreen_avoid_dismissed: false,
+            primary_fullscreen_minimal_active: false,
+            primary_avoid_window: None,
             opened_by_click_at: -10.0,
             pending_single_click_expand: None,
             last_capsule_click: None,
@@ -1820,6 +1877,27 @@ impl App {
             portal_highfive_cooldown_t: -10.0,
             capsule_focus_secs: 0.0,
             lyric_capsule_suppressed_for_main: false,
+            lyric_particles: crate::lyric_fx::LyricParticles::default(),
+            prev_island_lyric_text: None,
+            last_island_lyric_idx: None,
+            island_lyric_swap_t: -10.0,
+            satellite_manual_offset: 0,
+            satellite_rect: None,
+            satellite_last_item: None,
+            sat_pending_click: None,
+            lyric_cover_last_pos: None,
+            sat_music_last_pos: None,
+            lyric_eq_hit_rect: None,
+            music_audio_cast_open: false,
+            music_cast_mixer_tab: false,
+            music_cast_mixer_cache: (-10.0, Vec::new()),
+            proximity_locked: false,
+            proximity_paused_media: false,
+            prev_ai_fleet_busy: false,
+            url_handoff_url: String::new(),
+            url_handoff_host: String::new(),
+            url_handoff_from: String::new(),
+            url_handoff_until: 0.0,
         }
     }
 
@@ -2005,7 +2083,15 @@ impl App {
         let music = self.media.playing && self.media.is_music();
         let focus = self.pomo.running && self.pomo.phase == Phase::Focus;
         let sleep = matches!(self.pet_state(), PetState::Sleeping);
-        crate::pet_interact::PetProp::from_live(cond, music, focus, sleep)
+        let now_l = chrono::Local::now();
+        crate::pet_interact::PetProp::from_live_ext(
+            cond,
+            music,
+            focus,
+            sleep,
+            self.pet_interact.high_thermal_level,
+            (chrono::Timelike::hour(&now_l), chrono::Timelike::minute(&now_l)),
+        )
     }
 
     pub fn pet_weather_outfit(&self) -> crate::pet_interact::WeatherOutfit {
@@ -4038,6 +4124,10 @@ impl App {
         self.music_artwork = None;
     }
 
+    pub fn media_source(&self) -> &str {
+        &self.media.source
+    }
+
     pub fn clear_weather_snapshot(&mut self) {
         self.weather.snapshot = None;
     }
@@ -4240,7 +4330,10 @@ impl App {
                 crate::translation::on_island_open_with_clipboard(clip);
             }
         }
-        self.music_volume_open=false;
+        if self.music_volume_open {
+            self.music_volume_open = false;
+        }
+        self.music_audio_cast_open = false;
         self.top_tab_drawer_open=false;
         self.subpage=None;
         // 连点：上一段过渡还没结束时，以当前页为起点重新开始，位移速度保留。
@@ -4577,6 +4670,7 @@ impl App {
             && self.fullscreen_avoid_active
             && !self.fullscreen_avoid_dismissed
             && !self.temp_avoid_active
+            && !self.primary_fullscreen_minimal_active
             && !crate::auralsle_ai_status::config::get().temp_avoid_fullscreen
     }
     pub(crate) fn is_auto_mini_active(&self) -> bool {
@@ -4585,25 +4679,86 @@ impl App {
     pub(crate) fn temp_avoid_show_time_enabled(&self)->bool {
         if cfg!(test) { true } else { crate::auralsle_ai_status::config::get().temp_avoid_show_time }
     }
+    /// 返回岛体是否应完全隐藏。前台采样负责即时响应，后台列表覆盖焦点在副屏的场景。
+    pub fn sync_fullscreen(
+        &mut self,
+        monitors: &[crate::display_layout::Bounds],
+        foreground: Option<crate::display_layout::Fullscreen>,
+        primary_window: Option<isize>,
+        temp_avoid_fullscreen: bool,
+    ) -> bool {
+        use crate::display_layout::{hide_for_fullscreen_monitors, selected};
+        let covered = |bounds| {
+            hide_for_fullscreen_monitors(true, monitors, bounds)
+                || foreground.is_some_and(|f| Some(f.monitor) == bounds)
+        };
+        // 只看系统主屏，不随岛体的停靠屏幕变化。开启时优先于隐藏、游戏防误触及岛仔扒边。
+        let primary_mini = self.settings.primary_fullscreen_minimal
+            && (primary_window.is_some() || covered(self.displays.iter().find(|d| d.primary).map(|d| d.bounds)));
+        let island = selected(&self.displays, &self.settings.display_id).map(|d| d.bounds);
+        let on_island = covered(island);
+        let guard = !primary_mini && self.settings.fullscreen_game_guard
+            && foreground.is_some_and(|f| f.game && Some(f.monitor) == island);
+        let avoid = primary_mini || (on_island && !guard
+            && (temp_avoid_fullscreen || (self.settings.pet && self.settings.hide_fullscreen)));
+        self.set_fullscreen_avoid(avoid, primary_mini, primary_window);
+        guard || (on_island && self.settings.hide_fullscreen && !self.dragging_position()
+            && !self.is_temp_avoiding() && !self.fullscreen_avoid_dismissed)
+    }
+
     pub fn sync_fullscreen_avoid(&mut self, fs_on_island: bool, cfg_fs_avoid: bool) {
-        let want_fs = fs_on_island && cfg_fs_avoid;
-        if want_fs && !self.fullscreen_avoid_active {
-            if self.hold_open {
-                self.fullscreen_avoid_dismissed = true;
-            } else {
-                self.open = false;
-                self.hover_open_area = None;
-                self.minimal_stage1 = false;
-                self.hover_lock = true;
-                self.hover_since = None;
-                self.leave_since = None;
-                self.forced_open_until = 0.0;
-                self.fullscreen_avoid_dismissed = false;
-            }
-        } else if !want_fs {
+        self.set_fullscreen_avoid(fs_on_island && cfg_fs_avoid, false, None);
+    }
+
+    fn set_fullscreen_avoid(&mut self, active: bool, primary_mini: bool, window: Option<isize>) {
+        // 双击恢复只对当前窗口有效。焦点切到副屏不会更换主屏窗口。
+        let window = if primary_mini { window } else { None };
+        let switched = matches!((self.primary_avoid_window, window), (Some(a), Some(b)) if a != b);
+        let entering = active && (!self.fullscreen_avoid_active
+            || self.primary_fullscreen_minimal_active != primary_mini || switched);
+        let prev_visible_avoid = self.fullscreen_avoid_active && !self.fullscreen_avoid_dismissed;
+        self.primary_avoid_window = window;
+        self.fullscreen_avoid_active = active;
+        self.primary_fullscreen_minimal_active = primary_mini;
+        if !active {
             self.fullscreen_avoid_dismissed = false;
+            if prev_visible_avoid {
+                self.restore_from_avoidance();
+            }
+        } else if entering {
+            self.fullscreen_avoid_dismissed = self.hold_open && !primary_mini;
+            if !self.fullscreen_avoid_dismissed {
+                self.collapse_for_avoidance();
+            }
         }
-        self.fullscreen_avoid_active = want_fs;
+    }
+
+    fn collapse_for_avoidance(&mut self) {
+        self.pending_single_click_expand = None;
+        self.last_capsule_click = None;
+        self.open = false;
+        self.hover_open_area = None;
+        self.minimal_stage1 = false;
+        self.hover_lock = true;
+        self.hover_since = None;
+        self.leave_since = None;
+        self.forced_open_until = 0.0;
+        self.page_switch_grace_until = 0.0;
+        self.long_to_short_latched = false;
+        self.latched_long_h = 0.0;
+        let (bw, bh) = self.base_size();
+        self.w.tune(AVOID_IN.0, AVOID_IN.1);
+        self.h.tune(AVOID_IN.0, AVOID_IN.1);
+        self.w.target = bw;
+        self.h.target = bh;
+    }
+
+    fn restore_from_avoidance(&mut self) {
+        let (bw, bh) = self.base_size();
+        self.w.tune(AVOID_OUT.0, AVOID_OUT.1);
+        self.h.tune(AVOID_OUT.0, AVOID_OUT.1);
+        self.w.target = bw;
+        self.h.target = bh;
     }
     #[allow(dead_code)]
     pub(crate) fn hidden_display_mode(&self) -> u8 {
@@ -4742,9 +4897,6 @@ impl App {
             self.page = lp;
             self.dots_target();
         } else if let Some(tp) = pending.target_page.filter(|&p| is_target_visible(self, p)) {
-            if tp == 0 && !cfg!(test) {
-                self.lyric_capsule_suppressed_for_main = false;
-            }
             self.page_from = tp;
             self.page = tp;
             self.dots_target();
@@ -4918,7 +5070,10 @@ impl App {
     pub(crate) fn notice_pet_space(&self, a: &Alert)->f32 {
         if a.meeting.is_some() || a.expanded_detail || a.verification_code.is_some() || matches!(a.source, crate::extras::AlertSource::MailCode(..)) { 0.0 } else { self.pet_space() }
     }
-    fn lyric_focus_space(&self)->f32 {if self.pomo.running{crate::focus_bar::LYRIC_WIDTH+10.0}else{0.0}}
+    fn lyric_focus_space(&self)->f32 {
+        let show = cfg!(test) || crate::auralsle_ai_status::config::get().lyric_island_show_focus;
+        if show && self.pomo.running { crate::focus_bar::LYRIC_WIDTH + 10.0 } else { 0.0 }
+    }
     fn lyric_unread_space(&self)->f32 {
         let icons = self.compact_badge_count();
         if !self.open && !self.effective_minimal() && !self.minimal_pill_msg_badge_active() && icons > 0 {
@@ -5005,9 +5160,9 @@ impl App {
             return None;
         }
         let ease = 1.0 - (1.0 - alpha).powi(3);
-        let swell = (panel.height() / BAR_H).clamp(1.0, 1.35);
+        let swell = (panel.height() / BAR_H).clamp(1.0, 1.12);
         let full_w = (if self.settings.clock_seconds { 76.0 } else { 58.0 }) * swell;
-        let full_h = panel.height().clamp(BAR_H_MIN, 46.0);
+        let full_h = panel.height().clamp(BAR_H_MIN, 36.0);
         let gap = 7.0 * swell;
         let target_x = (panel.left() - gap - full_w).max(win.left() + 4.0);
         if target_x + full_w + 2.0 > panel.left() {
@@ -5021,13 +5176,13 @@ impl App {
         let y = panel.top() + (full_h - h) * 0.5;
         Some((Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h)), ease, scale))
     }
-    fn lyric_bar_width(&self)->f32 {self.compact_lyric_slot_width()+if self.pet_in_pill(){38.0}else{0.0}+self.lyric_ai_space()+self.lyric_focus_space()+self.lyric_unread_space()+if cfg!(test){0.0}else{22.0}}
+    fn lyric_bar_width(&self)->f32 {self.compact_lyric_slot_width()+if self.pet_in_pill(){34.0}else{0.0}+self.lyric_ai_space()+self.lyric_focus_space()+self.lyric_unread_space()+if cfg!(test){0.0}else{4.0}}
     pub(crate) fn notice_size(&self,a:&Alert)->(f32,f32) {
         if a.expanded_detail { return (360.0, Self::notice_detail_height(a)); }
         if matches!(a.source, crate::extras::AlertSource::MailCode(..)) { return (270.0,60.0); }
         let (width,height)=if a.verification_code.is_some() {
             (crate::auralsle_otp::WIDTH, crate::auralsle_otp::HEIGHT)
-        } else if let Some((m,_))=&a.meeting{if m.uid.starts_with("course-"){(360.0,162.0)}else{(360.0,136.0)}}else if a.source==crate::extras::AlertSource::Internal && a.title=="蓝牙设备"{(HUD_W,48.0)}else if a.is_hud(){(HUD_W,38.0)}else{(334.0,44.0)};
+        } else if let Some((m,_))=&a.meeting{if m.uid.starts_with("course-"){(360.0,162.0)}else{(360.0,136.0)}}else if a.source==crate::extras::AlertSource::Internal && a.title=="蓝牙设备"{(HUD_W,40.0)}else if a.is_hud(){(HUD_W,38.0)}else{(300.0,36.0)};
         (width,height)
     }
     pub fn set_pet(&mut self,enabled:bool) {
@@ -5633,19 +5788,18 @@ impl App {
             };
         }
         let browser_minimal_raw = self.settings.browser_minimal && self.browser_at_top;
+        let prev_browser_minimal_raw = self.browser_minimal_raw;
         if browser_minimal_raw && !self.browser_minimal_raw && !self.hold_open {
             self.browser_minimal_dismissed = false;
-            self.open = false;
-            self.hover_lock = !self.hold_open;
-            self.hover_since = None;
-            self.leave_since = None;
-            self.hover_open_area = None;
-            self.forced_open_until = 0.0;
+            self.collapse_for_avoidance();
         } else if !browser_minimal_raw {
             self.browser_minimal_dismissed = false;
         }
         self.browser_minimal_raw = browser_minimal_raw;
         self.browser_minimal_active = browser_minimal_raw && !self.browser_minimal_dismissed;
+        if !browser_minimal_raw && prev_browser_minimal_raw && !self.hold_open {
+            self.restore_from_avoidance();
+        }
         if !self.started {
             self.started = true;
             self.last_input = env.t;
@@ -5697,19 +5851,114 @@ impl App {
                                 ctx.copy_text(text.clone());
                             }
                             self.clipboard.record(&text);
-                            self.say(format!("{} {from_name} {}", crate::locale::tx("已同步来自"), crate::locale::tx("的剪贴板")));
+                            // 立即同步版本戳，防止本帧末尾的本地剪贴板监听器把刚设置的「跨端 URL 接力」胶囊覆盖掉
+                            self.last_clip_ver = self.clipboard.lock().version;
+                            if let Some(url) = crate::clipboard::extract_first_url(&text) {
+                                let host = url
+                                    .strip_prefix("https://")
+                                    .or_else(|| url.strip_prefix("http://"))
+                                    .unwrap_or(&url)
+                                    .strip_prefix("www.")
+                                    .unwrap_or_else(|| {
+                                        url.strip_prefix("https://")
+                                            .or_else(|| url.strip_prefix("http://"))
+                                            .unwrap_or(&url)
+                                    })
+                                    .split('/')
+                                    .next()
+                                    .unwrap_or(&url)
+                                    .chars()
+                                    .take(26)
+                                    .collect::<String>();
+                                let short_host: String = host.chars().take(16).collect();
+                                self.url_handoff_url = url.clone();
+                                self.url_handoff_host = short_host;
+                                self.url_handoff_from = from_name.clone();
+                                self.url_handoff_until = self.t + 25.0;
+                                self.pet_interact.clip_smart_kind = 7;
+                                self.pet_interact.clip_smart_label = format!("🔗 跨端链接 · {host}");
+                                self.pet_interact.clip_smart_text = url;
+                                self.pet_interact.clip_smart_color = None;
+                                self.pet_interact.clip_smart_until = self.t + 25.0;
+                                ctx.request_repaint();
+                            } else {
+                                self.say(format!("{} {from_name} {}", crate::locale::tx("已同步来自"), crate::locale::tx("的剪贴板")));
+                            }
                         }
-                        crate::lan_share::LanEvent::ClipboardImage { png_bytes, from_name: _, already_written } => {
-                            let wrote = already_written || crate::clipboard::write_image_bytes_to_clipboard(&png_bytes);
+                        crate::lan_share::LanEvent::CameraPasteText { text, auto_paste } => {
+                            self.clipboard.record(&text);
+                            crate::clipboard::paste_clip_to_active_window(&ctx, &text, auto_paste);
+                            self.say("📷 手机拍照文字已粘贴");
+                        }
+                        crate::lan_share::LanEvent::CameraPasteImage { png_bytes, auto_paste } => {
+                            let _ = crate::clipboard::write_image_bytes_to_clipboard(&png_bytes);
                             if let Some(tok) = crate::clipboard::import_image_bytes(&png_bytes) {
                                 crate::lan_share::mark_remote_echo(&tok);
                                 self.clipboard.record(&tok);
+                                if auto_paste {
+                                    crate::clipboard::paste_clip_to_active_window(&ctx, &tok, true);
+                                }
                             }
-                            if wrote {
-                                self.say(crate::locale::tx("已同步图片，可直接 Ctrl+V 粘贴").to_owned());
+                            self.say("📷 手机照片已粘贴");
+                        }
+                        crate::lan_share::LanEvent::WatcherTriggered { message } => {
+                            self.alert("👁 屏幕哨兵提醒", message, LAN_SHARE_PAGE, true);
+                        }
+                        crate::lan_share::LanEvent::RemoteAiPrompt { tool, project, pid, prompt, auto_enter } => {
+                            let cfg_ai = crate::auralsle_ai_status::config::get();
+                            let target = if !tool.trim().is_empty() {
+                                crate::agent::focus::focus_agent_window(&tool, pid, &project, None)
+                            } else if let Some(first) = crate::auralsle_ai_status::aora_face::active_ai_buddy_entries(&cfg_ai).first() {
+                                crate::agent::focus::focus_agent_window(&first.harness, first.pid, &first.project, first.cwd.as_deref())
                             } else {
-                                self.say(crate::locale::tx("图片已存入剪贴板历史").to_owned());
+                                false
+                            };
+                            crate::clipboard::paste_clip_to_active_window(&ctx, &prompt, true);
+                            #[cfg(windows)]
+                            if auto_enter {
+                                std::thread::spawn(|| {
+                                    std::thread::sleep(std::time::Duration::from_millis(240));
+                                    unsafe {
+                                        use windows::Win32::UI::Input::KeyboardAndMouse::{
+                                            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+                                            KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_RETURN,
+                                        };
+                                        let inputs = [
+                                            INPUT {
+                                                r#type: INPUT_KEYBOARD,
+                                                Anonymous: INPUT_0 {
+                                                    ki: KEYBDINPUT { wVk: VK_RETURN, wScan: 0, dwFlags: KEYBD_EVENT_FLAGS(0), time: 0, dwExtraInfo: 0 },
+                                                },
+                                            },
+                                            INPUT {
+                                                r#type: INPUT_KEYBOARD,
+                                                Anonymous: INPUT_0 {
+                                                    ki: KEYBDINPUT { wVk: VK_RETURN, wScan: 0, dwFlags: KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 },
+                                                },
+                                            },
+                                        ];
+                                        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+                                    }
+                                });
                             }
+                            let _ = (target, auto_enter);
+                            self.say("🤖 已向 AI 助手发送追问指令");
+                        }
+                        crate::lan_share::LanEvent::ClipboardImage { png_bytes, from_name: _, already_written } => {
+                            let clip_shared = self.clipboard.clone();
+                            let raw_bytes = png_bytes;
+                            let _ = std::thread::Builder::new()
+                                .name("auralsle-clip-img-import".into())
+                                .spawn(move || {
+                                    if !already_written {
+                                        let _ = crate::clipboard::write_image_bytes_to_clipboard(&raw_bytes);
+                                    }
+                                    if let Some(tok) = crate::clipboard::import_image_bytes_fast(&raw_bytes) {
+                                        crate::lan_share::mark_remote_echo(&tok);
+                                        clip_shared.record(&tok);
+                                    }
+                                });
+                            self.say(crate::locale::tx("已同步图片，可直接 Ctrl+V 粘贴").to_owned());
                         }
                         crate::lan_share::LanEvent::FileReceived { path, file_name, size, from_name, auto_shelf } => {
                             if auto_shelf && self.module_on(3) {
@@ -5736,6 +5985,9 @@ impl App {
                                 _ => {}
                             }
                         }
+                        crate::lan_share::LanEvent::RemoteSeek(secs) => {
+                            self.pending.push(Cmd::Media(Transport::Seek(secs.max(0.0))));
+                        }
                         crate::lan_share::LanEvent::RemoteVolume(pct) => {
                             self.pending.push(Cmd::SetVolume(u32::from(pct.min(100))));
                         }
@@ -5745,31 +5997,36 @@ impl App {
                         crate::lan_share::LanEvent::RemotePower(cmd) => {
                             #[cfg(windows)]
                             match cmd.as_str() {
-                                "screen_off" => unsafe {
-                                    use windows::Win32::Foundation::{LPARAM, WPARAM};
-                                    use windows::Win32::UI::WindowsAndMessaging::{
-                                        PostMessageW, HWND_BROADCAST, WM_SYSCOMMAND,
-                                    };
-                                    let _ = PostMessageW(
-                                        HWND_BROADCAST,
-                                        WM_SYSCOMMAND,
-                                        WPARAM(0xF170),
-                                        LPARAM(2),
-                                    );
+                                "screen_off" | "hangup_on" => {
+                                    let _ = crate::power_hangup::set_active(true);
+                                    self.say("已进入纯黑息屏（不锁屏·任务不停）");
                                 }
-                                "lock" => unsafe {
-                                    #[link(name = "user32")]
-                                    extern "system" {
-                                        fn LockWorkStation() -> i32;
+                                "lock" => {
+                                    if crate::power_hangup::is_active() {
+                                        let _ = crate::power_hangup::set_active(false);
                                     }
-                                    let _ = LockWorkStation();
+                                    unsafe {
+                                        #[link(name = "user32")]
+                                        extern "system" {
+                                            fn LockWorkStation() -> i32;
+                                        }
+                                        let _ = LockWorkStation();
+                                    }
                                 }
-                                "sleep" => unsafe {
-                                    let _ = windows::Win32::System::Power::SetSuspendState(
-                                        false, false, false,
-                                    );
+                                "sleep" => {
+                                    if crate::power_hangup::is_active() {
+                                        let _ = crate::power_hangup::set_active(false);
+                                    }
+                                    unsafe {
+                                        let _ = windows::Win32::System::Power::SetSuspendState(
+                                            false, false, false,
+                                        );
+                                    }
                                 }
                                 "mute_and_lock" => {
+                                    if crate::power_hangup::is_active() {
+                                        let _ = crate::power_hangup::set_active(false);
+                                    }
                                     if !env.volume.is_some_and(|v| v.1) {
                                         self.pending.push(Cmd::ToggleMute);
                                     }
@@ -5782,6 +6039,9 @@ impl App {
                                     }
                                 }
                                 "shutdown" => {
+                                    if crate::power_hangup::is_active() {
+                                        let _ = crate::power_hangup::set_active(false);
+                                    }
                                     let mut c = std::process::Command::new("shutdown");
                                     c.args(["/s", "/t", "3", "/c", "灵屿互联远程关机"]);
                                     #[cfg(windows)]
@@ -5790,6 +6050,22 @@ impl App {
                                         c.creation_flags(0x0800_0000);
                                     }
                                     let _ = c.spawn();
+                                }
+                                "hangup_off" => {
+                                    let _ = crate::power_hangup::set_active(false);
+                                    self.say("已退出纯黑息屏");
+                                }
+                                "hangup_toggle" => {
+                                    let on = crate::power_hangup::is_active();
+                                    self.say(if on {
+                                        "已进入纯黑息屏（不锁屏·任务不停）"
+                                    } else {
+                                        "已退出纯黑息屏"
+                                    });
+                                }
+                                "wake" => {
+                                    crate::power_hangup::wake_display();
+                                    self.say("已唤醒屏幕");
                                 }
                                 _ => {}
                             }
@@ -5805,11 +6081,16 @@ impl App {
                                 use windows::Win32::UI::Input::KeyboardAndMouse::{
                                     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
                                     KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEINPUT,
-                                    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-                                    MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-                                    MOUSEEVENTF_WHEEL,
-                                    VIRTUAL_KEY, VK_BACK, VK_ESCAPE, VK_F5, VK_NEXT, VK_PRIOR,
-                                    VK_RETURN, VK_SPACE,
+                                    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
+                                    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE,
+                                    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+                                    MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
+                                    VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+                                    VK_F1, VK_F10, VK_F11, VK_F12, VK_F2, VK_F3, VK_F4, VK_F5,
+                                    VK_F6, VK_F7, VK_F8, VK_F9, VK_HOME, VK_LEFT, VK_MEDIA_NEXT_TRACK,
+                                    VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_NEXT, VK_PRIOR,
+                                    VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
+                                    VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
                                 };
                                 let send = |inputs: &[INPUT]| {
                                     let _ = SendInput(inputs, std::mem::size_of::<INPUT>() as i32);
@@ -5843,6 +6124,45 @@ impl App {
                                         },
                                     },
                                 };
+                                let resolve_named_vk = |k: &str| -> Option<VIRTUAL_KEY> {
+                                    match k {
+                                        "esc" => Some(VK_ESCAPE),
+                                        "tab" => Some(VK_TAB),
+                                        "enter" => Some(VK_RETURN),
+                                        "backspace" => Some(VK_BACK),
+                                        "delete" | "del" => Some(VK_DELETE),
+                                        "space" => Some(VK_SPACE),
+                                        "up" => Some(VK_UP),
+                                        "down" => Some(VK_DOWN),
+                                        "left" => Some(VK_LEFT),
+                                        "right" => Some(VK_RIGHT),
+                                        "home" => Some(VK_HOME),
+                                        "end" => Some(VK_END),
+                                        "page_up" => Some(VK_PRIOR),
+                                        "page_down" => Some(VK_NEXT),
+                                        "f1" => Some(VK_F1),
+                                        "f2" => Some(VK_F2),
+                                        "f3" => Some(VK_F3),
+                                        "f4" => Some(VK_F4),
+                                        "f5" => Some(VK_F5),
+                                        "f6" => Some(VK_F6),
+                                        "f7" => Some(VK_F7),
+                                        "f8" => Some(VK_F8),
+                                        "f9" => Some(VK_F9),
+                                        "f10" => Some(VK_F10),
+                                        "f11" => Some(VK_F11),
+                                        "f12" => Some(VK_F12),
+                                        s if s.len() == 1 => {
+                                            let b = s.as_bytes()[0].to_ascii_uppercase();
+                                            if b.is_ascii_alphanumeric() {
+                                                Some(VIRTUAL_KEY(u16::from(b)))
+                                            } else {
+                                                None
+                                            }
+                                        }
+                                        _ => None,
+                                    }
+                                };
                                 match ev {
                                     crate::lan_share::RemoteInputEvent::Move { dx, dy } => {
                                         send(&[mk_mouse(dx, dy, 0, MOUSEEVENTF_MOVE)]);
@@ -5869,29 +6189,89 @@ impl App {
                                             ]);
                                         }
                                     },
-                                    crate::lan_share::RemoteInputEvent::AbsClick { x_bp, y_bp, button } => {
-                                        let dx = ((u32::from(x_bp.min(10000)) * 65535) / 10000) as i32;
-                                        let dy = ((u32::from(y_bp.min(10000)) * 65535) / 10000) as i32;
-                                        send(&[mk_mouse(dx, dy, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)]);
+                                    crate::lan_share::RemoteInputEvent::MouseDown { button } => {
+                                        let fl = if button == "right" { MOUSEEVENTF_RIGHTDOWN } else { MOUSEEVENTF_LEFTDOWN };
+                                        send(&[mk_mouse(0, 0, 0, fl)]);
+                                    }
+                                    crate::lan_share::RemoteInputEvent::MouseUp { button } => {
+                                        let fl = if button == "right" { MOUSEEVENTF_RIGHTUP } else { MOUSEEVENTF_LEFTUP };
+                                        send(&[mk_mouse(0, 0, 0, fl)]);
+                                    }
+                                    crate::lan_share::RemoteInputEvent::MoveAbs { x_bp, y_bp, monitor } => {
+                                        use windows::Win32::UI::WindowsAndMessaging::{
+                                            GetSystemMetrics, SM_CXSCREEN, SM_CXVIRTUALSCREEN,
+                                            SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+                                            SM_YVIRTUALSCREEN,
+                                        };
+                                        let mons = crate::lan_share::screen_stream::enumerate_monitors();
+                                        let (mx, my, mw, mh) = mons
+                                            .get(monitor)
+                                            .or_else(|| mons.first())
+                                            .map(|m| (m.left, m.top, m.width.max(1) as i64, m.height.max(1) as i64))
+                                            .unwrap_or_else(|| {
+                                                let w = GetSystemMetrics(SM_CXSCREEN).max(1) as i64;
+                                                let h = GetSystemMetrics(SM_CYSCREEN).max(1) as i64;
+                                                (0, 0, w, h)
+                                            });
+                                        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN) as i64;
+                                        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN) as i64;
+                                        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1) as i64;
+                                        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1) as i64;
+                                        let px = mx as i64 + (i64::from(x_bp.min(10000)) * (mw - 1) + 5000) / 10000;
+                                        let py = my as i64 + (i64::from(y_bp.min(10000)) * (mh - 1) + 5000) / 10000;
+                                        let vw_m1 = (vw - 1).max(1);
+                                        let vh_m1 = (vh - 1).max(1);
+                                        let dx = (((px - vx) * 65535 + vw_m1 / 2) / vw_m1).clamp(0, 65535) as i32;
+                                        let dy = (((py - vy) * 65535 + vh_m1 / 2) / vh_m1).clamp(0, 65535) as i32;
+                                        send(&[mk_mouse(dx, dy, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)]);
+                                    }
+                                    crate::lan_share::RemoteInputEvent::AbsClick { x_bp, y_bp, button, monitor } => {
+                                        use windows::Win32::UI::WindowsAndMessaging::{
+                                            GetSystemMetrics, SM_CXSCREEN, SM_CXVIRTUALSCREEN,
+                                            SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+                                            SM_YVIRTUALSCREEN,
+                                        };
+                                        let mons = crate::lan_share::screen_stream::enumerate_monitors();
+                                        let (mx, my, mw, mh) = mons
+                                            .get(monitor)
+                                            .or_else(|| mons.first())
+                                            .map(|m| (m.left, m.top, m.width.max(1) as i64, m.height.max(1) as i64))
+                                            .unwrap_or_else(|| {
+                                                let w = GetSystemMetrics(SM_CXSCREEN).max(1) as i64;
+                                                let h = GetSystemMetrics(SM_CYSCREEN).max(1) as i64;
+                                                (0, 0, w, h)
+                                            });
+                                        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN) as i64;
+                                        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN) as i64;
+                                        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1) as i64;
+                                        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1) as i64;
+                                        let px = mx as i64 + (i64::from(x_bp.min(10000)) * (mw - 1) + 5000) / 10000;
+                                        let py = my as i64 + (i64::from(y_bp.min(10000)) * (mh - 1) + 5000) / 10000;
+                                        let vw_m1 = (vw - 1).max(1);
+                                        let vh_m1 = (vh - 1).max(1);
+                                        let dx = (((px - vx) * 65535 + vw_m1 / 2) / vw_m1).clamp(0, 65535) as i32;
+                                        let dy = (((py - vy) * 65535 + vh_m1 / 2) / vh_m1).clamp(0, 65535) as i32;
+                                        let abs_fl = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+                                        send(&[mk_mouse(dx, dy, 0, MOUSEEVENTF_MOVE | abs_fl)]);
                                         match button.as_str() {
                                             "right" => {
                                                 send(&[
-                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_RIGHTDOWN | MOUSEEVENTF_ABSOLUTE),
-                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_RIGHTUP | MOUSEEVENTF_ABSOLUTE),
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_RIGHTDOWN | abs_fl),
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_RIGHTUP | abs_fl),
                                                 ]);
                                             }
                                             "double" => {
                                                 send(&[
-                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_ABSOLUTE),
-                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTUP | MOUSEEVENTF_ABSOLUTE),
-                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_ABSOLUTE),
-                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTUP | MOUSEEVENTF_ABSOLUTE),
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTDOWN | abs_fl),
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTUP | abs_fl),
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTDOWN | abs_fl),
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTUP | abs_fl),
                                                 ]);
                                             }
                                             _ => {
                                                 send(&[
-                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_ABSOLUTE),
-                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTUP | MOUSEEVENTF_ABSOLUTE),
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTDOWN | abs_fl),
+                                                    mk_mouse(dx, dy, 0, MOUSEEVENTF_LEFTUP | abs_fl),
                                                 ]);
                                             }
                                         }
@@ -5899,11 +6279,17 @@ impl App {
                                     crate::lan_share::RemoteInputEvent::Scroll { dy } => {
                                         send(&[mk_mouse(0, 0, dy as u32, MOUSEEVENTF_WHEEL)]);
                                     }
+                                    crate::lan_share::RemoteInputEvent::HScroll { dx } => {
+                                        send(&[mk_mouse(0, 0, dx as u32, MOUSEEVENTF_HWHEEL)]);
+                                    }
+                                    crate::lan_share::RemoteInputEvent::TouchFrame { monitor, contacts } => {
+                                        let _ = crate::lan_share::screen_stream::inject_touch_frame(monitor, &contacts);
+                                    }
                                     crate::lan_share::RemoteInputEvent::Key { code } => {
                                         use windows::Win32::UI::Input::KeyboardAndMouse::{
-                                            VK_A, VK_C, VK_CONTROL, VK_D, VK_E, VK_F, VK_LEFT, VK_LWIN,
-                                            VK_MENU, VK_OEM_PERIOD, VK_RIGHT, VK_S, VK_SHIFT,
-                                            VK_TAB, VK_V, VK_W, VK_Z,
+                                            VK_A, VK_C, VK_CONTROL, VK_D, VK_E, VK_F,
+                                            VK_LWIN, VK_MENU, VK_OEM_PERIOD, VK_S, VK_SHIFT,
+                                            VK_V, VK_W, VK_Z,
                                         };
                                         let send_chord = |keys: &[VIRTUAL_KEY]| {
                                             let mut seq = Vec::with_capacity(keys.len() * 2);
@@ -5916,14 +6302,6 @@ impl App {
                                             send(&seq);
                                         };
                                         match code.as_str() {
-                                            "page_up" => send(&[mk_vk(VK_PRIOR, false), mk_vk(VK_PRIOR, true)]),
-                                            "page_down" => send(&[mk_vk(VK_NEXT, false), mk_vk(VK_NEXT, true)]),
-                                            "f5" => send(&[mk_vk(VK_F5, false), mk_vk(VK_F5, true)]),
-                                            "esc" => send(&[mk_vk(VK_ESCAPE, false), mk_vk(VK_ESCAPE, true)]),
-                                            "space" => send(&[mk_vk(VK_SPACE, false), mk_vk(VK_SPACE, true)]),
-                                            "enter" => send(&[mk_vk(VK_RETURN, false), mk_vk(VK_RETURN, true)]),
-                                            "backspace" => send(&[mk_vk(VK_BACK, false), mk_vk(VK_BACK, true)]),
-                                            "tab" => send(&[mk_vk(VK_TAB, false), mk_vk(VK_TAB, true)]),
                                             "win" => send(&[mk_vk(VK_LWIN, false), mk_vk(VK_LWIN, true)]),
                                             "copy" => send_chord(&[VK_CONTROL, VK_C]),
                                             "paste" => send_chord(&[VK_CONTROL, VK_V]),
@@ -5937,11 +6315,49 @@ impl App {
                                             "desktop_next" => send_chord(&[VK_LWIN, VK_CONTROL, VK_RIGHT]),
                                             "task_view" => send_chord(&[VK_LWIN, VK_TAB]),
                                             "alt_tab" => send_chord(&[VK_MENU, VK_TAB]),
+                                            "alt_f4" => send_chord(&[VK_MENU, VK_F4]),
+                                            "win_v" => send_chord(&[VK_LWIN, VK_V]),
                                             "task_mgr" => send_chord(&[VK_CONTROL, VK_SHIFT, VK_ESCAPE]),
                                             "show_desktop" => send_chord(&[VK_LWIN, VK_D]),
                                             "emoji" => send_chord(&[VK_LWIN, VK_OEM_PERIOD]),
                                             "explorer" => send_chord(&[VK_LWIN, VK_E]),
-                                            _ => {}
+                                            "vol_up" => send(&[mk_vk(VK_VOLUME_UP, false), mk_vk(VK_VOLUME_UP, true)]),
+                                            "vol_down" => send(&[mk_vk(VK_VOLUME_DOWN, false), mk_vk(VK_VOLUME_DOWN, true)]),
+                                            "vol_mute" => send(&[mk_vk(VK_VOLUME_MUTE, false), mk_vk(VK_VOLUME_MUTE, true)]),
+                                            "media_prev" => send(&[mk_vk(VK_MEDIA_PREV_TRACK, false), mk_vk(VK_MEDIA_PREV_TRACK, true)]),
+                                            "media_next" => send(&[mk_vk(VK_MEDIA_NEXT_TRACK, false), mk_vk(VK_MEDIA_NEXT_TRACK, true)]),
+                                            "media_toggle" => send(&[mk_vk(VK_MEDIA_PLAY_PAUSE, false), mk_vk(VK_MEDIA_PLAY_PAUSE, true)]),
+                                            other => {
+                                                if let Some(vk) = resolve_named_vk(other) {
+                                                    send(&[mk_vk(vk, false), mk_vk(vk, true)]);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    crate::lan_share::RemoteInputEvent::Combo { mods, key } => {
+                                        use windows::Win32::UI::Input::KeyboardAndMouse::{
+                                            VK_CONTROL, VK_LWIN, VK_MENU, VK_SHIFT,
+                                        };
+                                        if let Some(target_vk) = resolve_named_vk(&key.to_ascii_lowercase()) {
+                                            let mut keys = Vec::with_capacity(mods.len() + 1);
+                                            for m in &mods {
+                                                match m.as_str() {
+                                                    "ctrl" => keys.push(VK_CONTROL),
+                                                    "shift" => keys.push(VK_SHIFT),
+                                                    "alt" => keys.push(VK_MENU),
+                                                    "win" => keys.push(VK_LWIN),
+                                                    _ => {}
+                                                }
+                                            }
+                                            keys.push(target_vk);
+                                            let mut seq = Vec::with_capacity(keys.len() * 2);
+                                            for &k in &keys {
+                                                seq.push(mk_vk(k, false));
+                                            }
+                                            for &k in keys.iter().rev() {
+                                                seq.push(mk_vk(k, true));
+                                            }
+                                            send(&seq);
                                         }
                                     }
                                     crate::lan_share::RemoteInputEvent::Text { text } => {
@@ -6002,6 +6418,10 @@ impl App {
                                 });
                             }
                         }
+                        crate::lan_share::LanEvent::RemoteQuotaRefresh => {
+                            self.trigger_quota_refresh();
+                            self.say("已触发 AI 额度刷新");
+                        }
                         crate::lan_share::LanEvent::RemotePetInteract(action) => {
                             let delta = if matches!(action.as_str(), "feed" | "highfive") { 2 } else { 1 };
                             let _ = self.pet_interact.record_interaction(delta);
@@ -6047,6 +6467,19 @@ impl App {
                                         self.say("☀️ 手机叫醒了岛仔！");
                                     }
                                 }
+                                "travel_to_phone" => {
+                                    self.pet_interact.pet_traveling_to_phone = true;
+                                    self.pet_interact.pet_travel_anim_t = self.t;
+                                    self.say("🧳 岛仔提着行李去手机端串门啦～");
+                                }
+                                "return_from_phone" => {
+                                    self.pet_interact.pet_traveling_to_phone = false;
+                                    self.pet_interact.pet_travel_anim_t = self.t;
+                                    let _ = self.pet_interact.record_interaction(3);
+                                    self.pet.react(PetState::Happy);
+                                    self.pet.expressions.play(crate::pet_expressions::Expression::Delighted);
+                                    self.say("🏠 岛仔从手机串门回来啦！带回亲密度 +3");
+                                }
                                 _ => {}
                             }
                         }
@@ -6066,10 +6499,12 @@ impl App {
                                     }
                                     self.pomo.running = !self.pomo.running;
                                 }
-                                "reset" => {
+                                "stop" | "reset" => {
                                     self.pomo.running = false;
                                     self.pomo.completion_pending = false;
                                     self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
+                                    self.cancel_quick_timer();
+                                    self.say("已停止专注计时");
                                 }
                                 "switch_phase" => {
                                     self.pomo.running = false;
@@ -6082,6 +6517,7 @@ impl App {
                                 }
                                 _ => {}
                             }
+                            crate::lan_share::runtime().bump_sse();
                         }
                         crate::lan_share::LanEvent::RemoteWater(ml) => {
                             let hour = chrono::Timelike::hour(&chrono::Local::now()) as usize;
@@ -6191,6 +6627,17 @@ impl App {
                         crate::lan_share::LanEvent::Toast(msg) => {
                             self.say(msg);
                         }
+                        crate::lan_share::LanEvent::RemoteMediaCmd(action) => {
+                            let cmd = match action.as_str() {
+                                "play_pause" | "toggle" => Some(Cmd::Media(Transport::Toggle)),
+                                "next" => Some(Cmd::Media(Transport::Next)),
+                                "prev" => Some(Cmd::Media(Transport::Prev)),
+                                _ => None,
+                            };
+                            if let Some(c) = cmd {
+                                self.pending.push(c);
+                            }
+                        }
                     }
                 }
             }
@@ -6211,6 +6658,62 @@ impl App {
             if (self.t - self.last_v6_tick_t) >= 1.5 {
                 self.last_v6_tick_t = self.t;
                 let now_unix = chrono::Utc::now().timestamp();
+                // 离席自动锁屏与返回唤醒（严格遵守 Windows 安全边界，绝不绕过 LogonUI）
+                {
+                    let lcfg_p = crate::lan_share::config();
+                    if lcfg_p.proximity_auto_lock {
+                        let rt_p = crate::lan_share::runtime();
+                        let last_p = rt_p.last_trusted_presence_unix.load(std::sync::atomic::Ordering::Acquire);
+                        let away_sig = rt_p.trusted_away_signal.load(std::sync::atomic::Ordering::Acquire);
+                        let sse_connected = rt_p.active_trusted_sse_count.load(std::sync::atomic::Ordering::Acquire) > 0;
+                        #[cfg(windows)]
+                        let pc_idle_s = crate::system::idle_seconds();
+                        #[cfg(not(windows))]
+                        let pc_idle_s = 0.0_f64;
+                        let timeout = lcfg_p.proximity_timeout_secs.max(60) as i64;
+                        let expired_away = !sse_connected && last_p > 0 && (now_unix - last_p) >= timeout && pc_idle_s >= 15.0;
+                        let explicit_away = away_sig && pc_idle_s >= 5.0;
+                        let is_away = explicit_away || expired_away;
+                        if is_away && !self.proximity_locked && !env.screen_locked {
+                            self.proximity_locked = true;
+                            if lcfg_p.proximity_pause_media && self.media.playing {
+                                self.proximity_paused_media = true;
+                                self.pending.push(Cmd::Media(Transport::Toggle));
+                            }
+                            #[cfg(windows)]
+                            unsafe {
+                                #[link(name = "user32")]
+                                extern "system" {
+                                    fn LockWorkStation() -> i32;
+                                }
+                                let _ = LockWorkStation();
+                            }
+                        } else if !is_away && last_p > 0 && self.proximity_locked {
+                            self.proximity_locked = false;
+                            #[cfg(windows)]
+                            unsafe {
+                                use windows::Win32::System::Power::{
+                                    SetThreadExecutionState, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+                                };
+                                let _ = SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+                            }
+                            if !env.screen_locked && lcfg_p.proximity_auto_resume && self.proximity_paused_media {
+                                self.proximity_paused_media = false;
+                                if !self.media.playing {
+                                    self.pending.push(Cmd::Media(Transport::Toggle));
+                                }
+                            }
+                        } else if !env.screen_locked && lcfg_p.proximity_auto_resume && self.proximity_paused_media && !is_away {
+                            self.proximity_paused_media = false;
+                            if !self.media.playing {
+                                self.pending.push(Cmd::Media(Transport::Toggle));
+                            }
+                        }
+                    } else {
+                        self.proximity_locked = false;
+                        self.proximity_paused_media = false;
+                    }
+                }
                 let v6_cfg = crate::auralsle_ai_status::config::get();
                 let total_w = match (self.performance.latest.cpu_watts, self.performance.latest.gpu_watts) {
                     (Some(c), Some(g)) => Some(c + g),
@@ -6240,35 +6743,53 @@ impl App {
                     .memory
                     .and_then(|(used, total)| (total > 0).then(|| (used as f32 / total as f32) * 100.0));
                 let media_lyric = self.island_lyric().map(|(_, s)| s.to_owned()).unwrap_or_default();
-                let cover_key = if self.media.artwork.is_some() && !self.media.title.trim().is_empty() {
-                    format!("{}|{}|1", self.media.title.trim(), self.media.artist.trim())
+                let cover_key = if let Some(art) = &self.media.artwork {
+                    if !self.media.title.trim().is_empty() {
+                        format!("{}|{}|{}x{}", self.media.title.trim(), self.media.artist.trim(), art.size[0], art.size[1])
+                    } else {
+                        String::new()
+                    }
                 } else {
                     String::new()
                 };
-                if cover_key != crate::lan_share::current_media_cover_hash() {
+                if cover_key != self.last_published_cover_key {
+                    self.last_published_cover_key = cover_key.clone();
+                    let is_remote = crate::smtc::is_synced_remote_source(&self.media.source);
+                    let already_hd = crate::lan_share::current_media_cover_hash().ends_with("|hd")
+                        && crate::lan_share::current_media_cover_hash().starts_with(&format!("{}|{}|", self.media.title.trim(), self.media.artist.trim()));
                     if let Some(art) = &self.media.artwork {
                         let [aw, ah] = art.size;
                         if aw > 0 && ah > 0 && art.pixels.len() >= aw * ah {
-                            let mut rgb = image::RgbImage::new(aw as u32, ah as u32);
-                            for (dst, px) in rgb.as_mut().chunks_exact_mut(3).zip(art.pixels.iter()) {
-                                dst[0] = px.r();
-                                dst[1] = px.g();
-                                dst[2] = px.b();
+                            if !(is_remote && already_hd) {
+                                let mut rgb = image::RgbImage::new(aw as u32, ah as u32);
+                                for (dst, px) in rgb.as_mut().chunks_exact_mut(3).zip(art.pixels.iter()) {
+                                    dst[0] = px.r();
+                                    dst[1] = px.g();
+                                    dst[2] = px.b();
+                                }
+                                let max_dim = aw.max(ah) as u32;
+                                let out_img = if max_dim > 1080 {
+                                    let nw = ((u64::from(aw as u32) * 1080) / u64::from(max_dim)).max(1) as u32;
+                                    let nh = ((u64::from(ah as u32) * 1080) / u64::from(max_dim)).max(1) as u32;
+                                    image::imageops::resize(&rgb, nw, nh, image::imageops::FilterType::CatmullRom)
+                                } else {
+                                    rgb
+                                };
+                                let mut jpeg = Vec::new();
+                                let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 93);
+                                if out_img.write_with_encoder(enc).is_ok() {
+                                    crate::lan_share::publish_media_cover(cover_key.clone(), Some(jpeg));
+                                } else {
+                                    crate::lan_share::publish_media_cover(String::new(), None);
+                                }
                             }
-                            let max_dim = aw.max(ah) as u32;
-                            let thumb = if max_dim > 200 {
-                                let nw = ((u64::from(aw as u32) * 200) / u64::from(max_dim)).max(1) as u32;
-                                let nh = ((u64::from(ah as u32) * 200) / u64::from(max_dim)).max(1) as u32;
-                                image::imageops::resize(&rgb, nw, nh, image::imageops::FilterType::Triangle)
-                            } else {
-                                rgb
-                            };
-                            let mut jpeg = Vec::new();
-                            let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 78);
-                            if thumb.write_with_encoder(enc).is_ok() {
-                                crate::lan_share::publish_media_cover(cover_key.clone(), Some(jpeg));
-                            } else {
-                                crate::lan_share::publish_media_cover(String::new(), None);
+                            if max_dim_check(aw, ah) < 480 && !self.media.title.trim().is_empty() {
+                                crate::lan_share::maybe_upgrade_lowres_cover(
+                                    &self.media.title,
+                                    &self.media.artist,
+                                    aw as u32,
+                                    ah as u32,
+                                );
                             }
                         } else {
                             crate::lan_share::publish_media_cover(String::new(), None);
@@ -6277,15 +6798,35 @@ impl App {
                         crate::lan_share::publish_media_cover(String::new(), None);
                     }
                 }
+                #[inline]
+                fn max_dim_check(w: usize, h: usize) -> u32 { w.max(h) as u32 }
                 let brightness_pct = crate::monitors::snapshot()
                     .into_iter()
                     .find(|m| m.controllable())
                     .map(|m| (m.percent() * 100.0).round().clamp(0.0, 100.0) as u8);
-                let pet_color_rgb = if v6_cfg.aora_custom_fill_enabled {
-                    v6_cfg.aora_custom_fill_rgb
-                } else {
-                    let p = crate::auralsle_ai_status::aora_face::PALETTE[(v6_cfg.aora_color as usize).min(7)];
-                    [p.r(), p.g(), p.b()]
+                let pet_color_rgb = {
+                    let base = crate::auralsle_ai_status::aora_face::PALETTE[(v6_cfg.aora_color as usize).min(7)];
+                    let raw = if v6_cfg.aora_custom_fill_enabled {
+                        let [r, g, b] = v6_cfg.aora_custom_fill_rgb;
+                        egui::Color32::from_rgb(r, g, b)
+                    } else {
+                        base
+                    };
+                    let resolved = if v6_cfg.aora_shape == 72 {
+                        crate::auralsle_ai_status::aora_face::resolve_clawd_body_color(
+                            raw,
+                            v6_cfg.aora_color as usize,
+                            v6_cfg.aora_custom_fill_enabled,
+                        )
+                    } else if v6_cfg.aora_shape == 95
+                        && !v6_cfg.aora_custom_fill_enabled
+                        && v6_cfg.aora_color <= 1
+                    {
+                        egui::Color32::from_rgb(246, 248, 252)
+                    } else {
+                        raw
+                    };
+                    [resolved.r(), resolved.g(), resolved.b()]
                 };
                 let fleet = crate::ai_fleet::collect_fleet_snapshot();
                 let ai_agents: Vec<crate::lan_share::RemoteAiAgent> = fleet
@@ -6308,6 +6849,258 @@ impl App {
                         format!("{} ({})", base, c.agents.join(" × "))
                     })
                     .collect();
+                let mut ai_quotas: Vec<crate::lan_share::RemoteAiQuota> = Vec::new();
+                for entry in self.quota.brim.config.entries.iter().filter(|e| e.enabled).take(12) {
+                    let bc = entry.source.brand_color();
+                    let provider = entry.source.name().to_owned();
+                    let alias = if entry.alias.trim().is_empty() {
+                        provider.clone()
+                    } else {
+                        entry.alias.trim().to_owned()
+                    };
+                    let snap = self.quota.brim.snapshots.get(&entry.id);
+                    let windows = snap
+                        .map(|s| {
+                            s.metrics
+                                .iter()
+                                .take(4)
+                                .map(|m| {
+                                    let rem = m
+                                        .used_percent()
+                                        .map(|u| (100.0 - u).clamp(0.0, 100.0) as f32);
+                                    let clean = m.value_text_clean();
+                                    let value_text = if !clean.trim().is_empty() {
+                                        clean
+                                    } else if !m.value_text().trim().is_empty() {
+                                        m.value_text()
+                                    } else if let Some(r) = rem {
+                                        format!("{r:.0}%")
+                                    } else {
+                                        String::new()
+                                    };
+                                    let reset_text = if !m.reset_text.trim().is_empty() {
+                                        m.reset_text.trim().to_owned()
+                                    } else if let Some(ra) = m.reset_at {
+                                        crate::quota_brim::metrics::format_reset_countdown(ra, now_unix)
+                                    } else {
+                                        String::new()
+                                    };
+                                    crate::lan_share::RemoteAiQuotaWindow {
+                                        label: if m.label.trim().is_empty() {
+                                            "额度".to_owned()
+                                        } else {
+                                            m.label.trim().to_owned()
+                                        },
+                                        remaining_pct: rem,
+                                        value_text,
+                                        reset_text,
+                                    }
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let err = self
+                        .quota
+                        .brim
+                        .errors
+                        .get(&entry.id)
+                        .cloned()
+                        .unwrap_or_default();
+                    ai_quotas.push(crate::lan_share::RemoteAiQuota {
+                        id: entry.id.clone(),
+                        provider,
+                        alias,
+                        plan: snap.map(|s| s.plan.clone()).unwrap_or_default(),
+                        accent_rgb: [bc.r(), bc.g(), bc.b()],
+                        windows,
+                        error: err,
+                        stale: snap.map(|s| s.is_stale).unwrap_or(false),
+                        busy: self.quota.brim.busy.contains(&entry.id),
+                    });
+                }
+                if ai_quotas.is_empty() {
+                    for acc in self.quota.config.accounts.iter().filter(|a| a.enabled).take(12) {
+                        let row = self.quota.rows.get(&acc.id);
+                        let (plan, windows, error) = match row {
+                            Some(Ok(s)) => {
+                                let ws = s
+                                    .windows
+                                    .iter()
+                                    .chain(s.extra.iter())
+                                    .take(4)
+                                    .map(|w| crate::lan_share::RemoteAiQuotaWindow {
+                                        label: w.label.clone(),
+                                        remaining_pct: Some(w.remaining.clamp(0.0, 100.0)),
+                                        value_text: w.value_text(),
+                                        reset_text: w
+                                            .reset
+                                            .map(|ra| crate::quota_brim::metrics::format_reset_countdown(ra, now_unix))
+                                            .unwrap_or_default(),
+                                    })
+                                    .collect();
+                                (s.plan.clone(), ws, String::new())
+                            }
+                            Some(Err(e)) => (String::new(), Vec::new(), e.clone()),
+                            None => (String::new(), Vec::new(), String::new()),
+                        };
+                        ai_quotas.push(crate::lan_share::RemoteAiQuota {
+                            id: acc.id.clone(),
+                            provider: acc.provider.name().to_owned(),
+                            alias: acc.alias.clone(),
+                            plan,
+                            accent_rgb: [120, 168, 255],
+                            windows,
+                            error,
+                            stale: self.quota.stale.contains_key(&acc.id),
+                            busy: self.quota.busy.contains(&acc.id),
+                        });
+                    }
+                }
+                let media_lyric_sub = self
+                    .island_lyric()
+                    .and_then(|(idx, _)| {
+                        self.ly.lyrics.as_ref().and_then(|l| {
+                            l.lines
+                                .get(idx)
+                                .and_then(|ln| ln.translation.as_deref())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned)
+                        })
+                    })
+                    .unwrap_or_default();
+                let is_remote_music = crate::smtc::is_synced_remote_source(&self.media.source);
+                if env.media.is_music() || self.media.is_music() {
+                    let cur_title = if !self.media.title.trim().is_empty() { &self.media.title } else { &env.media.title };
+                    let cur_artist = if !self.media.title.trim().is_empty() { &self.media.artist } else { &env.media.artist };
+                    let cur_album = if !self.media.title.trim().is_empty() { &self.media.album } else { &env.media.album };
+                    let format_lrc_ts = |secs: f32| -> String {
+                        let ms = (secs.max(0.0) * 1000.0).round() as u64;
+                        let min = ms / 60_000;
+                        let sec = (ms % 60_000) / 1000;
+                        let mil = ms % 1000;
+                        format!("[{min:02}:{sec:02}.{mil:03}]")
+                    };
+                    let format_w_ts = |secs: f32| -> String {
+                        let ms = (secs.max(0.0) * 1000.0).round() as u64;
+                        let min = ms / 60_000;
+                        let sec = (ms % 60_000) / 1000;
+                        let mil = ms % 1000;
+                        format!("<{min:02}:{sec:02}.{mil:03}>")
+                    };
+                    let lyric_hash = if let Some(lrc) = self.ly.lyrics.as_ref().filter(|l| l.synced && !l.lines.is_empty()) {
+                        let first_t = lrc.lines.first().map(|ln| (ln.t * 1000.0) as i64).unwrap_or(0);
+                        let last_t = lrc.lines.last().map(|ln| (ln.t * 1000.0) as i64).unwrap_or(0);
+                        format!("{}|{}|{}|{}|{}", cur_title.trim(), cur_artist.trim(), lrc.lines.len(), first_t, last_t)
+                    } else {
+                        String::new()
+                    };
+                    if lyric_hash != self.last_published_lyric_hash {
+                        self.last_published_lyric_hash = lyric_hash.clone();
+                        if !lyric_hash.is_empty() {
+                            if let Some(lrc) = self.ly.lyrics.as_ref().filter(|l| l.synced) {
+                                let mut plain_lrc = String::new();
+                                let mut raw_lrc = String::new();
+                                let mut trans_lrc = String::new();
+                                let mut has_words = false;
+                                let mut prev_line_t = 0.0f32;
+                                for ln in &lrc.lines {
+                                    let txt = ln.text.trim();
+                                    if txt.is_empty() {
+                                        continue;
+                                    }
+                                    let lt = ln.t.max(prev_line_t);
+                                    prev_line_t = lt;
+                                    let ts = format_lrc_ts(lt);
+                                    plain_lrc.push_str(&ts);
+                                    plain_lrc.push_str(txt);
+                                    plain_lrc.push('\n');
+                                    if !ln.words.is_empty() {
+                                        has_words = true;
+                                        raw_lrc.push_str(&ts);
+                                        let mut prev_wt = lt;
+                                        for w in &ln.words {
+                                            let wt = w.start.max(prev_wt);
+                                            prev_wt = wt;
+                                            raw_lrc.push_str(&format_w_ts(wt));
+                                            raw_lrc.push_str(&w.text);
+                                        }
+                                        if let Some(last_w) = ln.words.last() {
+                                            let end_t = (last_w.start + last_w.duration.max(0.05)).max(prev_wt);
+                                            raw_lrc.push_str(&format_w_ts(end_t));
+                                        }
+                                        raw_lrc.push('\n');
+                                    } else {
+                                        raw_lrc.push_str(&ts);
+                                        raw_lrc.push_str(txt);
+                                        raw_lrc.push('\n');
+                                    }
+                                    if let Some(tr) = ln.translation.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                                        trans_lrc.push_str(&ts);
+                                        trans_lrc.push_str(tr);
+                                        trans_lrc.push('\n');
+                                    }
+                                }
+                                crate::lan_share::publish_local_lyrics(
+                                    lyric_hash.clone(),
+                                    Some(crate::lan_share::SyncedLyricsPayload {
+                                        song_name: cur_title.clone(),
+                                        artist: cur_artist.clone(),
+                                        album: cur_album.clone(),
+                                        song_id: format!("{}|{}", cur_title.trim(), cur_artist.trim()),
+                                        lyric_type: 0,
+                                        lyric: plain_lrc,
+                                        raw_lyric: if has_words { raw_lrc } else { String::new() },
+                                        translation_lyric: trans_lrc,
+                                        no_lyric: false,
+                                        no_lyric_reason: String::new(),
+                                    }),
+                                );
+                            }
+                        } else if !self.ly.loading {
+                            crate::lan_share::publish_local_lyrics(String::new(), None);
+                        }
+                    }
+                    if !is_remote_music && env.media.is_music() {
+                        let now_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as u64)
+                            .unwrap_or(0);
+                        let pos_ms = (self.media.position.max(0.0) * 1000.0).round() as u64;
+                        let dur_ms = (env.media.duration.max(0.0) * 1000.0).round() as u64;
+                        crate::lan_share::publish_local_song_info(crate::lan_share::SyncedSongInfo {
+                            source_device: crate::lan_share::config().device_name,
+                            source_peer_id: crate::lan_share::config().device_id,
+                            title: env.media.title.clone(),
+                            artist: env.media.artist.clone(),
+                            album: env.media.album.clone(),
+                            playing: env.media.playing,
+                            position_secs: self.media.position,
+                            duration_secs: env.media.duration,
+                            position_ms: pos_ms,
+                            duration_ms: dur_ms,
+                            lyric_line: media_lyric.clone(),
+                            lyric_sub: media_lyric_sub.clone(),
+                            lyric_hash,
+                            cover_hash: crate::lan_share::current_media_cover_hash(),
+                            cover_url: String::new(),
+                            cover_b64: None,
+                            updated_unix_ms: now_ms,
+                        });
+                    } else if is_remote_music {
+                        crate::lan_share::update_synced_remote_lyrics(media_lyric.clone(), media_lyric_sub.clone(), lyric_hash);
+                        crate::lan_share::clear_local_song_info();
+                    }
+                } else {
+                    crate::lan_share::clear_local_song_info();
+                    if !self.last_published_lyric_hash.is_empty() {
+                        self.last_published_lyric_hash.clear();
+                        crate::lan_share::publish_local_lyrics(String::new(), None);
+                    }
+                }
+                let (live_peak, live_bass) = crate::lan_share::live_music_beat_energy(self.media.playing);
+                let media_pos_ms = (self.media.position.max(0.0) * 1000.0).round() as u64;
+                let media_dur_ms = (env.media.duration.max(0.0) * 1000.0).round() as u64;
                 crate::lan_share::publish_remote_snapshot(crate::lan_share::RemoteSnapshot {
                     cpu_temp: self.performance.latest.cpu_temp,
                     cpu_pct: self.performance.latest.cpu,
@@ -6336,6 +7129,9 @@ impl App {
                     media_artist: self.media.artist.clone(),
                     media_playing: self.media.playing,
                     media_lyric,
+                    media_lyric_sub,
+                    media_pos_ms,
+                    media_dur_ms,
                     media_cover_hash: crate::lan_share::current_media_cover_hash(),
                     volume_pct: env.volume.map(|(v, _)| v.min(100) as u8),
                     volume_muted: env.volume.map(|(_, m)| m).unwrap_or(false),
@@ -6356,10 +7152,25 @@ impl App {
                     .to_owned(),
                     pet_shape: v6_cfg.aora_shape,
                     pet_color_rgb,
+                    pet_face_style: v6_cfg.aora_face_style,
+                    pet_hat_style: v6_cfg.mascot_hat_style,
+                    pet_headphone_style: v6_cfg.mascot_headphone_style,
+                    pet_outline_rgb: v6_cfg.aora_custom_outline_enabled.then_some(v6_cfg.aora_custom_outline_rgb),
+                    pet_ink_rgb: v6_cfg.aora_custom_ink_enabled.then_some(v6_cfg.aora_custom_ink_rgb),
+                    pet_ai_buddy_shape: v6_cfg.mascot_idle_ai_buddy_shape,
+                    pet_ai_buddy_enabled: v6_cfg.mascot_dual_ai_buddy_enabled,
                     pet_affinity: v6_cfg.mascot_affinity,
                     pet_companion_days: v6_cfg.mascot_companion_days,
                     pet_today_interactions: v6_cfg.mascot_today_interactions,
                     pet_sleeping: self.pet_interact.forced_sleep,
+                    pet_on_phone: self.pet_interact.pet_traveling_to_phone,
+                    pet_fish_caught: v6_cfg.pet_fish_caught_total,
+                    pet_fish_species_count: v6_cfg.pet_fish_species_mask.count_ones(),
+                    pet_pong_best: v6_cfg.pet_pong_best_score,
+                    ambient_rgb: self.last_ambient_rgb,
+                    ambient_alpha: self.last_ambient_alpha,
+                    audio_peak: live_peak,
+                    audio_bass: live_bass,
                     pomo_running: self.pomo.running,
                     pomo_phase: if self.pomo.phase == Phase::Focus { "focus" } else { "rest" }.to_owned(),
                     pomo_remaining_secs: self.pomo.remaining.max(0.0).ceil() as u32,
@@ -6381,7 +7192,17 @@ impl App {
                     mac_addr: crate::lan_share::runtime().primary_mac.clone(),
                     ai_agents,
                     ai_conflicts,
+                    ai_quotas,
                     pc_dnd: self.is_dnd_active(),
+                    audio_listeners: crate::lan_share::runtime().audio_hub.listener_count().min(255) as u8,
+                    audio_uplink_from: crate::lan_share::runtime().audio_hub.uplink_from_name(),
+                    audio_sync_delay_ms: crate::lan_share::runtime()
+                        .audio_hub
+                        .sync_delay_ms
+                        .load(std::sync::atomic::Ordering::Acquire),
+                    screen_locked: env.screen_locked,
+                    hangup_active: crate::power_hangup::is_active(),
+                    unlock_helper_ready: crate::power_hangup::unlock_service_running(),
                 });
                 crate::lan_share::sync_shelf_files(&self.shelf.items);
                 let focus_active = self.pomo.running && self.pomo.phase == Phase::Focus;
@@ -6412,6 +7233,21 @@ impl App {
                     pomo_sessions,
                     0,
                 );
+                let wh_delta = total_w.map(|w| w * (1.5 / 3600.0)).unwrap_or(0.0);
+                crate::time_capsule::sync_digest_extras(
+                    0,
+                    wh_delta,
+                    v6_cfg.pet_fish_caught_total,
+                    v6_cfg.pet_pong_best_score,
+                );
+                if self.prev_ai_fleet_busy && !ai_busy && ai_done > 0 {
+                    crate::lan_share::runtime().enqueue_command(
+                        "ai_all_done",
+                        &format!("全部 AI 任务已完工（{ai_done} 项）"),
+                        None,
+                    );
+                }
+                self.prev_ai_fleet_busy = ai_busy;
                 if v6_cfg.capsule_reminder_enabled {
                     use chrono::Timelike;
                     let local_hour = chrono::Local::now().hour() as u8;
@@ -6444,13 +7280,15 @@ impl App {
                 } else {
                     None
                 };
-                let (rgb, alpha) = crate::ambient_rgb::compute_ambient_rgb(
+                let (_, live_bass) = crate::lan_share::live_music_beat_energy(self.media.playing);
+                let (rgb, alpha) = crate::ambient_rgb::compute_ambient_rgb_live(
                     v6_cfg.ambient_source,
                     self.performance.latest.cpu_temp,
                     total_w,
                     ai_busy,
                     !asks.is_empty(),
                     music_rgb,
+                    live_bass,
                     self.t,
                 );
                 self.last_ambient_rgb = rgb;
@@ -6509,7 +7347,7 @@ impl App {
         self.hud_alpha=anim::approach(self.hud_alpha,if hud_active.is_some(){1.0}else{0.0},if hud_active.is_some(){16.0}else{8.0},dt);
         if hud_active.is_none() && self.hud_alpha<0.003 {self.hud_notice=None;}
         let has_msg_orb = !cfg!(test) && (self.minimal_pill_msg_badge_active() || !self.pending_messengers.is_empty() || !self.pending_oppo_orbs.is_empty());
-        let notice_target=if !has_msg_orb && !self.notice.as_ref().is_some_and(|a|a.messenger().is_some()) && self.compact_notices()&&(self.notice.is_some()||self.t<self.notification_bell_until) {44.0}else{0.0};
+        let notice_target=if !has_msg_orb && !self.notice.as_ref().is_some_and(|a|a.messenger().is_some()) && self.compact_notices()&&(self.notice.is_some()||self.t<self.notification_bell_until) {25.0}else{0.0};
         self.notice_width.target=notice_target;
         if self.compact_notices(){self.notice_width.step(dt);}else{self.notice_width.snap(0.0);self.notice_details=false;}
         self.update_media(env,&ctx);
@@ -6680,7 +7518,7 @@ impl App {
                 } else {
                     (performance_bar || performance_requested) && self.notice.is_none() && !self.island_lyrics_active()
                 }));
-        let performance_detail = mobile_remote_active || (performance_visible && self.open && self.page == PERFORMANCE_PAGE);
+        let performance_detail = performance_visible && self.open && self.page == PERFORMANCE_PAGE;
         let resident_power = if performance_settings_open || mobile_remote_active {
             crate::performance::Metric::POWER_MASK
         } else if performance_requested && performance_visible && !self.open {
@@ -6838,8 +7676,8 @@ impl App {
         self.update_island_lyric_layout(&ctx);
 
         let cx = win.center().x;
-        // 胶囊皮肤悬浮在屏幕停靠边内侧。
-        let pill = self.settings.island_shape==model::IslandShape::Pill;
+        // 胶囊皮肤悬浮在屏幕停靠边内侧；自由拖拽脱离边缘时同样使用四圆角胶囊轮廓。
+        let pill = self.settings.island_shape == model::IslandShape::Pill || self.settings.free_pos.is_some();
         let top = win.top() + if pill { PILL_GAP } else { 0.0 };
         let bottom = self.dock() == model::Dock::Bottom;
         let orient = |r: Rect| if bottom {
@@ -7097,6 +7935,13 @@ impl App {
             if !cfg!(test) {
                 let latest_txt = self.clipboard.lock().items.first().map(|c| c.text.trim().to_owned()).unwrap_or_default();
                 if !latest_txt.is_empty() && latest_txt.len() <= 2400 {
+                    let keep_remote_url_pill = self.pet_interact.clip_smart_kind == 7
+                        && self.t < self.pet_interact.clip_smart_until
+                        && crate::clipboard::extract_first_url(&latest_txt).as_deref()
+                            == Some(self.pet_interact.clip_smart_text.as_str());
+                    if keep_remote_url_pill {
+                        // 保留刚由跨端剪贴板推来的 URL 接力胶囊，不被本地剪贴板监听器覆盖
+                    } else {
                     let assist_allowed = mcfg_clip.mascot_clipboard_assist_enabled
                         && !self.is_dnd_active()
                         && !env.fullscreen_hidden
@@ -7131,11 +7976,25 @@ impl App {
                                 );
                             }
                         }
+                    } else if let Some(url) = crate::clipboard::extract_first_url(&latest_txt) {
+                        let host = url
+                            .strip_prefix("https://")
+                            .or_else(|| url.strip_prefix("http://"))
+                            .unwrap_or(&url)
+                            .split('/')
+                            .next()
+                            .unwrap_or(&url)
+                            .chars()
+                            .take(26)
+                            .collect::<String>();
+                        self.pet_interact.clip_smart_kind = 1;
+                        self.pet_interact.clip_smart_label = format!("🔗 打开链接 · {host}");
+                        self.pet_interact.clip_smart_text = url;
+                        self.pet_interact.clip_smart_color = None;
+                        self.pet_interact.clip_smart_until = self.t + 12.0;
                     } else {
                         let low = latest_txt.to_ascii_lowercase();
-                        let kind = if low.starts_with("http://") || low.starts_with("https://") {
-                            1u8
-                        } else if low.contains("error[")
+                        let kind = if low.contains("error[")
                             || low.contains("traceback")
                             || low.contains("exception:")
                             || low.contains("panicked at")
@@ -7163,8 +8022,16 @@ impl App {
                         if kind != 0 {
                             self.pet_interact.clip_smart_kind = kind;
                             self.pet_interact.clip_smart_text = latest_txt;
+                            self.pet_interact.clip_smart_color = None;
                             self.pet_interact.clip_smart_until = self.t + 7.5;
+                        } else if let Some(conv) = crate::clipboard::omni_convert(&latest_txt) {
+                            self.pet_interact.clip_smart_kind = 6;
+                            self.pet_interact.clip_smart_label = conv.badge;
+                            self.pet_interact.clip_smart_text = conv.copy_value;
+                            self.pet_interact.clip_smart_color = conv.swatch_rgb;
+                            self.pet_interact.clip_smart_until = self.t + 5.5;
                         }
+                    }
                     }
                 }
                 self.pet_interact.camera_flash_until = self.t + 2.4;
@@ -7316,6 +8183,9 @@ impl App {
                 self.last_input = env.t;
             }
             self.last_cursor = env.cursor;
+        }
+        if self.music_audio_cast_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.music_audio_cast_open = false;
         }
         if self.music_volume_open && ctx.input_mut(|i|i.consume_key(egui::Modifiers::NONE,egui::Key::Escape)) {
             self.music_volume_open=false;
@@ -7575,31 +8445,24 @@ impl App {
                         self.fullscreen_avoid_dismissed = true;
                     }
                     self.temp_avoid_active = false;
+                    self.restore_from_avoidance();
                 } else if self.browser_minimal_raw && self.browser_minimal_dismissed {
                     self.browser_minimal_dismissed = false;
                     self.browser_minimal_active = true;
                     self.fullscreen_avoid_dismissed = false;
+                    self.collapse_for_avoidance();
                 } else if self.fullscreen_avoid_active && self.fullscreen_avoid_dismissed {
                     self.fullscreen_avoid_dismissed = false;
+                    self.collapse_for_avoidance();
                 } else {
                     self.temp_avoid_active = !self.temp_avoid_active;
                     self.fullscreen_avoid_dismissed = false;
+                    if self.temp_avoid_active {
+                        self.collapse_for_avoidance();
+                    } else {
+                        self.restore_from_avoidance();
+                    }
                 }
-                self.open = false;
-                self.hover_open_area = None;
-                self.minimal_stage1 = false;
-                self.hover_lock = true;
-                self.hover_since = None;
-                self.leave_since = None;
-                self.forced_open_until = 0.0;
-                self.page_switch_grace_until = 0.0;
-                self.long_to_short_latched = false;
-                self.latched_long_h = 0.0;
-                let (bw, bh) = self.base_size();
-                self.w.tune(CLOSE.0, CLOSE.1);
-                self.h.tune(CLOSE.0, CLOSE.1);
-                self.w.target = bw;
-                self.h.target = bh;
             }
         } else if primary_clicked && !self.open && inside_all && allow_dbl_region {
             if let Some(cp) = click_pt {
@@ -7781,8 +8644,35 @@ impl App {
             && (ctx.input(|i| i.pointer.primary_down())
                 || self.pending_single_click_expand.is_some()
                 || self.last_capsule_click.is_some_and(|(pt, _)| self.t - pt <= base_dbl_delay + 0.08));
+        // 卫星岛延迟单击：若 0.26s 内无第二次点击则平滑切回折叠主胶囊
+        if let Some((click_t, _kind)) = self.sat_pending_click {
+            if self.t - click_t >= 0.26 {
+                self.sat_pending_click = None;
+                self.lyric_capsule_suppressed_for_main = true;
+                self.hover_lock = true;
+                self.hover_since = None;
+                self.forced_open_until = 0.0;
+                self.open = false;
+                self.pending_single_click_expand = None;
+                self.minimal_stage1 = false;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(24));
+            }
+        }
+        let on_lyric_eq_direct = !cfg!(test)
+            && !self.open
+            && self.island_lyrics_active()
+            && !crate::auralsle_ai_status::config::get().lyric_island_time_capsule
+            && env.cursor.is_some_and(|cur| self.lyric_eq_hit_rect.is_some_and(|r| r.expand(3.0).contains(cur)));
+        let on_sat_direct = !cfg!(test)
+            && !self.open
+            && env.cursor.is_some_and(|cur| self.satellite_rect.is_some_and(|r| r.expand(3.0).contains(cur)));
+        let suppress_hover_open_ctrl = (on_lyric_tc_direct && !self.open && self.island_lyrics_active())
+            || on_lyric_eq_direct
+            || on_sat_direct;
         let hover_wants_open = (inside_all || self.page_scroll_area.is_some() || (self.open && opening_area_hovered))
             && !on_pinned_entry
+            && !suppress_hover_open_ctrl
             && !minimal_click_only
             && !dbl_click_guard
             && self.pending_single_click_expand.is_none()
@@ -7874,7 +8764,45 @@ impl App {
         let painter = ui.painter_at(ui.max_rect().expand(40.0));
         let feather = 1.0 / ctx.pixels_per_point();
         let notice_rect=self.notice_rect(cx,notice_top);
-        let notice_shape=notice_rect.map(|r|Rect::from_min_max(Pos2::new(r.left()-36.0,r.top()),r.max));
+        let notice_shape=notice_rect.map(|r|Rect::from_min_max(Pos2::new(r.left()-10.0,r.top()),r.max));
+        let satellite_want_item = self.active_satellite_item();
+        let has_sat_want = satellite_want_item.is_some() && anim::clamp01(p) < 0.25 && !self.side() && !self.effective_minimal();
+        if let Some(ref it) = satellite_want_item {
+            self.satellite_last_item = Some(it.clone());
+        }
+        let sat_raw_t = if cfg!(test) {
+            if has_sat_want { 1.0 } else { 0.0 }
+        } else {
+            ctx.animate_bool_with_time(egui::Id::new("dotisle-sat-appear"), has_sat_want, 0.24)
+        };
+        if sat_raw_t > 0.002 && sat_raw_t < 0.998 {
+            ctx.request_repaint();
+        }
+        if !has_sat_want && sat_raw_t <= 0.005 {
+            self.satellite_last_item = None;
+        }
+        let satellite_item = satellite_want_item.or_else(|| (sat_raw_t > 0.01).then(|| self.satellite_last_item.clone()).flatten());
+        let satellite_rect = self.satellite_rect_for(
+            &ctx,
+            panel,
+            notice_rect,
+            outside_badge,
+            self.oppo_orb_rect,
+            anim::clamp01(p),
+            satellite_item.as_ref(),
+            sat_raw_t,
+        );
+        self.satellite_rect = if has_sat_want { satellite_rect } else { None };
+        let music_sat_target = has_sat_want
+            && satellite_item.as_ref().is_some_and(|it| it.kind == SatelliteKind::MusicReturn);
+        let music_morph_t = if cfg!(test) {
+            if music_sat_target { 1.0 } else { 0.0 }
+        } else {
+            ctx.animate_bool_with_time(egui::Id::new("dotisle-music-cover-morph"), music_sat_target, 0.30)
+        };
+        if !cfg!(test) && music_morph_t > 0.005 && music_morph_t < 0.995 {
+            ctx.request_repaint();
+        }
         let body=messenger_rect.filter(|_|outside_badge.is_none()).map_or(panel,|badge|panel.union(badge));
         let body=notice_shape.map_or(body,|notice|body.union(notice));
         let minimal_pill = self.effective_minimal() && !self.minimal_stage1 && !self.island_lyrics_active() && self.notice.is_none() && (self.minimal_pill_msg_badge_active() || self.t>=self.notification_bell_until) && pc < 0.02;
@@ -7910,6 +8838,8 @@ impl App {
         // 拿起时投影加深，像被从屏幕边缘提起来。
         let lifted = self.drag_lift.pos.clamp(0.0, 1.2);
         let fs_peek_only = self.fullscreen_peek_only();
+        let fs_hide_outer = fs_peek_only
+            || (!cfg!(test) && self.fullscreen_avoid_active && !self.fullscreen_avoid_dismissed);
         let suppress_outer_shadow = !cfg!(test) && self.open && (self.auralsle_music_island_active() || glass_skin);
         if !fs_peek_only && !suppress_outer_shadow {
             island_shadow(body, flare, flare_h, radius, (smoothstep(0.1, 0.9, pc) + lifted * 0.9) * shadow_k);
@@ -8063,6 +8993,7 @@ impl App {
                     || pill_layout.iter().any(|pl| pl.fade > 0.02 && pl.rect.expand(gap).contains(*p))
                     || morph_tc_state.is_some_and(|(r, a, ..)| a > 0.015 && r.expand(gap).contains(*p))
                     || lyric_time_cap.is_some_and(|(r, a, _)| a > 0.02 && r.expand(gap).contains(*p))
+                    || satellite_rect.is_some_and(|r| r.expand(gap).contains(*p))
                     || outside_badge.is_some_and(|r| r.expand(gap).contains(*p))
                     || oppo_orb_geom.is_some_and(|(o, l)| o.expand(gap).contains(*p) || l.is_some_and(|lr| lr.expand(gap).contains(*p)))
             });
@@ -8398,7 +9329,7 @@ impl App {
             let _ = overflow0;
         } else {
             // 未合体时分别绘制时间胶囊与设备药丸的主题材质底板
-            if !fs_peek_only {
+            if !fs_hide_outer {
             if let Some((tc_r, tc_alpha, _)) = lyric_time_cap {
                 let tc_rad = radius.min(tc_r.height() * 0.5);
                 if !material_ready {
@@ -8410,8 +9341,22 @@ impl App {
                     layer.reserve_card(&painter.with_clip_rect(card_clip(tc_r)), tc_r, tc_rad, tc_alpha, fb);
                 }
             }
+            if let Some(sat_r) = satellite_rect {
+                let sat_alpha = (sat_raw_t * (1.0 - smoothstep(0.0, 0.25, pc))).clamp(0.0, 1.0);
+                let sat_rad = sat_r.height() * 0.5;
+                if sat_alpha > 0.01 {
+                    if !material_ready {
+                        self.paint_card_body_themed(&painter.with_clip_rect(card_clip(sat_r)), sat_r, sat_rad, feather, sat_alpha, body, true, false);
+                    }
+                    #[cfg(windows)]
+                    if let Some(layer) = material_layer.as_mut() {
+                        let fb = if material_ready { self.material_fallback_shape(sat_r, sat_rad, sat_alpha) } else { egui::Shape::Noop };
+                        layer.reserve_card(&painter.with_clip_rect(card_clip(sat_r)), sat_r, sat_rad, sat_alpha, fb);
+                    }
+                }
             }
-            if !fs_peek_only && !crate::auralsle_ai_status::ui::pill_style_owns_background(pill_style) {
+            }
+            if !fs_hide_outer && !crate::auralsle_ai_status::ui::pill_style_owns_background(pill_style) {
                 for p in &pill_layout {
                     let rad = crate::auralsle_ai_status::ui::pill_style_corner_radius(pill_style, p.h);
                     if !material_ready {
@@ -8432,10 +9377,10 @@ impl App {
         let content_from=crate::skin_paint::shape_count(&ctx,layer);
         // [修复需求 9]：将课程岛内容绘制移出 shared_header（shared_header 在极简时间药丸模式下会提前 return），
         // 确保无论主岛处于极简药丸、歌词态还是展开态，左侧课程岛内容始终实时渲染并立即响应 UI 样式切换！
-        if !fs_peek_only {
+        if !fs_hide_outer {
         crate::auralsle_ai_status::ui::draw_course_outer(&base, cx - origin.x, self.w.pos, self.progress(), self.side());
         }
-        if !fs_peek_only {
+        if !fs_hide_outer {
             // 8 款预设的配色已由 PillTheme 按当前皮肤推导（深浅底、文字、强调色都算好了），
             // 所以整段药丸内容要排除出 recolor_layer：否则数值色块上的深色字会被换色层
             // 洗成半透明浅色，几乎看不清（扁平徽章 / 双色分段尤其明显）。
@@ -8533,7 +9478,7 @@ impl App {
         if let Some(rect)=notice_rect {
             let c=Card::new(ui,rect.min,rect.expand(4.0).intersect(Rect::from_min_max(ui.max_rect().min, ui.max_rect().max + Vec2::splat(24.0))));
             if let Some(a)=self.hud_notice.clone() {
-                let opacity=self.hud_alpha*smoothstep(0.45,0.95,self.notice_width.pos/44.0);
+                let opacity=self.hud_alpha*smoothstep(0.45,0.95,self.notice_width.pos/25.0);
                 let c=c.faded(opacity);
                 let interactive=!(self.notice.is_none()||opacity<0.85);
                 let c=if interactive {c}else{c.ghost()};
@@ -8543,28 +9488,78 @@ impl App {
                     } else {
                         a.icon_png.as_deref().and_then(|png| crate::extras::oppo_icon_texture(c.ui.ctx(), png))
                     } {
-                        let ir = c.rect(8.0, 5.0, 20.0, 20.0);
+                        let ir = c.rect(3.0, 6.0, 18.0, 18.0);
                         c.painter.add(
                             egui::epaint::RectShape::filled(ir, egui::CornerRadius::same(5), Color32::WHITE)
                                 .with_texture(tex.id(), Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0))),
                         );
                         if a.oppo_badge {
-                            crate::extras::oppo_corner_badge(&c, 26.5, 23.0, 3.6);
+                            crate::extras::oppo_corner_badge(&c, 20.5, 22.0, 3.2);
                         }
                     } else {
-                        paint::bell(&c.scaled(18.0,15.0,0.85),18.0,15.0,theme::WHITE,paint::bell_swing(self.t-a.at));
-                        c.circle(22.0,10.5,2.0,Color32::from_rgb(255,72,72));
+                        paint::bell(&c.scaled(12.0,15.0,0.82),12.0,15.0,theme::WHITE,paint::bell_swing(self.t-a.at));
+                        c.circle(16.0,10.5,2.0,Color32::from_rgb(255,72,72));
                     }
-                }else{crate::extras::notice_badge(&c,18.0,15.0,&a);}
-                let button=crate::quota_ui::bar_tooltip(c.hit(0.0,0.0,36.0,BAR_H,"notice-badge"),format!("{}\n{}",a.title,a.body));
+                }else{
+                    let bx = (rect.width() * 0.5).clamp(10.0, 13.0);
+                    crate::extras::notice_badge(&c.scaled(bx,15.0,0.86),bx,15.0,&a);
+                }
+                let button=crate::quota_ui::bar_tooltip(c.hit(0.0,0.0,rect.width().max(22.0),BAR_H,"notice-badge"),format!("{}\n{}",a.title,a.body));
                 if interactive {top_bar_notice=Some(button.interact_rect);}
                 if button.clicked(){if let Some(kind)=a.health(){self.confirm_health_reminder(kind);}else{self.notice_details=!self.notice_details;}}
             }else if self.t<self.notification_bell_until && !has_msg_orb {
-                paint::bell(&c.scaled(20.0,14.0,1.2),20.0,14.0,theme::WHITE,paint::bell_swing(self.t-self.notification_bell_at));
-                c.circle(24.0,9.5,2.0,Color32::from_rgb(255,72,72));
-                let button=c.hit(6.0,0.0,28.0,30.0,"bell-mail");
+                paint::bell(&c.scaled(12.0,14.5,1.05),12.0,14.5,theme::WHITE,paint::bell_swing(self.t-self.notification_bell_at));
+                c.circle(16.0,9.5,2.0,Color32::from_rgb(255,72,72));
+                let button=c.hit(0.0,0.0,24.0,BAR_H,"bell-mail");
                 top_bar_notice=Some(button.interact_rect);
                 if button.clicked(){self.show_page(5);}
+            }
+        }
+        if !fs_peek_only {
+            if let (Some(sat_r), Some(sat_item)) = (satellite_rect, satellite_item.as_ref()) {
+                let sat_is_music = sat_item.kind == SatelliteKind::MusicReturn;
+                let flying_now = !cfg!(test) && sat_is_music && music_morph_t > 0.02 && music_morph_t < 0.98
+                    && self.lyric_cover_last_pos.is_some();
+                let sat_alpha = if flying_now {
+                    0.0
+                } else {
+                    (sat_raw_t * (1.0 - smoothstep(0.0, 0.25, pc))).clamp(0.0, 1.0)
+                };
+                if sat_is_music {
+                    let dst_r = (sat_r.height() * 0.5 - 2.3).max(6.0);
+                    self.sat_music_last_pos = Some((sat_r.center(), dst_r));
+                }
+                if sat_alpha > 0.02 {
+                    self.draw_satellite_island(ui, sat_r, sat_item, sat_alpha);
+                }
+                // 歌词岛左封面 ↔ 右侧音乐卫星岛 共享圆形专辑图连续飞行过渡动画
+                if flying_now {
+                    if let (Some((src_c, src_r)), Some((dst_c, dst_r))) = (self.lyric_cover_last_pos, self.sat_music_last_pos) {
+                        let e = crate::lyric_fx::ease_in_out_cubic(music_morph_t);
+                        let arc_y = -(music_morph_t * std::f32::consts::PI).sin() * 2.5;
+                        let fc = Pos2::new(lerp(src_c.x, dst_c.x, e), lerp(src_c.y, dst_c.y, e) + arc_y);
+                        let fr = lerp(src_r, dst_r, e);
+                        let theme_bg = self.lifecycle_theme_colors().0;
+                        let bg_col = Color32::from_rgba_unmultiplied(theme_bg.r(), theme_bg.g(), theme_bg.b(), 230);
+                        let luma = 0.299 * theme_bg.r() as f32 + 0.587 * theme_bg.g() as f32 + 0.114 * theme_bg.b() as f32;
+                        let track_col = if luma > 150.0 { Color32::from_black_alpha(34) } else { Color32::from_white_alpha(44) };
+                        let ink = if luma > 150.0 { Color32::from_rgb(24, 28, 36) } else { theme::WHITE };
+                        painter.circle_filled(fc, fr + 1.9, bg_col);
+                        Self::draw_circular_music_cover_ring(
+                            &painter,
+                            fc,
+                            fr,
+                            1.9,
+                            sat_item.progress,
+                            sat_item.accent,
+                            track_col,
+                            1.0 - smoothstep(0.0, 0.25, pc),
+                            self.music_artwork.as_ref(),
+                            theme::CARD,
+                            ink,
+                        );
+                    }
+                }
             }
         }
         let active_tc_draw = if let Some((cur_r, _, tc_text_alpha, _, _)) = morph_tc_state {
@@ -8582,11 +9577,21 @@ impl App {
                 (false, false) => "%H:%M",
             };
             let now_str = chrono::Local::now().format(fmt).to_string();
-            let swell = (panel.height() / BAR_H).clamp(1.0, 1.35);
+            let swell = (panel.height() / BAR_H).clamp(1.0, 1.12);
             let fsz = (if self.settings.clock_seconds { 11.2 } else { 12.2 }) * swell * tc_scale;
             tc_card.centered_text(tc_r.width() * 0.5, tc_r.height() * 0.5, &now_str, fsz, W::Semibold, theme::WHITE, H::Center);
-            if !cfg!(test) && tc_alpha > 0.35 && tc_card.hit(0.0, 0.0, tc_r.width(), tc_r.height(), "lyric-tc-jump").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                if self.is_page_currently_visible(CALENDAR_PAGE) {
+            if !cfg!(test) && tc_alpha > 0.35 && tc_card.hit(0.0, 0.0, tc_r.width(), tc_r.height(), "lyric-tc-jump").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(crate::locale::tx("点击回到主岛")).clicked() {
+                if !self.open && self.island_lyrics_active() {
+                    self.lyric_capsule_suppressed_for_main = true;
+                    self.hover_lock = true;
+                    self.hover_since = None;
+                    self.forced_open_until = 0.0;
+                    self.open = false;
+                    self.pending_single_click_expand = None;
+                    self.minimal_stage1 = false;
+                    self.w.target = self.base_size().0;
+                    self.h.target = self.base_size().1;
+                } else if self.is_page_currently_visible(CALENDAR_PAGE) {
                     self.trigger_collapsed_shortcut(CALENDAR_PAGE);
                 } else if !self.open && !self.temp_avoid_debounce_active() {
                     self.open = true;
@@ -8752,7 +9757,14 @@ impl App {
             let reveal_dy = if !cfg!(test) && self.auralsle_music_island_active() { 0.0 } else { (1.0 - reveal) * -5.0 };
             let c = base.shifted(0.0, reveal_dy).faded(reveal);
             let c = if reveal < 0.6 { c.ghost() } else { c };
-            if !self.auralsle_music_island_active() { self.draw_hold_open(&c); }
+            if !self.auralsle_music_island_active() {
+                let hdr_from = crate::skin_paint::shape_count(&ctx, layer);
+                self.draw_hold_open(&c);
+                let hdr_to = crate::skin_paint::shape_count(&ctx, layer);
+                if hdr_to > hdr_from {
+                    keep_colors.push((hdr_from, hdr_to));
+                }
+            }
             if self.calendar.draft.is_some(){self.draw_calendar_editor(&c);}else if self.task_dialog.is_some(){self.draw_task_editor(&c);}else{self.panel_body(&c, env, &mut cmds);}
             if !fs_peek_only
                 && auralsle_glow_strength > 0.01
@@ -8772,13 +9784,31 @@ impl App {
         if !banner || pet_pinned_outside {
             let outside_pet_from = crate::skin_paint::shape_count(&ctx, layer);
             let left_time_cap_rect = lyric_time_cap.filter(|(_, a, _)| *a > 0.05).map(|(r, _, _)| r);
-            self.draw_outside_jumping_pet(ui, &painter, win, panel, pc, actual_course_rect, outside_badge, left_time_cap_rect, env);
+            self.draw_outside_jumping_pet(ui, &painter, win, panel, pc, actual_course_rect, outside_badge, left_time_cap_rect, notice_rect, satellite_rect, env);
             keep_colors.push((outside_pet_from, crate::skin_paint::shape_count(&ctx, layer)));
         } else {
             self.outside_pet_rect = None;
             self.outside_pet_bubble_rect = None;
             self.outside_ai_buddy_rect = None;
             self.outside_ai_tip_rect = None;
+        }
+        // 跨端 URL 接力 / 万能换算 / 剪贴板智能胶囊：URL 接力在折叠、展开及极简态均置顶显示，并受 keep_colors 保护免受皮肤换色冲洗
+        self.clip_smart_pill_rect = None;
+        if !cfg!(test) && (!self.open || matches!(self.pet_interact.clip_smart_kind, 1 | 7)) {
+            let clip_pill_from = crate::skin_paint::shape_count(&ctx, layer);
+            self.draw_clip_smart_pill(ui, win, panel);
+            let clip_pill_to = crate::skin_paint::shape_count(&ctx, layer);
+            if clip_pill_to > clip_pill_from {
+                keep_colors.push((clip_pill_from, clip_pill_to));
+            }
+        }
+        // 置物架自定义主题右键菜单：严格限制在窗口边界内，零白边、零阴影
+        if !self.open || self.page != 3 || self.shelf_tab != 0 {
+            self.shelf_ctx_menu = None;
+        } else if self.shelf_ctx_menu.is_some() {
+            let menu_from = crate::skin_paint::shape_count(&ctx, layer);
+            self.draw_shelf_ctx_menu(ui, win, &mut cmds);
+            keep_colors.push((menu_from, crate::skin_paint::shape_count(&ctx, layer)));
         }
         if !cfg!(test) {
             if self.open && !self.prev_open_for_guide {
@@ -8802,7 +9832,8 @@ impl App {
                         egui::Stroke::new(1.8_f32, Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), halo_a)),
                         egui::StrokeKind::Outside,
                     );
-                    ctx.request_repaint_after(std::time::Duration::from_millis(33));
+                    let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+                    ctx.request_repaint_after(std::time::Duration::from_millis(fast_ms));
                 }
             }
         }
@@ -8969,6 +10000,9 @@ impl App {
         } else if let Some((tc_r, _, _)) = lyric_time_cap {
             let pad = if cfg!(test) || self.open || p > 0.005 { 6.0 } else { 1.5 };
             region = region.union(tc_r.expand(pad));
+        }
+        if let Some(sat_r) = satellite_rect {
+            region = region.union(sat_r.expand(4.0));
         }
         if let Some(r)=messenger_rect{
             let pad = if cfg!(test) || self.open || p > 0.005 { 9.0 } else { 6.0 };
@@ -9263,6 +10297,11 @@ impl App {
                         }
                     }
                 }
+                if let Some(sat_r) = satellite_rect {
+                    if pc < 0.22 {
+                        shapes.push(GlassShape::Round(rel(sat_r), sat_r.height() * 0.5));
+                    }
+                }
                 if let Some((orb_r, label_r)) = oppo_orb_geom {
                     if self.oppo_orb_a > 0.12 {
                         shapes.push(GlassShape::Round(rel(orb_r), orb_r.width() * 0.5));
@@ -9370,6 +10409,14 @@ impl App {
             || !self.notice_width.settled(1.0)
             || self.wireless_animating();
         let pet_visible=self.pet_a>0.01 && !self.open && !minimal_pill;
+        let outside_mascot_visible = !cfg!(test)
+            && (self.outside_pet_rect.is_some() || self.outside_ai_buddy_rect.is_some());
+        let outside_mascot_active = outside_mascot_visible
+            && (self.pet_interact.dragging
+                || self.pet_interact.returning_home
+                || self.pet_interact.ai_buddy_dragging
+                || self.pet_interact.ai_buddy_returning_home
+                || self.pet_interact.pending_double_click_at.is_some());
         if !cfg!(test) {
             crate::auralsle_ai_status::ui::paint_click_sparks(&painter, self.t);
         }
@@ -9408,8 +10455,8 @@ impl App {
         #[cfg(not(feature="sdk-js"))]
         let (pinned_repaint, pinned_animating, pinned_animation_ended) = (None, false, false);
         let _ = (pinned_animation_ended, canvas_scroll);
-        let animating=transitioning || ambient || canvas_animating || pinned_animating || pet_visible && self.pet.state!=PetState::Sleeping;
-        // 交互形变保持 60 帧，媒体 30 帧；小表情 20 帧，睡眠 10 帧，静态界面每秒核对提醒。
+        let animating=transitioning || ambient || canvas_animating || pinned_animating || ((pet_visible || (outside_mascot_visible && (!self.settings_open || outside_mascot_active))) && !self.pet_interact.forced_sleep && self.pet.state!=PetState::Sleeping);
+        // 全局高刷调度：插电/交互默认 120fps（8.3ms），离电由电池策略智能降帧，睡眠 10fps，静止 1Hz。
         let fps_120 = crate::auralsle_ai_status::config::get().fps_120;
         let fps_trans: f64 = if fps_120 { 1.0 / 120.0 } else { 1.0 / 60.0 };
         let high_fps_ui = !cfg!(test)
@@ -9430,14 +10477,10 @@ impl App {
             } else {
                 env.interaction_interval
             }
-        } else if high_fps_ui {
+        } else if high_fps_ui || transitioning || music_bars_visible || ambient || outside_mascot_active {
             std::time::Duration::from_secs_f64(fps_trans)
-        } else if transitioning || music_bars_visible {
-            crate::display_layout::DEFAULT_INTERACTION_INTERVAL
-        } else if ambient {
-            std::time::Duration::from_secs_f64(if fps_120 { 1.0 / 60.0 } else { 1.0 / 30.0 })
-        } else if pet_visible {
-            std::time::Duration::from_secs_f64(if self.pet.state == PetState::Sleeping { 0.1 } else if fps_120 { 1.0 / 60.0 } else { 0.05 })
+        } else if pet_visible || outside_mascot_visible {
+            std::time::Duration::from_secs_f64(if self.pet_interact.forced_sleep || self.pet.state == PetState::Sleeping { 0.1 } else { fps_trans })
         } else {
             std::time::Duration::from_secs_f64(1.0)
         };
@@ -9448,6 +10491,11 @@ impl App {
         };
         let repaint_after = if !cfg!(test) && (self.notice.is_some() || self.hud_notice.is_some()) {
             repaint_after.min(std::time::Duration::from_millis(20))
+        } else {
+            repaint_after
+        };
+        let repaint_after = if !cfg!(test) && self.pet_interact.clip_smart_kind != 0 && self.t < self.pet_interact.clip_smart_until {
+            repaint_after.min(std::time::Duration::from_millis(100))
         } else {
             repaint_after
         };
@@ -9510,6 +10558,7 @@ impl App {
         let out_region_raw = floating_toast
             .into_iter()
             .chain(floating_scene_banner)
+            .chain(self.clip_smart_pill_rect.map(|r| r.expand(2.0)))
             .chain(self.shelf_menu_rect.map(|r| r.union(r + ctx.style().visuals.popup_shadow.margin()).expand(1.0 / ctx.pixels_per_point())))
             .fold(region, Rect::union)
             .intersect(ui.max_rect());
@@ -9534,8 +10583,10 @@ impl App {
                 .chain(notice_details)
                 .chain(floating_scene_banner)
                 .chain(messenger_rect)
+                .chain(self.clip_smart_pill_rect.map(|r| r.expand(2.0)))
                 .chain(self.shelf_menu_rect)
                 .chain(lyric_time_cap.map(|(r, _, _)| r.expand(2.0)))
+                .chain(satellite_rect.map(|r| r.expand(2.0)))
                 .chain(oppo_orb_geom.map(|(orb, _)| orb))
                 .reduce(|a,b|a.union(b))
                 .map(rel),
@@ -9546,6 +10597,7 @@ impl App {
             top_bar_notice:top_bar_notice
                 .into_iter()
                 .chain(notice_details.map(|r|r.intersect(ui.max_rect())))
+                .chain(self.clip_smart_pill_rect.filter(|_| matches!(self.pet_interact.clip_smart_kind, 1 | 7)).map(|r| r.expand(2.0)))
                 .filter(|r|r.is_positive())
                 .reduce(|a,b|a.union(b))
                 .map(rel),
@@ -9639,10 +10691,15 @@ impl App {
         rect.union(self.island_rect(win, self.w.pos, self.h.pos).expand2(pad).intersect(win))
     }
 
+    #[inline]
+    pub(crate) fn is_pill_silhouette(&self) -> bool {
+        self.settings.island_shape == model::IslandShape::Pill || self.settings.free_pos.is_some()
+    }
+
     fn hit_rect(&self, cx: f32, top: f32, p: f32) -> Rect {
         let r=self.hit_rect_base(cx,top,p);
         // 胶囊离屏幕顶边有一段空隙：把光标推到屏幕最顶端也要能唤出岛。
-        if self.settings.island_shape==model::IslandShape::Pill {Rect::from_min_max(Pos2::new(r.left(),r.top()-PILL_GAP),r.max)} else {r}
+        if self.is_pill_silhouette() {Rect::from_min_max(Pos2::new(r.left(),r.top()-PILL_GAP),r.max)} else {r}
     }
 
     fn hit_rect_base(&self, cx: f32, top: f32, p: f32) -> Rect {
@@ -9810,7 +10867,7 @@ impl App {
         };
         let cx = lerp(slide_from_cx, base.center().x, arr_slide);
         let orb_size = base.size() * arr_scale;
-        let min_top = win.top() + if self.settings.island_shape == model::IslandShape::Pill { 1.0 } else { 0.0 };
+        let min_top = win.top() + if self.is_pill_silhouette() { 1.0 } else { 0.0 };
         let cy = base.center().y.max(min_top + orb_size.y * 0.5);
         let scaled = Rect::from_center_size(Pos2::new(cx, cy), orb_size);
         (Some(scaled), arr_alpha, arr_ripple)
@@ -9871,9 +10928,9 @@ impl App {
             let base_h = self.base_size().1;
             let is_tall_banner = base_h >= 80.0;
             let orb_ref_h = if !self.open && !is_tall_banner {
-                panel.height().clamp(PILL_ORB_MIN, 48.0)
+                panel.height().clamp(PILL_ORB_MIN, 36.0)
             } else {
-                base_h.clamp(PILL_ORB_MIN, 44.0)
+                base_h.clamp(PILL_ORB_MIN, 36.0)
             };
             let d_min = pill_orb_diameter(orb_ref_h);
             let d_exp = if total_orbs <= 1 { 40.0 } else { 34.0 };
@@ -9890,7 +10947,7 @@ impl App {
             } else {
                 pill_orb_top(panel, target_h)
             };
-            let min_orb_top = win.top() + if self.settings.island_shape == model::IslandShape::Pill { 1.0 } else { 0.0 };
+            let min_orb_top = win.top() + if self.is_pill_silhouette() { 1.0 } else { 0.0 };
             let top_y = lerp(y_collapsed, y_expanded, t_open).max(min_orb_top);
             // 顶部停靠时实际窗口画布在右侧拥有 +320px 扩展区（左侧拥有 LEFT_PAD），不可被 WIN_W(640) 夹紧回退导致重叠面板或横幅。
             let orb_canvas = if self.side() {
@@ -11243,8 +12300,520 @@ impl App {
     }
     fn notice_rect(&self,cx:f32,top:f32)->Option<Rect>{
         if !self.compact_notices(){return None;}
-        let width=self.notice_width.pos-8.0;
-        (width>0.5).then(||Rect::from_min_size(Pos2::new(cx+self.w.pos/2.0+8.0,top),Vec2::new(width,BAR_H)))
+        let width=self.notice_width.pos-2.0;
+        (width>0.5).then(||Rect::from_min_size(Pos2::new(cx+self.w.pos/2.0+1.0,top),Vec2::new(width,BAR_H)))
+    }
+    fn active_satellite_item(&self) -> Option<SatelliteItem> {
+        if cfg!(test)
+            || self.open
+            || self.side()
+            || self.effective_minimal()
+            || (!self.compact_notices() && (self.notice.is_some() || self.hud_alpha > 0.05))
+        {
+            return None;
+        }
+        // 0. 跨端 URL 接力卫星岛（最高优先级：手机复制网址后电脑直接弹出，不受卫星总开关隐藏）
+        if !self.url_handoff_url.is_empty() && self.t < self.url_handoff_until {
+            let acc = crate::auralsle_ai_status::plugins::active_accent_color();
+            let host = if self.url_handoff_host.is_empty() {
+                "打开链接".to_owned()
+            } else {
+                self.url_handoff_host.clone()
+            };
+            return Some(SatelliteItem {
+                kind: SatelliteKind::UrlHandoff,
+                label: host,
+                tooltip: format!(
+                    "来自 {} · 左键打开 / 右键关闭\n{}",
+                    self.url_handoff_from, self.url_handoff_url
+                ),
+                progress: ((self.url_handoff_until - self.t) / 25.0).clamp(0.0, 1.0) as f32,
+                accent: acc,
+            });
+        }
+        let cfg = crate::auralsle_ai_status::config::get();
+        if !cfg.satellite_island_enabled {
+            return None;
+        }
+        let mut items: Vec<SatelliteItem> = Vec::with_capacity(4);
+        // 1. 音乐卫星岛：从歌词岛切回主岛或音乐已暂停时常驻保留，方便随时返回或打开音乐控制
+        let show_music_sat = self.media.is_music()
+            && !self.media.title.trim().is_empty()
+            && !self.island_lyrics_active()
+            && (self.lyric_capsule_suppressed_for_main || !self.media.playing);
+        if show_music_sat {
+            let prog = if self.media.duration > 0.0 {
+                (self.lyric_position() / self.media.duration as f32).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let accent = if cfg.auralsle_capsule_dynamic_color {
+                crate::auralsle_music::resolve_palette(
+                    &cfg,
+                    self.music_artwork.as_ref().map(|(img, _)| img.as_ref()),
+                )
+                .0
+                .accent
+            } else {
+                Color32::from_rgb(169, 230, 205)
+            };
+            items.push(SatelliteItem {
+                kind: SatelliteKind::MusicReturn,
+                label: "♪".to_owned(),
+                tooltip: if self.media.playing {
+                    "点击回到歌词岛".to_owned()
+                } else {
+                    "音乐已暂停 · 点击打开音乐岛".to_owned()
+                },
+                progress: prog,
+                accent,
+            });
+        }
+        // 2. 番茄钟进行中
+        if self.pomo.running && self.module_on(FOCUS_PAGE) {
+            let total = self.phase_secs(self.pomo.phase).max(1.0);
+            let rem = self.pomo.remaining.max(0.0);
+            let mins = (rem / 60.0).ceil() as u32;
+            items.push(SatelliteItem {
+                kind: SatelliteKind::Pomodoro,
+                label: format!("{mins}m"),
+                tooltip: format!("专注倒计时 {mins} 分钟 · 点击查看"),
+                progress: (rem / total).clamp(0.0, 1.0),
+                accent: Color32::from_rgb(251, 146, 60),
+            });
+        }
+        // 3. 待办未完成计数
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let todo_left = self.todos.items.iter().filter(|it| !it.done_for(&today)).count();
+        let todo_total = self.todos.items.len();
+        if todo_left > 0 && self.module_on(TODO_PAGE) {
+            let done_ratio = if todo_total > 0 {
+                (todo_total - todo_left) as f32 / todo_total as f32
+            } else {
+                0.0
+            };
+            items.push(SatelliteItem {
+                kind: SatelliteKind::Todo,
+                label: todo_left.min(99).to_string(),
+                tooltip: format!("还有 {todo_left} 项待办 · 点击查看"),
+                progress: done_ratio.clamp(0.08, 1.0),
+                accent: Color32::from_rgb(74, 222, 128),
+            });
+        }
+        if items.is_empty() {
+            return None;
+        }
+        // 若仅有单一任务且已经主显示在未 suppressed 的歌词岛，不重复占位置
+        let idx = (((self.t / 8.0) as usize) + self.satellite_manual_offset) % items.len();
+        Some(items.swap_remove(idx))
+    }
+    /// 歌词岛与音乐卫星岛共用的像素级圆形专辑封面 + 紧贴进度环渲染器（三角形扇面真圆裁剪，绝无方角与外围白边）。
+    #[allow(clippy::too_many_arguments)]
+    fn draw_circular_music_cover_ring(
+        painter: &egui::Painter,
+        center: Pos2,
+        cover_r: f32,
+        ring_thickness: f32,
+        progress: f32,
+        accent: Color32,
+        track_col: Color32,
+        alpha: f32,
+        artwork: Option<&(std::sync::Arc<egui::ColorImage>, egui::TextureHandle)>,
+        fallback_bg: Color32,
+        fallback_ink: Color32,
+    ) {
+        let a = alpha.clamp(0.0, 1.0);
+        if a <= 0.01 || cover_r <= 1.0 {
+            return;
+        }
+        let mut drew_cover = false;
+        if let Some((image, texture)) = artwork {
+            let [width, height] = image.size;
+            if width > 0 && height > 0 {
+                let (uv_rx, uv_ry) = if width > height {
+                    (0.5 * (height as f32 / width as f32), 0.5)
+                } else {
+                    (0.5, 0.5 * (width as f32 / height as f32))
+                };
+                let segs = 36usize;
+                let mut mesh = egui::Mesh::with_texture(texture.id());
+                let tint = Color32::from_white_alpha((255.0 * a) as u8);
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos: center,
+                    uv: Pos2::new(0.5, 0.5),
+                    color: tint,
+                });
+                for i in 0..=segs {
+                    let ang = std::f32::consts::TAU * (i as f32 / segs as f32);
+                    let (sa, ca) = ang.sin_cos();
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: Pos2::new(center.x + ca * cover_r, center.y + sa * cover_r),
+                        uv: Pos2::new(0.5 + ca * uv_rx, 0.5 + sa * uv_ry),
+                        color: tint,
+                    });
+                }
+                for i in 0..segs {
+                    mesh.indices.push(0);
+                    mesh.indices.push((i + 1) as u32);
+                    mesh.indices.push((i + 2) as u32);
+                }
+                painter.add(egui::Shape::Mesh(std::sync::Arc::new(mesh)));
+                drew_cover = true;
+            }
+        }
+        if !drew_cover {
+            let bg = Color32::from_rgba_unmultiplied(
+                fallback_bg.r(),
+                fallback_bg.g(),
+                fallback_bg.b(),
+                (fallback_bg.a() as f32 * a) as u8,
+            );
+            let ink = Color32::from_rgba_unmultiplied(
+                fallback_ink.r(),
+                fallback_ink.g(),
+                fallback_ink.b(),
+                (fallback_ink.a() as f32 * a) as u8,
+            );
+            painter.circle_filled(center, cover_r, bg);
+            painter.text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                "♪",
+                egui::FontId::proportional((cover_r * 1.15).max(9.0)),
+                ink,
+            );
+        }
+        let ring_r = cover_r + ring_thickness * 0.55;
+        let acc_a = Color32::from_rgba_unmultiplied(
+            accent.r(),
+            accent.g(),
+            accent.b(),
+            (accent.a() as f32 * a) as u8,
+        );
+        let trk_a = Color32::from_rgba_unmultiplied(
+            track_col.r(),
+            track_col.g(),
+            track_col.b(),
+            (track_col.a() as f32 * a) as u8,
+        );
+        crate::lyric_fx::draw_circular_progress_ring(
+            painter,
+            center,
+            ring_r,
+            ring_thickness,
+            progress,
+            trk_a,
+            acc_a,
+        );
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn satellite_rect_for(
+        &self,
+        ctx: &egui::Context,
+        panel: Rect,
+        notice_rect: Option<Rect>,
+        outside_badge: Option<Rect>,
+        oppo_orb_rect: Option<Rect>,
+        pc: f32,
+        item: Option<&SatelliteItem>,
+        raw_t: f32,
+    ) -> Option<Rect> {
+        let item = item?;
+        if raw_t <= 0.005 || pc >= 0.25 || self.side() || self.effective_minimal() {
+            return None;
+        }
+        let ease = crate::lyric_fx::ease_out_back(raw_t);
+        let scale = lerp(0.62, 1.0, ease.clamp(0.0, 1.08));
+        let d = (BAR_H * scale).max(16.0);
+        let w = if item.kind == SatelliteKind::UrlHandoff {
+            let text_w = ctx.fonts(|f| {
+                f.layout_no_wrap(item.label.clone(), theme::font(9.5, W::Semibold), theme::WHITE)
+                    .size()
+                    .x
+            });
+            (text_w + 38.0).clamp(84.0, 162.0) * scale
+        } else {
+            d
+        };
+        // 统一避让右侧通知横幅、微信/QQ/健康悬浮球与 OPPO 互联悬浮球，绝不重叠
+        let mut target_anchor_right = panel.right();
+        if let Some(nr) = notice_rect {
+            target_anchor_right = target_anchor_right.max(nr.right());
+        }
+        if let Some(ob) = outside_badge.filter(|r| r.center().x >= panel.center().x) {
+            target_anchor_right = target_anchor_right.max(ob.right());
+        }
+        if let Some(oo) = oppo_orb_rect.filter(|r| r.center().x >= panel.center().x) {
+            target_anchor_right = target_anchor_right.max(oo.right());
+        }
+        let anchor_id = egui::Id::new("dotisle-sat-anchor-x");
+        let smooth_anchor = if cfg!(test) || raw_t < 0.05 {
+            ctx.animate_value_with_time(anchor_id, target_anchor_right, 0.0)
+        } else {
+            ctx.animate_value_with_time(anchor_id, target_anchor_right, 0.20)
+        };
+        if !cfg!(test) && (smooth_anchor - target_anchor_right).abs() > 0.5 {
+            ctx.request_repaint();
+        }
+        let x = lerp(smooth_anchor - 12.0, smooth_anchor + 7.0, ease);
+        let y = panel.top() + (BAR_H - d) * 0.5;
+        Some(Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, d)))
+    }
+    fn draw_satellite_island(&mut self, ui: &egui::Ui, rect: Rect, item: &SatelliteItem, alpha: f32) {
+        let hit_raw = ui.interact(rect, egui::Id::new("dotisle-satellite-island"), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(crate::locale::tx(&item.tooltip));
+        let hov_t = ui.ctx().animate_bool_with_time(egui::Id::new("dotisle-sat-hover"), hit_raw.hovered(), 0.14);
+        let press_t = ui.ctx().animate_bool_with_time(egui::Id::new("dotisle-sat-press"), hit_raw.is_pointer_button_down_on(), 0.08);
+        let swell = 1.0 + 0.08 * hov_t - 0.06 * press_t;
+        let scaled_r = Rect::from_center_size(rect.center(), rect.size() * swell);
+        let c = Card::new(ui, scaled_r.min, scaled_r.expand(8.0).intersect(ui.max_rect())).faded(alpha);
+        let center = scaled_r.center();
+        let theme_bg = self.lifecycle_theme_colors().0;
+        let bg_a = Color32::from_rgba_unmultiplied(
+            theme_bg.r(),
+            theme_bg.g(),
+            theme_bg.b(),
+            (theme_bg.a().max(222) as f32 * alpha) as u8,
+        );
+        let rad = scaled_r.height() * 0.5;
+        let feather = 1.0 / ui.ctx().pixels_per_point().max(1.0);
+        if alpha > 0.08 {
+            self.pet_bubble_glass_rects.push((scaled_r, rad));
+        }
+        let luma = 0.299 * theme_bg.r() as f32 + 0.587 * theme_bg.g() as f32 + 0.114 * theme_bg.b() as f32;
+        let is_light = luma > 150.0;
+        let sat_ink = if let Some(pal) = self.skin_palette() {
+            Color32::from_rgb(pal.ink[0], pal.ink[1], pal.ink[2])
+        } else if is_light {
+            Color32::from_rgb(24, 28, 36)
+        } else {
+            theme::WHITE
+        };
+        let track_col = if is_light {
+            Color32::from_black_alpha(32)
+        } else {
+            Color32::from_white_alpha(40)
+        };
+        let smooth_prog = ui.ctx().animate_value_with_time(egui::Id::new("dotisle-sat-prog"), item.progress.clamp(0.0, 1.0), 0.28);
+        if (smooth_prog - item.progress.clamp(0.0, 1.0)).abs() > 0.005 {
+            let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
+        }
+        if item.kind == SatelliteKind::UrlHandoff {
+            // 与主岛一致的主题毛玻璃胶囊（无外围白边、无阴影），左侧紧凑倒计时圆环图标，右侧域名
+            self.paint_card_body_themed(&c.painter, scaled_r, rad, feather, alpha, ui.max_rect(), false, false);
+            if hov_t > 0.01 {
+                let hov_tint = if is_light {
+                    Color32::from_black_alpha((12.0 * hov_t * alpha) as u8)
+                } else {
+                    Color32::from_white_alpha((14.0 * hov_t * alpha) as u8)
+                };
+                shape::fill_pill(&c.painter, scaled_r, rad, hov_tint, feather);
+            }
+            let badge_r = (scaled_r.height() * 0.28).clamp(6.5, 8.8);
+            let badge_c = Pos2::new(scaled_r.left() + 8.0 + badge_r, center.y);
+            let acc_a = Color32::from_rgba_unmultiplied(item.accent.r(), item.accent.g(), item.accent.b(), (235.0 * alpha) as u8);
+            let acc_soft = Color32::from_rgba_unmultiplied(item.accent.r(), item.accent.g(), item.accent.b(), (34.0 * alpha) as u8);
+            c.painter.circle_filled(badge_c, badge_r, acc_soft);
+            crate::lyric_fx::draw_circular_progress_ring(
+                &c.painter,
+                badge_c,
+                badge_r,
+                1.5,
+                item.progress.clamp(0.0, 1.0),
+                Color32::from_rgba_unmultiplied(track_col.r(), track_col.g(), track_col.b(), (track_col.a() as f32 * alpha) as u8),
+                acc_a,
+            );
+            c.painter.text(
+                badge_c,
+                egui::Align2::CENTER_CENTER,
+                "↗",
+                theme::font(8.8, W::Bold),
+                acc_a,
+            );
+            let ink_a = Color32::from_rgba_unmultiplied(sat_ink.r(), sat_ink.g(), sat_ink.b(), (255.0 * alpha) as u8);
+            let text_x = badge_c.x + badge_r + 6.5;
+            c.painter.text(
+                Pos2::new(text_x, center.y),
+                egui::Align2::LEFT_CENTER,
+                &item.label,
+                theme::font(9.5, W::Semibold),
+                ink_a,
+            );
+            if hov_t > 0.15 {
+                let x_col = Color32::from_rgba_unmultiplied(sat_ink.r(), sat_ink.g(), sat_ink.b(), (140.0 * hov_t * alpha) as u8);
+                c.painter.text(
+                    Pos2::new(scaled_r.right() - 9.0, center.y),
+                    egui::Align2::CENTER_CENTER,
+                    "×",
+                    theme::font(9.5, W::Semibold),
+                    x_col,
+                );
+            }
+            if !cfg!(test) && self.t < self.url_handoff_until {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+            }
+        } else if item.kind == SatelliteKind::MusicReturn {
+            // 与歌词岛直接复用同一套真圆专辑图 + 紧贴进度环渲染，底色与主岛材质一致
+            let cover_r = (scaled_r.height() * 0.5 - 2.3).max(6.0);
+            self.paint_card_body_themed(&c.painter, scaled_r, rad, feather, alpha, ui.max_rect(), false, false);
+            Self::draw_circular_music_cover_ring(
+                &c.painter,
+                center,
+                cover_r,
+                1.9,
+                smooth_prog,
+                Color32::from_rgba_unmultiplied(item.accent.r(), item.accent.g(), item.accent.b(), 235),
+                track_col,
+                alpha,
+                self.music_artwork.as_ref(),
+                theme::CARD,
+                sat_ink,
+            );
+        } else {
+            // 跟随主题材质且不绘制外围白色描边与阴影
+            let _ = bg_a;
+            self.paint_card_body_themed(&c.painter, scaled_r, rad, feather, alpha, ui.max_rect(), false, false);
+            let ring_r = scaled_r.height() * 0.5 - 2.2;
+            crate::lyric_fx::draw_circular_progress_ring(
+                &c.painter,
+                center,
+                ring_r,
+                2.1,
+                smooth_prog,
+                Color32::from_rgba_unmultiplied(track_col.r(), track_col.g(), track_col.b(), (track_col.a() as f32 * alpha) as u8),
+                Color32::from_rgba_unmultiplied(item.accent.r(), item.accent.g(), item.accent.b(), (235.0 * alpha) as u8),
+            );
+            c.centered_text(
+                scaled_r.width() * 0.5,
+                scaled_r.height() * 0.5,
+                &item.label,
+                if item.label.chars().count() >= 2 { 8.6 } else { 11.2 },
+                W::Bold,
+                sat_ink,
+                H::Center,
+            );
+        }
+        if hit_raw.secondary_clicked() {
+            if item.kind == SatelliteKind::UrlHandoff {
+                self.url_handoff_url.clear();
+                self.url_handoff_until = 0.0;
+                if self.pet_interact.clip_smart_kind == 7 {
+                    self.pet_interact.clip_smart_kind = 0;
+                    self.pet_interact.clip_smart_until = 0.0;
+                }
+            } else if item.kind == SatelliteKind::Pomodoro {
+                self.pomo.running = false;
+                self.pomo.completion_pending = false;
+                self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
+                self.cancel_quick_timer();
+                self.say("已停止专注计时");
+            } else {
+                self.satellite_manual_offset = self.satellite_manual_offset.wrapping_add(1);
+            }
+        } else if hit_raw.clicked() {
+            if item.kind == SatelliteKind::UrlHandoff {
+                let url = self.url_handoff_url.clone();
+                self.url_handoff_url.clear();
+                self.url_handoff_until = 0.0;
+                if self.pet_interact.clip_smart_kind == 7 {
+                    self.pet_interact.clip_smart_kind = 0;
+                    self.pet_interact.clip_smart_until = 0.0;
+                }
+                if !url.is_empty() {
+                    self.pending.push(Cmd::OpenUrl(url));
+                    self.say("已在浏览器打开跨端链接");
+                }
+                return;
+            }
+            if let Some((prev_t, prev_kind)) = self.sat_pending_click {
+                if self.t - prev_t <= 0.26 && prev_kind == item.kind {
+                    // 双击卫星岛：直接展开对应功能页
+                    self.sat_pending_click = None;
+                    match item.kind {
+                        SatelliteKind::UrlHandoff => {}
+                        SatelliteKind::MusicReturn => self.show_page(0),
+                        SatelliteKind::Pomodoro => self.show_page(FOCUS_PAGE),
+                        SatelliteKind::Todo => self.show_page(TODO_PAGE),
+                    }
+                    return;
+                }
+            }
+            if item.kind == SatelliteKind::UrlHandoff {
+            // 主题自适应实心胶囊（无外围白边、无阴影），左侧带倒计时圆环图标，右侧显示域名
+            let rad = scaled_r.height() * 0.5;
+            let solid_bg = Color32::from_rgba_unmultiplied(
+                theme_bg.r(),
+                theme_bg.g(),
+                theme_bg.b(),
+                (theme_bg.a().max(242) as f32 * alpha) as u8,
+            );
+            let feather = 1.0 / ui.ctx().pixels_per_point().max(1.0);
+            shape::fill_pill(&c.painter, scaled_r, rad, solid_bg, feather);
+            let badge_r = (scaled_r.height() * 0.5 - 4.0).max(6.0);
+            let badge_c = Pos2::new(scaled_r.left() + 5.5 + badge_r, center.y);
+            let acc_a = Color32::from_rgba_unmultiplied(item.accent.r(), item.accent.g(), item.accent.b(), (240.0 * alpha) as u8);
+            let acc_soft = Color32::from_rgba_unmultiplied(item.accent.r(), item.accent.g(), item.accent.b(), (52.0 * alpha) as u8);
+            c.painter.circle_filled(badge_c, badge_r, acc_soft);
+            crate::lyric_fx::draw_circular_progress_ring(
+                &c.painter,
+                badge_c,
+                badge_r,
+                1.8,
+                item.progress.clamp(0.0, 1.0),
+                Color32::from_rgba_unmultiplied(track_col.r(), track_col.g(), track_col.b(), (track_col.a() as f32 * alpha) as u8),
+                acc_a,
+            );
+            c.painter.text(
+                badge_c,
+                egui::Align2::CENTER_CENTER,
+                "↗",
+                theme::font(9.5, W::Bold),
+                acc_a,
+            );
+            let ink_a = Color32::from_rgba_unmultiplied(sat_ink.r(), sat_ink.g(), sat_ink.b(), (255.0 * alpha) as u8);
+            let text_x = badge_c.x + badge_r + 6.0;
+            c.painter.text(
+                Pos2::new(text_x, center.y),
+                egui::Align2::LEFT_CENTER,
+                &item.label,
+                theme::font(9.6, W::Semibold),
+                ink_a,
+            );
+            if hov_t > 0.1 {
+                let x_col = Color32::from_rgba_unmultiplied(sat_ink.r(), sat_ink.g(), sat_ink.b(), (150.0 * hov_t * alpha) as u8);
+                c.painter.text(
+                    Pos2::new(scaled_r.right() - 10.0, center.y),
+                    egui::Align2::CENTER_CENTER,
+                    "×",
+                    theme::font(10.0, W::Semibold),
+                    x_col,
+                );
+            }
+            if !cfg!(test) && self.t < self.url_handoff_until {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+            }
+        } else if item.kind == SatelliteKind::MusicReturn {
+                self.sat_pending_click = None;
+                self.lyric_capsule_suppressed_for_main = false;
+                if self.media.playing {
+                    // 播放中单击回到歌词胶囊
+                    self.hover_lock = true;
+                    self.hover_since = None;
+                    self.forced_open_until = 0.0;
+                    self.open = false;
+                } else {
+                    // 暂停态单击直接打开音乐岛控制
+                    self.show_page(MUSIC_PAGE);
+                    self.open = true;
+                }
+            } else {
+                // 其它任务卫星单击等待 0.26s 判定是否为双击；单击先切回折叠主胶囊
+                self.sat_pending_click = Some((self.t, item.kind));
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(24));
+            }
+        }
     }
     fn notice_details_rect(&self,cx:f32,top:f32)->Option<Rect>{
         let a=self.hud_notice.as_ref().filter(|_|self.notice_details&&self.notice.is_some())?;
@@ -11327,7 +12896,7 @@ impl App {
     }
 
     /// 双仔右键快捷菜单的主题配色：(背景填充, 描边, 悬停高亮, 文字颜色)，与当前岛体皮肤/明暗材质完全一致。
-    fn pet_menu_theme_colors(&self) -> (Color32, Color32, Color32, Color32) {
+    pub(crate) fn pet_menu_theme_colors(&self) -> (Color32, Color32, Color32, Color32) {
         let gf = self.island_overlay_fill();
         if let Some(pal) = self.skin_palette() {
             let luma = 0.299 * pal.paper[0] as f32 + 0.587 * pal.paper[1] as f32 + 0.114 * pal.paper[2] as f32;
@@ -11338,21 +12907,22 @@ impl App {
                 ((pal.paper[2] as u16 * 3 + gf.b() as u16) / 4) as u8,
                 gf.a().clamp(210, 240),
             );
-            let stroke = if is_light {
-                Color32::from_rgba_unmultiplied(pal.ink[0], pal.ink[1], pal.ink[2], 36)
-            } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, if pal.glass_chrome { 42 } else { 30 })
-            };
             let hover = if is_light {
                 Color32::from_rgba_unmultiplied(pal.ink[0], pal.ink[1], pal.ink[2], 26)
             } else {
                 Color32::from_rgba_unmultiplied(255, 255, 255, 38)
             };
             let text = Color32::from_rgb(pal.ink[0], pal.ink[1], pal.ink[2]);
-            (fill, stroke, hover, text)
+            (fill, Color32::TRANSPARENT, hover, text)
         } else {
             let fill = Color32::from_rgba_unmultiplied(gf.r(), gf.g(), gf.b(), gf.a().clamp(210, 240));
-            (fill, Color32::from_white_alpha(34), Color32::from_white_alpha(38), theme::WHITE)
+            let luma = 0.299 * fill.r() as f32 + 0.587 * fill.g() as f32 + 0.114 * fill.b() as f32;
+            let (hover, text) = if luma > 150.0 {
+                (Color32::from_black_alpha(24), Color32::from_rgb(24, 28, 36))
+            } else {
+                (Color32::from_white_alpha(38), theme::WHITE)
+            };
+            (fill, Color32::TRANSPARENT, hover, text)
         }
     }
 
@@ -11887,7 +13457,7 @@ impl App {
         // 保留 verify 静态校验锚点说明
         let _ = || { let _ = "ring(0.55, 1.1, Color32::from_white_alpha(84))"; };
 
-        if self.settings.island_shape == model::IslandShape::Pill {
+        if self.is_pill_silhouette() {
             let pts = Self::rounded_rect_contour(rect.shrink(0.4), (r0 - 0.4).max(0.5));
             self.paint_liquid_glass_contour_strip(painter, &pts, None, 1.0);
             painter.rect_stroke(rect, r0, egui::Stroke::new(0.85_f32, Color32::from_white_alpha(72)), egui::StrokeKind::Inside);
@@ -12231,7 +13801,7 @@ impl App {
         let hide_expanded_white_rim = !cfg!(test)
             && (self.open || self.progress() > 0.05 || self.notice_general.has_liquid_motion(self.t));
         if skin==model::Skin::Fluid || (skin==model::Skin::LiquidGlass && !self.has_brim_acrylic_surface()) {
-            let pill=self.settings.island_shape==model::IslandShape::Pill;
+            let pill=self.is_pill_silhouette();
             let (map,frame)=shape::EdgeMap::of(rect,if pill {model::Dock::Top}else{self.dock()});
             let rows = if pill {
                 shape::pill_sections(frame, radius)
@@ -12305,7 +13875,7 @@ impl App {
             }
             return;
         }
-        if self.settings.island_shape==model::IslandShape::Pill {
+        if self.is_pill_silhouette() {
             let radius=radius.min(rect.height().min(rect.width())*0.5);
             if cfg!(test) {
                 painter.rect_filled(rect,radius,self.glass_fill());
@@ -12371,7 +13941,7 @@ impl App {
     /// 拿起时沿岛体轮廓的一圈柔光：外圈宽而淡，内圈细而亮。
     fn paint_lift_halo(&self,painter:&egui::Painter,rect:Rect,flare:f32,flare_h:f32,radius:f32,amount:f32) {
         if rect.width()<10.0 || rect.height()<10.0 {return;}
-        let pill=self.settings.island_shape==model::IslandShape::Pill;
+        let pill=self.is_pill_silhouette();
         let dock=self.dock();
         for (grow,width,alpha) in [(2.0f32,4.0f32,22.0f32),(0.5,1.2,90.0)] {
             let stroke=egui::Stroke::new(width,Color32::from_white_alpha((alpha*amount) as u8));
@@ -12397,7 +13967,9 @@ impl App {
             if disconnected || env.fullscreen_hidden || env.cancel_position_drag || ctx.input(|i|i.key_pressed(egui::Key::Escape)) {
                 self.settings.display_id=drag.original_display;
                 (self.settings.dock,self.settings.island_offset)=drag.original;
+                self.settings.free_pos=drag.original_free;
                 self.drag_glide=None;
+                self.free_glide=None;
                 self.drag_stretch.target=0.0;
                 self.hover_lock = !self.hold_open;
                 self.center_locked=false;
@@ -12411,6 +13983,7 @@ impl App {
             let mut crossed=false;
             let mut seam=None;
             let mut bottom_inset=0.0;
+            let mut free_target: Option<(f32, f32, bool)> = None;
             if let (Some(point),Some(active))=(env.desktop_cursor,crate::display_layout::selected(&self.displays,current_id)) {
                 let zoom=self.settings.island_scale()*ctx.zoom_factor();
                 let target=crate::display_layout::drag_target(&self.displays,active,point,zoom);
@@ -12429,8 +14002,52 @@ impl App {
                     self.crossed_at=self.t;
                     self.center_locked=false;
                 }
+                let bw = (b.right - b.left).max(1) as f32;
+                let bh = (b.bottom - b.top).max(1) as f32;
+                let dist_top = (point.1 - b.top) as f32;
+                let dist_bot = (target.bottom_edge() - point.1) as f32;
+                let dist_left = (point.0 - b.left) as f32;
+                let dist_right = (b.right - point.0) as f32;
+                let near_any_edge = dist_top <= 48.0 * scale
+                    || dist_bot <= 48.0 * scale
+                    || dist_left <= 48.0 * scale
+                    || dist_right <= 48.0 * scale;
+                if !cfg!(test) && (drag.free_mode || !near_any_edge) {
+                    drag.free_mode = true;
+                    let snap_origin = ((point.0 - b.left) as f32 - bw * 0.5).abs() <= 28.0 * scale
+                        && dist_top <= 28.0 * scale;
+                    let fx = ((point.0 - b.left) as f32 / bw).clamp(0.05, 0.95);
+                    let fy = (((point.1 - b.top) as f32 - 14.0 * scale) / bh).clamp(0.0, 0.92);
+                    free_target = Some((fx, fy, snap_origin));
+                }
             }
-            if let Some((cursor,size))=geometry {
+            if let Some((fx, fy, snap_origin)) = free_target {
+                if snap_origin {
+                    self.settings.free_pos = None;
+                    self.settings.dock = model::Dock::Top;
+                    self.settings.island_offset = 0;
+                    self.free_glide = None;
+                    if !self.center_locked {
+                        self.center_lock_at = self.t;
+                    }
+                    self.center_locked = true;
+                    drag.free_mode = false;
+                } else {
+                    self.settings.free_pos = Some((fx, fy));
+                    self.settings.dock = model::Dock::Top;
+                    self.center_locked = false;
+                    let (gx, gy) = self.free_glide.get_or_insert_with(|| {
+                        (
+                            anim::Spring::new(fx, GLIDE_FOLLOW.0, GLIDE_FOLLOW.1),
+                            anim::Spring::new(fy, GLIDE_FOLLOW.0, GLIDE_FOLLOW.1),
+                        )
+                    });
+                    gx.target = fx;
+                    gy.target = fy;
+                }
+            } else if let Some((cursor,size))=geometry {
+                self.settings.free_pos = None;
+                self.free_glide = None;
                 let edges=[(model::Dock::Top,cursor.y.max(0.0)),(model::Dock::Left,cursor.x.max(0.0)),(model::Dock::Right,(size.x-cursor.x).max(0.0)),(model::Dock::Bottom,(size.y-bottom_inset-cursor.y).max(0.0))];
                 let &(nearest,distance)=edges.iter().min_by(|a,b|a.1.total_cmp(&b.1)).unwrap();
                 let current=edges.iter().find(|(dock,_)|*dock==self.dock()).unwrap().1;
@@ -12485,7 +14102,15 @@ impl App {
                     glide.tune(GLIDE_SETTLE.0,GLIDE_SETTLE.1);
                     glide.target=self.settings.island_offset as f32;
                 }
-                if self.settings.display_id!=drag.original_display || (self.dock(),self.settings.island_offset)!=drag.original {self.settings.save();}
+                if let Some((gx, gy)) = &mut self.free_glide {
+                    if let Some((fx, fy)) = self.settings.free_pos {
+                        gx.tune(GLIDE_SETTLE.0, GLIDE_SETTLE.1);
+                        gy.tune(GLIDE_SETTLE.0, GLIDE_SETTLE.1);
+                        gx.target = fx;
+                        gy.target = fy;
+                    }
+                }
+                if self.settings.display_id!=drag.original_display || (self.dock(),self.settings.island_offset)!=drag.original || self.settings.free_pos != drag.original_free {self.settings.save();}
             }else{
                 self.position_drag=Some(drag);
             }
@@ -12497,6 +14122,13 @@ impl App {
         if let Some(glide)=&mut self.drag_glide {
             glide.step(dt);
             if self.position_drag.is_none() && glide.settled(limit) {self.drag_glide=None;}
+        }
+        if let Some((gx, gy)) = &mut self.free_glide {
+            gx.step(dt);
+            gy.step(dt);
+            if self.position_drag.is_none() && gx.settled(1.0) && gy.settled(1.0) {
+                self.free_glide = None;
+            }
         }
         // 描边：拖动中按离居中的距离渐显；松手后稍作停留再淡出，让人确认落在了中间。
         let dragging=self.position_drag.is_some();
@@ -12520,7 +14152,7 @@ impl App {
         let dock=self.dock();
         let side=dock.is_side();
         let along=if side {Vec2::Y}else{Vec2::X};
-        let pill=self.settings.island_shape==model::IslandShape::Pill;
+        let pill = self.settings.island_shape == model::IslandShape::Pill || self.settings.free_pos.is_some();
         let outline=|grow:f32| if pill {round_rect_points(body.expand(grow),radius+grow)}
             else if dock != model::Dock::Top {shape::outline_docked(body.expand(grow),dock,flare,flare_h,radius+grow)}
             else {shape::outline(body.expand(grow),flare,flare_h,radius+grow)};
@@ -12595,6 +14227,35 @@ impl App {
         self.drag_glide.map_or(self.settings.island_offset_ratio(),|g|(g.pos/limit).clamp(-1.0,1.0))
     }
 
+    pub fn effective_free_pos(&self) -> Option<(f32, f32)> {
+        if let Some((gx, gy)) = self.free_glide {
+            Some((gx.pos.clamp(0.05, 0.95), gy.pos.clamp(0.0, 0.92)))
+        } else {
+            self.settings.free_pos
+        }
+    }
+
+    pub fn is_island_displaced(&self) -> bool {
+        self.settings.free_pos.is_some()
+            || self.settings.island_offset != 0
+            || self.settings.dock != model::Dock::Top
+            || !self.settings.display_id.is_empty()
+    }
+
+    pub fn reset_island_to_origin(&mut self) {
+        self.settings.free_pos = None;
+        self.settings.dock = model::Dock::Top;
+        self.settings.island_offset = 0;
+        self.settings.display_id.clear();
+        self.position_drag = None;
+        self.drag_glide = None;
+        self.free_glide = None;
+        self.center_locked = true;
+        self.center_lock_at = self.t;
+        self.settings.save();
+        self.say("主岛已回到原点");
+    }
+
     pub fn dragging_position(&self)->bool {self.position_drag.is_some()}
 
     /// 拿起与速度拉伸带来的外形缩放：(宽, 高)。
@@ -12609,12 +14270,13 @@ impl App {
     fn start_position_drag(&mut self,start:Pos2,screen:Rect) {
         let offset=self.settings.island_offset;
         let original_monitor=crate::display_layout::selected(&self.displays,&self.settings.display_id).map(|d|d.id.clone());
-        self.position_drag=Some(PositionDrag{original_display:self.settings.display_id.clone(),original_monitor,start:start-screen.min,offset:offset as f32,original:(self.dock(),offset)});
+        let original_free=self.settings.free_pos;
+        self.position_drag=Some(PositionDrag{original_display:self.settings.display_id.clone(),original_monitor,start:start-screen.min,offset:offset as f32,original:(self.dock(),offset),original_free,free_mode:original_free.is_some()});
         let mut glide=anim::Spring::new(offset as f32,GLIDE_FOLLOW.0,GLIDE_FOLLOW.1);
         if let Some(g)=self.drag_glide {glide.pos=g.pos;glide.vel=g.vel;}
         self.drag_glide=Some(glide);
         // 本来就在中间：直接显示已居中，不重复扫光。
-        self.center_locked=offset==0;
+        self.center_locked=offset==0 && original_free.is_none();
         // 拿起时给一点初速度，按下后立刻有反馈。
         self.drag_lift.vel=self.drag_lift.vel.max(4.0);
     }
@@ -12630,6 +14292,7 @@ impl App {
             self.leave_since=None;
             self.forced_open_until=0.0;
             self.music_volume_open=false;
+            self.music_audio_cast_open=false;
             self.w.tune(CLOSE.0, CLOSE.1);
             self.h.tune(CLOSE.0, CLOSE.1);
             self.w.target=bw;
@@ -12736,6 +14399,7 @@ impl App {
                     self.open = false;
                     self.minimal_stage1 = false;
                     self.music_volume_open=false;
+                    self.music_audio_cast_open=false;
                     self.leave_since = None;
                     let (c_bw, c_bh) = self.base_size();
                     self.w.tune(CLOSE.0, CLOSE.1);
@@ -12844,10 +14508,10 @@ impl App {
             let left=local_cx-width/2.0;
             let center_y=BAR_H/2.0;
             let bar_base_w_art = self.compact_lyric_slot_width();
-            // 左侧三元素（吉祥物、AI 图标、专辑封面）：14px 边缘安全留白、统一 20px 视觉大小、中间保持约一个数字宽度 (9px) 间距并垂直居中
-            let pet_end = if self.pet_in_pill() { left + 34.0 } else { left + 5.0 };
+            // 左侧三元素（吉祥物、AI 图标、专辑封面）：紧凑均等留白
+            let pet_end = if self.pet_in_pill() { left + 32.0 } else { left + 4.0 };
             let has_ai = self.lyric_ai_space() > 0.0;
-            let elem_gap = 9.0_f32;
+            let elem_gap = 7.0_f32;
             let art_x = if cfg!(test) {
                 left + 12.0
             } else if has_ai {
@@ -12868,14 +14532,76 @@ impl App {
                 }
             }
             let _ = bar_base_w_art;
-            if let Some((image,texture))=&self.music_artwork {
-                let [width,height]=image.size;
-                let uv_size=if width>height {egui::vec2(height as f32/width as f32,1.0)}else{egui::vec2(1.0,width as f32/height as f32)};
-                let uv=Rect::from_center_size(Pos2::new(0.5,0.5),uv_size);
-                c.painter.add(egui::epaint::RectShape::filled(c.rect(art_x,center_y-10.0,20.0,20.0),5.0*c.s,Color32::WHITE).with_texture(texture.id(),uv));
+            let dcfg_art = crate::auralsle_ai_status::config::get();
+            let art_accent = if dcfg_art.auralsle_capsule_dynamic_color {
+                crate::auralsle_music::resolve_palette(
+                    &dcfg_art,
+                    self.music_artwork.as_ref().map(|(img, _)| img.as_ref()),
+                )
+                .0
+                .accent
             } else {
-                c.fill(art_x,center_y-10.0,20.0,20.0,5.0,theme::CARD);
-                paint::note(&c,art_x+10.0,center_y,13.0,theme::WHITE);
+                theme::WHITE
+            };
+            let raw_song_prog = if self.media.duration > 0.0 {
+                (self.lyric_position() / self.media.duration as f32).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let song_prog = if cfg!(test) {
+                raw_song_prog
+            } else {
+                let sp = c.ui.ctx().animate_value_with_time(egui::Id::new("lyric-cover-ring-prog"), raw_song_prog, 0.20);
+                if self.media.playing && (sp - raw_song_prog).abs() > 0.002 {
+                    let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+                    c.ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
+                }
+                sp
+            };
+            let cover_sz = 22.0_f32;
+            let cover_r = cover_sz * 0.5;
+            let cover_cx = art_x + cover_r;
+            let cover_cy = center_y;
+            let morph_now = c.ui.ctx().animate_bool_with_time(
+                egui::Id::new("dotisle-music-cover-morph"),
+                self.lyric_capsule_suppressed_for_main && self.media.playing && self.media.is_music(),
+                0.30,
+            );
+            let hide_for_flight = !cfg!(test) && morph_now > 0.02 && morph_now < 0.98;
+            self.lyric_cover_last_pos = Some((c.pos(cover_cx, cover_cy), cover_r * c.s));
+            if !hide_for_flight {
+                if cfg!(test) {
+                    if let Some((image, texture)) = &self.music_artwork {
+                        let [width, height] = image.size;
+                        let uv_size = if width > height { egui::vec2(height as f32 / width as f32, 1.0) } else { egui::vec2(1.0, width as f32 / height as f32) };
+                        let uv = Rect::from_center_size(Pos2::new(0.5, 0.5), uv_size);
+                        c.painter.add(
+                            egui::epaint::RectShape::filled(
+                                c.rect(art_x, cover_cy - cover_r, cover_sz, cover_sz),
+                                cover_r * c.s,
+                                Color32::WHITE,
+                            )
+                            .with_texture(texture.id(), uv),
+                        );
+                    } else {
+                        c.circle(cover_cx, cover_cy, cover_r, theme::CARD);
+                        paint::note(&c, cover_cx, cover_cy, 12.0, theme::WHITE);
+                    }
+                } else {
+                    Self::draw_circular_music_cover_ring(
+                        &c.painter,
+                        c.pos(cover_cx, cover_cy),
+                        cover_r * c.s,
+                        1.7 * c.s,
+                        song_prog,
+                        art_accent,
+                        Color32::from_white_alpha(46),
+                        lyric_alpha,
+                        self.music_artwork.as_ref(),
+                        theme::CARD,
+                        theme::WHITE,
+                    );
+                }
             }
             let index=lyric.unwrap_or(0);
             let id=egui::Id::new("island-lyric-line");
@@ -12900,9 +14626,8 @@ impl App {
                 let styled=false;
                 if !styled {c.painter.galley(position,galley,ink);}
             } else {
-                // 歌词胶囊平滑横向滚动 + 换行上浮渐显 + 逐字卡拉OK点亮 + 灵屿胶囊尺寸/译文/动态配色
-                let dcfg = crate::auralsle_ai_status::config::get();
-                let is_auralsle = true;
+                // 歌词胶囊平滑横向滚动 + DotIsle 16 种逐字动效 + 8 种换行动效 + 4 种可叠加粒子
+                let dcfg = &dcfg_art;
                 let (raw_line, line_prog, is_lyric, idx_opt) = if let Some((idx, line_str)) = self.island_lyric() {
                     let p_val = if let Some(lyrics) = &self.ly.lyrics {
                         if lyrics.synced && idx < lyrics.lines.len() {
@@ -12916,109 +14641,230 @@ impl App {
                     };
                     (line_str.to_owned(), p_val, true, Some(idx))
                 } else {
-                    let t_str = if self.media.title.trim().is_empty() { "正在播放音乐" } else { self.media.title.trim() };
-                    (t_str.to_owned(), ((self.t * 0.35).sin() * 0.5 + 0.5) as f32, false, None)
+                    let synced_line = if crate::smtc::is_synced_remote_source(&self.media.source) {
+                        crate::lan_share::current_synced_remote_song_info()
+                            .map(|s| s.lyric_line.trim().to_owned())
+                            .filter(|s| !s.is_empty())
+                    } else {
+                        None
+                    };
+                    if let Some(sline) = synced_line {
+                        (sline, ((self.t * 0.35).sin() * 0.5 + 0.5) as f32, true, None)
+                    } else {
+                        let t_str = if self.media.title.trim().is_empty() { "正在播放音乐" } else { self.media.title.trim() };
+                        (t_str.to_owned(), ((self.t * 0.35).sin() * 0.5 + 0.5) as f32, false, None)
+                    }
                 };
-                let slot_x = art_x + 28.0;
-                let right_reserve = if cfg!(test) { 34.0 } else { 54.0 };
+                if self.last_island_lyric_idx != idx_opt {
+                    let prev = self.last_island_lyric_idx.and_then(|pi| {
+                        self.ly.lyrics.as_ref().and_then(|l| l.lines.get(pi)).map(|ln| ln.text.clone())
+                    });
+                    if prev.is_some() {
+                        self.prev_island_lyric_text = prev;
+                        self.island_lyric_swap_t = self.t;
+                    }
+                    self.last_island_lyric_idx = idx_opt;
+                }
+                let slot_x = art_x + 26.0;
+                let right_reserve = 28.0;
                 let slot_w = ((left + live_content_w - right_reserve) - slot_x).max(96.0);
-                let sub_line = if is_auralsle && dcfg.auralsle_compact_translation {
-                    idx_opt.and_then(|idx| {
-                        self.ly.lyrics.as_ref().and_then(|l| {
-                            l.lines
-                                .get(idx)
-                                .and_then(|ln| ln.translation.as_deref())
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_owned)
+                let sub_line = if dcfg.auralsle_compact_translation {
+                    idx_opt
+                        .and_then(|idx| {
+                            self.ly.lyrics.as_ref().and_then(|l| {
+                                l.lines
+                                    .get(idx)
+                                    .and_then(|ln| ln.translation.as_deref())
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_owned)
+                            })
                         })
-                    })
+                        .or_else(|| {
+                            if crate::smtc::is_synced_remote_source(&self.media.source) {
+                                crate::lan_share::current_synced_remote_song_info()
+                                    .map(|s| s.lyric_sub.trim().to_owned())
+                                    .filter(|s| !s.is_empty())
+                            } else {
+                                None
+                            }
+                        })
                 } else {
                     None
                 };
                 let has_sub = sub_line.is_some();
-                let fsz = if is_auralsle {
+                let fsz = {
                     let target = (dcfg.auralsle_lyric_font_size * 0.78).clamp(9.8, 12.0);
                     if has_sub { (target - 1.2).max(9.2) } else { target }
-                } else {
-                    11.0_f32
                 };
-                let accent_hi = if is_auralsle && dcfg.auralsle_capsule_dynamic_color {
-                    crate::auralsle_music::resolve_palette(
-                        &dcfg,
-                        self.music_artwork.as_ref().map(|(img, _)| img.as_ref()),
-                    )
-                    .0
-                    .accent
-                } else {
-                    theme::WHITE
+                let accent_hi = art_accent;
+                let word_motion = crate::lyric_fx::WordMotion::from_u8(dcfg.lyric_word_motion);
+                let transition_mode = crate::lyric_fx::LyricTransition::from_u8(dcfg.lyric_transition);
+                let particle_mask = crate::lyric_fx::ParticleMask {
+                    emoji: dcfg.lyric_particle_emoji,
+                    snow: dcfg.lyric_particle_snow,
+                    petals: dcfg.lyric_particle_petals,
+                    stars: dcfg.lyric_particle_stars,
                 };
+                let swap_u = ((self.t - self.island_lyric_swap_t) / 0.48).clamp(0.0, 1.0) as f32;
+                let has_prev = self.prev_island_lyric_text.is_some() && swap_u < 0.999;
+                let slot_rect_screen = c.rect(slot_x, 1.0, slot_w, BAR_H - 2.0);
                 let full_w = c.text_w(&raw_line, fsz, W::Semibold);
-                let slide_dy = (1.0 - fade) * 5.0;
-                let base_y = if has_sub { center_y - 1.5 + slide_dy } else { center_y + slide_dy };
-                let viewport = c.faded(fade.clamp(0.15, 1.0)).clipped(slot_x, 1.0, slot_w, BAR_H - 2.0);
                 let draw_x = if full_w > slot_w + 0.5 {
                     let target_sx = crate::auralsle_music::lyric_scroll_offset(full_w, slot_w, line_prog);
-                    let sx = viewport.ui.ctx().animate_value_with_time(egui::Id::new(("lyric-cap-scroll-x", index)), target_sx, 0.14);
+                    let sx = c.ui.ctx().animate_value_with_time(egui::Id::new(("lyric-cap-scroll-x", index)), target_sx, 0.14);
                     slot_x - sx
                 } else {
                     slot_x + (slot_w - full_w) * 0.5
                 };
-                let word_hi = !is_auralsle || dcfg.auralsle_word_highlight;
-                if is_lyric && word_hi {
-                    let line_words = idx_opt.and_then(|idx| {
-                        self.ly.lyrics.as_ref()
-                            .filter(|l| l.synced)
-                            .and_then(|l| l.lines.get(idx))
-                            .filter(|ln| !ln.words.is_empty())
-                            .map(|ln| ln.words.as_slice())
-                    });
-                    viewport.karaoke_text_timed_fade(
-                        draw_x,
-                        base_y,
+                let word_hi = dcfg.auralsle_word_highlight;
+                let line_words = idx_opt.and_then(|idx| {
+                    self.ly.lyrics.as_ref()
+                        .filter(|l| l.synced)
+                        .and_then(|l| l.lines.get(idx))
+                        .filter(|ln| !ln.words.is_empty())
+                        .map(|ln| ln.words.as_slice())
+                });
+                let prev_text_opt = self.prev_island_lyric_text.clone();
+                let mut particle_anchor: Option<(u32, f32, f32)> = None;
+                let clip_screen = slot_rect_screen.intersect(c.painter.clip_rect());
+                let base_y_plain = if has_sub { center_y - 1.5 } else { center_y };
+                let karaoke_pos = self.karaoke_position();
+                let line_prog_c = line_prog.clamp(0.0, 1.0);
+                crate::lyric_fx::draw_transition_lines(
+                    &c.painter,
+                    transition_mode,
+                    swap_u,
+                    clip_screen,
+                    1.0,
+                    accent_hi,
+                    has_prev,
+                    |sub_painter, is_old, dy_px, op, sy, zoom| {
+                        let mut vp = c.faded(op);
+                        vp.painter = sub_painter.clone();
+                        if zoom != 1.0 || sy != 1.0 {
+                            let mid_y = if has_sub { center_y - 1.5 } else { center_y };
+                            let txt = if is_old {
+                                prev_text_opt.as_deref().unwrap_or("")
+                            } else {
+                                raw_line.as_str()
+                            };
+                            if !txt.is_empty() {
+                                let w_base = vp.text_w(txt, fsz, W::Semibold);
+                                let dx_z = slot_x + (slot_w - w_base) * 0.5;
+                                let col_z = if is_old {
+                                    Color32::from_white_alpha(180)
+                                } else if is_lyric {
+                                    accent_hi
+                                } else {
+                                    theme::WHITE
+                                };
+                                vp.centered_text_xformed(dx_z, mid_y + dy_px, txt, fsz, W::Semibold, col_z, H::Left, zoom, zoom * sy);
+                            }
+                            return;
+                        }
+                        if is_old {
+                            if let Some(ref pt) = prev_text_opt {
+                                let pw = vp.text_w(pt, fsz, W::Semibold);
+                                let px = if pw > slot_w + 0.5 { slot_x } else { slot_x + (slot_w - pw) * 0.5 };
+                                if has_sub {
+                                    vp.text(px, base_y_plain + dy_px, pt, fsz, W::Semibold, Color32::from_white_alpha(165), H::Left);
+                                } else {
+                                    vp.centered_text(px, base_y_plain + dy_px, pt, fsz, W::Semibold, Color32::from_white_alpha(165), H::Left);
+                                }
+                            }
+                        } else if is_lyric && word_hi {
+                            let anch = vp.karaoke_text_timed_fx(
+                                draw_x,
+                                base_y_plain + dy_px,
+                                &raw_line,
+                                fsz,
+                                W::Semibold,
+                                H::Left,
+                                line_prog_c,
+                                accent_hi,
+                                Color32::from_white_alpha(150),
+                                Some(accent_hi),
+                                !has_sub,
+                                (full_w > slot_w + 0.5).then_some((slot_x, slot_x + slot_w, 12.0)),
+                                line_words,
+                                karaoke_pos,
+                                word_motion,
+                            );
+                            if anch.is_some() {
+                                particle_anchor = anch;
+                            }
+                        } else if has_sub {
+                            vp.text(draw_x, base_y_plain + dy_px, &raw_line, fsz, W::Semibold, if is_lyric { accent_hi } else { theme::WHITE }, H::Left);
+                        } else {
+                            vp.centered_text(draw_x, base_y_plain + dy_px, &raw_line, fsz, W::Semibold, if is_lyric { accent_hi } else { theme::WHITE }, H::Left);
+                        }
+                    },
+                );
+                if particle_mask.any() && self.media.playing {
+                    let track_k = format!("{}|{}", self.media.title, self.media.artist);
+                    self.lyric_particles.paint(
+                        &c.painter,
+                        self.t,
+                        clip_screen,
+                        particle_mask,
+                        self.media.playing,
+                        &track_k,
                         &raw_line,
-                        fsz,
-                        W::Semibold,
-                        H::Left,
-                        line_prog.clamp(0.0, 1.0),
-                        accent_hi,
-                        Color32::from_white_alpha(150),
-                        Some(accent_hi),
-                        !has_sub,
-                        (full_w > slot_w + 0.5).then_some((slot_x, slot_x + slot_w, 12.0)),
-                        line_words,
-                        self.karaoke_position(),
+                        self.lyric_position(),
+                        particle_anchor,
+                        line_words.is_some(),
+                        c.s,
+                        lyric_alpha,
                     );
-                } else if has_sub {
-                    viewport.text(draw_x, base_y, &raw_line, fsz, W::Semibold, if is_lyric { accent_hi } else { theme::WHITE }, H::Left);
-                } else {
-                    viewport.centered_text(draw_x, base_y, &raw_line, fsz, W::Semibold, if is_lyric { accent_hi } else { theme::WHITE }, H::Left);
+                    if self.lyric_particles.is_animating(self.t, particle_mask) || swap_u < 0.999 {
+                        let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+                        c.ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
+                    }
+                } else if has_prev {
+                    let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+                    c.ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
                 }
                 if let Some(sub) = sub_line {
-                    let fit_sub = viewport.fit(&sub, 8.6, W::Regular, slot_w);
-                    viewport.centered_text(slot_x + slot_w * 0.5, center_y + 7.5 + slide_dy, &fit_sub, 8.6, W::Regular, Color32::from_white_alpha(175), H::Center);
+                    let vp_sub = c.faded(fade.clamp(0.15, 1.0)).clipped(slot_x, 1.0, slot_w, BAR_H - 2.0);
+                    let fit_sub = vp_sub.fit(&sub, 8.6, W::Regular, slot_w);
+                    vp_sub.centered_text(slot_x + slot_w * 0.5, center_y + 7.5 + (1.0 - fade) * 4.0, &fit_sub, 8.6, W::Regular, Color32::from_white_alpha(175), H::Center);
                 }
             }
-            paint::playback_bars(&c,left+live_content_w-24.0,center_y,self.t,self.media.playing,theme::WHITE);
+            let eq_x = left + live_content_w - 15.0;
             let mut lyric_home_clicked = false;
-            if !cfg!(test) && !self.open && !self.temp_avoid_debounce_active() {
-                let hx = left + live_content_w - 42.0;
-                let home_hit = c
-                    .hit(hx - 9.0, center_y - 10.0, 18.0, 20.0, "lyric-return-main")
+            let tc_enabled = !cfg!(test) && crate::auralsle_ai_status::config::get().lyric_island_time_capsule;
+            if !cfg!(test) && !self.open && !self.temp_avoid_debounce_active() && !tc_enabled {
+                let eq_hit = c
+                    .hit(eq_x - 14.0, 0.0, 28.0, BAR_H, "lyric-eq-return-main")
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(crate::locale::tx("回到主岛（右键歌词岛也可切换）"));
-                let (hhov, _) = c.hover_t(&home_hit);
-                c.circle(hx, center_y, 8.2, Color32::from_white_alpha((16.0 + hhov * 32.0) as u8));
-                let ic_col = Color32::from_white_alpha((180.0 + hhov * 75.0) as u8);
-                // 简洁小房子图标
-                c.path(&[(hx - 4.0, center_y - 0.2), (hx, center_y - 3.9), (hx + 4.0, center_y - 0.2)], 1.25, ic_col);
-                c.stroke(hx - 2.9, center_y - 0.4, 5.8, 4.3, 0.8, 1.15, ic_col);
-                if home_hit.clicked() {
+                    .on_hover_text(crate::locale::tx("点击波形回到主岛"));
+                self.lyric_eq_hit_rect = Some(eq_hit.interact_rect);
+                let (ehov, _) = c.hover_t(&eq_hit);
+                if ehov > 0.02 {
+                    c.fill(eq_x - 12.0, center_y - 10.0, 24.0, 20.0, 10.0, Color32::from_white_alpha((ehov * 34.0) as u8));
+                }
+                if eq_hit.clicked() {
                     lyric_home_clicked = true;
                     self.lyric_capsule_suppressed_for_main = true;
-                    self.say(crate::locale::tx("已切回主岛（点音乐图标可回到歌词岛）"));
+                    self.hover_lock = true;
+                    self.hover_since = None;
+                    self.forced_open_until = 0.0;
+                    self.open = false;
+                    self.pending_single_click_expand = None;
+                    self.minimal_stage1 = false;
+                    self.w.target = self.base_size().0;
+                    self.h.target = self.base_size().1;
                 }
+            } else {
+                self.lyric_eq_hit_rect = None;
             }
+            paint::playback_bars(&c, eq_x, center_y, self.t, self.media.playing, theme::WHITE);
+            let cap_hit_w = if !tc_enabled && !cfg!(test) {
+                (eq_x - 16.0 - left).max(40.0)
+            } else {
+                live_content_w
+            };
             let lyric_cap_hit = (!cfg!(test)
                 && !self.open
                 && !self.temp_avoid_debounce_active()
@@ -13028,7 +14874,7 @@ impl App {
                 && !self.pet_interact.menu_open
                 && self.t >= self.pet_interact.suppress_expand_until)
                 .then(|| {
-                    c.hit(left, 0.0, live_content_w, BAR_H, "island-lyric-capsule-hit")
+                    c.hit(left, 0.0, cap_hit_w, BAR_H, "island-lyric-capsule-hit")
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                 });
             if lyric_cap_hit.as_ref().is_some_and(|r| r.secondary_clicked()) {
@@ -13069,9 +14915,10 @@ impl App {
                 self.w.target = self.expanded_width();
                 self.h.target = self.expanded_height();
             }
-            if self.pomo.running {
+            let show_inline_focus = cfg!(test) || crate::auralsle_ai_status::config::get().lyric_island_show_focus;
+            if show_inline_focus && self.pomo.running {
                 let alpha=smoothstep(0.88,1.0,(width-content_width-unread_tail)/self.lyric_focus_space().max(1.0));
-                crate::focus_bar::draw(&c.faded(alpha),left+width-unread_tail-14.0-crate::focus_bar::LYRIC_WIDTH/2.0,center_y,self.t,&self.pomo,self.phase_secs(self.pomo.phase),true);
+                crate::focus_bar::draw(&c.faded(alpha),left+width-unread_tail-10.0-crate::focus_bar::LYRIC_WIDTH/2.0,center_y,self.t,&self.pomo,self.phase_secs(self.pomo.phase),true);
             }
         }
         if lyric_alpha>=0.997 {return;}
@@ -13332,6 +15179,9 @@ impl App {
                     if (response.drag_started_by(egui::PointerButton::Primary) && (cfg!(test) || (!is_horizontal_swipe && held))) || held {
                         if let Some(start)=base.ui.input(|i|i.pointer.press_origin()) {self.start_position_drag(start,screen);}
                     }
+                    if !cfg!(test) && self.is_island_displaced() && (response.double_clicked() || response.secondary_clicked()) {
+                        self.reset_island_to_origin();
+                    }
                 }
             }
         }
@@ -13339,10 +15189,24 @@ impl App {
             let x=lerp(local_cx+layout.x[bar::MUSIC].unwrap_or(0.0),expanded_music_x,m);
             let y=lerp(15.0,18.0,m);
             paint::playback_bars(base,x,y,self.t,self.media.playing,theme::WHITE);
+            let suppressed_lyric = !cfg!(test) && !self.open && p < 0.12 && self.lyric_capsule_suppressed_for_main && self.media.playing && self.media.is_music();
+            let tip = if suppressed_lyric {
+                "点击回到歌词岛"
+            } else if self.settings.visible_pages[0] {
+                "打开音乐播放页"
+            } else {
+                "打开音乐设置"
+            };
             if ((self.open && reveal>0.6) || (!cfg!(test) && !self.open && p < 0.12)) && base.hit(x-13.0,y-14.0,26.0,28.0,"header-music")
-                .on_hover_text(crate::locale::tx(if self.settings.visible_pages[0]{"打开音乐播放页"}else{"打开音乐设置"}))
+                .on_hover_text(crate::locale::tx(tip))
                 .on_hover_cursor(egui::CursorIcon::PointingHand).clicked(){
-                    if self.open { self.show_page(0); } else { self.trigger_collapsed_shortcut(0); }
+                    if self.open {
+                        self.show_page(0);
+                    } else if suppressed_lyric {
+                        self.lyric_capsule_suppressed_for_main = false;
+                    } else {
+                        self.trigger_collapsed_shortcut(0);
+                    }
                 }
         }
         let compact_alpha=1.0-smoothstep(0.0,0.22,p);
@@ -13498,6 +15362,76 @@ impl App {
         if response.clicked() { entry.start(c.ui.ctx()); }
     }
 
+    pub fn latest_temps(&self) -> (Option<f32>, Option<f32>) {
+        (self.performance.latest.gpu_temp, self.performance.latest.cpu_temp)
+    }
+
+    pub fn header_control_accent(&self) -> Color32 {
+        if cfg!(test) {
+            return theme::BLUE;
+        }
+        let cfg = crate::auralsle_ai_status::config::get();
+        if cfg.win_theme >= 1 && (cfg.win_theme as usize) <= crate::auralsle_ai_status::plugins::WIN_THEMES.len() {
+            let [r, g, b] = crate::auralsle_ai_status::plugins::active_accent_rgb(&cfg);
+            return Color32::from_rgb(r, g, b);
+        }
+        let custom_trim = cfg.custom_accent.trim();
+        if !custom_trim.is_empty() && !custom_trim.eq_ignore_ascii_case("#0A84FF") {
+            if let Some([r, g, b]) = crate::auralsle_ai_status::plugins::parse_hex_rgb(custom_trim) {
+                return Color32::from_rgb(r, g, b);
+            }
+        }
+        if self.settings.skin == model::Skin::Cream {
+            return Color32::from_rgb(240, 138, 36);
+        }
+        if self.settings.skin == model::Skin::Fluid && self.page == 0 {
+            let (pal, _) = crate::auralsle_music::resolve_palette(
+                &cfg,
+                self.music_artwork.as_ref().map(|(img, _)| img.as_ref()),
+            );
+            return pal.accent;
+        }
+        self.page_accent_color(self.page)
+    }
+
+    pub(crate) fn header_btn_colors(accent: Color32, light_skin: bool, hover: f32, press: f32, active: f32) -> (Color32, Color32, Color32) {
+        let idle_hover_bg = if light_skin {
+            Color32::from_rgba_unmultiplied(20, 24, 34, (hover * 24.0) as u8)
+        } else {
+            Color32::from_white_alpha((hover * 28.0) as u8)
+        };
+        let press_bg = Color32::from_rgba_unmultiplied(
+            accent.r(),
+            accent.g(),
+            accent.b(),
+            if light_skin { 42 } else { 68 },
+        );
+        let active_bg = Color32::from_rgba_unmultiplied(
+            accent.r(),
+            accent.g(),
+            accent.b(),
+            if light_skin { 48 } else { 88 },
+        );
+        let bg = paint::mix(paint::mix(idle_hover_bg, press_bg, press.clamp(0.0, 1.0)), active_bg, active.clamp(0.0, 1.0));
+        let idle_fg = if light_skin {
+            paint::mix(Color32::from_rgb(82, 92, 108), Color32::from_rgb(18, 22, 30), hover)
+        } else {
+            paint::mix(theme::GRAY, theme::WHITE, hover)
+        };
+        let active_fg = if light_skin {
+            paint::mix(accent, Color32::BLACK, 0.30)
+        } else {
+            paint::mix(accent, theme::WHITE, 0.72)
+        };
+        let fg = paint::mix(paint::mix(idle_fg, active_fg, press.clamp(0.0, 1.0) * 0.65), active_fg, active.clamp(0.0, 1.0));
+        let dot = if light_skin {
+            paint::mix(accent, Color32::BLACK, 0.12)
+        } else {
+            paint::mix(accent, theme::WHITE, 0.45)
+        };
+        (bg, fg, dot)
+    }
+
     fn draw_hold_open(&mut self, c: &Card) {
         // 声波先让出位置，再显示图钉；收回时按相反顺序。
         let alpha = smoothstep(if self.media.is_music() { 0.65 } else { 0.0 }, 1.0, self.hold_slot);
@@ -13517,7 +15451,7 @@ impl App {
             self.forced_open_until = 0.0;
         }
         let (hover, press) = button.hover_t(&response);
-        let active = button.ui.ctx().animate_bool_with_time(egui::Id::new("hold-open-active"), self.hold_open, 0.12);
+        let active = button.ui.ctx().animate_bool_with_time(egui::Id::new("hold-open-active"), self.hold_open, 0.14);
         #[cfg(windows)]
         let glass_ctrl = self.glass_controls_ready();
         #[cfg(not(windows))]
@@ -13529,60 +15463,46 @@ impl App {
         };
         let px = pin_cx + pin_mag.x;
         let py = 18.0 + pin_mag.y;
-        // 常驻图钉按下/激活背景与前景严格跟随当前主题强调色，并复刻设置按钮的磁吸与按压弹性动效
-        let theme_acc = if cfg!(test) {
-            theme::BLUE
-        } else {
-            crate::auralsle_ai_status::plugins::active_accent_color()
-        };
-        let pin_active_bg = Color32::from_rgba_unmultiplied(theme_acc.r(), theme_acc.g(), theme_acc.b(), 76);
-        let pin_active_fg = paint::mix(theme_acc, theme::WHITE, 0.52);
-        let bg = paint::mix(Color32::from_white_alpha((hover * 28.0) as u8), pin_active_bg, active);
-        let fg = paint::mix(paint::mix(theme::GRAY, theme::WHITE, hover), pin_active_fg, active);
+        let theme_acc = self.header_control_accent();
+        let light_skin = self.skin_palette().is_some_and(|p| crate::skin_paint::light_paper(&p));
+        let (bg, fg, _dot) = Self::header_btn_colors(theme_acc, light_skin, hover, press, active);
         let pin_scale = self.glass_control_scale(&response, press);
         #[cfg(windows)]
-        if glass_ctrl && active <= 0.05 {
+        if glass_ctrl {
             button.material_circle_with_role(&response, px, py, 11.0, crate::material::ControlRole::Gear);
         }
         let pc = button.scaled(px, py, pin_scale);
-        if !glass_ctrl || active > 0.02 {
+        if !glass_ctrl || active > 0.02 || press > 0.01 {
             pc.circle(px, py, 11.0, bg);
         }
         paint::hold_pin(&pc, px, py, active, fg);
 
-        // 顶栏勿扰切换（月牙图标）与麦克风静音 / 隐私状态指示灯（均统一应用磁吸微偏移 + 玻璃按压动效，无外描边且跟随主题强调色）
+        // 顶栏勿扰切换（月牙图标）与麦克风静音 / 隐私状态指示灯（均统一应用磁吸微偏移 + 主题强调色 + 零外描边）
         if !cfg!(test) && alpha > 0.8 {
             let dnd_cx = pin_cx - 25.0;
             let dnd_on = self.is_dnd_active();
             let dnd_r = button
                 .hit(dnd_cx - 12.0, 6.0, 24.0, 24.0, "top-dnd-toggle")
+                .on_hover_text(crate::locale::tx(if dnd_on { "关闭勿扰模式" } else { "开启勿扰模式" }))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             let (dh, dp) = button.hover_t(&dnd_r);
+            let dnd_t = button.ui.ctx().animate_bool_with_time(egui::Id::new("top-dnd-active"), dnd_on, 0.14);
             let dnd_mag = crate::auralsle_ai_status::ui::magnet_offset(self.cursor_local, Pos2::new(dnd_cx, 18.0), 26.0, 3.2);
             let dx = dnd_cx + dnd_mag.x;
             let dy = 18.0 + dnd_mag.y;
             let dnd_scale = self.glass_control_scale(&dnd_r, dp);
-            let dnd_bg = if dnd_on {
-                Color32::from_rgba_unmultiplied(theme_acc.r(), theme_acc.g(), theme_acc.b(), 76)
-            } else {
-                Color32::from_white_alpha((dh * 28.0) as u8)
-            };
-            let dnd_fg = if dnd_on {
-                paint::mix(theme_acc, theme::WHITE, 0.52)
-            } else {
-                paint::mix(theme::GRAY, theme::WHITE, dh)
-            };
+            let (dnd_bg, dnd_fg, dnd_dot) = Self::header_btn_colors(theme_acc, light_skin, dh, dp, dnd_t);
             #[cfg(windows)]
-            if glass_ctrl && !dnd_on {
+            if glass_ctrl {
                 button.material_circle_with_role(&dnd_r, dx, dy, 11.0, crate::material::ControlRole::Gear);
             }
             let dc = button.scaled(dx, dy, dnd_scale);
-            if !glass_ctrl || dnd_on {
+            if !glass_ctrl || dnd_t > 0.02 || dp > 0.01 {
                 dc.circle(dx, dy, 11.0, dnd_bg);
             }
             paint::dnd_moon(&dc, dx, dy, dnd_fg);
-            if dnd_on {
-                dc.circle(dx + 6.2, dy - 6.2, 2.2, paint::mix(theme_acc, theme::WHITE, 0.35));
+            if dnd_t > 0.05 {
+                dc.circle(dx + 6.2, dy - 6.2, 2.2 * dnd_t, dnd_dot);
             }
             if dnd_r.clicked() {
                 let mut next = false;
@@ -13593,9 +15513,11 @@ impl App {
                 self.say(if next { "勿扰模式已开启" } else { "勿扰模式已关闭" });
             }
 
+            let mut next_cx = dnd_cx - 25.0;
             if crate::auralsle_ai_status::config::get().privacy_indicator_enabled {
                 let priv_snap = crate::audio_privacy::snapshot();
-                let mic_cx = dnd_cx - 25.0;
+                let mic_cx = next_cx;
+                next_cx -= 25.0;
                 let mic_r = button
                     .hit(mic_cx - 12.0, 6.0, 24.0, 24.0, "top-mic-privacy")
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -13605,26 +15527,27 @@ impl App {
                 let my = 18.0 + mic_mag.y;
                 let mic_scale = self.glass_control_scale(&mic_r, mp);
                 let mic_special = priv_snap.mic_muted || priv_snap.mic_active || priv_snap.cam_active;
+                let (base_mic_bg, base_mic_fg, _) = Self::header_btn_colors(theme_acc, light_skin, mh, mp, 0.0);
                 let mic_bg = if priv_snap.mic_muted {
                     Color32::from_rgba_unmultiplied(239, 68, 68, 68)
                 } else if priv_snap.mic_active || priv_snap.cam_active {
                     Color32::from_rgba_unmultiplied(245, 158, 11, 58)
                 } else {
-                    Color32::from_white_alpha((mh * 28.0) as u8)
+                    base_mic_bg
                 };
                 let mic_fg = if priv_snap.mic_muted {
                     Color32::from_rgb(252, 165, 165)
                 } else if priv_snap.mic_active {
                     Color32::from_rgb(251, 191, 36)
                 } else {
-                    paint::mix(theme::GRAY, theme::WHITE, mh)
+                    base_mic_fg
                 };
                 #[cfg(windows)]
-                if glass_ctrl && !mic_special {
+                if glass_ctrl {
                     button.material_circle_with_role(&mic_r, mx, my, 11.0, crate::material::ControlRole::Gear);
                 }
                 let mc = button.scaled(mx, my, mic_scale);
-                if !glass_ctrl || mic_special {
+                if !glass_ctrl || mic_special || mp > 0.01 {
                     mc.circle(mx, my, 11.0, mic_bg);
                 }
                 paint::mic_icon(&mc, mx, my, priv_snap.mic_muted, mic_fg, Color32::from_rgb(248, 113, 113));
@@ -13640,6 +15563,39 @@ impl App {
                     crate::audio_privacy::open_audio_output_switcher();
                 }
             }
+            if self.is_island_displaced() && !cfg!(test) && alpha > 0.8 {
+                let rst_cx = next_cx;
+                let rst_r = button
+                    .hit(rst_cx - 12.0, 6.0, 24.0, 24.0, "top-origin-reset")
+                    .on_hover_text(crate::locale::tx("回到原点"))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (rh, rp) = button.hover_t(&rst_r);
+                let rst_mag = crate::auralsle_ai_status::ui::magnet_offset(self.cursor_local, Pos2::new(rst_cx, 18.0), 26.0, 3.2);
+                let rx = rst_cx + rst_mag.x;
+                let ry = 18.0 + rst_mag.y;
+                let rst_scale = self.glass_control_scale(&rst_r, rp);
+                let (rst_bg, rst_fg, _) = Self::header_btn_colors(theme_acc, light_skin, rh, rp, 0.0);
+                #[cfg(windows)]
+                if glass_ctrl {
+                    button.material_circle_with_role(&rst_r, rx, ry, 11.0, crate::material::ControlRole::Gear);
+                }
+                let rc = button.scaled(rx, ry, rst_scale);
+                if !glass_ctrl || rp > 0.01 {
+                    rc.circle(rx, ry, 11.0, rst_bg);
+                }
+                // 简洁矢量准星归位图标（无 Emoji、无外描边）
+                let pr = rc.rect(rx - 4.4, ry - 4.4, 8.8, 8.8);
+                rc.painter.circle_stroke(pr.center(), 4.2, egui::Stroke::new(1.25_f32, rst_fg));
+                rc.painter.circle_filled(pr.center(), 1.5, rst_fg);
+                rc.seg((rx, ry - 6.6), (rx, ry - 4.2), 1.15, rst_fg);
+                rc.seg((rx, ry + 4.2), (rx, ry + 6.6), 1.15, rst_fg);
+                rc.seg((rx - 6.6, ry), (rx - 4.2, ry), 1.15, rst_fg);
+                rc.seg((rx + 4.2, ry), (rx + 6.6, ry), 1.15, rst_fg);
+                if rst_r.clicked() {
+                    self.reset_island_to_origin();
+                }
+            }
+            let _ = next_cx;
         }
     }
 
@@ -13710,7 +15666,8 @@ impl App {
         }
         let page = jump.and_then(|(token, page)| (focused && session.accept(&token)).then_some(page));
         if session.pending() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+            ctx.request_repaint_after(std::time::Duration::from_millis(fast_ms));
         }
         self.plugin_keyboard = Some(session);
         let target = page.and_then(|id| self.navigation_pages().find(|&page| self.keyboard_page_key(page) == id));
@@ -14947,7 +16904,21 @@ impl App {
                         false,
                     );
                 });
-            vctx.request_repaint_after(std::time::Duration::from_millis(32));
+            let fcfg = crate::auralsle_ai_status::config::get();
+            let fpolicy = crate::app::power_budget::BatteryPowerPolicy::from_u8(fcfg.battery_power_policy);
+            let fbudget = crate::app::power_budget::PowerBudget::compute_with_fps(
+                fpolicy,
+                self.resident_power.0,
+                self.resident_power.1,
+                false,
+                self.pet_interact.dragging || self.pet_interact.returning_home,
+                fcfg.fps_120,
+            );
+            if self.pet_interact.forced_sleep || self.pet.state == PetState::Sleeping {
+                vctx.request_repaint_after(std::time::Duration::from_millis(100));
+            } else if let Some(ms) = fbudget.ambient_repaint_ms {
+                vctx.request_repaint_after(std::time::Duration::from_millis(ms));
+            }
         });
     }
 
@@ -14985,35 +16956,23 @@ impl App {
         let h_cap = if cfg!(test) { 22.0 } else { 26.0 };
         let r_cap = h_cap * 0.5;
         let toast_x = PW / 2.0 - w / 2.0;
-        let (toast_bg, toast_rim, toast_ink) = match self.effective_skin() {
-            model::Skin::Cream => (
-                Color32::from_rgba_unmultiplied(249, 241, 229, if cfg!(test) { 240 } else { 248 }),
-                Some(Color32::from_rgba_unmultiplied(150, 128, 102, 72)),
-                Color32::from_rgb(46, 32, 22),
-            ),
-            model::Skin::GlassLight => (
-                Color32::from_rgba_unmultiplied(244, 248, 253, if cfg!(test) { 220 } else { 248 }),
-                Some(Color32::from_black_alpha(38)),
-                Color32::from_rgb(20, 24, 32),
-            ),
-            model::Skin::LiquidGlass => (
-                Color32::from_rgba_unmultiplied(22, 26, 34, if cfg!(test) { 178 } else { 242 }),
-                Some(Color32::from_white_alpha(52)),
-                theme::WHITE,
-            ),
-            model::Skin::GlassDark | model::Skin::Fluid => (
-                Color32::from_rgba_unmultiplied(24, 28, 36, if cfg!(test) { 214 } else { 244 }),
-                Some(Color32::from_white_alpha(48)),
-                theme::WHITE,
-            ),
+        let base_fill = self.lifecycle_theme_colors().0;
+        let toast_a = if cfg!(test) { base_fill.a().max(210) } else { base_fill.a().max(238) };
+        let toast_bg = Color32::from_rgba_unmultiplied(base_fill.r(), base_fill.g(), base_fill.b(), toast_a);
+        let luma = 0.299 * toast_bg.r() as f32 + 0.587 * toast_bg.g() as f32 + 0.114 * toast_bg.b() as f32;
+        let toast_ink = if let Some(pal) = self.skin_palette() {
+            Color32::from_rgb(pal.ink[0], pal.ink[1], pal.ink[2])
+        } else if luma > 150.0 {
+            if matches!(self.effective_skin(), model::Skin::Cream) {
+                Color32::from_rgb(46, 32, 22)
+            } else {
+                Color32::from_rgb(20, 24, 32)
+            }
+        } else {
+            theme::WHITE
         };
-        if !cfg!(test) {
-            tc.fill(toast_x - 1.5, y + 1.0, w + 3.0, h_cap + 2.0, r_cap + 1.5, Color32::from_black_alpha(72));
-        }
+        // 严格跟随当前主题色，无外围白色描边与外阴影
         tc.fill(toast_x, y, w, h_cap, r_cap, toast_bg);
-        if let Some(rim) = toast_rim {
-            tc.stroke(toast_x + 0.5, y + 0.5, w - 1.0, h_cap - 1.0, r_cap - 0.5, 0.9, rim);
-        }
         tc.text(PW / 2.0, y + if cfg!(test) { 15.0 } else { 17.0 }, &msg, size::BODY, W::Regular, toast_ink, H::Center);
         Some(tc.rect(toast_x, y, w, h_cap))
     }
@@ -15023,21 +16982,28 @@ impl App {
     // ---------------------------------------------------------------
     fn tick(&mut self, env: &Env, dt: f32, elapsed: f32) {
         // [ai-status-mod] 只在「播→停」边沿起表；重播立刻清表，不触发回退。
+        let local_playing = env.media.is_music() && env.media.playing;
+        let synced_tick_np = if !local_playing {
+            crate::lan_share::current_synced_remote_now_playing()
+        } else {
+            None
+        };
+        let eff_media = synced_tick_np.as_ref().unwrap_or(&env.media);
         let was_playing=self.media.playing;
-        self.music_paused_since=crate::auralsle_ai_status::next_pause_since(self.music_paused_since,was_playing,env.media.playing,env.t);
+        self.music_paused_since=crate::auralsle_ai_status::next_pause_since(self.music_paused_since,was_playing,eff_media.playing,env.t);
         // [启动即暂停 · 本轮图2] 启动时音乐本来就是暂停的，没有"播放→暂停"边沿，
         // 计时器永远不启动 → 歌词胶囊一直挂着（重播再暂停才恢复）。第一帧采样到
         // 暂停就开始计时，交给 `music_pause_expired` 按用户配置的秒数收起。
-        if !cfg!(test) && self.music_paused_since.is_none() && !env.media.playing && self.media.is_music() {
+        if !cfg!(test) && self.music_paused_since.is_none() && !eff_media.playing && eff_media.is_music() {
             self.music_paused_since = Some(env.t);
         }
         if !cfg!(test) {
             let mcfg = crate::auralsle_ai_status::config::get();
             if mcfg.music_auto_hide_when_idle {
-                // 必须严格检查 env.media.is_music()，与 update_media 中 self.media.playing 的条件完全一致；
+                // 必须严格检查 eff_media.is_music()，与 update_media 中 self.media.playing 的条件完全一致；
                 // 否则当浏览器播放非音乐视频（env.media.playing=true 但 is_music()=false）时，
                 // was_playing 每帧为 false，会导致每帧强制跳回 page 0 而无法切换展开岛页面！
-                let now_has_music = env.media.playing && env.media.is_music();
+                let now_has_music = eff_media.playing && eff_media.is_music();
                 if !was_playing && now_has_music && self.settings.visible_pages[0] && self.page != 0 && !self.clip_copy_override && !self.copy_opened_session && !(self.open && self.page == 12) {
                     crate::frame_watch::record_user_event("SET", "music_show");
                     self.page_from = self.page;
@@ -15110,6 +17076,9 @@ impl App {
                         #[cfg(feature="sdk-js")]
                         { focus_finished = Some(self.settings.focus_minutes); }
                         self.pet.react(PetState::Happy);
+                        let (fish_name, fish_total, species_cnt) =
+                            self.pet_interact.record_fish_catch((self.t * 1000.0) as u64, self.t);
+                        self.say(format!("🎣 专注垂钓收获：{fish_name}（累计 {fish_total} 条 · 图鉴 {species_cnt}/6）"));
                         Phase::Rest
                     }
                     Phase::Rest => Phase::Focus,
@@ -15251,7 +17220,13 @@ impl App {
 
     /// 媒体进度在两次 SMTC 刷新之间按时间外推，进度条才会连续走动。
     fn update_media(&mut self, env: &Env, ctx: &egui::Context) {
-        let m = &env.media;
+        let local_playing = env.media.is_music() && env.media.playing;
+        let synced_np = if !local_playing {
+            crate::lan_share::current_synced_remote_now_playing()
+        } else {
+            None
+        };
+        let m = synced_np.as_ref().unwrap_or(&env.media);
         if !m.is_music() {
             self.music_volume_ui=None;
             self.music_volume_quiet_until=0.0;

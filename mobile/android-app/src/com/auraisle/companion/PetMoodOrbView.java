@@ -97,7 +97,14 @@ public final class PetMoodOrbView extends View implements SensorEventListener {
     private boolean isDark = true;
     private int shapeIdx = 1; // 默认麻薯 Mochi
     private int bodyColor = 0xFFF1E2C1;
+    private int faceStyle = 0;
+    private int hatStyle = 0;
+    private int headphoneStyle = 0;
+    private int outlineColor = 0; // 0 = auto
+    private int inkColor = 0;     // 0 = auto
     private boolean forcedSleeping = false;
+    private int aiBuddyShape = 0;
+    private boolean aiBuddyEnabled = false;
 
     // 迷你 AI 仔双宠状态
     private int aiBusy = 0;
@@ -105,6 +112,9 @@ public final class PetMoodOrbView extends View implements SensorEventListener {
     private int aiDone = 0;
     private String aiLeadTool = "";
     private Runnable aiTapListener;
+    private boolean visitingHere = false;
+    private Runnable shakeReturnListener;
+    private long lastShakeMs = 0L;
 
     // VSync 弹簧物理状态
     private boolean running = false;
@@ -224,14 +234,61 @@ public final class PetMoodOrbView extends View implements SensorEventListener {
         this.aiTapListener = r;
     }
 
+    public void setVisitingHere(boolean v) {
+        if (this.visitingHere != v) {
+            this.visitingHere = v;
+            if (v) triggerBurst("highfive");
+            invalidate();
+        }
+    }
+
+    public boolean isVisitingHere() {
+        return visitingHere;
+    }
+
+    public void setOnShakeReturnListener(Runnable r) {
+        this.shakeReturnListener = r;
+    }
+
     public void setPetState(String state) {
         this.petState = (state == null || state.isEmpty()) ? "Awake" : state;
     }
 
     public void setMascotAppearance(int shapeIndex, int colorRgb, boolean sleeping) {
+        setFullMascotAppearance(shapeIndex, colorRgb, this.faceStyle, this.hatStyle, this.headphoneStyle,
+                this.outlineColor, this.inkColor, sleeping, this.aiBuddyShape, this.aiBuddyEnabled);
+    }
+
+    public void setFullMascotAppearance(
+            int shapeIndex,
+            int colorRgb,
+            int faceStyle,
+            int hatStyle,
+            int headphoneStyle,
+            int outlineRgb,
+            int inkRgb,
+            boolean sleeping,
+            int aiBuddyShape,
+            boolean aiBuddyEnabled) {
         this.shapeIdx = shapeIndex;
-        if (colorRgb != 0) this.bodyColor = 0xFF000000 | (colorRgb & 0x00FFFFFF);
+        int rgb = colorRgb & 0x00FFFFFF;
+        if (shapeIndex == 72 && (rgb == 0 || rgb == 0xF1E2C1)) {
+            this.bodyColor = 0xFFD97757; // 始终校正 Clawd 为赤陶橙，避免旧缓存/默认米黄
+        } else if (rgb != 0) {
+            this.bodyColor = 0xFF000000 | rgb;
+        } else if (shapeIndex == 72) {
+            this.bodyColor = 0xFFD97757;
+        } else if (shapeIndex == 95) {
+            this.bodyColor = 0xFFF6F8FC;
+        }
+        this.faceStyle = Math.max(0, Math.min(15, faceStyle));
+        this.hatStyle = Math.max(0, Math.min(6, hatStyle));
+        this.headphoneStyle = Math.max(0, Math.min(4, headphoneStyle));
+        this.outlineColor = outlineRgb != 0 ? (0xFF000000 | (outlineRgb & 0x00FFFFFF)) : 0;
+        this.inkColor = inkRgb != 0 ? (0xFF000000 | (inkRgb & 0x00FFFFFF)) : 0;
         this.forcedSleeping = sleeping;
+        this.aiBuddyShape = aiBuddyShape;
+        this.aiBuddyEnabled = aiBuddyEnabled;
     }
 
     public void setAiFleetStatus(int busyCount, int waitingCount, int doneCount, String leadTool) {
@@ -410,12 +467,12 @@ public final class PetMoodOrbView extends View implements SensorEventListener {
                         cx + 38f * density, cy - 20f * density,
                         (10f + rng.nextFloat() * 14f) * density, -36f * density,
                         7.5f * density, 0.52f, rng.nextFloat() * 6.28f));
-            } else if (sleeping && ambientTimer >= 1.45f) {
+            } else if (sleeping && ambientTimer >= 1.15f) {
                 ambientTimer = 0f;
-                particles.add(new Particle(PK_BUBBLE, 0xFF93C5FD,
-                        cx + 26f * density, cy - 24f * density,
-                        (8f + rng.nextFloat() * 10f) * density, -28f * density,
-                        5.2f * density + rng.nextFloat() * 3.5f * density, 0.42f, rng.nextFloat() * 6.28f));
+                particles.add(new Particle(PK_BUBBLE, 0xFFA5B4FC,
+                        cx + 28f * density, cy - 22f * density,
+                        (7f + rng.nextFloat() * 8f) * density, -28f * density,
+                        8.5f * density + rng.nextFloat() * 4.5f * density, 0.44f, rng.nextFloat() * 6.28f));
             }
         }
 
@@ -490,11 +547,24 @@ public final class PetMoodOrbView extends View implements SensorEventListener {
 
     @Override
     public void onSensorChanged(SensorEvent event) {
-        if (event == null || event.values == null || event.values.length < 2) return;
-        float gx = -event.values[0] / 9.8f;
-        float gy = event.values[1] / 9.8f;
+        if (event == null || event.values == null || event.values.length < 3) return;
+        float x = event.values[0], y = event.values[1], z = event.values[2];
+        float gx = -x / 9.8f;
+        float gy = y / 9.8f;
         gravGazeX = Math.max(-1f, Math.min(1f, gx * 1.45f));
         gravGazeY = Math.max(-1f, Math.min(1f, (gy - 0.35f) * 1.25f));
+        float mag = (float) Math.sqrt(x * x + y * y + z * z);
+        if (mag > 16.5f) {
+            long now = System.currentTimeMillis();
+            if (now - lastShakeMs > 1800L) {
+                lastShakeMs = now;
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                triggerBurst("highfive");
+                if (visitingHere && shakeReturnListener != null) {
+                    shakeReturnListener.run();
+                }
+            }
+        }
     }
 
     @Override
@@ -669,6 +739,24 @@ public final class PetMoodOrbView extends View implements SensorEventListener {
         ));
         canvas.drawCircle(cx + offX * 0.45f, cy + offY * 0.45f, auraR, auraPaint);
 
+        // 旅居金色光环与小行李箱矢量徽标
+        if (visitingHere) {
+            float vr = 56f * density + (float) Math.sin(simTime * 3.0f) * 3.0f * density;
+            ringPaint.setColor(Color.argb(150, 250, 204, 21));
+            canvas.drawCircle(cx + offX * 0.45f, cy + offY * 0.45f, vr, ringPaint);
+            float lx = cx + offX + 46f * density;
+            float ly = cy + offY + 26f * density;
+            propPaint.setStyle(Paint.Style.FILL);
+            propPaint.setColor(0xFFF59E0B);
+            oval.set(lx - 9f * density, ly - 7f * density, lx + 9f * density, ly + 7f * density);
+            canvas.drawRoundRect(oval, 3f * density, 3f * density, propPaint);
+            propPaint.setStyle(Paint.Style.STROKE);
+            propPaint.setStrokeWidth(1.6f * density);
+            propPaint.setColor(0xFFFDE68A);
+            oval.set(lx - 4f * density, ly - 11f * density, lx + 4f * density, ly - 6f * density);
+            canvas.drawRoundRect(oval, 2f * density, 2f * density, propPaint);
+        }
+
         // 专注同心圆光环
         if ("Focused".equals(petState) && !sleeping) {
             float fr = 58f * density + (float) Math.sin(simTime * 2.1f) * 3.5f * density;
@@ -709,7 +797,45 @@ public final class PetMoodOrbView extends View implements SensorEventListener {
         canvas.rotate(tiltDeg);
         canvas.scale(sx, sy);
 
+        if (shapeIdx == 72) {
+            drawClawdCrab(canvas, r, sleeping, happy, cheering);
+            if ((headphoneStyle > 0 || ("Music".equals(petState) && !sleeping)) && !sleeping) {
+                drawHeadphones(canvas, r, false);
+            }
+            if (hatStyle > 0) {
+                drawCustomHat(canvas, r, -r * 0.44f, r * 0.68f);
+            }
+        } else if (shapeIdx == 95) {
+            drawOllamaLlama(canvas, r, sleeping, happy, cheering);
+            if ("Music".equals(petState) && !sleeping) {
+                drawHeadphones(canvas, r, true);
+            }
+            if (hatStyle > 0) {
+                drawCustomHat(canvas, r, -r * 0.46f, r * 0.54f);
+            }
+        } else {
+            drawStandardMascot(canvas, r, sleeping, happy, cheering);
+        }
+
+        // 担心汗滴
+        if ("Worried".equals(petState) && !sleeping) {
+            drawSweatDrop(canvas, r * 0.62f, -r * 0.45f, 5.5f * density);
+        }
+
+        canvas.restore();
+
+        // 5) 迷你 AI 仔双宠（启用双宠或有活跃 AI 任务时出现在右下角）
+        if (aiBuddyEnabled || (aiBusy + aiWaiting + aiDone) > 0) {
+            drawMiniAiBuddy(canvas, w, h);
+        }
+
+        // 6) 纯矢量粒子（心形 / 四芒星 / 五角星 / 音符 / 泡泡 / 饼干碎）
+        drawParticles(canvas);
+    }
+
+    private void drawStandardMascot(Canvas canvas, float r, boolean sleeping, boolean happy, boolean cheering) {
         buildShapePath(bodyPath, shapeIdx, r);
+        bodyPaint.setStyle(Paint.Style.FILL);
         bodyPaint.setColor(bodyColor);
         canvas.drawPath(bodyPath, bodyPaint);
 
@@ -730,18 +856,23 @@ public final class PetMoodOrbView extends View implements SensorEventListener {
         canvas.drawRect(-r * 1.3f, -r * 1.3f, r * 1.3f, r * 1.3f, glossPaint);
         canvas.restore();
 
-        // 细腻边缘轮廓
+        // 细腻边缘轮廓（跟随自定义描边色）
         int bodyLuma = luma(bodyColor);
-        rimPaint.setColor(bodyLuma > 130 ? 0x22000000 : 0x38FFFFFF);
+        rimPaint.setColor(outlineColor != 0 ? outlineColor : (bodyLuma > 130 ? 0x22000000 : 0x38FFFFFF));
+        rimPaint.setStrokeWidth(Math.max(1f, (outlineColor != 0 ? 2.1f : 1.3f) * density));
         canvas.drawPath(bodyPath, rimPaint);
 
         // 耳机道具（听歌态）
         if ("Music".equals(petState) && !sleeping) {
-            drawHeadphones(canvas, r);
+            drawHeadphones(canvas, r, shapeIdx == 52 || shapeIdx == 54);
+        }
+        // 帽子道具（同步 PC 端 1..6）
+        if (hatStyle > 0) {
+            drawCustomHat(canvas, r, -r * (shapeIdx == 10 ? 0.96f : (shapeIdx == 7 ? 0.72f : 0.80f)), r * 0.72f);
         }
 
-        // 4) 自动对比度五官 + 眼神追踪 + 腮红 + 嘴型
-        int ink = bodyLuma > 138 ? 0xFF151922 : 0xFFF8FAFC;
+        // 4) 五官（同步自定义墨色或自动对比度）+ 眼神追踪 + 腮红 + 16 种脸型风格
+        int ink = inkColor != 0 ? inkColor : (bodyLuma > 138 ? 0xFF151922 : 0xFFF8FAFC);
         float gx = gazeX * 5.2f * density;
         float gy = gazeY * 3.2f * density;
         float ex = 15.0f * density;
@@ -773,7 +904,6 @@ public final class PetMoodOrbView extends View implements SensorEventListener {
             drawSleepingEyes(canvas, ex, ey, gx * 0.25f, gy * 0.25f);
             drawSmallO(canvas, 0f, ey + 11f * density, 2.2f * density);
         } else if (surprisedTimer > 0f && !happy) {
-            // 拖拽 / 戳一戳惊讶大圆眼 + 小 O 嘴
             eyePaint.setStyle(Paint.Style.FILL);
             canvas.drawCircle(-ex + gx, ey + gy, 5.4f * density, eyePaint);
             canvas.drawCircle(ex + gx, ey + gy, 5.4f * density, eyePaint);
@@ -796,38 +926,323 @@ public final class PetMoodOrbView extends View implements SensorEventListener {
             canvas.drawLine(rex - 5f * density, bey, rex + 5f * density, bey, eyePaint);
             drawCuteSmile(canvas, gx * 0.5f, ey + 9.5f * density + gy * 0.45f, 5.5f * density, false);
         } else {
-            // 灵动椭圆瞳孔 + 高光点
-            eyePaint.setStyle(Paint.Style.FILL);
-            float erX = 4.4f * density;
-            float erY = ("Focused".equals(petState) ? 4.8f : 5.4f) * density;
-            oval.set(-ex + gx - erX, ey + gy - erY, -ex + gx + erX, ey + gy + erY);
-            canvas.drawOval(oval, eyePaint);
-            oval.set(ex + gx - erX, ey + gy - erY, ex + gx + erX, ey + gy + erY);
-            canvas.drawOval(oval, eyePaint);
-            eyeHighlightPaint.setColor(bodyLuma > 138 ? Color.WHITE : 0xFF334155);
-            canvas.drawCircle(-ex + gx - 1.4f * density, ey + gy - 1.8f * density, 1.55f * density, eyeHighlightPaint);
-            canvas.drawCircle(ex + gx - 1.4f * density, ey + gy - 1.8f * density, 1.55f * density, eyeHighlightPaint);
+            drawFaceByStyle(canvas, ex, ey, gx, gy, ink, bodyLuma);
             if ("Worried".equals(petState)) {
                 drawWorriedMouth(canvas, gx * 0.5f, ey + 11f * density + gy * 0.45f);
+            } else if (faceStyle == 10) {
+                drawCuteSmile(canvas, gx * 0.5f, ey + 10.5f * density + gy * 0.45f, 9.2f * density, true);
             } else {
                 drawCuteSmile(canvas, gx * 0.5f, ey + 9.5f * density + gy * 0.45f, 5.8f * density, false);
             }
         }
+    }
 
-        // 担心汗滴
-        if ("Worried".equals(petState) && !sleeping) {
-            drawSweatDrop(canvas, r * 0.62f, -r * 0.45f, 5.5f * density);
+    private void drawFaceByStyle(Canvas canvas, float ex, float ey, float gx, float gy, int ink, int bodyLuma) {
+        int hi = bodyLuma > 138 ? Color.WHITE : 0xFF334155;
+        eyePaint.setColor(ink);
+        eyeHighlightPaint.setColor(hi);
+        switch (faceStyle) {
+            case 1: // Capsule 竖胶囊眼
+                eyePaint.setStyle(Paint.Style.FILL);
+                oval.set(-ex + gx - 3.2f * density, ey + gy - 6.8f * density, -ex + gx + 3.2f * density, ey + gy + 6.8f * density);
+                canvas.drawRoundRect(oval, 3.2f * density, 3.2f * density, eyePaint);
+                oval.set(ex + gx - 3.2f * density, ey + gy - 6.8f * density, ex + gx + 3.2f * density, ey + gy + 6.8f * density);
+                canvas.drawRoundRect(oval, 3.2f * density, 3.2f * density, eyePaint);
+                break;
+            case 2: // Eyes 豆豆圆眼
+                eyePaint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(-ex + gx, ey + gy, 3.8f * density, eyePaint);
+                canvas.drawCircle(ex + gx, ey + gy, 3.8f * density, eyePaint);
+                break;
+            case 3: // Line 线条眼
+                eyePaint.setStyle(Paint.Style.STROKE);
+                eyePaint.setStrokeWidth(2.8f * density);
+                canvas.drawLine(-ex + gx - 4.8f * density, ey + gy, -ex + gx + 4.8f * density, ey + gy, eyePaint);
+                canvas.drawLine(ex + gx - 4.8f * density, ey + gy, ex + gx + 4.8f * density, ey + gy, eyePaint);
+                break;
+            case 5: // Brow 浓眉
+                eyePaint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(-ex + gx, ey + gy + 1.2f * density, 4.1f * density, eyePaint);
+                canvas.drawCircle(ex + gx, ey + gy + 1.2f * density, 4.1f * density, eyePaint);
+                eyePaint.setStyle(Paint.Style.STROKE);
+                eyePaint.setStrokeWidth(2.6f * density);
+                canvas.drawLine(-ex + gx - 5.2f * density, ey + gy - 6.4f * density, -ex + gx + 4.6f * density, ey + gy - 4.8f * density, eyePaint);
+                canvas.drawLine(ex + gx - 4.6f * density, ey + gy - 4.8f * density, ex + gx + 5.2f * density, ey + gy - 6.4f * density, eyePaint);
+                break;
+            case 6: // Sparkle 闪亮星眼
+                eyePaint.setStyle(Paint.Style.FILL);
+                for (float sx : new float[]{-ex + gx, ex + gx}) {
+                    scratchPath.reset();
+                    float s = 5.8f * density;
+                    scratchPath.moveTo(sx, ey + gy - s);
+                    scratchPath.quadTo(sx, ey + gy, sx + s * 0.85f, ey + gy);
+                    scratchPath.quadTo(sx, ey + gy, sx, ey + gy + s);
+                    scratchPath.quadTo(sx, ey + gy, sx - s * 0.85f, ey + gy);
+                    scratchPath.close();
+                    canvas.drawPath(scratchPath, eyePaint);
+                }
+                break;
+            case 8: // Shades 酷酷墨镜
+                eyePaint.setStyle(Paint.Style.FILL);
+                oval.set(-ex + gx - 8.5f * density, ey + gy - 4.8f * density, -ex + gx + 7.2f * density, ey + gy + 5.4f * density);
+                canvas.drawRoundRect(oval, 3.2f * density, 3.2f * density, eyePaint);
+                oval.set(ex + gx - 7.2f * density, ey + gy - 4.8f * density, ex + gx + 8.5f * density, ey + gy + 5.4f * density);
+                canvas.drawRoundRect(oval, 3.2f * density, 3.2f * density, eyePaint);
+                eyePaint.setStyle(Paint.Style.STROKE);
+                eyePaint.setStrokeWidth(2.6f * density);
+                canvas.drawLine(-ex + gx + 6f * density, ey + gy - 2f * density, ex + gx - 6f * density, ey + gy - 2f * density, eyePaint);
+                eyeHighlightPaint.setColor(0x55FFFFFF);
+                canvas.drawLine(-ex + gx - 4f * density, ey + gy - 2.5f * density, -ex + gx + 1f * density, ey + gy + 2f * density, eyeHighlightPaint);
+                break;
+            case 9: // Droopy 半睁慵懒眼
+                eyePaint.setStyle(Paint.Style.FILL);
+                oval.set(-ex + gx - 4.8f * density, ey + gy - 1.5f * density, -ex + gx + 4.8f * density, ey + gy + 5.0f * density);
+                canvas.drawArc(oval, 0f, 180f, true, eyePaint);
+                oval.set(ex + gx - 4.8f * density, ey + gy - 1.5f * density, ex + gx + 4.8f * density, ey + gy + 5.0f * density);
+                canvas.drawArc(oval, 0f, 180f, true, eyePaint);
+                break;
+            case 14: // Specs 圆框眼镜
+                eyePaint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(-ex + gx, ey + gy, 3.2f * density, eyePaint);
+                canvas.drawCircle(ex + gx, ey + gy, 3.2f * density, eyePaint);
+                eyePaint.setStyle(Paint.Style.STROKE);
+                eyePaint.setStrokeWidth(2.0f * density);
+                canvas.drawCircle(-ex + gx, ey + gy, 7.6f * density, eyePaint);
+                canvas.drawCircle(ex + gx, ey + gy, 7.6f * density, eyePaint);
+                canvas.drawLine(-ex + gx + 7.6f * density, ey + gy, ex + gx - 7.6f * density, ey + gy, eyePaint);
+                break;
+            case 4: // Glossy 水汪汪大眼
+                eyePaint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(-ex + gx, ey + gy, 5.8f * density, eyePaint);
+                canvas.drawCircle(ex + gx, ey + gy, 5.8f * density, eyePaint);
+                canvas.drawCircle(-ex + gx - 1.8f * density, ey + gy - 2.0f * density, 2.2f * density, eyeHighlightPaint);
+                canvas.drawCircle(ex + gx - 1.8f * density, ey + gy - 2.0f * density, 2.2f * density, eyeHighlightPaint);
+                canvas.drawCircle(-ex + gx + 1.8f * density, ey + gy + 1.8f * density, 1.0f * density, eyeHighlightPaint);
+                canvas.drawCircle(ex + gx + 1.8f * density, ey + gy + 1.8f * density, 1.0f * density, eyeHighlightPaint);
+                break;
+            default: // Cute 萌脸 / 其他
+                eyePaint.setStyle(Paint.Style.FILL);
+                float erX = 4.4f * density;
+                float erY = ("Focused".equals(petState) ? 4.8f : 5.4f) * density;
+                oval.set(-ex + gx - erX, ey + gy - erY, -ex + gx + erX, ey + gy + erY);
+                canvas.drawOval(oval, eyePaint);
+                oval.set(ex + gx - erX, ey + gy - erY, ex + gx + erX, ey + gy + erY);
+                canvas.drawOval(oval, eyePaint);
+                canvas.drawCircle(-ex + gx - 1.4f * density, ey + gy - 1.8f * density, 1.55f * density, eyeHighlightPaint);
+                canvas.drawCircle(ex + gx - 1.4f * density, ey + gy - 1.8f * density, 1.55f * density, eyeHighlightPaint);
+                break;
+        }
+    }
+
+    /** 1:1 复刻 PC 端 Claude Code 像素小螃蟹（Clawd，shape == 72，严格对齐 aora_face.rs:2550-2690）。 */
+    private void drawClawdCrab(Canvas canvas, float r, boolean sleeping, boolean happy, boolean cheering) {
+        float u = r * 0.175f;
+        float rp = Math.max(1.1f, u * 0.22f);
+        int rgb = bodyColor & 0x00FFFFFF;
+        int baseCol = (rgb != 0 && rgb != 0xF1E2C1) ? (0xFF000000 | rgb) : 0xFFD97757;
+        int hiCol = mixRgb(baseCol, Color.WHITE, 0.22f);
+        int shCol = mixRgb(baseCol, Color.BLACK, 0.18f);
+        int legCol = mixRgb(baseCol, Color.BLACK, 0.10f);
+        int eyeCol = inkColor != 0 ? inkColor : (luma(baseCol) < 55 ? 0xFFF5F7FC : 0xFF1C1816);
+
+        float bw = 9.4f * u;
+        float bh = 5.6f * u;
+        float bodyX0 = -bw * 0.5f;
+        float bodyY0 = -bh * 0.5f;
+
+        boolean dancing = "Music".equals(petState) && !sleeping;
+        boolean working = "Focused".equals(petState) && !sleeping;
+        float t = simTime;
+        float lArmDy = sleeping ? 0.55f * u
+                : cheering ? (-1.25f * u + (float) Math.sin(t * 8.5f) * 0.35f * u)
+                : dancing ? (-0.95f * u + (float) Math.sin(t * 7.8f) * 0.85f * u)
+                : working ? (-0.35f * u + (float) Math.sin(t * 14f) * 0.65f * u)
+                : (float) Math.sin(t * 3.0f) * 0.25f * u;
+        float rArmDy = sleeping ? 0.55f * u
+                : cheering ? (-1.25f * u - (float) Math.sin(t * 8.5f) * 0.35f * u)
+                : dancing ? (-0.95f * u - (float) Math.sin(t * 7.8f) * 0.85f * u)
+                : working ? (-0.35f * u - (float) Math.sin(t * 14f) * 0.65f * u)
+                : -(float) Math.sin(t * 3.0f) * 0.25f * u;
+
+        bodyPaint.setStyle(Paint.Style.FILL);
+
+        // 1) 底部 4 条标志性像素小腿（精确坐标 -3.45, -1.45, 1.45, 3.45）
+        float legW = 1.15f * u;
+        float legH = sleeping ? 0.95f * u : 1.95f * u;
+        float[] legXs = new float[]{-3.45f, -1.45f, 1.45f, 3.45f};
+        float walkSpeed = dancing ? 12f : (working ? 13.5f : (cheering ? 9f : (sleeping ? 0f : 3.2f)));
+        float walkAmp = dancing ? 0.95f * u : (working ? 0.72f * u : (cheering ? 0.65f * u : (sleeping ? 0f : (dragging ? 0.65f * u : 0.16f * u))));
+        bodyPaint.setColor(legCol);
+        for (int i = 0; i < 4; i++) {
+            float phase = t * walkSpeed + i * (float) (Math.PI * 0.55);
+            float lift = walkAmp > 0f ? Math.max(0f, (float) Math.sin(phase)) * walkAmp : 0f;
+            float strideX = (dancing || working || dragging) ? (float) Math.cos(phase) * (walkAmp * 0.35f) : 0f;
+            float lx = legXs[i] * u - legW * 0.5f + strideX;
+            float ly = bodyY0 + bh - 0.18f * u - lift;
+            oval.set(lx, ly, lx + legW, ly + legH);
+            canvas.drawRoundRect(oval, rp, rp, bodyPaint);
+            if (outlineColor != 0) {
+                rimPaint.setColor(outlineColor);
+                rimPaint.setStrokeWidth(Math.max(0.8f, 0.45f * u));
+                canvas.drawRoundRect(oval, rp, rp, rimPaint);
+            }
         }
 
-        canvas.restore();
-
-        // 5) 迷你 AI 仔双宠（有活跃 AI 任务时出现在右下角）
-        if ((aiBusy + aiWaiting + aiDone) > 0) {
-            drawMiniAiBuddy(canvas, w, h);
+        // 2) 左右外伸像素小钳子（与身体同色 baseCol）
+        float clawW = 1.55f * u;
+        float clawH = 1.85f * u;
+        float lClawX = bodyX0 - clawW + 0.15f * u;
+        float lClawY = -clawH * 0.5f + lArmDy;
+        float rClawX = bodyX0 + bw - 0.15f * u;
+        float rClawY = -clawH * 0.5f + rArmDy;
+        bodyPaint.setColor(baseCol);
+        oval.set(lClawX, lClawY, lClawX + clawW, lClawY + clawH);
+        canvas.drawRoundRect(oval, rp, rp, bodyPaint);
+        oval.set(rClawX, rClawY, rClawX + clawW, rClawY + clawH);
+        canvas.drawRoundRect(oval, rp, rp, bodyPaint);
+        if (outlineColor != 0) {
+            rimPaint.setColor(outlineColor);
+            rimPaint.setStrokeWidth(Math.max(0.8f, 0.5f * u));
+            oval.set(lClawX, lClawY, lClawX + clawW, lClawY + clawH);
+            canvas.drawRoundRect(oval, rp, rp, rimPaint);
+            oval.set(rClawX, rClawY, rClawX + clawW, rClawY + clawH);
+            canvas.drawRoundRect(oval, rp, rp, rimPaint);
         }
 
-        // 6) 纯矢量粒子（心形 / 四芒星 / 五角星 / 音符 / 泡泡 / 饼干碎）
-        drawParticles(canvas);
+        // 3) 方块主体 + 纤细顶高光条/底阴影条（严格匹配 PC）
+        oval.set(bodyX0, bodyY0, bodyX0 + bw, bodyY0 + bh);
+        bodyPaint.setColor(baseCol);
+        canvas.drawRoundRect(oval, rp * 1.4f, rp * 1.4f, bodyPaint);
+
+        oval.set(bodyX0 + 0.45f * u, bodyY0 + 0.22f * u, bodyX0 + bw - 0.45f * u, bodyY0 + 0.87f * u);
+        bodyPaint.setColor(hiCol);
+        canvas.drawRoundRect(oval, rp, rp, bodyPaint);
+
+        oval.set(bodyX0 + 0.35f * u, bodyY0 + bh - 0.72f * u, bodyX0 + bw - 0.35f * u, bodyY0 + bh - 0.14f * u);
+        bodyPaint.setColor(shCol);
+        canvas.drawRoundRect(oval, rp, rp, bodyPaint);
+
+        if (outlineColor != 0) {
+            rimPaint.setColor(outlineColor);
+            rimPaint.setStrokeWidth(Math.max(1.0f, 0.6f * u));
+            oval.set(bodyX0, bodyY0, bodyX0 + bw, bodyY0 + bh);
+            canvas.drawRoundRect(oval, rp * 1.4f, rp * 1.4f, rimPaint);
+        }
+
+        // 4) 像素五官（`> <` 眯眯笑眼 / `- -` 打盹 / 方块眼）
+        float gx = Math.max(-0.9f * u, Math.min(0.9f * u, gazeX * 0.45f * u));
+        float gy = Math.max(-0.55f * u, Math.min(0.55f * u, gazeY * 0.32f * u));
+        float eyeY = -0.42f * u + gy;
+        float eyeDx = 2.55f * u;
+        boolean blink = blinkProgress > 0.18f && blinkProgress < 0.82f;
+        eyePaint.setColor(eyeCol);
+
+        if (happy || cheering) {
+            float sw = Math.max(1.3f, 0.72f * u);
+            float h = 0.78f * u;
+            float w = 0.92f * u;
+            eyePaint.setStyle(Paint.Style.STROKE);
+            eyePaint.setStrokeWidth(sw);
+            scratchPath.reset();
+            float lx = -eyeDx + gx;
+            scratchPath.moveTo(lx - w * 0.5f, eyeY - h);
+            scratchPath.lineTo(lx + w * 0.5f, eyeY);
+            scratchPath.lineTo(lx - w * 0.5f, eyeY + h);
+            float rx = eyeDx + gx;
+            scratchPath.moveTo(rx + w * 0.5f, eyeY - h);
+            scratchPath.lineTo(rx - w * 0.5f, eyeY);
+            scratchPath.lineTo(rx + w * 0.5f, eyeY + h);
+            canvas.drawPath(scratchPath, eyePaint);
+            cheekPaint.setShader(null);
+            cheekPaint.setColor(Color.argb(175, 255, 118, 148));
+            oval.set(-(eyeDx + 0.85f * u) - 0.65f * u, eyeY + 1.05f * u, -(eyeDx + 0.85f * u) + 0.65f * u, eyeY + 1.70f * u);
+            canvas.drawRoundRect(oval, rp, rp, cheekPaint);
+            oval.set((eyeDx + 0.85f * u) - 0.65f * u, eyeY + 1.05f * u, (eyeDx + 0.85f * u) + 0.65f * u, eyeY + 1.70f * u);
+            canvas.drawRoundRect(oval, rp, rp, cheekPaint);
+        } else if (sleeping || blink) {
+            eyePaint.setStyle(Paint.Style.FILL);
+            oval.set(-eyeDx - 0.85f * u, eyeY + 0.15f * u, -eyeDx + 0.85f * u, eyeY + 0.70f * u);
+            canvas.drawRoundRect(oval, rp, rp, eyePaint);
+            oval.set(eyeDx - 0.85f * u, eyeY + 0.15f * u, eyeDx + 0.85f * u, eyeY + 0.70f * u);
+            canvas.drawRoundRect(oval, rp, rp, eyePaint);
+        } else {
+            eyePaint.setStyle(Paint.Style.FILL);
+            float ew = 1.25f * u;
+            float eh = 1.85f * u;
+            oval.set(-eyeDx + gx - ew * 0.5f, eyeY - eh * 0.5f, -eyeDx + gx + ew * 0.5f, eyeY + eh * 0.5f);
+            canvas.drawRoundRect(oval, rp, rp, eyePaint);
+            oval.set(eyeDx + gx - ew * 0.5f, eyeY - eh * 0.5f, eyeDx + gx + ew * 0.5f, eyeY + eh * 0.5f);
+            canvas.drawRoundRect(oval, rp, rp, eyePaint);
+        }
+    }
+
+    /** 1:1 复刻 PC 端 Ollama 纯白小羊驼（shape == 95，严格对齐 aora_face.rs:5901-5926）。 */
+    private void drawOllamaLlama(Canvas canvas, float r, boolean sleeping, boolean happy, boolean cheering) {
+        float u = Math.max(1.0f, r * 0.16f);
+        int baseCol = (bodyColor & 0x00FFFFFF) != 0 ? bodyColor : 0xFFF6F8FC;
+        int rimCol = outlineColor != 0 ? outlineColor : 0xFF262A34;
+        int eyeCol = inkColor != 0 ? inkColor : 0xFF181A22;
+        float by = 0.45f * u;
+        float earWob = (happy || cheering || "Music".equals(petState)) ? (float) Math.sin(simTime * 6.5f) * 0.25f * u : 0f;
+
+        // 两只竖长椭圆羊驼耳（带深色精致描边）
+        bodyPaint.setStyle(Paint.Style.FILL);
+        bodyPaint.setColor(baseCol);
+        rimPaint.setColor(rimCol);
+        rimPaint.setStrokeWidth(Math.max(0.9f, 0.45f * u));
+
+        oval.set(-2.85f * u + earWob, by - 4.65f * u, -1.40f * u + earWob, by - 1.85f * u);
+        canvas.drawRoundRect(oval, 0.72f * u, 0.72f * u, bodyPaint);
+        canvas.drawRoundRect(oval, 0.72f * u, 0.72f * u, rimPaint);
+
+        oval.set(1.40f * u - earWob, by - 4.65f * u, 2.85f * u - earWob, by - 1.85f * u);
+        canvas.drawRoundRect(oval, 0.72f * u, 0.72f * u, bodyPaint);
+        canvas.drawRoundRect(oval, 0.72f * u, 0.72f * u, rimPaint);
+
+        // 圆润羊驼脸
+        float bw = 7.6f * u;
+        float bh = 6.6f * u;
+        oval.set(-bw * 0.5f, by - bh * 0.5f, bw * 0.5f, by + bh * 0.5f);
+        canvas.drawRoundRect(oval, bh * 0.48f, bh * 0.48f, bodyPaint);
+        rimPaint.setStrokeWidth(Math.max(1.0f, 0.52f * u));
+        canvas.drawRoundRect(oval, bh * 0.48f, bh * 0.48f, rimPaint);
+
+        // 柔粉腮红
+        cheekPaint.setShader(null);
+        cheekPaint.setColor(Color.argb(happy ? 135 : 85, 255, 130, 150));
+        canvas.drawCircle(-2.25f * u, by + 0.75f * u, 0.78f * u, cheekPaint);
+        canvas.drawCircle(2.25f * u, by + 0.75f * u, 0.78f * u, cheekPaint);
+
+        // 五官（小黑豆眼 + 精致 w 鼻口）
+        float gx = gazeX * 0.55f * u;
+        float gy = gazeY * 0.35f * u;
+        eyePaint.setColor(eyeCol);
+        mouthPaint.setColor(eyeCol);
+        if (sleeping) {
+            drawSleepingEyes(canvas, 1.55f * u, by - 0.12f * u, gx * 0.3f, gy * 0.3f);
+        } else if (happy || cheering) {
+            drawHappyArcEyes(canvas, 1.55f * u, by - 0.12f * u, gx * 0.3f);
+        } else {
+            eyePaint.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(-1.55f * u + gx, by - 0.20f * u + gy, 0.55f * u, eyePaint);
+            canvas.drawCircle(1.55f * u + gx, by - 0.20f * u + gy, 0.55f * u, eyePaint);
+        }
+        mouthPaint.setStyle(Paint.Style.STROKE);
+        mouthPaint.setStrokeWidth(Math.max(1.2f, 0.34f * u));
+        scratchPath.reset();
+        float mx = gx * 0.45f, my = by + 1.05f * u + gy * 0.3f;
+        scratchPath.moveTo(mx - 0.9f * u, my - 0.18f * u);
+        scratchPath.quadTo(mx - 0.45f * u, my + 0.62f * u, mx, my);
+        scratchPath.quadTo(mx + 0.45f * u, my + 0.62f * u, mx + 0.9f * u, my - 0.18f * u);
+        canvas.drawPath(scratchPath, mouthPaint);
+    }
+
+    private static int mixRgb(int a, int b, float t) {
+        float k = 1f - t;
+        return Color.rgb(
+                Math.round(Color.red(a) * k + Color.red(b) * t),
+                Math.round(Color.green(a) * k + Color.green(b) * t),
+                Math.round(Color.blue(a) * k + Color.blue(b) * t));
     }
 
     private void buildShapePath(Path p, int shape, float r) {
@@ -975,24 +1390,198 @@ public final class PetMoodOrbView extends View implements SensorEventListener {
         canvas.drawPath(scratchPath, mouthPaint);
     }
 
-    private void drawHeadphones(Canvas canvas, float r) {
+    private void drawHeadphones(Canvas canvas, float r, boolean tallTop) {
+        int bandOuter, bandInner, cupBody, cupRim, cupCore;
+        switch (headphoneStyle) {
+            case 1: // 赛博霓虹紫粉
+                bandOuter = 0xFF2E1C48; bandInner = 0xFFE879F9;
+                cupBody = 0xFF26163C; cupRim = 0xFF38BDF8; cupCore = 0xFFF472B6;
+                break;
+            case 2: // 复古焦糖棕金
+                bandOuter = 0xFF784424; bandInner = 0xFFFBBF24;
+                cupBody = 0xFF5C321A; cupRim = 0xFFF59E0B; cupCore = 0xFFFEF3C7;
+                break;
+            case 3: // 萌系猫耳粉白
+                bandOuter = 0xFFF472B6; bandInner = 0xFFFFF1F6;
+                cupBody = 0xFFFDF2F8; cupRim = 0xFFF472B6; cupCore = 0xFFFB92C4;
+                break;
+            case 4: // 极简曜石黑银
+                bandOuter = 0xFF181A20; bandInner = 0xFFCBD5E1;
+                cupBody = 0xFF1E222A; cupRim = 0xFF94A3B8; cupCore = 0xFFE2E8F0;
+                break;
+            default: // 0: 经典蓝白头戴
+                bandOuter = 0xFF343C4C; bandInner = 0xFF94C5FF;
+                cupBody = 0xFF2A303E; cupRim = 0xFF7DD3FC; cupCore = 0xFF38BDF8;
+                break;
+        }
+        float archTop = tallTop ? -r * 1.18f : -r * 1.04f;
+        float beat = 1f + Math.abs((float) Math.sin(simTime * 7.8f)) * 0.08f;
+
         propPaint.setStyle(Paint.Style.STROKE);
-        propPaint.setStrokeWidth(4.0f * density);
-        propPaint.setColor(0xFF60A5FA);
-        oval.set(-r * 1.06f, -r * 1.12f, r * 1.06f, r * 0.56f);
+        propPaint.setStrokeWidth(5.2f * density);
+        propPaint.setColor(bandOuter);
+        oval.set(-r * 0.96f, archTop, r * 0.96f, r * 0.50f);
+        canvas.drawArc(oval, 185f, 170f, false, propPaint);
+        propPaint.setStrokeWidth(2.2f * density);
+        propPaint.setColor(bandInner);
         canvas.drawArc(oval, 188f, 164f, false, propPaint);
 
-        propPaint.setStyle(Paint.Style.FILL);
-        propPaint.setColor(0xFF3B82F6);
-        oval.set(-r * 1.18f, -r * 0.34f, -r * 0.88f, r * 0.32f);
-        canvas.drawRoundRect(oval, 6f * density, 6f * density, propPaint);
-        oval.set(r * 0.88f, -r * 0.34f, r * 1.18f, r * 0.32f);
-        canvas.drawRoundRect(oval, 6f * density, 6f * density, propPaint);
-        propPaint.setColor(0xFFDBEAFE);
-        oval.set(-r * 1.24f, -r * 0.20f, -r * 1.11f, r * 0.18f);
-        canvas.drawRoundRect(oval, 3f * density, 3f * density, propPaint);
-        oval.set(r * 1.11f, -r * 0.20f, r * 1.24f, r * 0.18f);
-        canvas.drawRoundRect(oval, 3f * density, 3f * density, propPaint);
+        // 猫耳耳机专属翘起猫耳
+        if (headphoneStyle == 3) {
+            for (int side : new int[]{-1, 1}) {
+                float ex = side * r * 0.50f;
+                float ey = archTop + r * 0.14f;
+                propPaint.setStyle(Paint.Style.FILL);
+                propPaint.setColor(bandOuter);
+                scratchPath.reset();
+                scratchPath.moveTo(ex - side * 5f * density, ey + 2f * density);
+                scratchPath.lineTo(ex + side * 2f * density, ey - 10f * density);
+                scratchPath.lineTo(ex + side * 7f * density, ey + 4f * density);
+                scratchPath.close();
+                canvas.drawPath(scratchPath, propPaint);
+                propPaint.setColor(bandInner);
+                scratchPath.reset();
+                scratchPath.moveTo(ex - side * 2.5f * density, ey + 1.5f * density);
+                scratchPath.lineTo(ex + side * 1.6f * density, ey - 6f * density);
+                scratchPath.lineTo(ex + side * 4f * density, ey + 2.5f * density);
+                scratchPath.close();
+                canvas.drawPath(scratchPath, propPaint);
+            }
+        }
+
+        // 双层立体耳罩 + 律动核心
+        float cw = 10.5f * density * beat;
+        float ch = 22f * density * beat;
+        for (int dir : new int[]{-1, 1}) {
+            float cxCup = dir * (r * 0.96f);
+            propPaint.setStyle(Paint.Style.FILL);
+            propPaint.setColor(cupBody);
+            oval.set(cxCup - cw * 0.5f, -ch * 0.5f, cxCup + cw * 0.5f, ch * 0.5f);
+            canvas.drawRoundRect(oval, cw * 0.45f, cw * 0.45f, propPaint);
+            propPaint.setStyle(Paint.Style.STROKE);
+            propPaint.setStrokeWidth(1.5f * density);
+            propPaint.setColor(cupRim);
+            canvas.drawRoundRect(oval, cw * 0.45f, cw * 0.45f, propPaint);
+            propPaint.setStyle(Paint.Style.FILL);
+            propPaint.setColor(cupCore);
+            oval.set(cxCup - cw * 0.24f, -ch * 0.26f, cxCup + cw * 0.24f, ch * 0.26f);
+            canvas.drawRoundRect(oval, cw * 0.22f, cw * 0.22f, propPaint);
+        }
+    }
+
+    /** 1:1 复刻 PC 端 6 款自定义帽子（1=毛线帽 2=魔法帽 3=棒球帽 4=小皇冠 5=贝雷帽 6=晴雨渔夫帽）。 */
+    private void drawCustomHat(Canvas canvas, float r, float baseY, float hw) {
+        float k = r / 38f;
+        float sway = (float) Math.sin(simTime * 2.2f) * 1.2f * k;
+        propPaint.setStrokeWidth(Math.max(1f, 1.5f * k));
+        switch (hatStyle) {
+            case 1: // 暖冬毛线帽
+                propPaint.setStyle(Paint.Style.FILL);
+                propPaint.setColor(0xFFE13A42);
+                oval.set(-hw * 0.98f + sway * 0.3f, baseY - r * 0.48f, hw * 0.98f + sway * 0.3f, baseY + r * 0.36f);
+                canvas.drawArc(oval, 180f, 180f, true, propPaint);
+                propPaint.setColor(0xFFFFF5F5);
+                oval.set(-hw * 1.08f, baseY - 3.5f * k, hw * 1.08f, baseY + 5.2f * k);
+                canvas.drawRoundRect(oval, 4.2f * k, 4.2f * k, propPaint);
+                canvas.drawCircle(sway * 0.65f, baseY - r * 0.50f + (float) Math.sin(simTime * 4.4f) * 1.1f * k, 5.5f * k, propPaint);
+                break;
+            case 2: // 魔法尖顶帽
+                propPaint.setStyle(Paint.Style.FILL);
+                propPaint.setColor(0xFF312E81);
+                oval.set(-hw * 1.34f, baseY - 2.5f * k, hw * 1.34f, baseY + 4.5f * k);
+                canvas.drawRoundRect(oval, 3.5f * k, 3.5f * k, propPaint);
+                propPaint.setColor(0xFF4338CA);
+                scratchPath.reset();
+                scratchPath.moveTo(-hw * 0.92f, baseY);
+                scratchPath.lineTo(-hw * 0.18f + sway * 0.5f, baseY - r * 0.52f);
+                scratchPath.lineTo(hw * 0.28f + sway * 1.1f, baseY - r * 0.80f);
+                scratchPath.lineTo(hw * 0.92f, baseY);
+                scratchPath.close();
+                canvas.drawPath(scratchPath, propPaint);
+                propPaint.setColor(0xFFFACC15);
+                oval.set(-hw * 0.88f, baseY - 6.5f * k, hw * 0.88f, baseY - 1.5f * k);
+                canvas.drawRoundRect(oval, 2f * k, 2f * k, propPaint);
+                canvas.drawCircle(hw * 0.28f + sway * 1.1f, baseY - r * 0.80f, 3.2f * k, propPaint);
+                break;
+            case 3: // 活力棒球帽
+                propPaint.setStyle(Paint.Style.FILL);
+                propPaint.setColor(0xFF2563EB);
+                oval.set(-hw * 0.96f, baseY - r * 0.42f, hw * 0.96f, baseY + r * 0.36f);
+                canvas.drawArc(oval, 180f, 180f, true, propPaint);
+                propPaint.setColor(0xFF1D4ED8);
+                oval.set(-hw * 0.94f, baseY - 3f * k, hw * 1.48f, baseY + 4.5f * k);
+                canvas.drawRoundRect(oval, 3.5f * k, 3.5f * k, propPaint);
+                propPaint.setColor(0xFFEFF6FF);
+                canvas.drawCircle(hw * 0.20f, baseY - r * 0.18f, 3.0f * k, propPaint);
+                break;
+            case 4: { // 小皇冠
+                float cw = hw * 1.54f;
+                float ch = r * 0.48f;
+                propPaint.setStyle(Paint.Style.FILL);
+                propPaint.setColor(0xFF9F1239);
+                oval.set(-cw * 0.40f, baseY - ch * 0.55f, cw * 0.40f, baseY + 1f * k);
+                canvas.drawRoundRect(oval, 3f * k, 3f * k, propPaint);
+                propPaint.setColor(0xFFFACC15);
+                scratchPath.reset();
+                scratchPath.moveTo(-cw * 0.50f, baseY + 1f * k);
+                scratchPath.lineTo(-cw * 0.58f, baseY - ch * 0.86f);
+                scratchPath.lineTo(-cw * 0.22f, baseY - ch * 0.34f);
+                scratchPath.lineTo(0f, baseY - ch * 1.06f);
+                scratchPath.lineTo(cw * 0.22f, baseY - ch * 0.34f);
+                scratchPath.lineTo(cw * 0.58f, baseY - ch * 0.86f);
+                scratchPath.lineTo(cw * 0.50f, baseY + 1f * k);
+                scratchPath.close();
+                canvas.drawPath(scratchPath, propPaint);
+                propPaint.setColor(0xFFEF4444);
+                canvas.drawCircle(0f, baseY - ch * 0.32f, 2.8f * k, propPaint);
+                propPaint.setColor(0xFF38BDF8);
+                canvas.drawCircle(-cw * 0.30f, baseY - ch * 0.24f, 2.2f * k, propPaint);
+                canvas.drawCircle(cw * 0.30f, baseY - ch * 0.24f, 2.2f * k, propPaint);
+                break;
+            }
+            case 5: // 画家贝雷帽
+                propPaint.setStyle(Paint.Style.FILL);
+                propPaint.setColor(0xFFBE185D);
+                canvas.save();
+                canvas.rotate(-10f, 0f, baseY);
+                oval.set(-hw * 1.15f, baseY - r * 0.34f, hw * 1.15f, baseY + r * 0.14f);
+                canvas.drawOval(oval, propPaint);
+                canvas.drawRoundRect(new RectF(-2.2f * k, baseY - r * 0.44f, 2.2f * k, baseY - r * 0.28f), 2f * k, 2f * k, propPaint);
+                canvas.restore();
+                break;
+            case 6: // 晴雨渔夫帽（草帽米金 + 深蓝织带 + 柔边勾勒）
+            default:
+                propPaint.setStyle(Paint.Style.FILL);
+                propPaint.setColor(0xFFF5D492);
+                scratchPath.reset();
+                scratchPath.moveTo(-hw * 0.94f, baseY - 1.5f * k);
+                scratchPath.lineTo(-hw * 0.72f, baseY - r * 0.44f);
+                scratchPath.lineTo(hw * 0.72f, baseY - r * 0.44f);
+                scratchPath.lineTo(hw * 0.94f, baseY - 1.5f * k);
+                scratchPath.close();
+                canvas.drawPath(scratchPath, propPaint);
+                propPaint.setStyle(Paint.Style.STROKE);
+                propPaint.setColor(0x403E2723);
+                propPaint.setStrokeWidth(Math.max(1.0f, 1.1f * k));
+                canvas.drawPath(scratchPath, propPaint);
+                propPaint.setStyle(Paint.Style.FILL);
+                propPaint.setColor(0xFFEAB868);
+                scratchPath.reset();
+                scratchPath.moveTo(-hw * 1.28f, baseY + 3.6f * k);
+                scratchPath.lineTo(-hw * 0.94f, baseY - 2.0f * k);
+                scratchPath.lineTo(hw * 0.94f, baseY - 2.0f * k);
+                scratchPath.lineTo(hw * 1.28f, baseY + 3.6f * k);
+                scratchPath.close();
+                canvas.drawPath(scratchPath, propPaint);
+                propPaint.setStyle(Paint.Style.STROKE);
+                propPaint.setColor(0x403E2723);
+                canvas.drawPath(scratchPath, propPaint);
+                propPaint.setStyle(Paint.Style.FILL);
+                propPaint.setColor(0xFF1E293B);
+                oval.set(-hw * 0.92f, baseY - 5.6f * k, hw * 0.92f, baseY - 1.6f * k);
+                canvas.drawRoundRect(oval, 1.8f * k, 1.8f * k, propPaint);
+                break;
+        }
     }
 
     private void drawSweatDrop(Canvas canvas, float x, float y, float s) {
@@ -1007,56 +1596,63 @@ public final class PetMoodOrbView extends View implements SensorEventListener {
     }
 
     private void drawMiniAiBuddy(Canvas canvas, int w, int h) {
-        float bx = w - 42f * density;
-        float by = h - 38f * density + (float) Math.sin(simTime * (aiBusy > 0 ? 5.2f : 2.2f)) * 2.8f * density;
-        float br = 16.5f * density;
-        buddyHit.set(bx - 28f * density, by - 28f * density, bx + 28f * density, by + 28f * density);
+        float bx = w - 48f * density;
+        float by = h - 42f * density + (float) Math.sin(simTime * (aiBusy > 0 ? 5.2f : 2.2f)) * 2.6f * density;
+        float br = 19f * density;
+        buddyHit.set(bx - 30f * density, by - 30f * density, bx + 30f * density, by + 30f * density);
 
         String lower = aiLeadTool.toLowerCase(Locale.US);
-        boolean isClaude = lower.contains("claude");
-        boolean isOllama = lower.contains("ollama") || lower.contains("llama");
-        int bCol = isClaude ? 0xFFD97757 : isOllama ? 0xFFF1F5F9 : 0xFF6366F1;
-        int eyeCol = isOllama ? 0xFF0F172A : 0xFF0B0F17;
+        boolean isClaude = aiBuddyShape == 72 || (aiBuddyShape == 0 && lower.contains("claude"));
+        boolean isOllama = aiBuddyShape == 95 || (aiBuddyShape == 0 && (lower.contains("ollama") || lower.contains("llama")));
 
         // 投影
         shadowPaint.setColor(isDark ? 0x55000000 : 0x26000000);
-        oval.set(bx - 14f * density, h - 18f * density, bx + 14f * density, h - 12f * density);
+        oval.set(bx - 16f * density, h - 18f * density, bx + 16f * density, h - 12f * density);
         canvas.drawOval(oval, shadowPaint);
 
-        // 躯体
-        buddyPaint.setStyle(Paint.Style.FILL);
-        buddyPaint.setColor(bCol);
-        if (isClaude) {
-            oval.set(bx - br, by - br * 0.78f, bx + br, by + br * 0.72f);
-            canvas.drawRoundRect(oval, 5f * density, 5f * density, buddyPaint);
-            // 小钳子
-            canvas.drawRect(bx - br - 5f * density, by - 4f * density, bx - br + 1f * density, by + 5f * density, buddyPaint);
-            canvas.drawRect(bx + br - 1f * density, by - 4f * density, bx + br + 5f * density, by + 5f * density, buddyPaint);
-            // 小脚
-            canvas.drawRect(bx - 10f * density, by + br * 0.65f, bx - 6f * density, by + br * 0.96f, buddyPaint);
-            canvas.drawRect(bx + 6f * density, by + br * 0.65f, bx + 10f * density, by + br * 0.96f, buddyPaint);
-        } else if (isOllama) {
-            canvas.drawCircle(bx, by, br * 0.88f, buddyPaint);
-            oval.set(bx - 11f * density, by - br * 1.25f, bx - 4f * density, by - 4f * density);
-            canvas.drawOval(oval, buddyPaint);
-            oval.set(bx + 4f * density, by - br * 1.25f, bx + 11f * density, by - 4f * density);
-            canvas.drawOval(oval, buddyPaint);
+        // 复用 1:1 PC 造型函数绘制双宠搭档
+        int savedBody = this.bodyColor;
+        int savedOut = this.outlineColor;
+        int savedInk = this.inkColor;
+        String savedState = this.petState;
+        canvas.save();
+        canvas.translate(bx, by);
+        boolean buddySleep = forcedSleeping || "Sleeping".equals(petState);
+        boolean buddyHappy = happyBoost > 0.25f || "Happy".equals(petState);
+        if (isOllama) {
+            this.bodyColor = 0xFFF6F8FC;
+            this.outlineColor = 0xFF262A34;
+            this.inkColor = 0xFF181A22;
+            drawOllamaLlama(canvas, br, buddySleep, buddyHappy, aiDone > 0 && aiBusy == 0);
+        } else if (isClaude) {
+            this.bodyColor = 0xFFD97757;
+            this.outlineColor = 0;
+            this.inkColor = 0xFF1C1816;
+            drawClawdCrab(canvas, br, buddySleep, buddyHappy, aiDone > 0 && aiBusy == 0);
         } else {
-            canvas.drawCircle(bx, by, br * 0.88f, buddyPaint);
+            buddyPaint.setStyle(Paint.Style.FILL);
+            buddyPaint.setColor(0xFF6366F1);
+            canvas.drawCircle(0f, 0f, br * 0.88f, buddyPaint);
+            buddyPaint.setColor(0xFF0B0F17);
+            canvas.drawCircle(-5.2f * density, -1.5f * density, 2.2f * density, buddyPaint);
+            canvas.drawCircle(5.2f * density, -1.5f * density, 2.2f * density, buddyPaint);
         }
+        canvas.restore();
+        this.bodyColor = savedBody;
+        this.outlineColor = savedOut;
+        this.inkColor = savedInk;
+        this.petState = savedState;
 
-        // 小眼睛
-        buddyPaint.setColor(eyeCol);
-        canvas.drawCircle(bx - 5.2f * density, by - 1.5f * density, 2.2f * density, buddyPaint);
-        canvas.drawCircle(bx + 5.2f * density, by - 1.5f * density, 2.2f * density, buddyPaint);
-
-        // 状态徽章圆点（审批中琥珀脉冲 / 工作中天蓝 / 完成翠绿）
-        int dotCol = aiWaiting > 0 ? 0xFFF59E0B : (aiBusy > 0 ? 0xFF38BDF8 : 0xFF34D399);
-        float pulse = aiWaiting > 0 ? (1f + 0.25f * (float) Math.sin(simTime * 8f)) : 1f;
-        buddyPaint.setColor(isDark ? 0xFF0D1117 : Color.WHITE);
-        canvas.drawCircle(bx + 14f * density, by - 13f * density, 6.2f * density, buddyPaint);
-        buddyPaint.setColor(dotCol);
-        canvas.drawCircle(bx + 14f * density, by - 13f * density, 4.4f * density * pulse, buddyPaint);
+        // 仅在存在活跃/待审批/刚完成任务时显示状态圆点
+        if (aiBusy + aiWaiting + aiDone > 0) {
+            int dotCol = aiWaiting > 0 ? 0xFFF59E0B : (aiBusy > 0 ? 0xFF38BDF8 : 0xFF34D399);
+            float pulse = aiWaiting > 0 ? (1f + 0.25f * (float) Math.sin(simTime * 8f)) : 1f;
+            buddyPaint.setStyle(Paint.Style.FILL);
+            buddyPaint.setColor(isDark ? 0xFF0D1117 : Color.WHITE);
+            canvas.drawCircle(bx + 15f * density, by - 14f * density, 5.8f * density, buddyPaint);
+            buddyPaint.setColor(dotCol);
+            canvas.drawCircle(bx + 15f * density, by - 14f * density, 4.0f * density * pulse, buddyPaint);
+        }
     }
 
     private void drawParticles(Canvas canvas) {
@@ -1112,9 +1708,16 @@ public final class PetMoodOrbView extends View implements SensorEventListener {
                     canvas.drawLine(s * 0.05f, s * 0.34f, s * 0.05f, -s * 0.72f, particlePaint);
                     canvas.drawLine(s * 0.05f, -s * 0.72f, s * 0.65f, -s * 0.48f, particlePaint);
                     break;
-                case PK_BUBBLE:
-                    canvas.drawCircle(0f, 0f, s, particlePaint);
+                case PK_BUBBLE: {
+                    // 睡眠飘字 `z` / `Z`（取代空心圆圈，与 PC 端小憩视觉一致）
+                    particlePaint.setStyle(Paint.Style.FILL);
+                    particlePaint.setTypeface(android.graphics.Typeface.create(
+                            android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
+                    particlePaint.setTextAlign(Paint.Align.CENTER);
+                    particlePaint.setTextSize(s * 1.9f);
+                    canvas.drawText(s > 10.5f * density ? "Z" : "z", 0f, s * 0.6f, particlePaint);
                     break;
+                }
                 case PK_CRUMB:
                 default:
                     canvas.drawCircle(0f, 0f, s, particlePaint);

@@ -443,6 +443,7 @@ pub fn locate_exe() -> Option<PathBuf> {
 
 static INSTALL_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(bool, std::time::Instant)>>> =
     std::sync::OnceLock::new();
+static INSTALL_REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn refresh_installed() -> bool {
     let installed = locate_exe().is_some();
@@ -464,9 +465,24 @@ pub fn is_installed() -> bool {
     let cache = INSTALL_CACHE.get_or_init(|| std::sync::Mutex::new(None));
     if let Ok(g) = cache.lock() {
         if let Some((val, at)) = *g {
-            if at.elapsed() < std::time::Duration::from_secs(30) {
-                return val;
+            if at.elapsed() >= std::time::Duration::from_secs(60)
+                && INSTALL_REFRESHING
+                    .compare_exchange(
+                        false,
+                        true,
+                        std::sync::atomic::Ordering::AcqRel,
+                        std::sync::atomic::Ordering::Acquire,
+                    )
+                    .is_ok()
+            {
+                let _ = std::thread::Builder::new()
+                    .name("auralsle-oppo-probe".into())
+                    .spawn(|| {
+                        let _ = refresh_installed();
+                        INSTALL_REFRESHING.store(false, std::sync::atomic::Ordering::Release);
+                    });
             }
+            return val;
         }
     }
     refresh_installed()

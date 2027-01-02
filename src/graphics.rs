@@ -210,11 +210,7 @@ pub fn configure_native(options: &mut eframe::NativeOptions) {
         }
     });
     wgpu_options.wgpu_setup = eframe::egui_wgpu::WgpuSetup::CreateNew(setup_new);
-    wgpu_options.present_mode = if !cfg!(test) && crate::auralsle_ai_status::config::get().fps_120 {
-        eframe::wgpu::PresentMode::AutoNoVsync
-    } else {
-        eframe::wgpu::PresentMode::AutoVsync
-    };
+    wgpu_options.present_mode = eframe::wgpu::PresentMode::AutoVsync;
     options.wgpu_options = wgpu_options;
 }
 

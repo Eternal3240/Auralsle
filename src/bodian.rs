@@ -183,7 +183,7 @@ fn metadata(value:&serde_json::Value,title:&str,duration:f64)->Option<(NowPlayin
     let artist=value["artist"].as_str()?;let album=value["album"].as_str().unwrap_or_default();
     if artist.is_empty() || artist.len()>4096 || album.len()>4096{return None;}
     let song_id=value["id"].as_u64().filter(|id|*id>0)?;
-    let cover=value["albumPic120"].as_str().or_else(||value["albumPic"].as_str()).and_then(cover_url).unwrap_or_default();
+    let cover=value["albumPic"].as_str().or_else(||value["albumPic120"].as_str()).and_then(cover_url).unwrap_or_default();
     Some((NowPlaying{source:"bodian_pc.exe".into(),title:title.into(),artist:artist.into(),album:album.into(),song_id:Some(song_id),
         playback_type:MediaKind::Music,..Default::default()},cover))
 }
@@ -201,15 +201,16 @@ fn log_metadata(title:Option<&str>,duration:f64)->Option<(NowPlaying,String)>{
 /// `title` 为空时（播放列表没有标题）只取日志里最近开播的那一首，且时长要一致。
 fn parse_log_metadata(log:&str,title:Option<&str>,duration:f64)->Option<(NowPlaying,String)>{
     static LINE:std::sync::OnceLock<regex::Regex>=std::sync::OnceLock::new();
-    let line=LINE.get_or_init(||regex::Regex::new(r"歌曲的完整参数信息:\{id: (\d+), name: (.*?), albumId: -?\d+, album: (.*?), albumPic: [^,]*, albumPic120: ([^,]*), artist: (.*?), artistId: .*?duration: (\d+)").unwrap());
+    let line=LINE.get_or_init(||regex::Regex::new(r"歌曲的完整参数信息:\{id: (\d+), name: (.*?), albumId: -?\d+, album: (.*?), albumPic: ([^,]*), albumPic120: ([^,]*), artist: (.*?), artistId: .*?duration: (\d+)").unwrap());
     // 最近的一条在最后；同名歌按时长区分。
     let entries=line.captures_iter(log).filter(|c|title.is_none_or(|title|&c[2]==title));
     let entries:Vec<_>=if title.is_some(){entries.collect()}else{entries.last().into_iter().collect()};
     entries.into_iter().filter_map(|c|{
-        let (id,name,album,cover,artist,length)=(c[1].parse::<u64>().ok()?,&c[2],&c[3],&c[4],&c[5],c[6].parse::<f64>().ok()?);
+        let (id,name,album,pic,pic120,artist,length)=(c[1].parse::<u64>().ok()?,&c[2],&c[3],&c[4],&c[5],&c[6],c[7].parse::<f64>().ok()?);
         if name.trim().is_empty() || name.len()>4096 || !same_length(duration,length) || id==0 || artist.is_empty() || artist.len()>4096 || album.len()>4096 {return None;}
+        let cover=cover_url(pic).or_else(||cover_url(pic120)).unwrap_or_default();
         Some((NowPlaying{source:"bodian_pc.exe".into(),title:name.trim().into(),artist:artist.into(),album:album.into(),song_id:Some(id),
-            playback_type:MediaKind::Music,..Default::default()},cover_url(cover).unwrap_or_default()))
+            playback_type:MediaKind::Music,..Default::default()},cover))
     }).last()
 }
 /// 播放引擎给的「歌名」像音频文件里的曲目编号（字母前缀 + 下划线分段 + 数字），而不是真正的歌名。
@@ -254,8 +255,8 @@ fn cover_url(value:&str)->Option<String>{
 fn fetch_cover(url:&str)->Option<Arc<eframe::egui::ColorImage>>{
     let url=cover_url(url)?;let mut bytes=Vec::new();
     ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(5)).build().get(&url).call().ok()?
-        .into_reader().take(2*1024*1024+1).read_to_end(&mut bytes).ok()?;
-    if bytes.len()>2*1024*1024{return None;}super::decode_artwork(&bytes).map(Arc::new)
+        .into_reader().take(4*1024*1024+1).read_to_end(&mut bytes).ok()?;
+    if bytes.len()>4*1024*1024{return None;}super::decode_artwork(&bytes).map(Arc::new)
 }
 
 #[derive(Default)]
@@ -474,7 +475,10 @@ fn song_info_is_taken_from_the_play_log_before_the_library_is_written(){
 ";
     let (media,cover)=parse_log_metadata(log,Some("虞美人听雨"),229.4).expect("应从日志里找到");
     assert_eq!((media.artist.as_str(),media.album.as_str(),media.song_id),("李奕灼","春满未夏",Some(490335784)),"同名歌按时长取对的那条");
-    assert_eq!(cover,"https://img4.kuwo.cn/star/albumcover/240/x.webp","封面只认酷我域名并改为 https");
+    assert_eq!(cover,"https://img4.kuwo.cn/a.webp","优先使用原图 albumPic，并改为 https");
+    let fallback_log="2026-11-21 17:13:16.939 [I] 歌曲的完整参数信息:{id: 490335784, name: 虞美人听雨, albumId: 67585850, album: 春满未夏, albumPic: invalid, albumPic120: http://img4.kuwo.cn/star/albumcover/240/x.webp, artist: 李奕灼, artistId: 16889471, artistPic: x, artists: [{id: 16889471, name: 李奕灼, pic: x}], duration: 229, releaseDate: 2025-08-09\n";
+    let (_,fb_cover)=parse_log_metadata(fallback_log,Some("虞美人听雨"),229.4).expect("原图无效时应回退 albumPic120");
+    assert_eq!(fb_cover,"https://img4.kuwo.cn/star/albumcover/240/x.webp");
     assert!(parse_log_metadata(log,Some("别的歌"),229.0).is_none());
     assert!(parse_log_metadata(log,Some("虞美人听雨"),300.0).is_none(),"时长对不上不用");
     assert_eq!(parse_log_metadata(log,None,229.0).map(|(m,_)|m.title),Some("虞美人听雨".into()));

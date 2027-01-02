@@ -30,7 +30,7 @@ pub fn image_hash(size: [usize; 2], rgba: &[u8]) -> u64 {
 
 /// 画面自己在动（歌词滚动、动效）而没有用户输入时，两次读回的最小间隔：约 30 帧/秒。
 /// 每次读回都要 GPU 回传整帧、换通道再交给系统合成，2 倍缩放下每帧约 2ms，60 帧/秒会持续占掉十几个百分点的单核。
-pub const AMBIENT_READBACK: std::time::Duration = std::time::Duration::from_millis(16);
+pub const AMBIENT_READBACK: std::time::Duration = std::time::Duration::from_millis(8);
 
 /// 这一帧要不要请求下一次读回：`None` 立即请求；`Some(d)` 先等 d 再重绘、到时再请求（保证最后一帧不会漏掉）。
 /// 拖动、悬停、点击等有输入的帧保持满帧，跟手不打折扣。
@@ -113,6 +113,7 @@ pub fn apply_mask(rgba: &[u8], mask: &[u8], out: &mut Vec<u8>) {
 /// 显示窗口：鼠标一律穿透、不激活。
 unsafe extern "system" fn display_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_ERASEBKGND => LRESULT(1),
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
@@ -125,7 +126,13 @@ fn create_display_window() -> windows::core::Result<HWND> {
     let instance = unsafe { GetModuleHandleW(None)? };
     let class = windows::core::w!("AuralsleLayeredDisplay");
     CLASS.call_once(|| unsafe {
-        let wc = WNDCLASSW { lpfnWndProc: Some(display_proc), hInstance: instance.into(), lpszClassName: class, ..Default::default() };
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(display_proc),
+            hInstance: instance.into(),
+            hbrBackground: HBRUSH(std::ptr::null_mut()),
+            lpszClassName: class,
+            ..Default::default()
+        };
         RegisterClassW(&wc);
     });
     unsafe {
@@ -338,6 +345,7 @@ mod tests {
         assert_eq!(readback_delay(Some(now), now + media, false, media), None, "到间隔立即读回");
         assert_eq!(readback_delay(Some(now), now + Duration::from_millis(1), true, Duration::from_millis(100)), None, "有输入时保持满帧");
         assert_eq!(readback_delay(Some(now), now + Duration::from_millis(1), false, Duration::from_millis(16)), Some(Duration::from_millis(15)), "界面要 60 帧时允许 60 次/秒连续读回");
+        assert_eq!(readback_delay(Some(now), now + Duration::from_millis(1), false, Duration::from_millis(8)), Some(Duration::from_millis(7)), "界面要 120 帧时允许 120 次/秒连续读回");
         // 每 16.7ms 来一帧（截图事件会不断触发新帧），持续 1 秒：读回次数跟着界面自己的节奏走。
         let count = |pace: Duration| {
             let (mut last, mut count) = (None, 0);

@@ -98,7 +98,8 @@ pub fn draw_mascot_appearance_tab(ui: &mut egui::Ui) {
         && (ui.ctx().input(|i| i.focused || i.pointer.has_pointer())
             || aora_face::ai_mascot_demo_active())
     {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+        let fast_ms = if cfg.fps_120 { 8 } else { 16 };
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
     }
 
     // ── 持久化状态分类与预览表情索引 ──

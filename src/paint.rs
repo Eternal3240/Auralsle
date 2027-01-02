@@ -238,7 +238,7 @@ impl<'a> Card<'a> {
                 .unwrap_or(size * self.s)
         };
         let pos = self.pos(x, cy_or_base) - Vec2::new(dx, dy);
-        self.karaoke_galley_timed_with_fade(
+        self.karaoke_galley_timed_with_fade_fx(
             pos,
             base_galley,
             size,
@@ -249,7 +249,103 @@ impl<'a> Card<'a> {
             fade_clip,
             words,
             karaoke_secs,
+            crate::lyric_fx::WordMotion::None,
         );
+    }
+
+    /// 围绕屏幕中心对文字顶点做亚像素缩放/翻转变换（杜绝改字号导致的离散排版抖动）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn centered_text_xformed(
+        &self,
+        x: f32,
+        cy: f32,
+        text: &str,
+        size: f32,
+        w: W,
+        color: Color32,
+        h: H,
+        sx: f32,
+        sy: f32,
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        let tr = crate::locale::translate_text(text);
+        let galley = self.galley(tr.as_ref(), size, w, color);
+        if galley.is_empty() {
+            return;
+        }
+        let dx = match h {
+            H::Left => 0.0,
+            H::Center => galley.size().x * 0.5,
+            H::Right => galley.size().x,
+        };
+        let dy = galley.mesh_bounds.center().y;
+        let pos = self.pos(x, cy) - Vec2::new(dx, dy);
+        let center = pos + Vec2::new(galley.size().x * 0.5, dy);
+        let mut g = (*galley).clone();
+        for row in &mut g.rows {
+            for v in &mut row.visuals.mesh.vertices {
+                v.pos.x = center.x + (v.pos.x - center.x) * sx;
+                v.pos.y = center.y + (v.pos.y - center.y) * sy;
+            }
+        }
+        self.painter.galley(pos, std::sync::Arc::new(g), Color32::WHITE);
+    }
+
+    /// 精确逐字时间戳 + DotIsle 16 种逐字动效渲染，返回当前演唱字的屏幕锚点 `(glyph_idx, cx, cy)` 供粒子系统使用。
+    #[allow(clippy::too_many_arguments)]
+    pub fn karaoke_text_timed_fx(
+        &self,
+        x: f32,
+        cy_or_base: f32,
+        text: &str,
+        size: f32,
+        w: W,
+        h: H,
+        progress: f32,
+        lit_color: Color32,
+        unlit_color: Color32,
+        glow_color: Option<Color32>,
+        centered: bool,
+        fade_clip: Option<(f32, f32, f32)>,
+        words: Option<&[crate::lyrics::LyricWord]>,
+        karaoke_secs: f32,
+        word_motion: crate::lyric_fx::WordMotion,
+    ) -> Option<(u32, f32, f32)> {
+        if text.is_empty() {
+            return None;
+        }
+        let base_galley = self.galley(text, size, w, Color32::WHITE);
+        let dx = match h {
+            H::Left => 0.0,
+            H::Center => base_galley.size().x / 2.0,
+            H::Right => base_galley.size().x,
+        };
+        let dy = if centered {
+            base_galley.mesh_bounds.center().y
+        } else {
+            base_galley
+                .rows
+                .first()
+                .and_then(|r| r.glyphs.first())
+                .map(|g| g.pos.y)
+                .unwrap_or(size * self.s)
+        };
+        let pos = self.pos(x, cy_or_base) - Vec2::new(dx, dy);
+        self.karaoke_galley_timed_with_fade_fx(
+            pos,
+            base_galley,
+            size,
+            progress,
+            lit_color,
+            unlit_color,
+            glow_color,
+            fade_clip,
+            words,
+            karaoke_secs,
+            word_motion,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -315,8 +411,38 @@ impl<'a> Card<'a> {
         words: Option<&[crate::lyrics::LyricWord]>,
         karaoke_secs: f32,
     ) {
+        let _ = self.karaoke_galley_timed_with_fade_fx(
+            pos,
+            base_galley,
+            size,
+            progress,
+            lit_color,
+            unlit_color,
+            glow_color,
+            fade_clip,
+            words,
+            karaoke_secs,
+            crate::lyric_fx::WordMotion::None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn karaoke_galley_timed_with_fade_fx(
+        &self,
+        pos: Pos2,
+        base_galley: std::sync::Arc<egui::Galley>,
+        size: f32,
+        progress: f32,
+        lit_color: Color32,
+        unlit_color: Color32,
+        glow_color: Option<Color32>,
+        fade_clip: Option<(f32, f32, f32)>,
+        words: Option<&[crate::lyrics::LyricWord]>,
+        karaoke_secs: f32,
+        word_motion: crate::lyric_fx::WordMotion,
+    ) -> Option<(u32, f32, f32)> {
         if base_galley.is_empty() {
-            return;
+            return None;
         }
         let hi = progress.clamp(0.0, 1.0);
         let timed_words = words.filter(|ws| !ws.is_empty());
@@ -448,15 +574,44 @@ impl<'a> Card<'a> {
         };
 
         let row_edges = build_row_edges(&base_galley);
+        let mut active_anchor: Option<(u32, f32, f32)> = None;
+        if let Some((r_idx, &(edge_x, rw, active_span))) = row_edges.iter().enumerate().next() {
+            if let Some(row) = base_galley.rows.get(r_idx) {
+                let target_x = active_span.map(|(a0, a1, _)| (a0 + a1) * 0.5).unwrap_or(edge_x.clamp(0.0, rw));
+                let cy_row = pos.y + row.rect.center().y;
+                let g_idx = row
+                    .glyphs
+                    .iter()
+                    .position(|gl| target_x >= gl.pos.x && target_x <= gl.pos.x + gl.advance_width.max(1.0))
+                    .unwrap_or_else(|| {
+                        let frac = (target_x / rw.max(1.0)).clamp(0.0, 1.0);
+                        ((frac * row.glyphs.len() as f32) as usize).min(row.glyphs.len().saturating_sub(1))
+                    });
+                active_anchor = Some((g_idx as u32, pos.x + target_x, cy_row));
+            }
+        }
         let build_feathered = |color_at: &dyn Fn(f32, f32) -> Color32| -> std::sync::Arc<egui::Galley> {
             let mut g = (*base_galley).clone();
             let mut total_verts = 0usize;
             let mut total_indices = 0usize;
             for (r_idx, row) in g.rows.iter_mut().enumerate() {
-                let (edge_x, _, active_span) = row_edges.get(r_idx).copied().unwrap_or((-feather_px, row.rect.width(), None));
+                let (edge_x, rw, active_span) = row_edges.get(r_idx).copied().unwrap_or((-feather_px, row.rect.width(), None));
                 let f_min = edge_x - feather_px;
                 let f_max = edge_x + feather_px;
                 let factor_at = |vx: f32| crate::anim::smoothstep(f_max, f_min, vx);
+                let active_center_x = active_span
+                    .map(|(a0, a1, _)| (a0 + a1) * 0.5)
+                    .unwrap_or_else(|| edge_x.clamp(0.0, rw.max(1.0)));
+                let est_char_w = (size * self.s * 0.85).max(4.0);
+                let active_half_w = active_span
+                    .map(|(a0, a1, _)| ((a1 - a0) * 0.5).max(2.0))
+                    .unwrap_or(est_char_w * 0.5);
+                let fallback_word_t = if let Some((_, _, frac)) = active_span {
+                    frac
+                } else {
+                    let frac_pos = ((edge_x / rw.max(1.0)).clamp(0.0, 1.0) * (row.glyphs.len().max(1) as f32)).fract();
+                    if edge_x <= 0.0 || edge_x >= rw { 0.5 } else { frac_pos }
+                };
 
                 let old_verts = &row.visuals.mesh.vertices;
                 let v_range = row.visuals.glyph_vertex_range.clone();
@@ -489,7 +644,8 @@ impl<'a> Card<'a> {
                         }
                     }
                     let extra_splits = &split_buf[..split_cnt];
-                    for quad in old_verts.chunks_exact(4) {
+                    let n_chars = (old_verts.len() / 4).max(1);
+                    for (qi, quad) in old_verts.chunks_exact(4).enumerate() {
                         let mut min_x = f32::INFINITY;
                         let mut max_x = f32::NEG_INFINITY;
                         let mut min_y = f32::INFINITY;
@@ -509,23 +665,55 @@ impl<'a> Card<'a> {
                             uv_b = uv_b.max(v.uv.y);
                         }
                         let q_w = (max_x - min_x).max(1e-4);
-                        if let Some((ax0, ax1, afrac)) = active_span {
-                            let q_cx = (min_x + max_x) * 0.5;
-                            if q_cx >= ax0 - 0.5 && q_cx <= ax1 + 0.5 {
-                                let lift = (afrac * std::f32::consts::PI).sin() * (1.25 * self.s);
-                                min_y -= lift;
-                                max_y -= lift;
+                        let q_cx = (min_x + max_x) * 0.5;
+                        let q_cy = (min_y + max_y) * 0.5;
+                        let (g_state, n_dist, char_word_t) = if let Some((ax0, ax1, _)) = active_span {
+                            let st = if q_cx >= ax0 - 0.5 && q_cx <= ax1 + 0.5 {
+                                (0i8, 0i8)
+                            } else if q_cx < ax0 {
+                                (1, if ax0 - q_cx <= est_char_w * 1.25 { -1 } else { -2 })
+                            } else {
+                                (-1, if q_cx - ax1 <= est_char_w * 1.25 { 1 } else { 2 })
+                            };
+                            (st.0, st.1, fallback_word_t)
+                        } else {
+                            // 普通 LRC 无逐字时间戳时，采用 1.8 字符宽度的平滑行波扫过，告别整句顿跳
+                            let span_w = 1.8_f32;
+                            let head = hi * (n_chars as f32 + span_w);
+                            let wave_t = (head - qi as f32) / span_w;
+                            if hi <= 0.004 || wave_t <= 0.0 {
+                                (-1i8, if wave_t > -1.0 { 1i8 } else { 2i8 }, 0.0)
+                            } else if hi >= 0.996 || wave_t >= 1.0 {
+                                (1i8, if wave_t < 2.0 { -1i8 } else { -2i8 }, 1.0)
+                            } else {
+                                (0i8, 0i8, wave_t.clamp(0.0, 1.0))
                             }
-                        }
+                        };
+                        let xf = if word_motion != crate::lyric_fx::WordMotion::None {
+                            crate::lyric_fx::word_motion_xform(word_motion, g_state, char_word_t, size, n_dist)
+                        } else {
+                            let mut def = crate::lyric_fx::GlyphXform::default();
+                            if g_state == 0 && active_span.is_some() {
+                                def.dy = -(char_word_t * std::f32::consts::PI).sin() * 1.25;
+                            }
+                            def
+                        };
+                        let _ = (active_center_x, active_half_w);
+                        let eff_max_x = if word_motion == crate::lyric_fx::WordMotion::WipeIn && g_state == 0 {
+                            min_x + q_w * xf.wipe_x
+                        } else {
+                            max_x
+                        };
+                        let q_center = Pos2::new(q_cx, q_cy);
                         let mut xs = [min_x; 9];
                         let mut n_xs = 1usize;
                         for &sx in extra_splits {
-                            if sx > min_x + 0.25 && sx < max_x - 0.25 && n_xs < 8 {
+                            if sx > min_x + 0.25 && sx < eff_max_x - 0.25 && n_xs < 8 {
                                 xs[n_xs] = sx;
                                 n_xs += 1;
                             }
                         }
-                        xs[n_xs] = max_x;
+                        xs[n_xs] = eff_max_x;
                         n_xs += 1;
                         xs[..n_xs].sort_by(|a, b| a.total_cmp(b));
                         for seg in 0..(n_xs - 1) {
@@ -538,13 +726,17 @@ impl<'a> Card<'a> {
                             let u1 = ((x1 - min_x) / q_w).clamp(0.0, 1.0);
                             let uv_x0 = uv_l + (uv_r - uv_l) * u0;
                             let uv_x1 = uv_l + (uv_r - uv_l) * u1;
-                            let c0 = color_at(factor_at(x0), edge_fade_at(x0));
-                            let c1 = color_at(factor_at(x1), edge_fade_at(x1));
+                            let c0 = color_at(factor_at(x0), edge_fade_at(x0) * xf.alpha);
+                            let c1 = color_at(factor_at(x1), edge_fade_at(x1) * xf.alpha);
+                            let p0 = crate::lyric_fx::apply_glyph_xform(Pos2::new(x0, min_y), q_center, xf, self.s);
+                            let p1 = crate::lyric_fx::apply_glyph_xform(Pos2::new(x1, min_y), q_center, xf, self.s);
+                            let p2 = crate::lyric_fx::apply_glyph_xform(Pos2::new(x1, max_y), q_center, xf, self.s);
+                            let p3 = crate::lyric_fx::apply_glyph_xform(Pos2::new(x0, max_y), q_center, xf, self.s);
                             let b = new_verts.len() as u32;
-                            new_verts.push(egui::epaint::Vertex { pos: Pos2::new(x0, min_y), uv: Pos2::new(uv_x0, uv_t), color: c0 });
-                            new_verts.push(egui::epaint::Vertex { pos: Pos2::new(x1, min_y), uv: Pos2::new(uv_x1, uv_t), color: c1 });
-                            new_verts.push(egui::epaint::Vertex { pos: Pos2::new(x1, max_y), uv: Pos2::new(uv_x1, uv_b), color: c1 });
-                            new_verts.push(egui::epaint::Vertex { pos: Pos2::new(x0, max_y), uv: Pos2::new(uv_x0, uv_b), color: c0 });
+                            new_verts.push(egui::epaint::Vertex { pos: p0, uv: Pos2::new(uv_x0, uv_t), color: c0 });
+                            new_verts.push(egui::epaint::Vertex { pos: p1, uv: Pos2::new(uv_x1, uv_t), color: c1 });
+                            new_verts.push(egui::epaint::Vertex { pos: p2, uv: Pos2::new(uv_x1, uv_b), color: c1 });
+                            new_verts.push(egui::epaint::Vertex { pos: p3, uv: Pos2::new(uv_x0, uv_b), color: c0 });
                             new_indices.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
                         }
                     }
@@ -594,6 +786,7 @@ impl<'a> Card<'a> {
 
         let main_galley = build_feathered(&|t, ea| alpha(mix(unlit_color, lit_color, t), ea));
         self.painter.galley(pos, main_galley, Color32::WHITE);
+        active_anchor
     }
     /// 超宽时末尾加省略号。
     pub fn fit(&self, t: &str, size: f32, w: W, max_w: f32) -> String {

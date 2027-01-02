@@ -1510,6 +1510,170 @@ fn lyrics_from_items(items:&[serde_json::Value],track:&str,duration_secs:f64)->R
     synced.map(|(lyrics,_)|lyrics).or(plain.map(|(lyrics,_)|lyrics)).ok_or(FetchError::NotFound)
 }
 
+#[derive(Clone, Debug)]
+pub struct OnlineTrackMeta {
+    pub duration_secs: f64,
+    pub cover_jpeg: Option<Vec<u8>>,
+}
+
+/// 下载并校验封面图片字节（限制 512KB，最小尺寸 32×32）。
+pub fn fetch_image_bytes(url: &str) -> Option<Vec<u8>> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return None;
+    }
+    let resp = http_agent()
+        .get(trimmed)
+        .set("User-Agent", concat!("Auralsle/", env!("CARGO_PKG_VERSION"), " (Windows)"))
+        .timeout(std::time::Duration::from_secs(4))
+        .call()
+        .ok()?;
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    const MAX_IMG: u64 = 4 * 1024 * 1024;
+    resp.into_reader().take(MAX_IMG + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_IMG {
+        return None;
+    }
+    let img = image::load_from_memory(&bytes).ok()?;
+    if img.width() < 32 || img.height() < 32 {
+        return None;
+    }
+    Some(bytes)
+}
+
+/// 当远端设备未提供专辑封面或歌曲时长（如 `dumpsys media_session` 仅含文本）时，在线补全封面与时长。
+pub fn fetch_online_cover_and_duration(track: &str, artist: &str) -> Option<OnlineTrackMeta> {
+    fetch_online_cover_and_duration_with(
+        "https://c.y.qq.com",
+        "https://y.gtimg.cn",
+        "https://music.163.com",
+        track,
+        artist,
+    )
+}
+
+fn fetch_online_cover_and_duration_with(
+    qq_base: &str,
+    qq_img_base: &str,
+    netease_base: &str,
+    track: &str,
+    artist: &str,
+) -> Option<OnlineTrackMeta> {
+    if track.trim().is_empty() {
+        return None;
+    }
+    let (qt, qa) = search_terms(track, artist);
+    let query_str = if qa.trim().is_empty() {
+        qt.clone()
+    } else {
+        format!("{qt} {qa}")
+    };
+    let query = urlencode(&query_str);
+    let mut duration_secs = 0.0f64;
+    let mut cover_jpeg: Option<Vec<u8>> = None;
+
+    // 1. QQ 音乐优先（返回 interval + albummid）
+    let qq_url = format!("{qq_base}/soso/fcgi-bin/client_search_cp?w={query}&format=json&p=1&n=10");
+    if let Ok(result) = request_json_with_retry(&qq_url, "https://y.qq.com/", true) {
+        if result["code"].as_i64() == Some(0) {
+            if let Some(items) = result.pointer("/data/song/list").and_then(|v| v.as_array()) {
+                let mids = qq_candidates(items, track, artist, 0.0);
+                let picked = mids.first().and_then(|mid| {
+                    items.iter().find(|it| it["songmid"].as_str() == Some(mid.as_str()))
+                }).or_else(|| {
+                    if artist.trim().is_empty() {
+                        let nt = normalized(track);
+                        items.iter().find(|it| {
+                            normalized(it["songname"].as_str().unwrap_or_default()) == nt
+                        })
+                    } else {
+                        None
+                    }
+                });
+                if let Some(it) = picked {
+                    let dur = it["interval"].as_f64().unwrap_or(0.0);
+                    if dur > 0.0 {
+                        duration_secs = dur;
+                    }
+                    if let Some(amid) = it["albummid"]
+                        .as_str()
+                        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+                    {
+                        for sz in ["800x800", "500x500", "300x300"] {
+                            let img_url = format!("{qq_img_base}/music/photo_new/T002R{sz}M000{amid}.jpg");
+                            cover_jpeg = fetch_image_bytes(&img_url);
+                            if cover_jpeg.is_some() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. 网易云补全封面或时长
+    if cover_jpeg.is_none() || duration_secs <= 0.0 {
+        let ne_url = format!("{netease_base}/api/search/get/web?s={query}&type=1&limit=15");
+        if let Ok(result) = request_json(&ne_url, netease_base) {
+            if result.get("code").and_then(|v| v.as_i64()) == Some(200) {
+                if let Some(items) = result.pointer("/result/songs").and_then(|v| v.as_array()) {
+                    let cands = netease_candidates(items, track, artist, 0.0);
+                    let picked = cands.first().and_then(|id| {
+                        items.iter().find(|it| it.get("id").and_then(|v| v.as_u64()) == Some(*id))
+                    }).or_else(|| {
+                        if artist.trim().is_empty() {
+                            let nt = normalized(track);
+                            items.iter().find(|it| {
+                                normalized(it.get("name").and_then(|v| v.as_str()).unwrap_or_default()) == nt
+                            })
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(it) = picked {
+                        if duration_secs <= 0.0 {
+                            let ms = it.get("duration").or_else(|| it.get("dt")).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                            if ms > 0.0 {
+                                duration_secs = ms / 1000.0;
+                            }
+                        }
+                        if cover_jpeg.is_none() {
+                            if let Some(id) = it.get("id").and_then(|v| v.as_u64()) {
+                                let detail_url = format!("{netease_base}/api/song/detail/?id={id}&ids=[{id}]");
+                                if let Ok(det) = request_json(&detail_url, netease_base) {
+                                    if let Some(pic) = det
+                                        .pointer("/songs/0/album/picUrl")
+                                        .and_then(|v| v.as_str())
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty() && !s.contains("109951165647004069"))
+                                    {
+                                        let mut img_url = if netease_base.starts_with("https://") && pic.starts_with("http://") {
+                                            format!("https://{}", &pic[7..])
+                                        } else {
+                                            pic.to_owned()
+                                        };
+                                        if !img_url.contains('?') {
+                                            img_url.push_str("?param=1000y1000");
+                                        }
+                                        cover_jpeg = fetch_image_bytes(&img_url);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    (cover_jpeg.is_some() || duration_secs > 0.0).then_some(OnlineTrackMeta {
+        duration_secs,
+        cover_jpeg,
+    })
+}
+
 fn urlencode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.as_bytes() {
@@ -2173,5 +2337,77 @@ mod tests {
         assert!(elapsed < std::time::Duration::from_millis(900), "快源命中应快速返回，实际耗时 {elapsed:?}");
         qq_worker.join().unwrap();
         slow_worker.join().unwrap();
+    }
+
+    #[test]
+    fn online_cover_and_duration_enrichment_parses_qq_and_netease_mocks() {
+        use std::{io::{Read, Write}, net::TcpListener};
+        let mut png_bytes = Vec::new();
+        let img = image::RgbImage::from_pixel(32, 32, image::Rgb([64, 128, 220]));
+        img.write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png).unwrap();
+        let serve_bin = |replies: Vec<(&'static str, &'static str, Vec<u8>)>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let worker = std::thread::spawn(move || {
+                for (status, ctype, body) in replies {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf);
+                    let hdr = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(hdr.as_bytes());
+                    let _ = stream.write_all(&body);
+                }
+            });
+            (base, worker)
+        };
+
+        // 1) QQ 音乐命中时长 + 封面
+        let qq_search = serde_json::json!({
+            "code": 0,
+            "data": { "song": { "list": [{
+                "songmid": "mid123",
+                "albummid": "alb456",
+                "songname": "TestSong",
+                "singer": [{ "name": "Singer" }],
+                "interval": 215
+            }]}}
+        }).to_string();
+        let (qq_base, qq_w) = serve(vec![("200 OK", qq_search)]);
+        let (qq_img, qq_img_w) = serve_bin(vec![("200 OK", "image/png", png_bytes.clone())]);
+        let (ne_unused, _) = serve_bin(vec![]);
+        let meta = fetch_online_cover_and_duration_with(&qq_base, &qq_img, &ne_unused, "TestSong", "Singer")
+            .expect("QQ meta should resolve");
+        assert!((meta.duration_secs - 215.0).abs() < 0.01);
+        assert!(meta.cover_jpeg.is_some());
+        qq_w.join().unwrap();
+        qq_img_w.join().unwrap();
+
+        // 2) QQ 无结果时回退网易云（搜曲目 -> 详情 picUrl -> 下载封面）
+        let (qq_empty, qq_e_w) = serve(vec![("200 OK", r#"{"code":0,"data":{"song":{"list":[]}}}"#.to_owned())]);
+        let (ne_img, ne_img_w) = serve_bin(vec![("200 OK", "image/png", png_bytes)]);
+        let ne_search = serde_json::json!({
+            "code": 200,
+            "result": { "songs": [{
+                "id": 999,
+                "name": "NeSong",
+                "artists": [{ "name": "NeArtist" }],
+                "duration": 182000
+            }]}
+        }).to_string();
+        let ne_detail = serde_json::json!({
+            "code": 200,
+            "songs": [{ "album": { "picUrl": format!("{ne_img}/cover.png") } }]
+        }).to_string();
+        let (ne_base, ne_w) = serve(vec![("200 OK", ne_search), ("200 OK", ne_detail)]);
+        let meta2 = fetch_online_cover_and_duration_with(&qq_empty, &qq_empty, &ne_base, "NeSong", "NeArtist")
+            .expect("NetEase meta should resolve");
+        assert!((meta2.duration_secs - 182.0).abs() < 0.01);
+        assert!(meta2.cover_jpeg.is_some());
+        qq_e_w.join().unwrap();
+        ne_w.join().unwrap();
+        ne_img_w.join().unwrap();
     }
 }

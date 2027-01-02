@@ -72,6 +72,7 @@ public class AuraStatusWidgetProvider extends AppWidgetProvider {
             if (ids != null && ids.length > 0) {
                 for (int id : ids) renderOne(ctx, mgr, id, true);
             }
+            AuraMusicWidgetProvider.updateAll(ctx);
         } catch (Throwable ignored) {}
     }
 

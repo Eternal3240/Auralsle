@@ -238,7 +238,7 @@ struct Budget(u32);
 
 impl Budget {
     fn exceeded(&mut self, elapsed: Duration) -> bool {
-        if elapsed > Duration::from_millis(4) {
+        if elapsed > Duration::from_millis(16) {
             self.0 += 1;
         } else {
             self.0 = 0;
@@ -675,8 +675,10 @@ impl Runtime {
             ctx.request_repaint();
         }
         if let Some(shape) = shape {
-            if self.budget.exceeded(started.elapsed()) {
-                return Err("材质通道连续 120 帧超过 4 ms".into());
+            if crate::lan_share::screen_stream::is_stream_active() {
+                self.budget = Budget::default();
+            } else if self.budget.exceeded(started.elapsed()) {
+                return Err("材质通道连续 120 帧超过 16 ms".into());
             }
             if let Some((main_painter, main_slot)) = layer.main.take() {
                 main_painter.set(main_slot, shape);
@@ -742,12 +744,12 @@ mod tests {
 
     #[test]
     fn material_budget_only_trips_after_120_consecutive_slow_frames() {
-        let slow = Duration::from_millis(5);
+        let slow = Duration::from_millis(17);
         let mut budget = Budget::default();
         for _ in 0..119 {
             assert!(!budget.exceeded(slow));
         }
-        assert!(!budget.exceeded(Duration::from_millis(4)));
+        assert!(!budget.exceeded(Duration::from_millis(16)));
         for _ in 0..119 {
             assert!(!budget.exceeded(slow));
         }

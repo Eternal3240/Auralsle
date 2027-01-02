@@ -43,19 +43,14 @@ public class FullscreenTouchpadActivity extends Activity {
         super.onCreate(savedInstanceState);
         AuraClient.init(this);
         prefs = new Prefs(this);
-        int mode = prefs.getThemeMode();
-        if (mode == 1) isDark = false;
-        else if (mode == 2) isDark = true;
-        else {
-            int ui = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-            isDark = ui == Configuration.UI_MODE_NIGHT_YES;
-        }
-        cBg = isDark ? 0xFF0D1117 : 0xFFF2F5FA;
-        cBar = isDark ? 0xFF161C26 : 0xFFFFFFFF;
-        cCtrl = isDark ? 0xFF232B39 : 0xFFE9EEF6;
-        cInk = isDark ? 0xFFF3F6FB : 0xFF0F172A;
-        cAccent = isDark ? 0xFF2B8CFF : 0xFF1E7BF5;
-        cStroke = isDark ? 0x26FFFFFF : 0x1A0F172A;
+        AuraTheme t = AuraTheme.resolve(this, prefs);
+        isDark = t.isDark;
+        cBg = t.cBg;
+        cBar = t.cCard;
+        cCtrl = t.cCtrl;
+        cInk = t.cInk;
+        cAccent = t.cAccent;
+        cStroke = 0;
 
         TouchpadView.InputSink sink = TouchpadView.bindToClient(prefs);
         airMouse = new AirMouseController(this);
@@ -254,15 +249,18 @@ public class FullscreenTouchpadActivity extends Activity {
         if (w == null) return;
         w.setStatusBarColor(Color.TRANSPARENT);
         w.setNavigationBarColor(Color.TRANSPARENT);
-        if (Build.VERSION.SDK_INT >= 30) {
-            w.setDecorFitsSystemWindows(false);
-            WindowInsetsController ctrl = w.getInsetsController();
-            if (ctrl != null) {
-                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                ctrl.setSystemBarsAppearance(!isDark ? mask : 0, mask);
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                if (w.peekDecorView() == null) w.getDecorView();
+                w.setDecorFitsSystemWindows(false);
+                WindowInsetsController ctrl = w.getInsetsController();
+                if (ctrl != null) {
+                    int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    ctrl.setSystemBarsAppearance(!isDark ? mask : 0, mask);
+                }
             }
-        }
+        } catch (Throwable ignored) {}
     }
 
     private void showRemoteScreenPopup() {
@@ -324,9 +322,7 @@ public class FullscreenTouchpadActivity extends Activity {
     }
 
     private GradientDrawable roundStroke(int bg, int radDp, int stroke) {
-        GradientDrawable d = round(bg, radDp);
-        d.setStroke(dp(1), stroke);
-        return d;
+        return round(bg, radDp);
     }
 
     private Button pillBtn(String txt, int bg, int fg) {
@@ -338,6 +334,8 @@ public class FullscreenTouchpadActivity extends Activity {
         b.setTextColor(fg);
         b.setBackground(round(bg, 12));
         b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        b.setElevation(0f);
+        b.setStateListAnimator(null);
         return b;
     }
 
@@ -348,7 +346,9 @@ public class FullscreenTouchpadActivity extends Activity {
         b.setTextSize(13f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(cInk);
-        b.setBackground(roundStroke(cBar, 16, cStroke));
+        b.setBackground(round(cBar, 16));
+        b.setElevation(0f);
+        b.setStateListAnimator(null);
         return b;
     }
 

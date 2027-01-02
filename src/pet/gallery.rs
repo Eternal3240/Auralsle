@@ -482,7 +482,8 @@ pub(crate) fn draw_pet_interaction_svg_gallery(ui: &mut egui::Ui) {
                 if ui.is_rect_visible(anim_rect) {
                     draw_pet_interaction_live_scene(ui, anim_rect, active_item.id, now_t);
                     if crate::bar_layout::animations_enabled() {
-                        ctx.request_repaint_after(Duration::from_millis(33));
+                        let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+                        ctx.request_repaint_after(Duration::from_millis(fast_ms));
                     }
                 }
                 let (sep_r, _) = ui.allocate_exact_size(egui::vec2(1.0, 60.0), egui::Sense::hover());

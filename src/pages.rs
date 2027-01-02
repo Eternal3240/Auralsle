@@ -646,6 +646,18 @@ impl App {
         let base_r = if self.settings.island_shape == crate::model::IslandShape::Pill { 26.0 } else { 14.0 };
         let card_radius = (live_w.min(live_h) * 0.5).min(base_r);
         let k_pos_card = self.karaoke_position();
+        let audio_share_active = if cfg!(test) {
+            false
+        } else {
+            let lcfg = crate::lan_share::config();
+            let ast = crate::lan_share::audio_status();
+            ast.capturing
+                || ast.uplink_active
+                || !ast.listeners.is_empty()
+                || lcfg.audio_broadcast_mode != 0
+                || !lcfg.audio_send_targets.is_empty()
+                || !lcfg.audio_listen_sources.is_empty()
+        };
         let events = auralsle_music::paint_auralsle_music_card(
             c,
             &cfg,
@@ -670,6 +682,7 @@ impl App {
                 artwork: self.music_artwork.as_ref(),
                 artwork_tint: fallback_tint,
                 volume_level: self.music_volume_ui,
+                audio_share_active,
                 liked: self.auralsle_music_liked,
                 shuffle_mode: self.auralsle_music_shuffle,
                 pinned: self.hold_open,
@@ -751,11 +764,8 @@ impl App {
                     });
                 }
                 16 => {
-                    if self.music_volume_ui.is_some() {
-                        self.music_volume_open = !self.music_volume_open;
-                    } else {
-                        self.say("暂无可调节的音乐音频会话");
-                    }
+                    self.music_audio_cast_open = !self.music_audio_cast_open;
+                    self.music_volume_open = false;
                 }
                 3 if has => {
                     self.music_restart_at = Some(self.t);
@@ -782,9 +792,335 @@ impl App {
             }
         }
 
-        // 在 Auralsle 音量按钮上方弹出紧凑纵向音量条
+        // 在 Auralsle 音量/投送按钮上方弹出与音乐岛主题完全一致的浮层（无外围白色描边）
+        if !cfg!(test) {
+            let (music_pal, _) = auralsle_music::resolve_palette(
+                &cfg,
+                self.music_artwork.as_ref().map(|(img, _)| img.as_ref()),
+            );
+            let theme_base = if cfg.auralsle_capsule_dynamic_color {
+                crate::paint::mix(music_pal.background, music_pal.accent, 0.08)
+            } else {
+                self.lifecycle_theme_colors().0
+            };
+            let pop_bg = Color32::from_rgba_unmultiplied(
+                theme_base.r(),
+                theme_base.g(),
+                theme_base.b(),
+                252,
+            );
+            let pop_luma = 0.299 * pop_bg.r() as f32 + 0.587 * pop_bg.g() as f32 + 0.114 * pop_bg.b() as f32;
+            let is_light_pop = pop_luma > 155.0;
+            let pop_ink = if is_light_pop {
+                Color32::from_rgb(24, 28, 36)
+            } else if cfg.auralsle_capsule_dynamic_color {
+                music_pal.text
+            } else {
+                theme::WHITE
+            };
+            let pop_muted = if is_light_pop {
+                Color32::from_rgba_unmultiplied(24, 28, 36, 155)
+            } else {
+                Color32::from_rgba_unmultiplied(pop_ink.r(), pop_ink.g(), pop_ink.b(), 155)
+            };
+            let pop_accent = if cfg.auralsle_capsule_dynamic_color {
+                music_pal.accent
+            } else {
+                Color32::from_rgb(56, 189, 248)
+            };
+            let acc_luma = 0.299 * pop_accent.r() as f32 + 0.587 * pop_accent.g() as f32 + 0.114 * pop_accent.b() as f32;
+            let pop_accent_ink = if acc_luma > 165.0 { Color32::from_rgb(20, 24, 30) } else { theme::WHITE };
+            let chip_idle = if is_light_pop {
+                Color32::from_black_alpha(18)
+            } else {
+                Color32::from_white_alpha(20)
+            };
+            let chip_idle_hov = if is_light_pop {
+                Color32::from_black_alpha(30)
+            } else {
+                Color32::from_white_alpha(36)
+            };
+            let row_bg = if is_light_pop {
+                Color32::from_black_alpha(12)
+            } else {
+                Color32::from_white_alpha(14)
+            };
+
+            let cast_anim = ctx.animate_bool_with_time(
+                egui::Id::new("auralsle-music-cast-open"),
+                self.music_audio_cast_open,
+                0.15,
+            );
+            let trigger_opt = geometry
+                .buttons
+                .iter()
+                .find(|(id, r)| *id == 16 && r.w > 1.0)
+                .map(|(_, r)| c.rect(r.x, r.y, r.w, r.h));
+            if cast_anim > 0.01 {
+                let lcfg = crate::lan_share::config();
+                let ast_pop = crate::lan_share::audio_status();
+                let mut cast_rows: Vec<(String, String, bool)> = Vec::new();
+                for mob in crate::lan_share::connected_mobile_list() {
+                    let nm = if mob.device_name.trim().is_empty() { "手机".to_owned() } else { mob.device_name };
+                    cast_rows.push((format!("mob:{}", mob.key), format!("📱 {nm}"), true));
+                }
+                for peer in crate::lan_share::online_peers().into_iter().filter(|p| !p.is_localsend()) {
+                    cast_rows.push((peer.id, format!("💻 {}", peer.name), false));
+                }
+                let devs_id = egui::Id::new("cast_popover_outs_cache");
+                let outs = ctx.data(|d| d.get_temp::<Vec<crate::lan_share::audio_sync::AudioOutputDevice>>(devs_id))
+                    .unwrap_or_else(|| {
+                        let list = crate::lan_share::audio_list_output_devices();
+                        ctx.data_mut(|d| d.insert_temp(devs_id, list.clone()));
+                        list
+                    });
+                let mixer_apps = if self.music_cast_mixer_tab {
+                    let now_t = ctx.input(|i| i.time);
+                    if now_t - self.music_cast_mixer_cache.0 >= 0.6 {
+                        self.music_cast_mixer_cache = (now_t, crate::lan_share::audio_list_app_volumes());
+                    }
+                    self.music_cast_mixer_cache.1.clone()
+                } else {
+                    Vec::new()
+                };
+                let content_h = if self.music_cast_mixer_tab {
+                    let rows_h = if mixer_apps.is_empty() { 26.0 } else { (mixer_apps.len().min(4) as f32) * 26.0 };
+                    42.0 + rows_h
+                } else {
+                    let lan_h = if cast_rows.is_empty() {
+                        20.0
+                    } else {
+                        (cast_rows.len().min(2) as f32) * 23.0
+                    };
+                    let out_h = if outs.is_empty() { 9.0 } else { 45.0 };
+                    71.0 + lan_h + out_h
+                };
+                let pw = 296.0_f32.min(w - 24.0);
+                let ph = content_h.min((live_h - 18.0).max(120.0));
+                let px = (w - pw) * 0.5;
+                let py = ((live_h - ph) * 0.5 - 6.0).max(6.0);
+                let panel_rect = c.rect(px, py, pw, ph);
+                if self.music_audio_cast_open
+                    && ctx.input(|i| {
+                        i.pointer.any_pressed()
+                            && i.pointer.interact_pos().is_some_and(|p| {
+                                !panel_rect.contains(p)
+                                    && !trigger_opt.is_some_and(|tr| tr.contains(p))
+                            })
+                    })
+                {
+                    self.music_audio_cast_open = false;
+                }
+                let pop = c.faded(cast_anim);
+                let pop = if self.music_audio_cast_open { pop } else { pop.ghost() };
+                pop.hit(px, py, pw, ph, "auralsle-cast-surface");
+                // 无外围阴影与白色描边，纯扁平主题一致卡片
+                pop.fill(px, py, pw, ph, 14.0, pop_bg);
+
+                let ast = ast_pop.clone();
+                let role_lbl = if lcfg.audio_broadcast_mode == 1 {
+                    "📢 广播发出"
+                } else if lcfg.audio_broadcast_mode == 2 {
+                    "👂 只听主机"
+                } else if !lcfg.audio_send_targets.is_empty() && !lcfg.audio_listen_sources.is_empty() {
+                    "🔁 双向中"
+                } else if !lcfg.audio_send_targets.is_empty() || ast.capturing {
+                    "📤 发出中"
+                } else if !lcfg.audio_listen_sources.is_empty() || ast.uplink_active {
+                    "🎧 接收中"
+                } else {
+                    "空闲"
+                };
+                pop.text(px + 12.0, py + 15.0, &crate::locale::tx("音频投送与共享"), 10.6, W::Bold, pop_ink, H::Left);
+                let rb_col = if role_lbl == "空闲" { pop_muted } else { pop_accent };
+                pop.text(px + 106.0, py + 15.0, role_lbl, 8.8, W::Semibold, rb_col, H::Left);
+
+                // 右上：「混音」+「设备设置 ↗」+ 关闭 ×
+                let mix_hit = pop.hit(px + pw - 126.0, py + 5.0, 36.0, 20.0, "cast-mixer-tab").on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (mhov, _) = pop.hover_t(&mix_hit);
+                let mix_bg = if self.music_cast_mixer_tab {
+                    Color32::from_rgba_unmultiplied(pop_accent.r(), pop_accent.g(), pop_accent.b(), 225)
+                } else {
+                    crate::paint::mix(chip_idle, chip_idle_hov, mhov)
+                };
+                pop.fill(px + pw - 126.0, py + 5.0, 36.0, 20.0, 7.0, mix_bg);
+                pop.centered_text(px + pw - 108.0, py + 15.0, "混音", 8.2, W::Semibold, if self.music_cast_mixer_tab { pop_accent_ink } else { pop_ink }, H::Center);
+                if mix_hit.clicked() {
+                    self.music_cast_mixer_tab = !self.music_cast_mixer_tab;
+                    if self.music_cast_mixer_tab {
+                        self.music_cast_mixer_cache = (-10.0, Vec::new());
+                    }
+                }
+                let set_hit = pop.hit(px + pw - 86.0, py + 5.0, 58.0, 20.0, "cast-open-settings").on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (shov, _) = pop.hover_t(&set_hit);
+                pop.fill(px + pw - 86.0, py + 5.0, 58.0, 20.0, 7.0, crate::paint::mix(chip_idle, chip_idle_hov, shov));
+                pop.centered_text(px + pw - 57.0, py + 15.0, "设备设置 ↗", 8.2, W::Semibold, pop_ink, H::Center);
+                if set_hit.clicked() {
+                    self.music_audio_cast_open = false;
+                    self.settings_tab = 20;
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("auraisle_device_subtab"), 3usize));
+                    self.open_settings();
+                }
+                let cls_hit = pop.hit(px + pw - 24.0, py + 5.0, 18.0, 20.0, "cast-close").on_hover_cursor(egui::CursorIcon::PointingHand);
+                pop.centered_text(px + pw - 15.0, py + 15.0, "×", 11.5, W::Semibold, pop_muted, H::Center);
+                if cls_hit.clicked() {
+                    self.music_audio_cast_open = false;
+                }
+
+                if self.music_cast_mixer_tab {
+                    let mut my = py + 32.0;
+                    if mixer_apps.is_empty() {
+                        pop.text(px + 14.0, my + 11.0, "当前无活跃音频应用", 8.4, W::Regular, pop_muted, H::Left);
+                    } else {
+                        for app_s in mixer_apps.iter().take(4) {
+                            pop.fill(px + 10.0, my, pw - 20.0, 22.0, 6.0, row_bg);
+                            let nm = pop.fit(&app_s.name, 8.2, W::Semibold, 78.0);
+                            pop.text(px + 16.0, my + 11.0, &nm, 8.2, W::Semibold, pop_ink, H::Left);
+                            let bar_x = px + 98.0;
+                            let bar_w = pw - 166.0;
+                            let bar_hit = pop.hit(bar_x, my + 2.0, bar_w, 18.0, ("cast-mix-bar", app_s.pid))
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let frac = (app_s.volume_pct as f32 / 100.0).clamp(0.0, 1.0);
+                            pop.fill(bar_x, my + 9.0, bar_w, 4.0, 2.0, chip_idle);
+                            let fill_col = if app_s.muted { pop_muted } else { pop_accent };
+                            if frac > 0.01 {
+                                pop.fill(bar_x, my + 9.0, bar_w * frac, 4.0, 2.0, fill_col);
+                            }
+                            if bar_hit.dragged() || bar_hit.clicked() {
+                                if let Some(pt) = bar_hit.interact_pointer_pos() {
+                                    let bar_r = pop.rect(bar_x, my, bar_w, 22.0);
+                                    let pct = (((pt.x - bar_r.left()) / bar_r.width().max(1.0)).clamp(0.0, 1.0) * 100.0).round() as u8;
+                                    let _ = crate::lan_share::audio_set_app_volume(app_s.pid, Some(pct), Some(false));
+                                    self.music_cast_mixer_cache.0 = -10.0;
+                                }
+                            }
+                            pop.centered_text(px + pw - 50.0, my + 11.0, &format!("{}%", app_s.volume_pct), 7.8, W::Semibold, if app_s.muted { pop_muted } else { pop_ink }, H::Center);
+                            let mut_hit = pop.hit(px + pw - 34.0, my + 2.5, 20.0, 17.0, ("cast-mix-mute", app_s.pid))
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            pop.fill(px + pw - 34.0, my + 2.5, 20.0, 17.0, 5.0, if app_s.muted { Color32::from_rgba_unmultiplied(244, 63, 94, 180) } else { chip_idle });
+                            pop.centered_text(px + pw - 24.0, my + 11.0, if app_s.muted { "🔇" } else { "🔊" }, 8.0, W::Regular, pop_ink, H::Center);
+                            if mut_hit.clicked() {
+                                let _ = crate::lan_share::audio_set_app_volume(app_s.pid, None, Some(!app_s.muted));
+                                self.music_cast_mixer_cache.0 = -10.0;
+                            }
+                            my += 26.0;
+                        }
+                    }
+                } else {
+
+                // 快捷模式条：广播全部 / 只听主机 / 静音送音
+                let my = py + 30.0;
+                let bw3 = (pw - 24.0 - 10.0) / 3.0;
+                for (mi, (lbl, on, act_id)) in [
+                    ("📢 广播全部", lcfg.audio_broadcast_mode == 1, 0u8),
+                    ("👂 只听主机", lcfg.audio_broadcast_mode == 2, 1u8),
+                    ("静音送音", lcfg.audio_send_muted, 2u8),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let bx = px + 12.0 + mi as f32 * (bw3 + 5.0);
+                    let r_btn = pop.hit(bx, my, bw3, 21.0, ("cast-quick", act_id)).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let (bh, _) = pop.hover_t(&r_btn);
+                    let bg_b = if on {
+                        Color32::from_rgba_unmultiplied(pop_accent.r(), pop_accent.g(), pop_accent.b(), 225)
+                    } else {
+                        crate::paint::mix(chip_idle, chip_idle_hov, bh)
+                    };
+                    pop.fill(bx, my, bw3, 21.0, 7.0, bg_b);
+                    pop.centered_text(bx + bw3 * 0.5, my + 10.5, lbl, 8.4, W::Semibold, if on { pop_accent_ink } else { pop_ink }, H::Center);
+                    if r_btn.clicked() {
+                        match act_id {
+                            0 => crate::lan_share::audio_set_broadcast_mode(if lcfg.audio_broadcast_mode == 1 { 0 } else { 1 }),
+                            1 => crate::lan_share::audio_set_broadcast_mode(if lcfg.audio_broadcast_mode == 2 { 0 } else { 2 }),
+                            _ => crate::lan_share::audio_set_send_muted(!lcfg.audio_send_muted),
+                        }
+                    }
+                }
+
+                // 在线局域网设备快捷双按钮（含已连接手机与在线电脑）
+                let mut ry = py + 58.0;
+                pop.text(px + 12.0, ry + 5.0, "局域网设备", 8.0, W::Semibold, pop_muted, H::Left);
+                ry += 13.0;
+                if cast_rows.is_empty() {
+                    pop.text(px + 12.0, ry + 8.0, "暂无在线设备 · 可在「设备 → 音频共享」管理", 8.1, W::Regular, pop_muted, H::Left);
+                    ry += 20.0;
+                } else {
+                    let listen_on_bg = Color32::from_rgba_unmultiplied(16, 185, 129, 215);
+                    for (rid, rname, is_mob) in cast_rows.iter().take(2) {
+                        let sending_to = crate::lan_share::audio_is_sending_to(rid);
+                        let listening_from = if *is_mob {
+                            ast_pop.uplink_active
+                        } else {
+                            lcfg.audio_listen_sources.contains(rid)
+                        };
+                        pop.fill(px + 10.0, ry, pw - 20.0, 20.0, 6.0, row_bg);
+                        let fit_n = pop.fit(rname, 8.3, W::Semibold, pw - 134.0);
+                        pop.text(px + 16.0, ry + 10.0, &fit_n, 8.3, W::Semibold, pop_ink, H::Left);
+                        let send_x = px + pw - 110.0;
+                        let s_hit = pop.hit(send_x, ry + 1.5, 46.0, 17.0, ("cast-send", rid)).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        pop.fill(send_x, ry + 1.5, 46.0, 17.0, 5.5, if sending_to { Color32::from_rgba_unmultiplied(pop_accent.r(), pop_accent.g(), pop_accent.b(), 225) } else { chip_idle });
+                        pop.centered_text(send_x + 23.0, ry + 10.0, "发给它", 7.8, W::Semibold, if sending_to { pop_accent_ink } else { pop_ink }, H::Center);
+                        if s_hit.clicked() {
+                            crate::lan_share::audio_toggle_send_target(rid);
+                        }
+                        let lis_x = px + pw - 60.0;
+                        let l_hit = pop.hit(lis_x, ry + 1.5, 46.0, 17.0, ("cast-listen", rid)).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        pop.fill(lis_x, ry + 1.5, 46.0, 17.0, 5.5, if listening_from { listen_on_bg } else { chip_idle });
+                        pop.centered_text(lis_x + 23.0, ry + 10.0, "收听", 7.8, W::Semibold, if listening_from { theme::WHITE } else { pop_ink }, H::Center);
+                        if l_hit.clicked() {
+                            crate::lan_share::audio_toggle_listen_source(rid);
+                        }
+                        ry += 23.0;
+                    }
+                }
+
+                // 本机输出设备快捷行
+                if !outs.is_empty() && ry + 30.0 <= py + ph {
+                    ry += 3.0;
+                    pop.text(px + 12.0, ry + 5.0, "本机输出", 8.0, W::Semibold, pop_muted, H::Left);
+                    ry += 13.0;
+                    let mut ox = px + 10.0;
+                    for d in outs.iter().take(2) {
+                        let is_sel = if lcfg.audio_output_device_id.is_empty() { d.is_default } else { lcfg.audio_output_device_id == d.id };
+                        let chip_w = (pw - 26.0) * 0.5;
+                        let oh = pop.hit(ox, ry, chip_w, 20.0, ("cast-out", &d.id)).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let sel_bg = Color32::from_rgba_unmultiplied(pop_accent.r(), pop_accent.g(), pop_accent.b(), 195);
+                        pop.fill(ox, ry, chip_w, 20.0, 6.0, if is_sel { sel_bg } else { chip_idle });
+                        let nm = pop.fit(&d.name, 7.8, W::Regular, chip_w - 10.0);
+                        pop.centered_text(ox + chip_w * 0.5, ry + 10.0, &nm, 7.8, W::Semibold, if is_sel { pop_accent_ink } else { pop_ink }, H::Center);
+                        if oh.clicked() {
+                            crate::lan_share::audio_set_output_device(if d.is_default && lcfg.audio_output_device_id == d.id { "" } else { &d.id });
+                        }
+                        ox += chip_w + 6.0;
+                    }
+                }
+                }
+            }
+        }
+        // 在 Auralsle 音量按钮上方弹出紧凑纵向音量条（跟随主题且无外围白色描边）
         if let Some((_, vol_r)) = geometry.buttons.iter().find(|(id, _)| *id == 16) {
             if vol_r.w > 1.0 && self.music_volume_ui.is_some() {
+                let (music_pal, _) = auralsle_music::resolve_palette(
+                    &cfg,
+                    self.music_artwork.as_ref().map(|(img, _)| img.as_ref()),
+                );
+                let theme_base = if cfg.auralsle_capsule_dynamic_color {
+                    crate::paint::mix(music_pal.background, music_pal.accent, 0.08)
+                } else {
+                    self.lifecycle_theme_colors().0
+                };
+                let vpop_bg = Color32::from_rgba_unmultiplied(theme_base.r(), theme_base.g(), theme_base.b(), 252);
+                let vpop_luma = 0.299 * vpop_bg.r() as f32 + 0.587 * vpop_bg.g() as f32 + 0.114 * vpop_bg.b() as f32;
+                let vpop_light = vpop_luma > 155.0;
+                let vpop_ink = if vpop_light { Color32::from_rgb(24, 28, 36) } else { theme::WHITE };
+                let vpop_track = if vpop_light { Color32::from_black_alpha(32) } else { Color32::from_white_alpha(36) };
+                let vpop_chip = if vpop_light { Color32::from_black_alpha(18) } else { Color32::from_white_alpha(20) };
+                let vpop_acc = if cfg.auralsle_capsule_dynamic_color {
+                    music_pal.accent
+                } else {
+                    Color32::from_rgb(152, 229, 194)
+                };
                 let a = ctx.animate_bool_with_time(
                     egui::Id::new("auralsle-music-vol-open"),
                     self.music_volume_open,
@@ -811,8 +1147,7 @@ impl App {
                     let popup = c.faded(a);
                     let popup = if self.music_volume_open { popup } else { popup.ghost() };
                     popup.hit(px, py, pw, ph, "auralsle-vol-surface");
-                    popup.fill(px, py, pw, ph, 12.0, Color32::from_rgba_unmultiplied(30, 35, 42, 242));
-                    popup.stroke(px, py, pw, ph, 12.0, 1.0, Color32::from_white_alpha(38));
+                    popup.fill(px, py, pw, ph, 12.0, vpop_bg);
                     let tr_top = py + 24.0;
                     let tr_h = 42.0;
                     let track = popup.hit_drag(px + 6.0, tr_top - 4.0, pw - 12.0, tr_h + 8.0, "auralsle-vol-track");
@@ -832,16 +1167,16 @@ impl App {
                         self.change_music_volume(command, cmds);
                     }
                     let (v_now, m_now) = self.music_volume_ui.unwrap_or((volume, muted));
-                    let ink = if m_now { theme::GRAY } else { Color32::from_rgb(152, 229, 194) };
-                    popup.centered_text(px + pw * 0.5, py + 12.0, &format!("{v_now}%"), 10.0, W::Semibold, theme::WHITE, H::Center);
-                    popup.fill(px + pw * 0.5 - 2.5, tr_top, 5.0, tr_h, 2.5, Color32::from_gray(68));
+                    let ink = if m_now { theme::GRAY } else { vpop_acc };
+                    popup.centered_text(px + pw * 0.5, py + 12.0, &format!("{v_now}%"), 10.0, W::Semibold, vpop_ink, H::Center);
+                    popup.fill(px + pw * 0.5 - 2.5, tr_top, 5.0, tr_h, 2.5, vpop_track);
                     let head_y = tr_top + tr_h * (1.0 - v_now as f32 / 100.0);
                     if v_now > 0 {
                         popup.fill(px + pw * 0.5 - 2.5, head_y, 5.0, (tr_top + tr_h - head_y).max(3.0), 2.5, ink);
                     }
-                    popup.circle(px + pw * 0.5, head_y, if track.dragged() { 5.0 } else { 4.2 }, theme::WHITE);
-                    popup.fill(px + 6.0, py + ph - 24.0, pw - 12.0, 18.0, 6.0, Color32::from_white_alpha(20));
-                    popup.centered_text(px + pw * 0.5, py + ph - 15.0, if m_now { "恢复" } else { "静音" }, 9.0, W::Semibold, theme::WHITE, H::Center);
+                    popup.circle(px + pw * 0.5, head_y, if track.dragged() { 5.0 } else { 4.2 }, vpop_ink);
+                    popup.fill(px + 6.0, py + ph - 24.0, pw - 12.0, 18.0, 6.0, vpop_chip);
+                    popup.centered_text(px + pw * 0.5, py + ph - 15.0, if m_now { "恢复" } else { "静音" }, 9.0, W::Semibold, vpop_ink, H::Center);
                 }
             }
         }
@@ -1104,28 +1439,89 @@ impl App {
             }
         }
 
-        for (phase,label,x,width,id) in [(Phase::Focus,"专注",148.0,88.0,"f-focus"),(Phase::Rest,"休息",292.0,88.0,"f-rest")] {
-            let selected=self.pomo.phase==phase;
-            let accent=if phase==Phase::Focus{theme::RED_TOP}else{theme::SOFT_GREEN};
-            let background=if selected{mix(theme::BTN,accent,0.22)}else{theme::BTN};
-            let (response,button)=capsule(c,x,94.0,width,25.0,id,background,if selected{mix(theme::BTN_HOVER,accent,0.25)}else{theme::BTN_HOVER});
-            #[cfg(windows)]
-            if self.glass_controls_ready() {
-                let role = if phase == Phase::Focus { crate::material::ControlRole::Focus } else { crate::material::ControlRole::Rest };
-                c.material_control(&response, c.rect(x, 94.0, width, 25.0), 12.5, role);
+        let pomo_active_or_paused = self.pomo.running
+            || self.pomo.remaining < self.phase_secs(self.pomo.phase) - 0.5
+            || self.quick_timer_remaining().is_some();
+        if pomo_active_or_paused {
+            let accent = if resting { theme::SOFT_GREEN } else { theme::RED_TOP };
+            let (t_resp, t_btn) = capsule(
+                c,
+                148.0,
+                94.0,
+                88.0,
+                25.0,
+                "f-start",
+                mix(theme::BTN, accent, 0.24),
+                mix(theme::BTN_HOVER, accent, 0.30),
+            );
+            t_btn.text(
+                192.0,
+                110.0,
+                if self.pomo.running { "暂停" } else { "继续" },
+                size::BODY,
+                W::Semibold,
+                mix(accent, theme::WHITE, 0.5),
+                H::Center,
+            );
+            let t_resp = t_resp.on_hover_text(crate::locale::tx(if self.pomo.running { "暂停计时" } else { "继续计时" }));
+            if t_resp.clicked() {
+                self.pomo.completion_pending = false;
+                if self.pomo.remaining <= 0.0 {
+                    self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
+                }
+                self.pomo.running = !self.pomo.running;
             }
-            button.text(x+width/2.0,110.0,label,size::BODY,W::Semibold,if selected{mix(accent,theme::WHITE,0.5)}else{theme::WHITE},H::Center);
-            if response.clicked(){self.set_phase(phase);}
-        }
-        let (b2, c2) = capsule(c, 246.0, 94.0, 36.0, 25.0, "f-start", theme::RED, Color32::from_rgb(255, 82, 98));
-        paint::play_pause(&c2, 264.0, 106.5, 11.0, run, theme::WHITE);
-        let b2=b2.on_hover_text(crate::locale::tx(if self.pomo.running{"暂停计时"}else{"开始计时"}));
-        if b2.clicked() {
-            self.pomo.completion_pending = false;
-            if self.pomo.remaining <= 0.0 {
+
+            let (s_resp, s_btn) = capsule(
+                c,
+                244.0,
+                94.0,
+                64.0,
+                25.0,
+                "f-stop",
+                Color32::from_rgba_unmultiplied(239, 68, 68, 52),
+                Color32::from_rgba_unmultiplied(239, 68, 68, 92),
+            );
+            s_btn.text(276.0, 110.0, "停止", size::BODY, W::Semibold, Color32::from_rgb(252, 165, 165), H::Center);
+            if s_resp.on_hover_text(crate::locale::tx("停止并重置专注计时")).clicked() {
+                self.pomo.running = false;
+                self.pomo.completion_pending = false;
                 self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
+                self.cancel_quick_timer();
+                self.say("已停止专注计时");
             }
-            self.pomo.running = !self.pomo.running;
+
+            let other = if self.pomo.phase == Phase::Focus { Phase::Rest } else { Phase::Focus };
+            let other_lbl = if other == Phase::Focus { "专注" } else { "休息" };
+            let (p_resp, p_btn) = capsule(c, 316.0, 94.0, 64.0, 25.0, "f-switch-phase", theme::BTN, theme::BTN_HOVER);
+            p_btn.text(348.0, 110.0, other_lbl, size::BODY, W::Semibold, theme::WHITE, H::Center);
+            if p_resp.clicked() {
+                self.set_phase(other);
+            }
+        } else {
+            for (phase,label,x,width,id) in [(Phase::Focus,"专注",148.0,88.0,"f-focus"),(Phase::Rest,"休息",292.0,88.0,"f-rest")] {
+                let selected=self.pomo.phase==phase;
+                let accent=if phase==Phase::Focus{theme::RED_TOP}else{theme::SOFT_GREEN};
+                let background=if selected{mix(theme::BTN,accent,0.22)}else{theme::BTN};
+                let (response,button)=capsule(c,x,94.0,width,25.0,id,background,if selected{mix(theme::BTN_HOVER,accent,0.25)}else{theme::BTN_HOVER});
+                #[cfg(windows)]
+                if self.glass_controls_ready() {
+                    let role = if phase == Phase::Focus { crate::material::ControlRole::Focus } else { crate::material::ControlRole::Rest };
+                    c.material_control(&response, c.rect(x, 94.0, width, 25.0), 12.5, role);
+                }
+                button.text(x+width/2.0,110.0,label,size::BODY,W::Semibold,if selected{mix(accent,theme::WHITE,0.5)}else{theme::WHITE},H::Center);
+                if response.clicked(){self.set_phase(phase);}
+            }
+            let (b2, c2) = capsule(c, 246.0, 94.0, 36.0, 25.0, "f-start", theme::RED, Color32::from_rgb(255, 82, 98));
+            paint::play_pause(&c2, 264.0, 106.5, 11.0, run, theme::WHITE);
+            let b2=b2.on_hover_text(crate::locale::tx(if self.pomo.running{"暂停计时"}else{"开始计时"}));
+            if b2.clicked() {
+                self.pomo.completion_pending = false;
+                if self.pomo.remaining <= 0.0 {
+                    self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
+                }
+                self.pomo.running = !self.pomo.running;
+            }
         }
     }
 
@@ -1722,7 +2118,7 @@ impl App {
             let remove_card=row.faded(a);
             remove_card.circle(x+23.5,45.0,7.5,Color32::from_rgb(55,40,46));
             paint::close(&remove_card,x+23.5,45.0,2.4,theme::WHITE);
-            let mut delete=remove.clicked();
+            let delete = remove.clicked();
             if show_hint {remove.on_hover_text(crate::locale::tx("从置物架移除，保留原文件"));}
             let mut lan_send_clicked: Option<Option<String>> = None;
             if !cfg!(test) && h > 0.05 && crate::lan_share::is_running() {
@@ -1739,36 +2135,183 @@ impl App {
                     }
                 }
             }
-            r.context_menu(|ui|{
-                if ui.button(crate::locale::tx("打开")).clicked(){if p.exists(){cmds.push(Cmd::Open(p.clone()));}ui.close_menu();}
-                if ui.button(crate::locale::tx("在文件夹中显示")).clicked(){cmds.push(Cmd::Reveal(p.clone()));ui.close_menu();}
-                if ui.button(crate::locale::tx("复制完整路径")).clicked(){cmds.push(Cmd::Copy(p.display().to_string()));ui.close_menu();}
-                if !cfg!(test) && crate::lan_share::is_running() {
-                    let lcfg_m = crate::lan_share::config();
-                    if !lcfg_m.trusted_peers.is_empty() || crate::lan_share::mobile_client_count() > 0 {
-                        ui.separator();
-                        ui.menu_button(crate::locale::tx("发送到配对设备"), |ui| {
-                            if ui.button(crate::locale::tx("手机快传 / 全部设备")).clicked() {
-                                lan_send_clicked = Some(None);
-                                ui.close_menu();
-                            }
-                            for tp in &lcfg_m.trusted_peers {
-                                if ui.button(&tp.name).clicked() {
-                                    lan_send_clicked = Some(Some(tp.id.clone()));
-                                    ui.close_menu();
-                                }
-                            }
-                        });
+            if r.secondary_clicked() {
+                let pos = r.interact_pointer_pos().unwrap_or(r.rect.center());
+                self.shelf_ctx_menu = Some((p.clone(), pos, false));
+            }
+            let menu_open = self.shelf_ctx_menu.is_some();
+            if !menu_open {
+                if let Some(target_opt) = lan_send_clicked {
+                    crate::lan_share::send_paths_to_target(&[p.clone()], Some(target_opt));
+                }
+                else if delete { self.shelf.remove(p); self.icons.remove(p); self.shelf_x.remove(p); self.shelf_born.remove(p); self.shelf_first=self.shelf_first.min(self.shelf.items.len().saturating_sub(5)); }
+                else if r.clicked() {
+                    if p.exists() {
+                        cmds.push(Cmd::Open(p.clone()));
+                    } else {
+                        self.say("文件已移动或删除，可从置物架移除");
                     }
                 }
-                if ui.button(crate::locale::tx("从置物架移除")).clicked(){delete=true;ui.close_menu();}
-                self.shelf_menu_rect=Some(egui::Frame::menu(ui.style()).widget_rect(ui.min_rect()));
-            });
-            if let Some(target_opt) = lan_send_clicked {
-                crate::lan_share::send_paths_to_target(&[p.clone()], Some(target_opt));
             }
-            else if delete { self.shelf.remove(p); self.icons.remove(p); self.shelf_x.remove(p); self.shelf_born.remove(p); self.shelf_first=self.shelf_first.min(self.shelf.items.len().saturating_sub(5)); }
-            else if r.clicked() { if p.exists(){cmds.push(Cmd::Open(p.clone()));} else {self.say("文件已移动或删除，可从置物架移除");} }
+        }
+    }
+
+    /// 置物架自定义主题右键菜单：严格限制在主窗口边界内（零裁切、零白边、零阴影），支持内联切换「发送到配对设备」子视图。
+    pub(crate) fn draw_shelf_ctx_menu(&mut self, ui: &egui::Ui, win: Rect, cmds: &mut Vec<Cmd>) {
+        let Some((path, anchor, show_targets)) = self.shelf_ctx_menu.clone() else {
+            return;
+        };
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.shelf_ctx_menu = None;
+            return;
+        }
+        let lan_on = !cfg!(test) && crate::lan_share::is_running();
+        let lcfg_m = if lan_on { Some(crate::lan_share::config()) } else { None };
+        let has_targets = lcfg_m
+            .as_ref()
+            .is_some_and(|c| !c.trusted_peers.is_empty() || crate::lan_share::mobile_client_count() > 0);
+
+        enum MenuAct {
+            Open,
+            Reveal,
+            CopyPath,
+            OpenTargets,
+            Back,
+            SendTarget(Option<String>),
+            Remove,
+        }
+        let mut rows: Vec<(String, MenuAct, bool)> = Vec::new();
+        if show_targets {
+            rows.push(("‹  返回上一级".to_owned(), MenuAct::Back, false));
+            rows.push(("📱 手机快传 / 全部设备".to_owned(), MenuAct::SendTarget(None), false));
+            if let Some(lc) = lcfg_m.as_ref() {
+                for tp in &lc.trusted_peers {
+                    let short: String = tp.name.chars().take(16).collect();
+                    rows.push((format!("💻 {short}"), MenuAct::SendTarget(Some(tp.id.clone())), false));
+                }
+            }
+        } else {
+            rows.push((crate::locale::tx("打开").to_owned(), MenuAct::Open, false));
+            rows.push((crate::locale::tx("在文件夹中显示").to_owned(), MenuAct::Reveal, false));
+            rows.push((crate::locale::tx("复制完整路径").to_owned(), MenuAct::CopyPath, false));
+            if has_targets {
+                rows.push((format!("{}  ▸", crate::locale::tx("发送到配对设备")), MenuAct::OpenTargets, false));
+            }
+            rows.push((crate::locale::tx("从置物架移除").to_owned(), MenuAct::Remove, true));
+        }
+
+        let (bg_c, _, hov_c, ink) = self.pet_menu_theme_colors();
+        let row_h = 26.0_f32;
+        let pad_x = 6.0_f32;
+        let pad_y = 6.0_f32;
+        let font_id = theme::font(10.0, theme::W::Semibold);
+        let max_lbl_w = rows
+            .iter()
+            .map(|(lbl, _, _)| ui.painter().layout_no_wrap(lbl.clone(), font_id.clone(), ink).size().x)
+            .fold(0.0_f32, f32::max);
+        let menu_w = (max_lbl_w + pad_x * 2.0 + 24.0).clamp(158.0, (win.width() - 16.0).max(158.0));
+        let menu_h = rows.len() as f32 * row_h + pad_y * 2.0;
+        let mx = anchor.x.clamp(win.left() + 8.0, (win.right() - menu_w - 8.0).max(win.left() + 8.0));
+        let my = anchor.y.clamp(win.top() + 8.0, (win.bottom() - menu_h - 8.0).max(win.top() + 8.0));
+        let menu_rect = Rect::from_min_size(Pos2::new(mx, my), egui::Vec2::new(menu_w, menu_h));
+        self.shelf_menu_rect = Some(menu_rect);
+        self.pet_bubble_glass_rects.push((menu_rect, 12.0));
+
+        // 点击菜单外部收起
+        let clicked_elsewhere = ui.input(|i| {
+            i.pointer.primary_clicked()
+                && !i.pointer.secondary_clicked()
+                && i.pointer.interact_pos().is_some_and(|p| !menu_rect.contains(p))
+        });
+        if clicked_elsewhere {
+            self.shelf_ctx_menu = None;
+            return;
+        }
+
+        let feather = 1.0 / ui.ctx().pixels_per_point().max(1.0);
+        let solid_base = Color32::from_rgba_unmultiplied(bg_c.r(), bg_c.g(), bg_c.b(), bg_c.a().max(242));
+        let mut close_after = false;
+        let mut chosen: Option<MenuAct> = None;
+        egui::Area::new(egui::Id::new("shelf-ctx-menu-area"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(menu_rect.min)
+            .interactable(true)
+            .show(ui.ctx(), |menu_ui| {
+                menu_ui.set_min_size(menu_rect.size());
+                menu_ui.set_max_size(menu_rect.size());
+                let p_fg = menu_ui.painter().with_clip_rect(menu_rect.expand(4.0));
+                crate::shape::fill_pill(&p_fg, menu_rect, 12.0, solid_base, feather);
+                self.paint_card_body_themed(&p_fg, menu_rect, 12.0, feather, 0.72, win, false, false);
+                for (i, (lbl, act, is_danger)) in rows.into_iter().enumerate() {
+                    let rr = Rect::from_min_size(
+                        Pos2::new(mx + pad_x, my + pad_y + i as f32 * row_h),
+                        egui::Vec2::new(menu_w - pad_x * 2.0, row_h - 2.0),
+                    );
+                    let resp = menu_ui
+                        .interact(rr, egui::Id::new(("shelf-ctx-row", show_targets, i)), egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if resp.hovered() {
+                        let hcol = if is_danger {
+                            Color32::from_rgba_unmultiplied(239, 68, 68, 46)
+                        } else {
+                            hov_c
+                        };
+                        p_fg.rect_filled(rr, 7.0, hcol);
+                    }
+                    let tcol = if is_danger {
+                        Color32::from_rgb(248, 113, 113)
+                    } else {
+                        ink
+                    };
+                    p_fg.text(
+                        Pos2::new(rr.left() + 9.0, rr.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        &lbl,
+                        font_id.clone(),
+                        tcol,
+                    );
+                    if resp.clicked() {
+                        chosen = Some(act);
+                    }
+                }
+            });
+        if let Some(act) = chosen {
+            match act {
+                MenuAct::Open => {
+                    if path.exists() { cmds.push(Cmd::Open(path)); }
+                    close_after = true;
+                }
+                MenuAct::Reveal => {
+                    cmds.push(Cmd::Reveal(path));
+                    close_after = true;
+                }
+                MenuAct::CopyPath => {
+                    cmds.push(Cmd::Copy(path.display().to_string()));
+                    close_after = true;
+                }
+                MenuAct::OpenTargets => {
+                    self.shelf_ctx_menu = Some((path, anchor, true));
+                }
+                MenuAct::Back => {
+                    self.shelf_ctx_menu = Some((path, anchor, false));
+                }
+                MenuAct::SendTarget(t) => {
+                    crate::lan_share::send_paths_to_target(&[path], Some(t));
+                    self.say("已发送至配对设备");
+                    close_after = true;
+                }
+                MenuAct::Remove => {
+                    self.shelf.remove(&path);
+                    self.icons.remove(&path);
+                    self.shelf_x.remove(&path);
+                    self.shelf_born.remove(&path);
+                    self.shelf_first = self.shelf_first.min(self.shelf.items.len().saturating_sub(5));
+                    close_after = true;
+                }
+            }
+        }
+        if close_after {
+            self.shelf_ctx_menu = None;
         }
     }
 
@@ -1856,13 +2399,27 @@ impl App {
             c.fill(375.0, top, 2.5, track, 1.25, Color32::from_white_alpha(14));
             c.fill(375.0, y, 2.5, thumb, 1.25, Color32::from_white_alpha(70));
         }
-        enum Action { Copy, Top, Pin, Delete }
+        enum Action { Copy, Top, Pin, Delete, OpenUrl(String) }
         let mut action = None;
         for (row, clip) in items.iter().skip(self.clip_first).take(CLIP_ROWS).enumerate() {
             let y = 46.5 + row as f32 * 25.2;
             let key = clip.text.as_str();
             let widget_key = egui::Id::new(key);
-            let r = c.hit(44.0, y - 11.0, 258.0, 22.5, ("clip", widget_key));
+            let show_lan_push = !cfg!(test) && clip.secret_kind.is_none() && crate::lan_share::is_running();
+            let url_opt = if clip.secret_kind.is_none() {
+                crate::clipboard::extract_first_url(key)
+            } else {
+                None
+            };
+            let open_w = 32.0_f32;
+            let open_x = if show_lan_push { 218.0_f32 } else { 236.0_f32 };
+            let r = c.hit(
+                44.0,
+                y - 11.0,
+                if url_opt.is_some() { (open_x - 46.0).max(120.0) } else { 258.0 },
+                22.5,
+                ("clip", widget_key),
+            );
             let (h, _) = c.hover_t(&r);
             if h > 0.01 {
                 c.fill(44.0, y - 11.0, 329.0, 22.5, 7.5, Color32::from_white_alpha((14.0 * h) as u8));
@@ -1878,9 +2435,26 @@ impl App {
             } else {
                 crate::clipboard::preview(&clip.text)
             };
-            let text = c.fit(&display_raw, size::BODY, W::Regular, if clip.secret_kind.is_none() { 184.0 } else { 206.0 });
+            let text_max_w = if url_opt.is_some() {
+                (open_x - 64.0 - 6.0).max(80.0)
+            } else if clip.secret_kind.is_none() {
+                184.0
+            } else {
+                206.0
+            };
+            let text = c.fit(&display_raw, size::BODY, W::Regular, text_max_w);
             c.text(64.0, y + 3.8, &text, size::BODY, W::Regular, Color32::from_gray(238), H::Left);
-            let show_lan_push = !cfg!(test) && clip.secret_kind.is_none() && crate::lan_share::is_running();
+            let mut open_clicked = false;
+            if url_opt.is_some() {
+                let open_hit = c.hit(open_x, y - 7.5, open_w, 15.0, ("clip-open-url", widget_key))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(crate::locale::tx("在默认浏览器打开链接"));
+                let acc = crate::auralsle_ai_status::plugins::active_accent_color();
+                let fill_a = if open_hit.hovered() { 240 } else { 205 };
+                c.fill(open_x, y - 7.5, open_w, 15.0, 7.5, Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), fill_a));
+                c.centered_text(open_x + open_w * 0.5, y, "打开", 8.8, W::Bold, Color32::WHITE, H::Center);
+                open_clicked = open_hit.clicked();
+            }
             c.text(if show_lan_push { 284.0 } else { 302.0 }, y + 3.5, &clip.at, size::TINY, W::Regular, theme::DIM, H::Right);
             let tip: String = if clip.secret_kind.is_some() {
                 display_raw.clone()
@@ -1912,7 +2486,11 @@ impl App {
             paint::pin(c, 338.0, y, 9.0, if clip.pinned || pin.hovered() { theme::BLUE } else { theme::GRAY });
             let delete = c.hit(350.0, y - 9.0, 17.0, 18.0, ("clip-delete", widget_key)).on_hover_text(crate::locale::tx("删除这条记录"));
             paint::close(c, 358.5, y, 2.4, theme::GRAY);
-            if push_phone {
+            if open_clicked {
+                if let Some(u) = url_opt {
+                    action = Some((key, Action::OpenUrl(u)));
+                }
+            } else if push_phone {
                 if crate::clipboard::is_image_clip(key) {
                     if let Some((_, _, path)) = crate::clipboard::parse_image_clip(key) {
                         if let Ok(bytes) = std::fs::read(&path) {
@@ -1922,6 +2500,9 @@ impl App {
                     }
                 } else {
                     crate::lan_share::push_current_clipboard_now(key);
+                    if let Some(u) = crate::clipboard::extract_first_url(key) {
+                        crate::lan_share::runtime().enqueue_command("open_url", &u, None);
+                    }
                 }
             }
             else if delete.clicked() { action = Some((key, Action::Delete)); }
@@ -1930,6 +2511,9 @@ impl App {
             else if r.clicked() { action = Some((key, Action::Copy)); }
         }
         match action {
+            Some((_, Action::OpenUrl(u))) => {
+                _cmds.push(Cmd::OpenUrl(u));
+            }
             Some((key, Action::Copy)) => {
                 #[cfg(all(windows, not(test)))]
                 self.say(if crate::clipboard::copy_history(key) { "已复制" } else { "复制失败，请重试" });
@@ -5031,7 +5615,7 @@ impl App {
     /// - 列表：平滑滚动列表（`📋` 图标 + 单行内容 + `✎ 备注` + `★` 收藏按钮 + 细分割线）
     /// [MoFeng2223/BrimDeck 移植] 图文混合剪贴板面板（需求 6a：支持保存之前复制的文字与图片、图片缩略图预览、链接/代码/颜色专属卡片样式，点击一键再次粘贴）：
     /// 剪贴板图片后台 OCR 异步回传队列：`(ocr_and_translate, Result<识别文本, 错误文案>)`
-    fn clip_ocr_results() -> &'static std::sync::Mutex<Vec<(bool, Result<String, String>)>> {
+    pub(crate) fn clip_ocr_results() -> &'static std::sync::Mutex<Vec<(bool, Result<String, String>)>> {
         static Q: std::sync::OnceLock<std::sync::Mutex<Vec<(bool, Result<String, String>)>>> =
             std::sync::OnceLock::new();
         Q.get_or_init(|| std::sync::Mutex::new(Vec::new()))
@@ -5379,7 +5963,8 @@ impl App {
                                     remove_id = Some(snip.id.clone());
                                 }
                             }
-                            let expanded_preview = crate::clipboard::preview(&crate::clipboard::expand_snippet_template(&snip.body, chrono::Local::now()));
+                            let latest_clip = items.first().map(|it| it.text.as_str()).unwrap_or("");
+                            let expanded_preview = crate::clipboard::preview(&crate::clipboard::expand_snippet_with_clipboard(&snip.body, chrono::Local::now(), latest_clip));
                             rc.text(cx + 8.0, cy + 27.0, &rc.fit(&snip.title, 8.8, W::Bold, card_w - 14.0), 8.8, W::Bold, clip_pal.text_primary, H::Left);
                             rc.text(cx + 8.0, cy + 38.2, &rc.fit(&expanded_preview, 7.6, W::Regular, card_w - 14.0), 7.6, W::Regular, clip_pal.text_muted, H::Left);
                             if hit.clicked() && remove_id.is_none() {
@@ -5393,7 +5978,8 @@ impl App {
                 crate::clipboard::remove_snippet(&id);
                 self.say("已删除模板片段");
             } else if let Some(snip) = paste_snip {
-                let expanded = crate::clipboard::expand_snippet_template(&snip.body, chrono::Local::now());
+                let latest_clip = items.first().map(|it| it.text.as_str()).unwrap_or("");
+                let expanded = crate::clipboard::expand_snippet_with_clipboard(&snip.body, chrono::Local::now(), latest_clip);
                 c.ui.ctx().memory_mut(|m| m.surrender_focus(egui::Id::new("bd-clip-search-in")));
                 self.inline_input_focused = false;
                 crate::clipboard::paste_clip_to_active_window(c.ui.ctx(), &expanded, auto_p);
@@ -5644,6 +6230,32 @@ impl App {
                                 if tr_hit.clicked() {
                                     smart_act = Some(4);
                                 }
+                                if !cfg!(test) && clip.secret_kind.is_none() && crate::lan_share::is_running() {
+                                    let ph_w = 18.0_f32;
+                                    let ph_x = tr_x - 3.5 - ph_w;
+                                    let ph_hit = rc.hit(ph_x, cy + 3.0, ph_w, 13.6, ("bd-smart-phone", orig_idx))
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(crate::locale::tx(if kind == 3 { "推送链接到手机打开" } else { "推送到手机" }));
+                                    let ph_a = if ph_hit.hovered() { 104 } else { 54 };
+                                    rc.fill(ph_x, cy + 4.0, ph_w, 11.6, 4.0, Color32::from_rgba_unmultiplied(16, 185, 129, ph_a));
+                                    rc.centered_text(ph_x + ph_w * 0.5, hdr_cy, "↗", 7.6, W::Bold, Color32::from_rgb(110, 231, 183), H::Center);
+                                    if ph_hit.clicked() {
+                                        smart_act = Some(7);
+                                    }
+                                }
+                            }
+                            if kind == 2 && !cfg!(test) && clip.secret_kind.is_none() && crate::lan_share::is_running() {
+                                let ph_w = 18.0_f32;
+                                let ph_x = act_x - 3.0 - 16.0 - 3.0 - 24.0 - 3.0 - 22.0 - 3.0 - ph_w;
+                                let ph_hit = rc.hit(ph_x, cy + 3.0, ph_w, 13.6, ("bd-smart-phone-img", orig_idx))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(crate::locale::tx("推送图片到手机"));
+                                let ph_a = if ph_hit.hovered() { 104 } else { 54 };
+                                rc.fill(ph_x, cy + 4.0, ph_w, 11.6, 4.0, Color32::from_rgba_unmultiplied(16, 185, 129, ph_a));
+                                rc.centered_text(ph_x + ph_w * 0.5, hdr_cy, "↗", 7.6, W::Bold, Color32::from_rgb(110, 231, 183), H::Center);
+                                if ph_hit.clicked() {
+                                    smart_act = Some(7);
+                                }
                             }
                         }
 
@@ -5801,6 +6413,24 @@ impl App {
                             });
                         } else {
                             self.say("无法定位剪贴板图片文件");
+                        }
+                    }
+                }
+                7 => {
+                    if let Some(txt) = key_txt {
+                        if crate::clipboard::is_image_clip(&txt) {
+                            if let Some((_, _, path)) = crate::clipboard::parse_image_clip(&txt) {
+                                if let Ok(bytes) = std::fs::read(&path) {
+                                    crate::lan_share::push_image_clipboard_now(&bytes);
+                                    self.say("已推送图片到手机");
+                                }
+                            }
+                        } else if let Some(url) = crate::clipboard::extract_first_url(&txt) {
+                            crate::lan_share::push_current_clipboard_now(&txt);
+                            crate::lan_share::runtime().enqueue_command("open_url", &url, None);
+                            self.say("已推送链接到手机打开");
+                        } else {
+                            crate::lan_share::push_current_clipboard_now(&txt);
                         }
                     }
                 }
@@ -6111,6 +6741,20 @@ impl App {
                         }
                     }
 
+                    let show_fly_push = !cfg!(test) && clip.secret_kind.is_none() && crate::lan_share::is_running() && hovered;
+                    if show_fly_push {
+                        let px = r_w - 28.0 - if !note_tag.is_empty() || hovered { rc.text_w(if note_tag.is_empty() { "备注" } else { note_tag.as_str() }, 9.8, W::Regular) + 34.0 } else { 18.0 };
+                        let phit = rc.hit(px - 2.0, 4.0, 18.0, row_h - 8.0, ("fly-clip-push", orig_idx))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(crate::locale::tx("推送到手机（链接自动接力打开）"));
+                        let pcol = if phit.hovered() { Color32::from_rgb(52, 211, 153) } else { Color32::from_gray(165) };
+                        rc.centered_text(px + 7.0, row_h * 0.5, "↗", 10.0, W::Bold, pcol, H::Center);
+                        right_reserved = r_w - px + 8.0;
+                        if phit.clicked() {
+                            action = Some((orig_idx, 4, clip.text.clone()));
+                        }
+                    }
+
                     // 中间单行剪贴板文本（完全对齐图一；敏感凭据强制脱敏）
                     let preview_one_line = if let Some(sk) = clip.secret_kind {
                         let rem = clip.remaining_secret_secs(std::time::Instant::now()).unwrap_or(0);
@@ -6171,6 +6815,22 @@ impl App {
                             c.clip_notes.push((key_txt, next_val.to_owned()));
                         }
                     });
+                }
+                4 => {
+                    if crate::clipboard::is_image_clip(&key_txt) {
+                        if let Some((_, _, path)) = crate::clipboard::parse_image_clip(&key_txt) {
+                            if let Ok(bytes) = std::fs::read(&path) {
+                                crate::lan_share::push_image_clipboard_now(&bytes);
+                                self.say("已推送图片到手机");
+                            }
+                        }
+                    } else if let Some(url) = crate::clipboard::extract_first_url(&key_txt) {
+                        crate::lan_share::push_current_clipboard_now(&key_txt);
+                        crate::lan_share::runtime().enqueue_command("open_url", &url, None);
+                        self.say("已推送链接到手机打开");
+                    } else {
+                        crate::lan_share::push_current_clipboard_now(&key_txt);
+                    }
                 }
                 _ => {
                     let mut h = self.clipboard.lock();

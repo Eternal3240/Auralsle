@@ -364,8 +364,19 @@ impl Shared {
             mark_external_copy();
         }
         let added = !from_history && self.record(text);
-        if added && !cfg!(test) {
+        // 即使本地剪贴板历史开关关闭，也允许局域网双向剪贴板同步（由 lan_share 自身开关与隐私过滤控制）。
+        if !from_history && !text.trim().is_empty() && !cfg!(test) {
             crate::lan_share::notify_local_clipboard_change(text);
+        }
+        added
+    }
+    fn record_update_image(&self, token: &str, w: u32, h: u32, rgba: Vec<u8>, from_history: bool) -> bool {
+        if !from_history && !token.trim().is_empty() {
+            mark_external_copy();
+        }
+        let added = !from_history && self.record(token);
+        if !from_history && !cfg!(test) {
+            crate::lan_share::notify_local_clipboard_image_rgba(token, w, h, rgba);
         }
         added
     }
@@ -538,8 +549,8 @@ mod win {
                             if updated || !from_history {
                                 (state.repaint)();
                             }
-                        } else if let Some((img_token, from_history)) = read_dib_image(hwnd) {
-                            let updated = state.shared.record_update(&img_token, from_history);
+                        } else if let Some((img_token, w, h, rgba, from_history)) = read_dib_image(hwnd) {
+                            let updated = state.shared.record_update_image(&img_token, w, h, rgba, from_history);
                             if updated || !from_history {
                                 (state.repaint)();
                             }
@@ -600,7 +611,7 @@ mod win {
     }
 
     /// [MoFeng2223/BrimDeck 移植] 读取 Windows 剪贴板中的复制图片 (`CF_DIB = 8`) 并生成缩略图缓存与本地 PNG 快照。
-    unsafe fn read_dib_image(hwnd: HWND) -> Option<(String, bool)> {
+    unsafe fn read_dib_image(hwnd: HWND) -> Option<(String, u32, u32, Vec<u8>, bool)> {
         const CF_DIB_FMT: u32 = 8;
         if IsClipboardFormatAvailable(CF_DIB_FMT).is_err() {
             return None;
@@ -684,8 +695,9 @@ mod win {
                 }
             }
             let _ = GlobalUnlock(memory);
-            let token = super::store_clipboard_rgba_image(w as u32, h as u32, rgba, hash)?;
-            Some((token, false))
+            let rgba_for_lan = rgba.clone();
+            let token = super::store_clipboard_rgba_image_async(w as u32, h as u32, rgba, hash)?;
+            Some((token, w as u32, h as u32, rgba_for_lan, false))
         })();
         let _ = CloseClipboard();
         out
@@ -825,21 +837,32 @@ pub fn parse_image_clip(text: &str) -> Option<(u32, u32, std::path::PathBuf)> {
     Some((w, h, path))
 }
 
-/// 将 RGBA 像素保存为本地剪贴板图片并生成内存缩略图，返回条目文本标识。
-pub fn store_clipboard_rgba_image(w: u32, h: u32, rgba: Vec<u8>, hash: u64) -> Option<String> {
-    let dir = crate::model::config_dir().join("clip_images");
-    let _ = std::fs::create_dir_all(&dir);
-    let file_path = dir.join(format!("clip_{w}x{h}_{hash:016x}.png"));
-    let img_buf = image::RgbaImage::from_raw(w, h, rgba)?;
-    if !file_path.exists() {
-        let _ = img_buf.save(&file_path);
-    }
-    if let Ok(pinned) = pinned_image_names().lock() {
-        enforce_image_dir_lru(&dir, &pinned, MAX_CLIP_IMAGES);
-    }
+fn save_rgba_png_fast(img_buf: &image::RgbaImage, path: &std::path::Path) -> bool {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
+    let Ok(file) = std::fs::File::create(path) else {
+        return false;
+    };
+    let writer = std::io::BufWriter::with_capacity(64 * 1024, file);
+    let enc = PngEncoder::new_with_quality(writer, CompressionType::Fast, FilterType::NoFilter);
+    enc.write_image(
+        img_buf.as_raw(),
+        img_buf.width(),
+        img_buf.height(),
+        image::ExtendedColorType::Rgba8,
+    )
+    .is_ok()
+}
+
+fn cache_rgba_thumb_and_token(
+    w: u32,
+    h: u32,
+    img_buf: &image::RgbaImage,
+    file_path: std::path::PathBuf,
+) -> String {
     let thumb_w = w.min(180);
     let thumb_h = ((h as f32 * (thumb_w as f32 / w.max(1) as f32)).round() as u32).clamp(24, 110);
-    let resized = image::imageops::resize(&img_buf, thumb_w, thumb_h, image::imageops::FilterType::Triangle);
+    let resized = image::imageops::resize(img_buf, thumb_w, thumb_h, image::imageops::FilterType::Triangle);
     let color_img = eframe::egui::ColorImage::from_rgba_unmultiplied(
         [thumb_w as usize, thumb_h as usize],
         resized.as_raw(),
@@ -855,6 +878,50 @@ pub fn store_clipboard_rgba_image(w: u32, h: u32, rgba: Vec<u8>, hash: u64) -> O
                 png_path: file_path,
             },
         );
+    }
+    token
+}
+
+/// 将 RGBA 像素保存为本地剪贴板图片并生成内存缩略图，返回条目文本标识（同步极速落盘）。
+pub fn store_clipboard_rgba_image(w: u32, h: u32, rgba: Vec<u8>, hash: u64) -> Option<String> {
+    let dir = crate::model::config_dir().join("clip_images");
+    let _ = std::fs::create_dir_all(&dir);
+    let file_path = dir.join(format!("clip_{w}x{h}_{hash:016x}.png"));
+    let img_buf = image::RgbaImage::from_raw(w, h, rgba)?;
+    if !file_path.exists() {
+        let _ = save_rgba_png_fast(&img_buf, &file_path);
+    }
+    if let Ok(pinned) = pinned_image_names().lock() {
+        enforce_image_dir_lru(&dir, &pinned, MAX_CLIP_IMAGES);
+    }
+    Some(cache_rgba_thumb_and_token(w, h, &img_buf, file_path))
+}
+
+/// 热路径异步落盘版：先立即生成内存缩略图并返回标识，PNG 快速压缩与 LRU 清理移交后台线程（临时文件原子 rename）。
+pub fn store_clipboard_rgba_image_async(w: u32, h: u32, rgba: Vec<u8>, hash: u64) -> Option<String> {
+    let dir = crate::model::config_dir().join("clip_images");
+    let _ = std::fs::create_dir_all(&dir);
+    let file_path = dir.join(format!("clip_{w}x{h}_{hash:016x}.png"));
+    let img_buf = image::RgbaImage::from_raw(w, h, rgba)?;
+    let token = cache_rgba_thumb_and_token(w, h, &img_buf, file_path.clone());
+    if !file_path.exists() {
+        let dir_bg = dir;
+        let path_bg = file_path;
+        let _ = std::thread::Builder::new()
+            .name("auralsle-clip-png-save".into())
+            .spawn(move || {
+                let tmp_path = path_bg.with_extension("png.tmp");
+                if save_rgba_png_fast(&img_buf, &tmp_path) {
+                    if std::fs::rename(&tmp_path, &path_bg).is_err() {
+                        let _ = std::fs::remove_file(&tmp_path);
+                    }
+                } else {
+                    let _ = std::fs::remove_file(&tmp_path);
+                }
+                if let Ok(pinned) = pinned_image_names().lock() {
+                    enforce_image_dir_lru(&dir_bg, &pinned, MAX_CLIP_IMAGES);
+                }
+            });
     }
     Some(token)
 }
@@ -872,6 +939,34 @@ pub fn import_image_bytes(bytes: &[u8]) -> Option<String> {
     store_clipboard_rgba_image(w, h, rgba.into_raw(), hash)
 }
 
+/// 热路径非阻塞导入图片字节流（缩略图即时进内存，PNG 写入与 LRU 放后台线程）。
+pub fn import_image_bytes_fast(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > 5 * 1024 * 1024 {
+        return None;
+    }
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let rgba = decoded.to_rgba8();
+    let (w, h) = (rgba.width(), rgba.height());
+    let hex = crate::lan_share::protocol::sha256_hex(bytes);
+    let hash = u64::from_str_radix(&hex[..16], 16).unwrap_or(0);
+    store_clipboard_rgba_image_async(w, h, rgba.into_raw(), hash)
+}
+
+/// 将已解码的 `DynamicImage` 直接写入系统剪贴板（避免重复 decode）。
+pub fn write_decoded_image_to_clipboard(decoded: &image::DynamicImage, pre_png: Option<&[u8]>) -> bool {
+    #[cfg(windows)]
+    {
+        let rgba = decoded.to_rgba8();
+        let (w, h) = (rgba.width() as usize, rgba.height() as usize);
+        write_rgba_to_windows_clipboard(w, h, rgba.as_raw(), pre_png)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (decoded, pre_png);
+        false
+    }
+}
+
 /// 将 PNG/JPEG/WebP 字节流直接写入系统剪贴板（同时写入 `CF_DIB` 与 `"PNG"` 格式），支持 `Ctrl+V` 即时粘贴。
 pub fn write_image_bytes_to_clipboard(bytes: &[u8]) -> bool {
     #[cfg(windows)]
@@ -882,14 +977,12 @@ pub fn write_image_bytes_to_clipboard(bytes: &[u8]) -> bool {
         let Ok(decoded) = image::load_from_memory(bytes) else {
             return false;
         };
-        let rgba = decoded.to_rgba8();
-        let (w, h) = (rgba.width() as usize, rgba.height() as usize);
         let pre_png = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             Some(bytes)
         } else {
             None
         };
-        write_rgba_to_windows_clipboard(w, h, rgba.as_raw(), pre_png)
+        write_decoded_image_to_clipboard(&decoded, pre_png)
     }
     #[cfg(not(windows))]
     {
@@ -1182,12 +1275,12 @@ fn write_rgba_to_windows_clipboard(w: usize, h: usize, rgba: &[u8], pre_png: Opt
 
     unsafe {
         let mut opened = false;
-        for _ in 0..12 {
+        for _ in 0..20 {
             if OpenClipboard(HWND::default()).is_ok() {
                 opened = true;
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::thread::sleep(std::time::Duration::from_millis(15));
         }
         if !opened {
             return false;
@@ -1341,9 +1434,431 @@ pub fn expand_snippet_template(body: &str, now: chrono::DateTime<chrono::Local>)
         .replace("{weekday}", weekday)
 }
 
+/// 展开模板变量并支持 `{clipboard}` / `{{clipboard}}` 插入当前剪贴板文本。
+pub fn expand_snippet_with_clipboard(
+    body: &str,
+    now: chrono::DateTime<chrono::Local>,
+    clipboard_text: &str,
+) -> String {
+    expand_snippet_template(body, now)
+        .replace("{{clipboard}}", clipboard_text)
+        .replace("{clipboard}", clipboard_text)
+}
+
+/// 剪贴板万能秒算与格式转换结果（零联网离线识别）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OmniConvertResult {
+    pub badge: String,
+    pub copy_value: String,
+    pub swatch_rgb: Option<[u8; 3]>,
+}
+
+fn fmt_num_clean(v: f64) -> String {
+    if !v.is_finite() {
+        return String::new();
+    }
+    if (v - v.round()).abs() < 1e-6 && v.abs() < 1e12 {
+        format!("{}", v.round() as i64)
+    } else {
+        let s = format!("{v:.2}");
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+}
+
+fn parse_leading_number_and_unit(s: &str) -> Option<(f64, String)> {
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+        i += 1;
+    }
+    let start_num = i;
+    let mut saw_dot = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_digit() {
+            i += 1;
+        } else if b == b'.' && !saw_dot {
+            saw_dot = true;
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    if i == start_num {
+        return None;
+    }
+    let num: f64 = s[..i].parse().ok()?;
+    let unit = s[i..].trim().to_ascii_lowercase();
+    (!unit.is_empty()).then_some((num, unit))
+}
+
+struct ArithParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> ArithParser<'a> {
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn parse_expr(&mut self) -> Option<f64> {
+        let mut lhs = self.parse_term()?;
+        loop {
+            self.skip_ws();
+            match self.bytes.get(self.pos) {
+                Some(b'+') => {
+                    self.pos += 1;
+                    lhs += self.parse_term()?;
+                }
+                Some(b'-') => {
+                    self.pos += 1;
+                    lhs -= self.parse_term()?;
+                }
+                _ => break,
+            }
+        }
+        Some(lhs)
+    }
+
+    fn parse_term(&mut self) -> Option<f64> {
+        let mut lhs = self.parse_factor()?;
+        loop {
+            self.skip_ws();
+            match self.bytes.get(self.pos) {
+                Some(b'*') => {
+                    self.pos += 1;
+                    lhs *= self.parse_factor()?;
+                }
+                Some(b'/') => {
+                    self.pos += 1;
+                    let rhs = self.parse_factor()?;
+                    if rhs.abs() < 1e-12 {
+                        return None;
+                    }
+                    lhs /= rhs;
+                }
+                _ => break,
+            }
+        }
+        Some(lhs)
+    }
+
+    fn parse_factor(&mut self) -> Option<f64> {
+        self.skip_ws();
+        match self.bytes.get(self.pos) {
+            Some(b'(') => {
+                self.pos += 1;
+                let v = self.parse_expr()?;
+                self.skip_ws();
+                if self.bytes.get(self.pos) != Some(&b')') {
+                    return None;
+                }
+                self.pos += 1;
+                Some(v)
+            }
+            Some(b'-') => {
+                self.pos += 1;
+                Some(-self.parse_factor()?)
+            }
+            Some(b'+') => {
+                self.pos += 1;
+                self.parse_factor()
+            }
+            _ => {
+                let start = self.pos;
+                let mut saw_dot = false;
+                while self.pos < self.bytes.len() {
+                    let b = self.bytes[self.pos];
+                    if b.is_ascii_digit() {
+                        self.pos += 1;
+                    } else if b == b'.' && !saw_dot {
+                        saw_dot = true;
+                        self.pos += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if self.pos == start {
+                    return None;
+                }
+                std::str::from_utf8(&self.bytes[start..self.pos]).ok()?.parse().ok()
+            }
+        }
+    }
+}
+
+fn eval_simple_arith(s: &str) -> Option<f64> {
+    if !s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-' | b'*' | b'/' | b'(' | b')' | b' ')) {
+        return None;
+    }
+    if !s.bytes().any(|b| matches!(b, b'+' | b'-' | b'*' | b'/')) {
+        return None;
+    }
+    // 排除 YYYY-MM-DD 日期误触发
+    if s.len() >= 10
+        && s.as_bytes()[..4].iter().all(|b| b.is_ascii_digit())
+        && s.as_bytes()[4] == b'-'
+        && s.as_bytes()[7] == b'-'
+    {
+        return None;
+    }
+    let mut p = ArithParser { bytes: s.as_bytes(), pos: 0 };
+    let val = p.parse_expr()?;
+    p.skip_ws();
+    if p.pos != p.bytes.len() || !val.is_finite() {
+        return None;
+    }
+    Some(val)
+}
+
+pub fn omni_convert(text: &str) -> Option<OmniConvertResult> {
+    let s = text.trim();
+    if s.is_empty() || s.contains('\n') || s.chars().count() > 64 {
+        return None;
+    }
+    // 1. Hex color #RGB / #RRGGBB
+    if let Some(hex) = s.strip_prefix('#') {
+        if hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let rgb = if hex.len() == 3 {
+                let b = hex.as_bytes();
+                let r = u8::from_str_radix(&format!("{}{}", b[0] as char, b[0] as char), 16).ok()?;
+                let g = u8::from_str_radix(&format!("{}{}", b[1] as char, b[1] as char), 16).ok()?;
+                let bl = u8::from_str_radix(&format!("{}{}", b[2] as char, b[2] as char), 16).ok()?;
+                Some([r, g, bl])
+            } else if hex.len() == 6 {
+                let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+                let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+                let bl = u8::from_str_radix(&hex[4..6], 16).ok()?;
+                Some([r, g, bl])
+            } else {
+                None
+            };
+            if let Some([r, g, b]) = rgb {
+                let out = format!("rgb({r}, {g}, {b})");
+                return Some(OmniConvertResult {
+                    badge: format!("{s} → {out}"),
+                    copy_value: out,
+                    swatch_rgb: Some([r, g, b]),
+                });
+            }
+        }
+    }
+    // 2. Unix timestamp (10-digit s or 13-digit ms)
+    if s.bytes().all(|b| b.is_ascii_digit()) {
+        if s.len() == 10 {
+            if let Ok(ts) = s.parse::<i64>() {
+                if (1_000_000_000..=4_102_444_800).contains(&ts) {
+                    if let Some(dt) = chrono::DateTime::from_timestamp(ts, 0) {
+                        let out = dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string();
+                        return Some(OmniConvertResult {
+                            badge: format!("🕒 {out}"),
+                            copy_value: out,
+                            swatch_rgb: None,
+                        });
+                    }
+                }
+            }
+        } else if s.len() == 13 {
+            if let Ok(ms) = s.parse::<i64>() {
+                if (1_000_000_000_000..=4_102_444_800_000).contains(&ms) {
+                    if let Some(dt) = chrono::DateTime::from_timestamp_millis(ms) {
+                        let out = dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string();
+                        return Some(OmniConvertResult {
+                            badge: format!("🕒 {out}"),
+                            copy_value: out,
+                            swatch_rgb: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    // 3. Currency prefix symbols ($ / € / £ / ¥)
+    for (sym, rate, out_sym) in [
+        ("$", 7.25_f64, "¥"),
+        ("€", 7.85_f64, "¥"),
+        ("£", 9.15_f64, "¥"),
+        ("¥", 1.0_f64 / 7.25_f64, "$"),
+    ] {
+        if let Some(rest) = s.strip_prefix(sym) {
+            if let Ok(v) = rest.trim().replace(',', "").parse::<f64>() {
+                if v.is_finite() && v > 0.0 {
+                    let conv = fmt_num_clean(v * rate);
+                    return Some(OmniConvertResult {
+                        badge: format!("💱 {s} ≈ {out_sym}{conv}"),
+                        copy_value: conv,
+                        swatch_rgb: None,
+                    });
+                }
+            }
+        }
+    }
+    // 4. Number + unit / currency suffix
+    if let Some((num, unit)) = parse_leading_number_and_unit(s) {
+        let converted = match unit.as_str() {
+            "usd" => Some((format!("≈ ¥{}", fmt_num_clean(num * 7.25)), fmt_num_clean(num * 7.25), "💱")),
+            "eur" => Some((format!("≈ ¥{}", fmt_num_clean(num * 7.85)), fmt_num_clean(num * 7.85), "💱")),
+            "gbp" => Some((format!("≈ ¥{}", fmt_num_clean(num * 9.15)), fmt_num_clean(num * 9.15), "💱")),
+            "jpy" => Some((format!("≈ ¥{}", fmt_num_clean(num * 0.048)), fmt_num_clean(num * 0.048), "💱")),
+            "cm" => Some((format!("{} in", fmt_num_clean(num / 2.54)), fmt_num_clean(num / 2.54), "📏")),
+            "in" | "inch" | "inches" => Some((format!("{} cm", fmt_num_clean(num * 2.54)), fmt_num_clean(num * 2.54), "📏")),
+            "kg" => Some((format!("{} lb", fmt_num_clean(num * 2.20462)), fmt_num_clean(num * 2.20462), "⚖")),
+            "lb" | "lbs" => Some((format!("{} kg", fmt_num_clean(num / 2.20462)), fmt_num_clean(num / 2.20462), "⚖")),
+            "km" => Some((format!("{} mi", fmt_num_clean(num * 0.621371)), fmt_num_clean(num * 0.621371), "📏")),
+            "mi" => Some((format!("{} km", fmt_num_clean(num / 0.621371)), fmt_num_clean(num / 0.621371), "📏")),
+            "f" | "°f" => {
+                let c = (num - 32.0) * 5.0 / 9.0;
+                Some((format!("{} °C", fmt_num_clean(c)), fmt_num_clean(c), "🌡"))
+            }
+            "c" | "°c" => {
+                let f = num * 9.0 / 5.0 + 32.0;
+                Some((format!("{} °F", fmt_num_clean(f)), fmt_num_clean(f), "🌡"))
+            }
+            "mb" => Some((format!("{} GB", fmt_num_clean(num / 1024.0)), fmt_num_clean(num / 1024.0), "💾")),
+            "gb" => Some((format!("{} MB", fmt_num_clean(num * 1024.0)), fmt_num_clean(num * 1024.0), "💾")),
+            _ => None,
+        };
+        if let Some((disp, val, ic)) = converted {
+            return Some(OmniConvertResult {
+                badge: format!("{ic} {s} {disp}"),
+                copy_value: val,
+                swatch_rgb: None,
+            });
+        }
+    }
+    // 5. Simple arithmetic
+    if let Some(val) = eval_simple_arith(s) {
+        let out = fmt_num_clean(val);
+        if !out.is_empty() && out != s {
+            return Some(OmniConvertResult {
+                badge: format!("🧮 = {out}"),
+                copy_value: out,
+                swatch_rgb: None,
+            });
+        }
+    }
+    None
+}
+
+pub fn extract_first_url(text: &str) -> Option<String> {
+    let mut best: Option<&str> = None;
+    for scheme in ["https://", "http://"] {
+        if let Some(pos) = text.find(scheme) {
+            let sub = &text[pos..];
+            let end = sub
+                .find(|c: char| {
+                    c.is_whitespace()
+                        || matches!(
+                            c,
+                            '"' | '\'' | '<' | '>' | '`' | '，' | '。' | '！' | '？' | '；' | '】' | '）' | '」' | '』'
+                        )
+                })
+                .unwrap_or(sub.len());
+            let mut candidate = sub[..end].trim_end_matches(|c: char| {
+                matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}')
+            });
+            if candidate.len() > scheme.len() + 3 {
+                // Keep balanced closing paren if URL legitimately has one
+                if let Some(prev) = best {
+                    if prev.len() >= candidate.len() {
+                        continue;
+                    }
+                }
+                if candidate.contains('(') && !candidate.contains(')') && sub.len() > candidate.len() && sub.as_bytes()[candidate.len()] == b')' {
+                    candidate = &sub[..candidate.len() + 1];
+                }
+                best = Some(candidate);
+            }
+        }
+    }
+    if let Some(u) = best {
+        return Some(u.to_owned());
+    }
+    // 支持无协议头的裸域名链接（如 github.com/owner/repo、www.bilibili.com/video/...、b23.tv/AbC）
+    const KNOWN_TLDS: &[&str] = &[
+        "com", "cn", "net", "org", "io", "dev", "app", "tv", "me", "cc", "gg", "ai", "edu", "gov",
+        "co", "xyz", "top", "vip", "site", "rs", "sh", "uk", "jp", "de", "fr", "kr", "hk", "tw", "be",
+    ];
+    for raw in text.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '<' | '>' | '`' | '，' | '。' | '！' | '？' | '；' | '【' | '】' | '（' | '）' | '「' | '」' | '『' | '』'
+            )
+    }) {
+        let candidate = raw.trim_end_matches(|c: char| {
+            matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}')
+        });
+        if candidate.len() < 5
+            || candidate.starts_with('/')
+            || candidate.contains('@')
+            || candidate.contains('\\')
+        {
+            continue;
+        }
+        let bytes = candidate.as_bytes();
+        if bytes.len() >= 2 && bytes[1] == b':' {
+            continue;
+        }
+        let (host_port, has_path) = match candidate.find('/') {
+            Some(s) => (&candidate[..s], s > 0),
+            None => (candidate, false),
+        };
+        let host = host_port.split(':').next().unwrap_or(host_port).to_ascii_lowercase();
+        let Some((_, tld)) = host.rsplit_once('.') else { continue };
+        if !KNOWN_TLDS.contains(&tld) {
+            continue;
+        }
+        let is_www = host.starts_with("www.") && host.len() > 6;
+        let is_short_known = matches!(
+            host.as_str(),
+            "github.com" | "b23.tv" | "youtu.be" | "x.com" | "t.co" | "docs.rs"
+        );
+        if is_www || has_path || is_short_known {
+            return Some(format!("https://{candidate}"));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extract_first_url_handles_bare_and_mobile_share_text() {
+        assert_eq!(
+            extract_first_url("https://example.com/a?b=1"),
+            Some("https://example.com/a?b=1".to_owned())
+        );
+        assert_eq!(
+            extract_first_url("【好视频】 https://b23.tv/AbC123） 快来看！"),
+            Some("https://b23.tv/AbC123".to_owned())
+        );
+        assert_eq!(
+            extract_first_url("链接：http://192.168.1.5:8080/test，请打开。"),
+            Some("http://192.168.1.5:8080/test".to_owned())
+        );
+        assert_eq!(
+            extract_first_url("github.com/haop2922-ai/AudioMixing"),
+            Some("https://github.com/haop2922-ai/AudioMixing".to_owned())
+        );
+        assert_eq!(
+            extract_first_url("看看这个 www.bilibili.com/video/BV1xx，挺好的"),
+            Some("https://www.bilibili.com/video/BV1xx".to_owned())
+        );
+        assert_eq!(
+            extract_first_url("b23.tv/AbC"),
+            Some("https://b23.tv/AbC".to_owned())
+        );
+        assert_eq!(extract_first_url("foo@github.com"), None);
+        assert_eq!(extract_first_url("foo.rs"), None);
+        assert_eq!(extract_first_url(r"C:\a.com\b"), None);
+        assert_eq!(extract_first_url("纯文本没有任何网址"), None);
+    }
 
     #[cfg(windows)]
     #[test]
@@ -1519,5 +2034,38 @@ mod tests {
         assert!(remaining.contains(&"pinned_00.png".to_string()));
         assert_eq!(remaining.len(), MAX_CLIP_IMAGES + 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn omni_converter_and_clipboard_snippet_expansion_work() {
+        let hex = omni_convert("#38BDF8").unwrap();
+        assert_eq!(hex.copy_value, "rgb(56, 189, 248)");
+        assert_eq!(hex.swatch_rgb, Some([56, 189, 248]));
+
+        let ts10 = omni_convert("1735689600").unwrap();
+        assert!(ts10.copy_value.contains("2025") || ts10.copy_value.contains("2024"));
+        let ts13 = omni_convert("1735689600000").unwrap();
+        assert_eq!(ts10.copy_value, ts13.copy_value);
+
+        let usd = omni_convert("$19.9").unwrap();
+        assert!(usd.badge.contains('¥'));
+
+        let cm = omni_convert("2.54 cm").unwrap();
+        assert_eq!(cm.copy_value, "1");
+
+        let f = omni_convert("77 F").unwrap();
+        assert_eq!(f.copy_value, "25");
+
+        let arith = omni_convert("(12 + 8) * 3").unwrap();
+        assert_eq!(arith.copy_value, "60");
+
+        // 日期格式绝不误触发算术
+        assert!(omni_convert("2026-12-29").is_none());
+
+        let dt = chrono::TimeZone::with_ymd_and_hms(&chrono::Local, 2026, 12, 29, 10, 30, 0)
+            .single()
+            .unwrap();
+        let ex = expand_snippet_with_clipboard("日期 {date} · 内容 {clipboard}", dt, "Hello");
+        assert_eq!(ex, "日期 2026-12-29 · 内容 Hello");
     }
 }

@@ -73,10 +73,19 @@ pub struct NowPlaying {
     pub volume: Option<(u32,bool)>,
 }
 
+pub const SYNCED_REMOTE_SOURCE_PREFIX: &str = "音频同步 · ";
+
+pub fn is_synced_remote_source(source: &str) -> bool {
+    source.starts_with(SYNCED_REMOTE_SOURCE_PREFIX)
+}
+
 impl NowPlaying {
     pub fn kind(&self)->MediaKind {
         if self.title.trim().is_empty(){return MediaKind::Unknown;}
         if self.playback_type==MediaKind::Video {return MediaKind::Video;}
+        if self.playback_type==MediaKind::Music && is_synced_remote_source(&self.source) {
+            return MediaKind::Music;
+        }
         // 部分浏览器把所有媒体都上报为音乐，补充识别明确的视频页面标题。
         let title=self.title.trim().to_lowercase();
         if [" - 抖音"," - youtube","_哔哩哔哩_bilibili"," - 哔哩哔哩"].iter().any(|suffix|title.ends_with(suffix)) {
@@ -200,7 +209,11 @@ fn decode_artwork(bytes:&[u8])->Option<eframe::egui::ColorImage> {
         reader.limits(limits);reader.decode().ok()
     })();
     let Some(decoded)=decoded else{crate::resources::REJECTED_DATA.fetch_add(1,std::sync::atomic::Ordering::Relaxed);return None;};
-    let image=decoded.thumbnail(256,256).to_rgba8();
+    let image=if decoded.width()>1080 || decoded.height()>1080 {
+        decoded.thumbnail(1080,1080).to_rgba8()
+    } else {
+        decoded.to_rgba8()
+    };
     Some(eframe::egui::ColorImage::from_rgba_unmultiplied([image.width() as usize,image.height() as usize],image.as_raw()))
 }
 
@@ -1700,9 +1713,13 @@ mod tests {
             let mut bytes=std::io::Cursor::new(Vec::new());
             original.write_to(&mut bytes,format).unwrap();
             let decoded=decode_artwork(bytes.get_ref()).unwrap();
-            assert_eq!(decoded.size,[256,128]);
+            assert_eq!(decoded.size,[600,300]);
             assert!(decoded.pixels.iter().all(|p|p.a()==255));
         }
+        let oversized=image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(2000,1000,image::Rgb([24,120,210])));
+        let mut bytes=std::io::Cursor::new(Vec::new());
+        oversized.write_to(&mut bytes,image::ImageFormat::Png).unwrap();
+        assert_eq!(decode_artwork(bytes.get_ref()).unwrap().size,[1080,540]);
         assert!(decode_artwork(b"invalid image").is_none());
     }
 

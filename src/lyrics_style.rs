@@ -203,7 +203,10 @@ pub(crate) fn draw(card:&Card,position:Pos2,galley:Arc<egui::Galley>,map:&[(usiz
         || line.spans.iter().any(|s| now*1000.0>=s.start_ms as f32 && now*1000.0<s.end_ms as f32)
         && (surface.highlight.as_ref().is_some_and(|h|matches!(h.mode,Mode::Segment))
             || surface.opacity.is_some() || surface.offset_y.is_some()));
-    if playing && dynamic { card.ui.ctx().request_repaint_after(std::time::Duration::from_millis(33)); }
+    if playing && dynamic {
+        let fast_ms = if crate::auralsle_ai_status::config::get().fps_120 { 8 } else { 16 };
+        card.ui.ctx().request_repaint_after(std::time::Duration::from_millis(fast_ms));
+    }
     let base=surface.base.unwrap_or(fallback);
     let timings=if allow_motion {segment_positions(line,now)}else{Vec::new()};
     let mut styled=(*galley).clone();

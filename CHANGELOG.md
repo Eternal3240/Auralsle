@@ -1,3 +1,33 @@
+## v6.2.1 + Android Companion v6.40.0 (2027-01-02)
+
+### 纯黑息屏（不锁屏·任务不停）与 Windows Hello PIN / 密码解锁修复
+- **息屏不再误触锁屏（PC `v6.2.1` + Android `v6.40.0`）**：针对现代待机（S0）笔记本发送 `SC_MONITORPOWER=2` 会触发自动锁屏与任务降频的问题，默认息屏重构为「全屏纯黑遮罩（`WS_EX_NOACTIVATE` 不抢焦点）+ 硬件背光降暗 + `PowerCreateRequest`（`DISPLAY_REQUIRED` + `SYSTEM_REQUIRED` + `EXECUTION_REQUIRED`）」，屏幕全黑但绝不锁屏、所有后台与前台任务全速运行；移动鼠标或按键自动退出并恢复原亮度。`screen_off` 与 `hangup_on` 已统一为此行为；仅当在设置页手动开启「同时发送硬件断电信号（DPMS）」（默认关闭）时才额外发送 `SC_MONITORPOWER=2`。
+- **支持 Windows Hello 并明确区分 PIN 与登录密码**：
+  - `src/power_hangup.rs` 工作进程升级为 `IUIAutomation` 自动掀开锁屏幕布、关闭错误提示弹窗、在 Windows Hello 人脸/指纹等待态自动进入「登录选项」切换到所选 PIN 或登录密码输入框，并排除忘记/重置/显示/电源等干扰按钮；
+  - 改用 `VkKeyScanW` + `MapVirtualKeyW` 物理键码输入（支持 CapsLock 纠正），避免 Win11 `LogonUI` 丢弃 `KEYEVENTF_UNICODE`；数字 PIN 自动等待提交、复杂 PIN 自动补按回车；
+  - 新增无缓存实时锁屏查询 `system::screen_locked_uncached()`，延长 TPM 校验等待至 3.6 s，强化 `winlogon` 令牌权限并回传结构化错误码（`pin_not_available` / `password_not_available` / `still_locked` / `helper_not_installed`）。
+- **Android 电源控制与解锁弹窗精简重构**：
+  - 电源控制合并为 3×2 布局（移除重复「熄屏」磁贴）：`息屏（不锁屏） / 唤醒解锁`、`锁屏 / 静音锁屏`、`休眠 / 关机`；快捷设置磁贴同步切换为 `hangup_toggle`；
+  - 解锁弹窗新增主题色 `Windows Hello PIN / 登录密码` 分段胶囊，数字 PIN 默认数字密码键盘（带「含字母/符号 PIN」开关），并按电脑独立记忆 PIN 与登录密码；
+  - 同步更新 PWA `mobile_ui.html` 与 PC 设置页「息屏挂机与锁屏解锁」文案及服务更新按钮。
+
+## v6.2.0 + Android Companion v6.39.0 (2027-01-02)
+
+### PC 端（Windows `v6.2.0`）
+- **熄屏挂机与锁屏唤醒解锁（`src/power_hangup.rs`）**：支持 `PowerCreateRequest` / `SetThreadExecutionState` 熄屏挂机保持互联在线（物理键鼠活动自动退出，托盘与手机端双向同步）；支持锁屏状态下由已信任手机远程唤醒并输入密码解锁（`AuraIsleUnlockHelper` 系统服务需在「设置 → 设备 → 局域网快传 → 熄屏挂机与锁屏解锁」手动 UAC 授权安装，默认仅允许已信任设备并带限流与内存清零）。
+- **游戏模式自动帧率浮窗（`src/game_fps.rs`）**：识别前台/全屏游戏进程自动弹出零干扰穿透浮窗（支持四角停靠与详情切换）；支持 DXGI ETW 精准帧率采集（需在「设置 → 系统性能 → 游戏模式帧率浮窗」一键加入 `Performance Log Users` 组，未授权时自动平滑降级为 DWM 合成帧率）。
+- **主岛自由拖拽与顶栏主题统一**：主岛拖离边缘超过 48 px 后转为圆角胶囊自由停靠（持久化 `free_pos`），靠近顶部中心磁吸归位，并提供顶栏矢量「归位」按钮、托盘「主岛回到原点」及设置页重置按钮；统一顶栏静音、免打扰月亮、固定、设置与归位按钮的按下/激活底色并严格跟随当前主题色。
+- **LocalSend 互通与避让**：新增三档「LocalSend 互通与避让」模式（智能共存默认不抢占 TCP `53317`、兼容 `53317`、关闭互通），检测本机 LocalSend 进程与回路端口时自动附加 `(灵屿)` 别名并过滤多网卡本机回环地址。
+- **UI 与渲染修复**：
+  - 重构 `声场编排地图`（严格裁切、无白边柔和声场弧线、矢量耳机图标、防重叠分区节点与标签布局）；
+  - 对齐 AI 岛（`scheme2` / `scheme1`）外框边距、内距与底部标签避让空间至与性能岛一致，移除多余卡片描边；
+  - 删除「设置 → 设备 → 局域网快传」中冗余的「多设备音频共享（已独立升级）」跳转卡片；
+  - 在 `native.rs`、`composition.rs` 与 `layered.rs` 中抑制 `WM_ERASEBKGND`、清零窗口类背景画刷并为外框恢复加装 `SWP_NOREDRAW`，消除悬停岛体偶发突闪白屏。
+
+### Android 伴侣 App（`v6.39.0`）
+- **极速自动连接与并发漫游**：`SavedPc` 缓存最多 4 个历史 IP（`altHosts`），启动/恢复与网络切换防抖（1500 ms → 250 ms）并发竞速探测所有已保存地址；SSE 首错即触发快切重连与短退避（`400/900/1800/3500 ms`），`onResume` 断开时带 6 s 冷却自动重连。
+- **远程熄屏挂机与锁屏唤醒解锁**：电源控制新增「熄屏挂机」与「唤醒解锁」磁贴，顶部增加锁屏状态横幅与快捷解锁弹窗（支持记住密码选项、仅唤醒屏幕、唤醒并解锁）；保留并完整打包既有 Root 剪贴板修复模块（`AuraUserService.java`、`RootClipboardBridge.java`、`RootClipboardMain.java`）。
+
 ## v6.0.0 (2026-12-27)
 
 ### 旗舰版九大新特性与交互引导

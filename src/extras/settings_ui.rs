@@ -1430,7 +1430,7 @@ impl App {
                 let music_sub_id = egui::Id::new("auralsle_music_subtab");
                 let mut music_sub_tab = ui.data(|d| d.get_temp::<usize>(music_sub_id)).unwrap_or(0).min(2);
                 let dev_sub_id = egui::Id::new("auraisle_device_subtab");
-                let mut dev_sub_tab = ui.data(|d| d.get_temp::<usize>(dev_sub_id)).unwrap_or(0).min(2);
+                let mut dev_sub_tab = ui.data(|d| d.get_temp::<usize>(dev_sub_id)).unwrap_or(0).min(3);
                 let mascot_sub_id = egui::Id::new("auraisle_mascot_subtab");
                 let mut mascot_sub_tab = ui.data(|d| d.get_temp::<usize>(mascot_sub_id)).unwrap_or(0).min(2);
 
@@ -1643,6 +1643,7 @@ impl App {
                                         (0usize, "显示器与亮度"),
                                         (1usize, "无线外设与胶囊"),
                                         (2usize, "局域网快传"),
+                                        (3usize, "音频共享"),
                                     ],
                                     104.0,
                                 ) {
@@ -1808,21 +1809,7 @@ impl App {
                         let prev_scheme = mcfg_ai.ai_island_scheme;
                         let prev_right = mcfg_ai.ai_quota_on_right;
                         let prev_detail = mcfg_ai.ai_quota_detail_mode;
-                        let prev_work_mode = mcfg_ai.ai_work_display_mode;
                         settings_card(ui, |ui| {
-                            settings_control_row_right(ui, "AI 工作显示方式", |ui| {
-                                settings_segmented(
-                                    ui,
-                                    &mut mcfg_ai.ai_work_display_mode,
-                                    &[
-                                        (0u8, "普通工作提示"),
-                                        (1u8, "AI 仔"),
-                                        (2u8, "同时显示"),
-                                    ],
-                                    96.0,
-                                );
-                            });
-                            twinkle_card_break(ui);
                             settings_control_row_right(ui, "灵动岛 AI 界面方案", |ui| {
                                 settings_segmented(
                                     ui,
@@ -1861,17 +1848,14 @@ impl App {
                         if mcfg_ai.ai_island_scheme != prev_scheme
                             || mcfg_ai.ai_quota_on_right != prev_right
                             || mcfg_ai.ai_quota_detail_mode != prev_detail
-                            || mcfg_ai.ai_work_display_mode != prev_work_mode
                         {
                             let next_s = mcfg_ai.ai_island_scheme;
                             let next_r = mcfg_ai.ai_quota_on_right;
                             let next_d = mcfg_ai.ai_quota_detail_mode;
-                            let next_w = mcfg_ai.ai_work_display_mode;
                             crate::auralsle_ai_status::config::update(|c| {
                                 c.ai_island_scheme = next_s;
                                 c.ai_quota_on_right = next_r;
                                 c.ai_quota_detail_mode = next_d;
-                                c.ai_work_display_mode = next_w;
                             });
                         }
                         ui.add_space(6.0);
@@ -2047,7 +2031,6 @@ impl App {
                         let mut mcfg_pet = crate::auralsle_ai_status::config::get();
                         let prev_mi = (
                             mcfg_pet.mascot_interact_enabled,
-                            mcfg_pet.mascot_greeting_enabled,
                             mcfg_pet.mascot_jump_out_enabled,
                             mcfg_pet.mascot_music_dance_enabled,
                             mcfg_pet.mascot_stay_outside_enabled,
@@ -2061,7 +2044,6 @@ impl App {
                             mcfg_pet.mascot_multi_ai_squad_enabled,
                         );
                         let prev_focus_care = mcfg_pet.mascot_focus_care_enabled;
-                        let prev_clip_assist = mcfg_pet.mascot_clipboard_assist_enabled;
                         let prev_pet_sandbox = (
                             mcfg_pet.pet_gravity_sandbox_enabled,
                             mcfg_pet.pet_window_perch_enabled,
@@ -2208,28 +2190,12 @@ impl App {
                                             "支持摸头、戳一戳连击、右键菜单、拖文件投喂与打卡",
                                             &mut mcfg_pet.mascot_interact_enabled,
                                         );
-                                        if mcfg_pet.mascot_interact_enabled {
-                                            twinkle_card_break(ui);
-                                            setting_row(
-                                                ui,
-                                                "每日时段与节日问候",
-                                                "每日首次唤醒展示轻量早/中/晚或节日问候",
-                                                &mut mcfg_pet.mascot_greeting_enabled,
-                                            );
-                                        }
                                         twinkle_card_break(ui);
                                         setting_row(
                                             ui,
                                             "专注 45 分钟主动递咖啡休息提醒",
-                                            "连续活跃或编码达 45 分钟时，Ollama 端来热咖啡并柔和提醒休息（勿扰/全屏下自动静默）",
+                                            "连续活跃或编码达 45 分钟时，Ollama 端来热咖啡陪你小憩",
                                             &mut mcfg_pet.mascot_focus_care_enabled,
-                                        );
-                                        twinkle_card_break(ui);
-                                        setting_row(
-                                            ui,
-                                            "剪贴板英文 / 报错智能翻译与解释气泡",
-                                            "捕获长段英文或报错堆栈时弹出可点击气泡，直达灵动岛翻译或代码解释（含 30 秒防打扰冷却）",
-                                            &mut mcfg_pet.mascot_clipboard_assist_enabled,
                                         );
                                     });
                                     ui.add_space(6.0);
@@ -2464,7 +2430,6 @@ impl App {
                             }
                             if (
                                 mcfg_pet.mascot_interact_enabled,
-                                mcfg_pet.mascot_greeting_enabled,
                                 mcfg_pet.mascot_jump_out_enabled,
                                 mcfg_pet.mascot_music_dance_enabled,
                                 mcfg_pet.mascot_stay_outside_enabled,
@@ -2476,18 +2441,16 @@ impl App {
                             ) != (
                                 prev_mi.0, prev_mi.1, prev_mi.2, prev_mi.3,
                                 prev_mi.4, prev_mi.5, prev_mi.6, prev_mi.7,
-                                prev_mi.8, prev_mi.9,
-                            ) || mcfg_pet.ai_work_display_mode != prev_mi.10
-                                || mcfg_pet.mascot_dual_ai_buddy_enabled != prev_mi.11
-                                || mcfg_pet.mascot_multi_ai_squad_enabled != prev_mi.12
+                                prev_mi.8,
+                            ) || mcfg_pet.ai_work_display_mode != prev_mi.9
+                                || mcfg_pet.mascot_dual_ai_buddy_enabled != prev_mi.10
+                                || mcfg_pet.mascot_multi_ai_squad_enabled != prev_mi.11
                                 || mcfg_pet.mascot_focus_care_enabled != prev_focus_care
-                                || mcfg_pet.mascot_clipboard_assist_enabled != prev_clip_assist
                                 || (mcfg_pet.pet_gravity_sandbox_enabled, mcfg_pet.pet_window_perch_enabled) != prev_pet_sandbox
                             {
                                 crate::auralsle_ai_status::config::update(|c| {
                                     c.ai_work_display_mode = mcfg_pet.ai_work_display_mode;
                                     c.mascot_interact_enabled = mcfg_pet.mascot_interact_enabled;
-                                    c.mascot_greeting_enabled = mcfg_pet.mascot_greeting_enabled;
                                     c.mascot_jump_out_enabled = mcfg_pet.mascot_jump_out_enabled;
                                     c.mascot_music_dance_enabled = mcfg_pet.mascot_music_dance_enabled;
                                     c.mascot_stay_outside_enabled = mcfg_pet.mascot_stay_outside_enabled;
@@ -2499,7 +2462,6 @@ impl App {
                                     c.mascot_dual_ai_buddy_enabled = mcfg_pet.mascot_dual_ai_buddy_enabled;
                                     c.mascot_multi_ai_squad_enabled = mcfg_pet.mascot_multi_ai_squad_enabled;
                                     c.mascot_focus_care_enabled = mcfg_pet.mascot_focus_care_enabled;
-                                    c.mascot_clipboard_assist_enabled = mcfg_pet.mascot_clipboard_assist_enabled;
                                     c.pet_gravity_sandbox_enabled = mcfg_pet.pet_gravity_sandbox_enabled;
                                     c.pet_window_perch_enabled = mcfg_pet.pet_window_perch_enabled;
                                 });
@@ -2646,8 +2608,13 @@ impl App {
                             crate::twinkle_page::draw_settings(ui, &mut self.displays);
                         } else if dev_sub == 1 {
                             self.draw_wireless_device_settings(ui);
+                        } else if dev_sub == 2 {
+                            let jump_audio = crate::lan_share::ui::draw_lan_share_settings(self, ui);
+                            if jump_audio {
+                                ui.data_mut(|d| d.insert_temp(dev_sub_id, 3usize));
+                            }
                         } else {
-                            crate::lan_share::ui::draw_lan_share_settings(self, ui);
+                            crate::lan_share::ui::draw_audio_sharing_settings_page(self, ui);
                         }
                     },
                     21=>{
@@ -4775,6 +4742,22 @@ impl App {
                         });
                         settings_card(ui, |ui| {
                             let mut cfg_pwr = crate::auralsle_ai_status::config::get();
+                            let prev_fps_120 = cfg_pwr.fps_120;
+                            let mon_hz = crate::display_layout::selected(&self.displays, &self.settings.display_id)
+                                .map(|d| (d.refresh_millihertz + 500) / 1000)
+                                .filter(|&hz| hz > 1);
+                            let fps_desc = match mon_hz {
+                                Some(hz) if cfg_pwr.fps_120 => format!("当前屏幕 {hz}Hz · 目标 120fps（插电/交互满帧，离电按电池策略节能）"),
+                                Some(hz) => format!("当前屏幕 {hz}Hz · 已限制为 60fps 节能模式"),
+                                None if cfg_pwr.fps_120 => "目标 120fps（插电/交互满帧，离电按电池策略节能）".to_owned(),
+                                None => "已限制为 60fps 节能模式".to_owned(),
+                            };
+                            setting_row(ui, "全局 120Hz 高刷渲染", &fps_desc, &mut cfg_pwr.fps_120);
+                            if cfg_pwr.fps_120 != prev_fps_120 {
+                                let next_fps = cfg_pwr.fps_120;
+                                crate::auralsle_ai_status::config::update(|c| c.fps_120 = next_fps);
+                            }
+                            twinkle_card_break(ui);
                             let prev_pol = cfg_pwr.battery_power_policy;
                             let pol_now = crate::app::power_budget::BatteryPowerPolicy::from_u8(cfg_pwr.battery_power_policy);
                             let opts: Vec<(u8, &'static str)> = crate::app::power_budget::BatteryPowerPolicy::ALL
@@ -4803,7 +4786,7 @@ impl App {
                             settings_status(ui, &tier_txt, false);
                         });
                         settings_card(ui, |ui| {
-                            setting_row(ui, "全屏时隐藏", "游戏、视频或演示全屏时自动隐藏", &mut self.settings.hide_fullscreen);
+                            setting_row(ui, "全屏时隐藏", "同屏应用进入全屏时自动隐藏灵动岛", &mut self.settings.hide_fullscreen);
                             twinkle_card_break(ui);
                             setting_row(ui, "游戏全屏防误触", "识别到同屏全屏游戏时收起灵屿，鼠标经过也不会展开", &mut self.settings.fullscreen_game_guard);
                             twinkle_card_break(ui);
@@ -5443,7 +5426,6 @@ impl App {
                                     ui.data_mut(|d| d.insert_temp(acc_anim_id, acc_anim));
                                 });
 
-                                mcfg.fps_120 = true;
                                 if mcfg.page_switch_anim == 2 {
                                     mcfg.page_switch_anim = 3;
                                 }
@@ -5598,13 +5580,26 @@ impl App {
                             let mut mcfg_pos = crate::auralsle_ai_status::config::get();
                             let before_pos = mcfg_pos.clone();
 
-                            // 卡片：锁定岛体位置
-                            setting_row_card(
-                                ui,
-                                "锁定岛体位置",
-                                "锁定灵动岛在屏幕上的停靠与水平位置，防止日常误拖",
-                                &mut mcfg_pos.island_pos_locked,
-                            );
+                            // 卡片：锁定岛体位置与回到原点
+                            settings_card(ui, |ui| {
+                                setting_row(
+                                    ui,
+                                    "锁定岛体位置",
+                                    "锁定灵动岛在屏幕上的停靠与自由拖拽位置，防止日常误拖",
+                                    &mut mcfg_pos.island_pos_locked,
+                                );
+                                twinkle_card_break(ui);
+                                let pos_desc = if let Some((fx, fy)) = self.settings.free_pos {
+                                    format!("当前自由位置：{:.0}%, {:.0}%", fx * 100.0, fy * 100.0)
+                                } else {
+                                    format!("当前停靠：{} · 偏移 {}", self.settings.dock.label(), self.settings.island_offset)
+                                };
+                                settings_control_row_right(ui, &pos_desc, |ui| {
+                                    if twinkle_button(ui, "回到原点", self.is_island_displaced()).clicked() {
+                                        self.reset_island_to_origin();
+                                    }
+                                });
+                            });
 
                             // 卡片：展开面板高度比例
                             if !cfg!(test) {
@@ -5808,7 +5803,7 @@ impl App {
                             // 卡片：Mini 胶囊（合并原极简刘海与 Mini 胶囊）
                             settings_card(ui, |ui| {
                                 let mut minimal = self.settings.minimal;
-                                setting_row(ui, "Mini 胶囊", "收起时化为紧凑 Mini 时间胶囊（原极简刘海）", &mut minimal);
+                                setting_row(ui, "Mini 胶囊", "收起时化为紧凑 Mini 时间胶囊", &mut minimal);
                                 if minimal != self.settings.minimal {
                                     self.set_minimal(minimal);
                                 }
@@ -6070,24 +6065,6 @@ impl App {
                                     });
                                     twinkle_card_break(ui);
                                     ui.horizontal_wrapped(|ui| {
-                                        if twinkle_button(ui, "导出配置快照", false).clicked() {
-                                            match crate::stability::export_config_snapshot() {
-                                                Ok(path) => {
-                                                    crate::stability::open_folder(&crate::stability::exports_dir());
-                                                    self.say(format!("已导出配置快照：{}", path.file_name().unwrap_or_default().to_string_lossy()));
-                                                }
-                                                Err(e) => self.say(format!("导出失败：{e}")),
-                                            }
-                                        }
-                                        if twinkle_button(ui, "导出诊断日志包", false).clicked() {
-                                            match crate::stability::export_diagnostics_bundle() {
-                                                Ok(path) => {
-                                                    crate::stability::open_folder(&crate::stability::exports_dir());
-                                                    self.say(format!("已导出诊断包：{}", path.file_name().unwrap_or_default().to_string_lossy()));
-                                                }
-                                                Err(e) => self.say(format!("导出失败：{e}")),
-                                            }
-                                        }
                                         if twinkle_button(ui, "恢复默认外观", false).clicked() {
                                             crate::stability::reset_non_destructive_defaults();
                                             self.say("已恢复默认设置（保留语言与陪伴记录）");
@@ -6272,21 +6249,32 @@ impl App {
                         let mut mcfg = crate::auralsle_ai_status::config::get();
                         if music_sub_tab == 1 {
                             settings_label(ui, "播放与歌词");
-                            let mut mh_toggle = mcfg.music_auto_hide_when_idle;
-                            setting_row_card(
-                                ui,
-                                "仅在有媒体播放时显示音乐岛",
-                                "有媒体播放时自动显示音乐页，空闲时隐藏",
-                                &mut mh_toggle,
-                            );
-                            if mh_toggle != mcfg.music_auto_hide_when_idle {
-                                mcfg.music_auto_hide_when_idle = mh_toggle;
-                                crate::auralsle_ai_status::config::update(|c| c.music_auto_hide_when_idle = mh_toggle);
-                                self.dots_target();
-                            }
-                            setting_row_card(ui, "岛上歌词", "收起时显示当前句；无同步歌词时显示封面和歌名", &mut self.settings.island_lyrics);
-                            setting_row_card(ui, "展开时显示歌词", "启用同步歌词抓取与展开页歌词显示", &mut self.settings.lyrics_enabled);
-                            self.show_lyrics = self.settings.lyrics_enabled;
+                            settings_card(ui, |ui| {
+                                let mut mh_toggle = mcfg.music_auto_hide_when_idle;
+                                setting_row(
+                                    ui,
+                                    "仅在有媒体播放时显示音乐岛",
+                                    "有媒体播放时自动显示音乐页，空闲时隐藏",
+                                    &mut mh_toggle,
+                                );
+                                if mh_toggle != mcfg.music_auto_hide_when_idle {
+                                    mcfg.music_auto_hide_when_idle = mh_toggle;
+                                    crate::auralsle_ai_status::config::update(|c| c.music_auto_hide_when_idle = mh_toggle);
+                                    self.dots_target();
+                                }
+                                twinkle_card_break(ui);
+                                setting_row(ui, "岛上歌词", "收起时显示当前句；无同步歌词时显示封面和歌名", &mut self.settings.island_lyrics);
+                                twinkle_card_break(ui);
+                                setting_row(ui, "展开时显示歌词", "启用同步歌词抓取与展开页歌词显示", &mut self.settings.lyrics_enabled);
+                                self.show_lyrics = self.settings.lyrics_enabled;
+                                twinkle_card_break(ui);
+                                let mut wh = mcfg.auralsle_word_highlight;
+                                setting_row(ui, "逐字高亮与发光", "跟随演唱进度点亮并辉光渲染当前歌词原文", &mut wh);
+                                if wh != mcfg.auralsle_word_highlight {
+                                    mcfg.auralsle_word_highlight = wh;
+                                    crate::auralsle_ai_status::config::update(|c| c.auralsle_word_highlight = wh);
+                                }
+                            });
 
                             settings_card(ui, |ui| {
                                 settings_control_row_right(ui, "歌词翻译", |ui| {
@@ -6323,12 +6311,67 @@ impl App {
                                 }
                             });
 
-                            let mut wh = mcfg.auralsle_word_highlight;
-                            setting_row_card(ui, "逐字高亮与发光", "跟随演唱进度点亮并辉光渲染当前歌词原文", &mut wh);
-                            if wh != mcfg.auralsle_word_highlight {
-                                mcfg.auralsle_word_highlight = wh;
-                                crate::auralsle_ai_status::config::update(|c| c.auralsle_word_highlight = wh);
-                            }
+                            settings_card(ui, |ui| {
+                                settings_control_row_right(ui, "逐字动效", |ui| {
+                                    let cur_wm = crate::lyric_fx::WordMotion::from_u8(mcfg.lyric_word_motion);
+                                    egui::ComboBox::from_id_salt("lyric-word-motion-combo")
+                                        .selected_text(crate::locale::tx(cur_wm.label_zh()))
+                                        .width(120.0)
+                                        .show_ui(ui, |ui| {
+                                            for m in crate::lyric_fx::WordMotion::ALL {
+                                                let active = m as u8 == mcfg.lyric_word_motion;
+                                                if ui.selectable_label(active, crate::locale::tx(m.label_zh())).clicked() {
+                                                    let v = m as u8;
+                                                    mcfg.lyric_word_motion = v;
+                                                    crate::auralsle_ai_status::config::update(|c| c.lyric_word_motion = v);
+                                                }
+                                            }
+                                        });
+                                });
+                                twinkle_card_break(ui);
+                                settings_control_row_right(ui, "换行动效", |ui| {
+                                    let cur_tr = crate::lyric_fx::LyricTransition::from_u8(mcfg.lyric_transition);
+                                    egui::ComboBox::from_id_salt("lyric-transition-combo")
+                                        .selected_text(crate::locale::tx(cur_tr.label_zh()))
+                                        .width(120.0)
+                                        .show_ui(ui, |ui| {
+                                            for t in crate::lyric_fx::LyricTransition::ALL {
+                                                let active = t as u8 == mcfg.lyric_transition;
+                                                if ui.selectable_label(active, crate::locale::tx(t.label_zh())).clicked() {
+                                                    let v = t as u8;
+                                                    mcfg.lyric_transition = v;
+                                                    crate::auralsle_ai_status::config::update(|c| c.lyric_transition = v);
+                                                }
+                                            }
+                                        });
+                                });
+                                twinkle_card_break(ui);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(egui::RichText::new(crate::locale::tx("歌词粒子（可叠加）")).size(12.5));
+                                    ui.add_space(6.0);
+                                    let mut dirty_p = false;
+                                    dirty_p |= ui.toggle_value(&mut mcfg.lyric_particle_emoji, crate::locale::tx("音符 Emoji")).changed();
+                                    dirty_p |= ui.toggle_value(&mut mcfg.lyric_particle_snow, crate::locale::tx("飘雪")).changed();
+                                    dirty_p |= ui.toggle_value(&mut mcfg.lyric_particle_petals, crate::locale::tx("樱花")).changed();
+                                    dirty_p |= ui.toggle_value(&mut mcfg.lyric_particle_stars, crate::locale::tx("星芒")).changed();
+                                    if dirty_p {
+                                        let (e, s, pe, st) = (mcfg.lyric_particle_emoji, mcfg.lyric_particle_snow, mcfg.lyric_particle_petals, mcfg.lyric_particle_stars);
+                                        crate::auralsle_ai_status::config::update(|c| {
+                                            c.lyric_particle_emoji = e;
+                                            c.lyric_particle_snow = s;
+                                            c.lyric_particle_petals = pe;
+                                            c.lyric_particle_stars = st;
+                                        });
+                                    }
+                                });
+                                twinkle_card_break(ui);
+                                let mut sat_en = mcfg.satellite_island_enabled;
+                                setting_row(ui, "右侧卫星岛", "多个活跃任务时在主岛右侧显示圆形进度环副任务岛", &mut sat_en);
+                                if sat_en != mcfg.satellite_island_enabled {
+                                    mcfg.satellite_island_enabled = sat_en;
+                                    crate::auralsle_ai_status::config::update(|c| c.satellite_island_enabled = sat_en);
+                                }
+                            });
 
                             settings_card(ui, |ui| {
                                 let adv_open_id = egui::Id::new("auralsle_music_adv_open");
@@ -6369,6 +6412,12 @@ impl App {
                                         if ly_tc != mcfg.lyric_island_time_capsule {
                                             mcfg.lyric_island_time_capsule = ly_tc;
                                             crate::auralsle_ai_status::config::update(|c| c.lyric_island_time_capsule = ly_tc);
+                                        }
+                                        let mut ly_foc = mcfg.lyric_island_show_focus;
+                                        setting_row(ui, "歌词胶囊内嵌番茄钟倒计时", "收起态歌词岛右侧显示番茄钟倒计时与图标", &mut ly_foc);
+                                        if ly_foc != mcfg.lyric_island_show_focus {
+                                            mcfg.lyric_island_show_focus = ly_foc;
+                                            crate::auralsle_ai_status::config::update(|c| c.lyric_island_show_focus = ly_foc);
                                         }
                                     });
                                     twinkle_card_break(ui);
@@ -7061,23 +7110,24 @@ impl App {
                                     &mut mcfg_upd.auto_open_settings_on_update,
                                 );
                                 twinkle_card_break(ui);
-                                setting_row(
-                                    ui,
-                                    "打开设置时播放开屏动画",
-                                    "打开设置窗口时展示 DotIsle 光学折射手写体开屏动画（点击或按 Esc 可随时跳过）",
-                                    &mut mcfg_upd.opening_splash_enabled,
-                                );
-                                if mcfg_upd.opening_splash_enabled {
-                                    twinkle_card_break(ui);
-                                    settings_control_row_right(ui, "开屏动画触发时机", |ui| {
-                                        settings_segmented(
-                                            ui,
-                                            &mut mcfg_upd.opening_splash_every_open,
-                                            &[(true, "每次打开设置"), (false, "仅启动后首次")],
-                                            108.0,
-                                        );
-                                    });
-                                }
+                                let mut splash_mode: u8 = if !mcfg_upd.opening_splash_enabled {
+                                    0
+                                } else if mcfg_upd.opening_splash_every_open {
+                                    2
+                                } else {
+                                    1
+                                };
+                                settings_control_row_right(ui, "开屏动画", |ui| {
+                                    if settings_segmented(
+                                        ui,
+                                        &mut splash_mode,
+                                        &[(0u8, "关闭"), (1u8, "仅启动首次"), (2u8, "每次打开设置")],
+                                        96.0,
+                                    ) {
+                                        mcfg_upd.opening_splash_enabled = splash_mode != 0;
+                                        mcfg_upd.opening_splash_every_open = splash_mode == 2;
+                                    }
+                                });
                                 if (
                                     mcfg_upd.auto_check_updates,
                                     mcfg_upd.update_check_interval_hours,
@@ -7181,7 +7231,7 @@ impl App {
             });
             crate::frame_watch::mark_stage("settings:body");
             let probe_body_ms = probe_t0.elapsed().as_secs_f64() * 1000.0;
-            if !cfg!(test) {
+            if !cfg!(test) && crate::frame_watch::is_user_log_active() {
                 let scrolling = ctx.input(|i| {
                     i.smooth_scroll_delta != egui::Vec2::ZERO || i.raw_scroll_delta != egui::Vec2::ZERO
                 });

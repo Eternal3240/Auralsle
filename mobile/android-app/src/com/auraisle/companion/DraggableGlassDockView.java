@@ -272,7 +272,7 @@ public final class DraggableGlassDockView extends FrameLayout implements SensorE
         // Layer 2: 锐利导航图标与标签
         tabsHost = new FrameLayout(ctx);
         int ph = Math.round(5f * density);
-        int pv = Math.round(4f * density);
+        int pv = Math.round(3f * density);
         tabsHost.setPadding(ph, pv, ph, pv);
 
         fallbackPillView = new View(ctx);
@@ -284,7 +284,7 @@ public final class DraggableGlassDockView extends FrameLayout implements SensorE
         pillBg.setStroke(Math.max(1, Math.round(0.9f * density)), pillRim);
         fallbackPillView.setBackground(pillBg);
         tabsHost.addView(fallbackPillView, new FrameLayout.LayoutParams(
-                Math.round(70f * density), ViewGroup.LayoutParams.MATCH_PARENT
+                Math.round(52f * density), ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
         LinearLayout row = new LinearLayout(ctx);
@@ -297,10 +297,10 @@ public final class DraggableGlassDockView extends FrameLayout implements SensorE
             ImageView ic = new ImageView(ctx);
             ic.setImageResource(tabRes[i]);
             ic.setColorFilter(inactiveColor);
-            ic.setLayoutParams(new LinearLayout.LayoutParams(Math.round(19f * density), Math.round(19f * density)));
+            ic.setLayoutParams(new LinearLayout.LayoutParams(Math.round(18f * density), Math.round(18f * density)));
             TextView lb = new TextView(ctx);
             lb.setText(tabNames[i]);
-            lb.setTextSize(10f);
+            lb.setTextSize(9.5f);
             lb.setTypeface(Typeface.DEFAULT_BOLD);
             lb.setTextColor(inactiveColor);
             lb.setGravity(Gravity.CENTER);
@@ -308,7 +308,7 @@ public final class DraggableGlassDockView extends FrameLayout implements SensorE
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             );
-            lp.topMargin = Math.round(1.5f * density);
+            lp.topMargin = Math.round(1f * density);
             col.addView(ic);
             col.addView(lb, lp);
             row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
@@ -342,6 +342,10 @@ public final class DraggableGlassDockView extends FrameLayout implements SensorE
 
     public void setOnDockListener(OnDockListener l) {
         this.listener = l;
+    }
+
+    public boolean isDragging() {
+        return dragging;
     }
 
     public void setSensorActive(boolean active) {
@@ -431,20 +435,30 @@ public final class DraggableGlassDockView extends FrameLayout implements SensorE
         float offY = myLoc[1] - targetLoc[1];
 
         int ph = tabsHost.getPaddingLeft();
+        int pr = tabsHost.getPaddingRight();
         int pv = tabsHost.getPaddingTop();
-        float usable = Math.max(1f, w - ph * 2f);
+        int pb = tabsHost.getPaddingBottom();
+        float usable = Math.max(1f, w - ph - pr);
+        float innerH = Math.max(1f, h - pv - pb);
         float segW = usable / Math.max(1, tabCount);
         float maxIdx = Math.max(0, tabCount - 1);
-        float visualPos = Math.max(-0.14f, Math.min(maxIdx + 0.14f, currentPos));
-        float pillCx = ph + (visualPos + 0.5f) * segW;
-        float pillCy = h * 0.5f;
-        // 拖动时水滴向上下溢出（+20% 高度）与略微拉宽（+12% 宽度），还原图 2 水滴鼓起质感
-        float pillHalfW = (segW * 0.5f) * (1.0f + 0.12f * dragLift + dragStretch);
-        float pillHalfH = Math.max(10f, (h - pv * 2f) * 0.5f * (1.0f + 0.20f * dragLift - dragStretch * 0.18f));
+        float visualPos = Math.max(0f, Math.min(maxIdx, currentPos));
+        // 严格限制水滴尺寸与圆心在底栏内边距之内，绝不溢出底栏边缘
+        float maxHalfW = Math.min(segW * 0.47f, usable * 0.5f);
+        float pillHalfW = Math.min(maxHalfW, (segW * 0.47f) * (1.0f + 0.04f * dragLift + dragStretch * 0.25f));
+        float pillHalfH = Math.min(innerH * 0.5f - 0.5f, (innerH * 0.5f - 1.0f) * (1.0f + 0.02f * dragLift));
+        float minCx = ph + pillHalfW;
+        float maxCx = w - pr - pillHalfW;
+        float pillCx = Math.max(minCx, Math.min(maxCx, ph + (visualPos + 0.5f) * segW));
+        float pillCy = pv + innerH * 0.5f;
         float pillR = pillHalfH;
 
         capturingDroplet = true;
+        int saveClip = canvas.save();
         try {
+            android.graphics.Path dockClip = new android.graphics.Path();
+            dockClip.addRoundRect(0f, 0f, w, h, cornerRadiusPx, cornerRadiusPx, android.graphics.Path.Direction.CW);
+            canvas.clipPath(dockClip);
             ((Api33DropletGlass) api33Holder).draw(
                     canvas, (RenderNode) rnObj, frostedDockBg, tabsHost,
                     w, h, offX, offY,
@@ -455,12 +469,15 @@ public final class DraggableGlassDockView extends FrameLayout implements SensorE
             agslFailed = true;
             fallbackPillView.setVisibility(View.VISIBLE);
         } finally {
+            canvas.restoreToCount(saveClip);
             capturingDroplet = false;
         }
     }
 
     public void setVisualPosition(float pagePos) {
-        this.currentPos = pagePos;
+        float maxIdx = Math.max(0, tabCount - 1);
+        float clampedPos = Math.max(0f, Math.min(maxIdx, pagePos));
+        this.currentPos = clampedPos;
         int usable = tabsHost.getWidth() - tabsHost.getPaddingLeft() - tabsHost.getPaddingRight();
         if (usable > 0 && tabCount > 0) {
             float segW = usable / (float) tabCount;
@@ -470,12 +487,10 @@ public final class DraggableGlassDockView extends FrameLayout implements SensorE
                 lp.width = iw;
                 fallbackPillView.setLayoutParams(lp);
             }
-            float maxIdx = tabCount - 1;
-            float visualPos = Math.max(-0.14f, Math.min(maxIdx + 0.14f, pagePos));
-            fallbackPillView.setTranslationX(visualPos * segW);
+            fallbackPillView.setTranslationX(clampedPos * segW);
         }
         for (int i = 0; i < tabCount; i++) {
-            float dist = Math.abs(pagePos - i);
+            float dist = Math.abs(clampedPos - i);
             float t = 1f - Math.min(1f, dist);
             int iconFg = blendArgb(inactiveColor, accentColor, t);
             int labelFg = blendArgb(inactiveColor, activeColor, t);
@@ -503,9 +518,7 @@ public final class DraggableGlassDockView extends FrameLayout implements SensorE
         float localX = rawX - tabsHost.getPaddingLeft() - segW * 0.5f;
         float pos = localX / segW;
         float maxIdx = tabCount - 1;
-        if (pos < 0f) return pos * 0.2f;
-        if (pos > maxIdx) return maxIdx + (pos - maxIdx) * 0.2f;
-        return pos;
+        return Math.max(0f, Math.min(maxIdx, pos));
     }
 
     private int xToTabIndex(float rawX) {

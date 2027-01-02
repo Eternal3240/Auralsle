@@ -23,8 +23,13 @@ pub fn recognize_png_file(_path: &Path) -> Result<String, String> {
     Err("当前平台暂不支持原生离线 OCR".to_string())
 }
 
+#[cfg(not(windows))]
+pub fn recognize_image_bytes(_bytes: &[u8]) -> Result<String, String> {
+    Err("当前平台暂不支持原生离线 OCR".to_string())
+}
+
 #[cfg(windows)]
-fn recognize_image_bytes(bytes: &[u8]) -> Result<String, String> {
+pub fn recognize_image_bytes(bytes: &[u8]) -> Result<String, String> {
     use windows::core::HSTRING;
     use windows::Globalization::Language;
     use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, SoftwareBitmap};

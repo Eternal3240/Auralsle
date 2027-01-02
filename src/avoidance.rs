@@ -131,30 +131,14 @@ impl Picker {
                 ui.label(egui::RichText::new(crate::locale::tx("无需全屏或最大化；窗口移开或切换应用后恢复。")).size(11.0).weak());
             });
         });
-        crate::extras::settings_label(ui, "临时避让（全屏 / 双击）");
+        crate::extras::settings_label(ui, "全屏与最大化简化");
         settings_card(ui, |ui| {
-            let mut mcfg = crate::auralsle_ai_status::config::get();
-            let prev = (mcfg.temp_avoid_enabled, mcfg.temp_avoid_fullscreen, mcfg.temp_avoid_show_time);
-            setting_row(ui, "双击岛体临时避让", "双击灵动岛快速缩为极简状态，再次双击恢复", &mut mcfg.temp_avoid_enabled);
-            crate::extras::twinkle_card_break(ui);
-            setting_row(ui, "全屏时临时避让", "开启后全屏时不再完全隐藏，改为缩为极简胶囊避让", &mut mcfg.temp_avoid_fullscreen);
-            crate::extras::twinkle_card_break(ui);
-            crate::extras::settings_control_row_right(ui, "临时避让时显示", |ui| {
-                crate::extras::settings_segmented(
-                    ui,
-                    &mut mcfg.temp_avoid_show_time,
-                    &[(true, "显示时间"), (false, "不显示时间")],
-                    92.0,
-                );
-            });
-            if (mcfg.temp_avoid_enabled, mcfg.temp_avoid_fullscreen, mcfg.temp_avoid_show_time) != prev {
-                let next = (mcfg.temp_avoid_enabled, mcfg.temp_avoid_fullscreen, mcfg.temp_avoid_show_time);
-                crate::auralsle_ai_status::config::update(|c| {
-                    c.temp_avoid_enabled = next.0;
-                    c.temp_avoid_fullscreen = next.1;
-                    c.temp_avoid_show_time = next.2;
-                });
-            }
+            setting_row(
+                ui,
+                "主屏最大化或全屏时自动简化",
+                "主屏窗口最大化或全屏时，自动缩为极简胶囊；还原或切换应用后平滑恢复",
+                &mut settings.primary_fullscreen_minimal,
+            );
         });
     }
     fn reason(app:&Candidate,settings:&Settings)->Option<&'static str> {

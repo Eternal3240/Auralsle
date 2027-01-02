@@ -125,6 +125,8 @@ public class NotifAppsActivity extends Activity {
         backBtn.setPadding(dp(10), 0, dp(12), 0);
         backBtn.setMinWidth(0);
         backBtn.setMinimumWidth(0);
+        backBtn.setElevation(0f);
+        backBtn.setStateListAnimator(null);
         backBtn.setOnClickListener(v -> finish());
         topBar.addView(backBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
 
@@ -423,43 +425,19 @@ public class NotifAppsActivity extends Activity {
     }
 
     private void initColors() {
-        int mode = prefs.getThemeMode();
-        if (mode == 1) isDark = false;
-        else if (mode == 2) isDark = true;
-        else {
-            int uiMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-            isDark = uiMode == Configuration.UI_MODE_NIGHT_YES;
-        }
-        int accent = isDark ? Color.parseColor("#2B8CFF") : Color.parseColor("#1677FF");
-        if (prefs.isDynamicColor() && Build.VERSION.SDK_INT >= 31) {
-            try {
-                accent = getColor(isDark ? android.R.color.system_accent1_300 : android.R.color.system_accent1_600);
-            } catch (Throwable ignored) {}
-        }
-        cAccent = accent;
-        if (isDark) {
-            cBg = Color.parseColor("#090C12");
-            cCard = Color.parseColor("#131924");
-            cCardStroke = Color.parseColor("#1EFFFFFF");
-            cCtrl = Color.parseColor("#1E2634");
-            cCtrlStroke = Color.parseColor("#22FFFFFF");
-            cTrack = Color.parseColor("#2B3444");
-            cAccentSoft = Color.argb(0x28, Color.red(accent), Color.green(accent), Color.blue(accent));
-            cAccentText = Color.parseColor("#7CC0FF");
-            cInk = Color.parseColor("#F3F6FB");
-            cDim = Color.parseColor("#8F9EB2");
-        } else {
-            cBg = Color.parseColor("#EDF1F7");
-            cCard = Color.parseColor("#FFFFFFFF");
-            cCardStroke = Color.parseColor("#100F172A");
-            cCtrl = Color.parseColor("#F1F4F9");
-            cCtrlStroke = Color.parseColor("#140F172A");
-            cTrack = Color.parseColor("#DDE4EE");
-            cAccentSoft = Color.argb(0x18, Color.red(accent), Color.green(accent), Color.blue(accent));
-            cAccentText = Color.parseColor("#1565D8");
-            cInk = Color.parseColor("#0F172A");
-            cDim = Color.parseColor("#64748B");
-        }
+        AuraTheme t = AuraTheme.resolve(this, prefs);
+        isDark = t.isDark;
+        cBg = t.cBg;
+        cCard = t.cCard;
+        cCardStroke = 0;
+        cCtrl = t.cCtrl;
+        cCtrlStroke = 0;
+        cTrack = t.cTrack;
+        cAccent = t.cAccent;
+        cAccentSoft = t.cAccentSoft;
+        cAccentText = t.cAccentText;
+        cInk = t.cInk;
+        cDim = t.cDim;
     }
 
     @SuppressWarnings("deprecation")
@@ -471,6 +449,7 @@ public class NotifAppsActivity extends Activity {
             w.setNavigationBarColor(Color.TRANSPARENT);
             boolean lightBars = !isDark;
             if (Build.VERSION.SDK_INT >= 30) {
+                if (w.peekDecorView() == null) w.getDecorView();
                 w.setDecorFitsSystemWindows(false);
                 WindowInsetsController ctrl = w.getInsetsController();
                 if (ctrl != null) {
@@ -504,6 +483,8 @@ public class NotifAppsActivity extends Activity {
         b.setPadding(dp(6), 0, dp(6), 0);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
+        b.setElevation(0f);
+        b.setStateListAnimator(null);
         return b;
     }
 
@@ -524,11 +505,7 @@ public class NotifAppsActivity extends Activity {
     }
 
     private GradientDrawable roundStroke(int color, int radiusDp, int strokeColor) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(radiusDp));
-        d.setStroke(dp(1), strokeColor);
-        return d;
+        return round(color, radiusDp);
     }
 
     private View hspace(int dpW) {

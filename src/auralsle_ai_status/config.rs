@@ -528,6 +528,15 @@ pub struct Config {
     pub auralsle_compact_max_width: f32,
     pub auralsle_lyric_font_size: f32,
     pub auralsle_word_highlight: bool,
+    pub lyric_word_motion: u8,
+    pub lyric_transition: u8,
+    pub lyric_particle_emoji: bool,
+    pub lyric_particle_snow: bool,
+    pub lyric_particle_petals: bool,
+    pub lyric_particle_stars: bool,
+    pub satellite_island_enabled: bool,
+    /// 收起态歌词胶囊右侧是否内嵌番茄钟倒计时（默认关闭）
+    pub lyric_island_show_focus: bool,
     pub auralsle_compact_translation: bool,
     pub auralsle_chinese_two_line: bool,
     pub auralsle_show_translation: bool,
@@ -587,6 +596,12 @@ pub struct Config {
     pub shelf_auto_capture_screenshots: bool,
     /// 在顶栏显示麦克风 / 摄像头实时占用指示与静音入口
     pub privacy_indicator_enabled: bool,
+    /// 游戏模式下自动显示非侵入式帧率浮窗
+    pub game_fps_auto_show: bool,
+    /// 游戏帧率浮窗位置：0=左上, 1=右上, 2=顶部居中, 3=左下
+    pub game_fps_corner: u8,
+    /// 游戏帧率浮窗显示帧时间、1% Low 与温度详情
+    pub game_fps_show_details: bool,
     /// 开启吉祥物主动互动（摸头、戳一戳、右键快捷菜单、气泡陪伴）
     pub mascot_interact_enabled: bool,
     pub mascot_jump_out_enabled: bool,
@@ -696,6 +711,10 @@ pub struct Config {
     pub openrgb_enabled: bool,
     pub openrgb_host: String,
     pub openrgb_port: u16,
+    // v6.19 双仔进化：胶囊弹球与专注垂钓持久化
+    pub pet_pong_best_score: u32,
+    pub pet_fish_caught_total: u32,
+    pub pet_fish_species_mask: u16,
 }
 
 impl Default for Config {
@@ -955,6 +974,14 @@ impl Default for Config {
             auralsle_compact_max_width: 420.0,
             auralsle_lyric_font_size: 14.0,
             auralsle_word_highlight: true,
+            lyric_word_motion: 1,
+            lyric_transition: 0,
+            lyric_particle_emoji: false,
+            lyric_particle_snow: false,
+            lyric_particle_petals: false,
+            lyric_particle_stars: false,
+            satellite_island_enabled: true,
+            lyric_island_show_focus: false,
             auralsle_compact_translation: true,
             auralsle_chinese_two_line: true,
             auralsle_show_translation: true,
@@ -1000,6 +1027,9 @@ impl Default for Config {
             ai_workflow_cloud_fallback: true,
             shelf_auto_capture_screenshots: true,
             privacy_indicator_enabled: true,
+            game_fps_auto_show: true,
+            game_fps_corner: 0,
+            game_fps_show_details: true,
             mascot_interact_enabled: true,
             mascot_jump_out_enabled: true,
             mascot_music_dance_enabled: true,
@@ -1064,6 +1094,9 @@ impl Default for Config {
             openrgb_enabled: false,
             openrgb_host: "127.0.0.1".to_owned(),
             openrgb_port: 6742,
+            pet_pong_best_score: 0,
+            pet_fish_caught_total: 0,
+            pet_fish_species_mask: 0,
         }
     }
 }
@@ -1575,6 +1608,14 @@ impl Config {
             auralsle_compact_max_width: f64_or(field(&v, "auralsle_compact_max_width"), d.auralsle_compact_max_width as f64).clamp(140.0, 480.0) as f32,
             auralsle_lyric_font_size: f64_or(field(&v, "auralsle_lyric_font_size"), d.auralsle_lyric_font_size as f64).clamp(11.0, 20.0) as f32,
             auralsle_word_highlight: bool_or(field(&v, "auralsle_word_highlight"), d.auralsle_word_highlight),
+            lyric_word_motion: i64_or(field(&v, "lyric_word_motion"), d.lyric_word_motion as i64).clamp(0, 16) as u8,
+            lyric_transition: i64_or(field(&v, "lyric_transition"), d.lyric_transition as i64).clamp(0, 7) as u8,
+            lyric_particle_emoji: bool_or(field(&v, "lyric_particle_emoji"), d.lyric_particle_emoji),
+            lyric_particle_snow: bool_or(field(&v, "lyric_particle_snow"), d.lyric_particle_snow),
+            lyric_particle_petals: bool_or(field(&v, "lyric_particle_petals"), d.lyric_particle_petals),
+            lyric_particle_stars: bool_or(field(&v, "lyric_particle_stars"), d.lyric_particle_stars),
+            satellite_island_enabled: bool_or(field(&v, "satellite_island_enabled"), d.satellite_island_enabled),
+            lyric_island_show_focus: bool_or(field(&v, "lyric_island_show_focus"), d.lyric_island_show_focus),
             auralsle_compact_translation: bool_or(field(&v, "auralsle_compact_translation"), d.auralsle_compact_translation),
             auralsle_chinese_two_line: bool_or(field(&v, "auralsle_chinese_two_line"), d.auralsle_chinese_two_line),
             auralsle_show_translation: bool_or(field(&v, "auralsle_show_translation"), d.auralsle_show_translation),
@@ -1620,6 +1661,9 @@ impl Config {
             ai_workflow_cloud_fallback: bool_or(field(&v, "ai_workflow_cloud_fallback"), d.ai_workflow_cloud_fallback),
             shelf_auto_capture_screenshots: bool_or(field(&v, "shelf_auto_capture_screenshots"), d.shelf_auto_capture_screenshots),
             privacy_indicator_enabled: bool_or(field(&v, "privacy_indicator_enabled"), d.privacy_indicator_enabled),
+            game_fps_auto_show: bool_or(field(&v, "game_fps_auto_show"), d.game_fps_auto_show),
+            game_fps_corner: i64_or(field(&v, "game_fps_corner"), d.game_fps_corner as i64).clamp(0, 3) as u8,
+            game_fps_show_details: bool_or(field(&v, "game_fps_show_details"), d.game_fps_show_details),
             mascot_interact_enabled: bool_or(field(&v, "mascot_interact_enabled"), d.mascot_interact_enabled),
             mascot_jump_out_enabled: bool_or(field(&v, "mascot_jump_out_enabled"), d.mascot_jump_out_enabled),
             mascot_music_dance_enabled: bool_or(field(&v, "mascot_music_dance_enabled"), d.mascot_music_dance_enabled),
@@ -1690,6 +1734,9 @@ impl Config {
             openrgb_enabled: bool_or(field(&v, "openrgb_enabled"), d.openrgb_enabled),
             openrgb_host: str_or(field(&v, "openrgb_host"), &d.openrgb_host),
             openrgb_port: i64_or(field(&v, "openrgb_port"), d.openrgb_port as i64).clamp(1, 65535) as u16,
+            pet_pong_best_score: i64_or(field(&v, "pet_pong_best_score"), d.pet_pong_best_score as i64).max(0) as u32,
+            pet_fish_caught_total: i64_or(field(&v, "pet_fish_caught_total"), d.pet_fish_caught_total as i64).max(0) as u32,
+            pet_fish_species_mask: i64_or(field(&v, "pet_fish_species_mask"), d.pet_fish_species_mask as i64).clamp(0, 63) as u16,
         }
     }
 
@@ -1998,6 +2045,14 @@ impl Config {
             head.insert("auralsle_compact_max_width".to_owned(), json!(self.auralsle_compact_max_width));
             head.insert("auralsle_lyric_font_size".to_owned(), json!(self.auralsle_lyric_font_size));
             head.insert("auralsle_word_highlight".to_owned(), json!(self.auralsle_word_highlight));
+            head.insert("lyric_word_motion".to_owned(), json!(self.lyric_word_motion.min(16)));
+            head.insert("lyric_transition".to_owned(), json!(self.lyric_transition.min(7)));
+            head.insert("lyric_particle_emoji".to_owned(), json!(self.lyric_particle_emoji));
+            head.insert("lyric_particle_snow".to_owned(), json!(self.lyric_particle_snow));
+            head.insert("lyric_particle_petals".to_owned(), json!(self.lyric_particle_petals));
+            head.insert("lyric_particle_stars".to_owned(), json!(self.lyric_particle_stars));
+            head.insert("satellite_island_enabled".to_owned(), json!(self.satellite_island_enabled));
+            head.insert("lyric_island_show_focus".to_owned(), json!(self.lyric_island_show_focus));
             head.insert("auralsle_compact_translation".to_owned(), json!(self.auralsle_compact_translation));
             head.insert("auralsle_chinese_two_line".to_owned(), json!(self.auralsle_chinese_two_line));
             head.insert("auralsle_show_translation".to_owned(), json!(self.auralsle_show_translation));
@@ -2043,6 +2098,9 @@ impl Config {
             head.insert("ai_workflow_cloud_fallback".to_owned(), json!(self.ai_workflow_cloud_fallback));
             head.insert("shelf_auto_capture_screenshots".to_owned(), json!(self.shelf_auto_capture_screenshots));
             head.insert("privacy_indicator_enabled".to_owned(), json!(self.privacy_indicator_enabled));
+            head.insert("game_fps_auto_show".to_owned(), json!(self.game_fps_auto_show));
+            head.insert("game_fps_corner".to_owned(), json!(self.game_fps_corner));
+            head.insert("game_fps_show_details".to_owned(), json!(self.game_fps_show_details));
             head.insert("mascot_interact_enabled".to_owned(), json!(self.mascot_interact_enabled));
             head.insert("mascot_jump_out_enabled".to_owned(), json!(self.mascot_jump_out_enabled));
             head.insert("mascot_music_dance_enabled".to_owned(), json!(self.mascot_music_dance_enabled));
@@ -2111,6 +2169,9 @@ impl Config {
             head.insert("openrgb_enabled".to_owned(), json!(self.openrgb_enabled));
             head.insert("openrgb_host".to_owned(), json!(self.openrgb_host));
             head.insert("openrgb_port".to_owned(), json!(self.openrgb_port));
+            head.insert("pet_pong_best_score".to_owned(), json!(self.pet_pong_best_score));
+            head.insert("pet_fish_caught_total".to_owned(), json!(self.pet_fish_caught_total));
+            head.insert("pet_fish_species_mask".to_owned(), json!(self.pet_fish_species_mask));
         }
         v
     }

@@ -369,39 +369,42 @@ fn draw_agent_info_banner(
     on_view: impl FnOnce(),
     on_dismiss: impl FnOnce(),
 ) {
-    draw_tool_badge(nc, harness, tool_name, Some(state), 22.0, 22.0, 24.0, t, true);
-    let text_max = (panel.width() - 44.0 - 124.0).clamp(80.0, 170.0);
-    let btn1_x = (panel.width() - 116.0).max(44.0 + text_max + 8.0);
-    let btn2_x = (panel.width() - 60.0).max(btn1_x + 56.0);
+    let cy = (panel.height() * 0.5).max(17.0);
+    draw_tool_badge(nc, harness, tool_name, Some(state), 19.0, cy, 20.0, t, true);
+    let btn2_w = 44.0;
+    let btn1_w = 46.0;
+    let btn2_x = (panel.width() - btn2_w - 8.0).max(140.0);
+    let btn1_x = (btn2_x - btn1_w - 6.0).max(90.0);
+    let text_max = (btn1_x - 37.0 - 6.0).clamp(72.0, 170.0);
     let clean_title = sanitize_banner_single_line(title);
     let clean_body = sanitize_banner_single_line(body);
     nc.centered_text(
-        44.0,
-        if show_summary { 14.0 } else { 22.0 },
-        &nc.fit(&clean_title, 11.0, W::Semibold, text_max),
-        11.0,
+        37.0,
+        if show_summary { cy - 6.5 } else { cy },
+        &nc.fit(&clean_title, 10.5, W::Semibold, text_max),
+        10.5,
         W::Semibold,
         theme::WHITE,
         H::Left,
     );
     if show_summary {
         nc.centered_text(
-            44.0,
-            30.0,
-            &nc.fit(&clean_body, 10.2, W::Regular, text_max),
-            10.2,
+            37.0,
+            cy + 6.5,
+            &nc.fit(&clean_body, 9.6, W::Regular, text_max),
+            9.6,
             W::Regular,
             body_col,
             H::Left,
         );
     }
-    if notice_pill_btn(nc, btn1_x, 12.0, 50.0, "查看", false, "agent-banner-view") {
+    if notice_pill_btn(nc, btn1_x, cy - 9.0, btn1_w, "查看", false, "agent-banner-view") {
         if let Some(sk) = session_key {
             ui_state().lock().unwrap().selected_session_key = Some(sk);
         }
         on_view();
     }
-    if notice_pill_btn(nc, btn2_x, 12.0, 48.0, "关闭", false, "agent-banner-close") {
+    if notice_pill_btn(nc, btn2_x, cy - 9.0, btn2_w, "关闭", false, "agent-banner-close") {
         on_dismiss();
     }
 }
@@ -500,14 +503,15 @@ pub fn draw_agent_banner_if_match(
         return true;
     }
 
+    let cy = (panel.height() * 0.5).max(17.0);
     draw_tool_badge(
         &nc,
         &ask.harness,
         &ask.tool_name,
         Some(st),
-        22.0,
-        22.0,
-        24.0,
+        19.0,
+        cy,
+        20.0,
         t,
         true,
     );
@@ -553,36 +557,36 @@ pub fn draw_agent_banner_if_match(
     let clean_body = sanitize_banner_single_line(body);
 
     if let Some(opts) = inline_opts {
-        let btn_room = (opts.len() as f32) * 58.0;
-        let text_max = (panel.width() - 48.0 - btn_room - 12.0).clamp(48.0, 160.0);
+        let btn_room = (opts.len() as f32) * 52.0;
+        let text_max = (panel.width() - 41.0 - btn_room - 10.0).clamp(48.0, 160.0);
         nc.centered_text(
-            44.0,
-            if show_summary { 14.0 } else { 22.0 },
-            &nc.fit(&clean_title, 11.0, W::Semibold, text_max),
-            11.0,
+            37.0,
+            if show_summary { cy - 6.5 } else { cy },
+            &nc.fit(&clean_title, 10.5, W::Semibold, text_max),
+            10.5,
             W::Semibold,
             theme::WHITE,
             H::Left,
         );
         if show_summary {
             nc.centered_text(
-                44.0,
-                30.0,
-                &nc.fit(&clean_body, 10.2, W::Regular, text_max),
-                10.2,
+                37.0,
+                cy + 6.5,
+                &nc.fit(&clean_body, 9.6, W::Regular, text_max),
+                9.6,
                 W::Regular,
                 theme::GRAY,
                 H::Left,
             );
         }
-        let mut bx = panel.width() - 10.0 - btn_room;
+        let mut bx = panel.width() - 8.0 - btn_room;
         for (idx, (qid, okey, label)) in opts.into_iter().enumerate() {
             let short = clip_chars(&label, 6);
             if notice_pill_btn(
                 &nc,
                 bx,
-                12.0,
-                54.0,
+                cy - 9.0,
+                48.0,
                 &short,
                 idx == 0,
                 ("agent-banner-opt", ask.id, idx),
@@ -598,28 +602,29 @@ pub fn draw_agent_banner_if_match(
                 on_dismiss();
                 return true;
             }
-            bx += 58.0;
+            bx += 52.0;
         }
         return true;
     }
 
     if !ask.questions.is_empty() {
         // 多题/多选/复杂提问：右侧显示「去回答」跳转到展开岛表单
+        let text_max = (panel.width() - 37.0 - 74.0).clamp(72.0, 168.0);
         nc.centered_text(
-            44.0,
-            if show_summary { 14.0 } else { 22.0 },
-            &nc.fit(&clean_title, 11.0, W::Semibold, 168.0),
-            11.0,
+            37.0,
+            if show_summary { cy - 6.5 } else { cy },
+            &nc.fit(&clean_title, 10.5, W::Semibold, text_max),
+            10.5,
             W::Semibold,
             theme::WHITE,
             H::Left,
         );
         if show_summary {
             nc.centered_text(
-                44.0,
-                30.0,
-                &nc.fit(&clean_body, 10.2, W::Regular, 168.0),
-                10.2,
+                37.0,
+                cy + 6.5,
+                &nc.fit(&clean_body, 9.6, W::Regular, text_max),
+                9.6,
                 W::Regular,
                 theme::GRAY,
                 H::Left,
@@ -627,9 +632,9 @@ pub fn draw_agent_banner_if_match(
         }
         if notice_pill_btn(
             &nc,
-            panel.width() - 78.0,
-            12.0,
-            66.0,
+            panel.width() - 66.0,
+            cy - 9.0,
+            58.0,
             "去回答",
             true,
             ("agent-banner-goto", ask.id),
@@ -645,24 +650,24 @@ pub fn draw_agent_banner_if_match(
     }
 
     // 审批横幅：「允许」「拒绝」
-    let text_max = (panel.width() - 44.0 - 130.0).clamp(80.0, 168.0);
-    let allow_x = (panel.width() - 122.0).max(44.0 + text_max + 8.0);
-    let deny_x = (panel.width() - 64.0).max(allow_x + 58.0);
+    let deny_x = (panel.width() - 54.0).max(140.0);
+    let allow_x = (deny_x - 52.0).max(88.0);
+    let text_max = (allow_x - 37.0 - 6.0).clamp(72.0, 168.0);
     nc.centered_text(
-        44.0,
-        if show_summary { 14.0 } else { 22.0 },
-        &nc.fit(&clean_title, 11.0, W::Semibold, text_max),
-        11.0,
+        37.0,
+        if show_summary { cy - 6.5 } else { cy },
+        &nc.fit(&clean_title, 10.5, W::Semibold, text_max),
+        10.5,
         W::Semibold,
         theme::WHITE,
         H::Left,
     );
     if show_summary {
         nc.centered_text(
-            44.0,
-            30.0,
-            &nc.fit(&clean_body, 10.2, W::Regular, text_max),
-            10.2,
+            37.0,
+            cy + 6.5,
+            &nc.fit(&clean_body, 9.6, W::Regular, text_max),
+            9.6,
             W::Regular,
             theme::GRAY,
             H::Left,
@@ -671,8 +676,8 @@ pub fn draw_agent_banner_if_match(
     if notice_pill_btn(
         &nc,
         allow_x,
-        12.0,
-        52.0,
+        cy - 9.0,
+        46.0,
         "允许",
         true,
         ("agent-banner-allow", ask.id),
@@ -684,8 +689,8 @@ pub fn draw_agent_banner_if_match(
     if notice_pill_btn(
         &nc,
         deny_x,
-        12.0,
-        52.0,
+        cy - 9.0,
+        46.0,
         "拒绝",
         false,
         ("agent-banner-deny", ask.id),
@@ -712,7 +717,7 @@ fn notice_pill_btn(
     primary: bool,
     id: impl std::hash::Hash,
 ) -> bool {
-    let h = 20.0;
+    let h = 18.0;
     let hit = c
         .hit(x, y, w, h, id)
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -727,12 +732,12 @@ fn notice_pill_btn(
     } else {
         Color32::from_white_alpha(24)
     };
-    c.fill(x, y, w, h, h * 0.5, bg);
+    c.fill(x, y, w, h, 9.0, bg);
     c.centered_text(
         x + w * 0.5,
-        y + h * 0.5,
-        &c.fit(label, 9.6, W::Semibold, (w - 8.0).max(16.0)),
-        9.6,
+        y + 9.0,
+        &c.fit(label, 9.8, W::Semibold, (w - 8.0).max(16.0)),
+        9.8,
         W::Semibold,
         Color32::WHITE,
         H::Center,
